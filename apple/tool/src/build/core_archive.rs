@@ -196,6 +196,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             "exact_root_settings",
         ),
         (plan.uikit.watch_state, "exact_watch_state"),
+        (plan.restoration_state, "exact_restoration_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.wall_clock, "exact_wall_clock"),
@@ -346,6 +347,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_metrics"),
         (true, "exact_swipe_toggles"),
         (true, "exact_text_language"),
+        (true, "exact_inset_clip"),
         (true, "exact_text_size_limit"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
@@ -456,6 +458,7 @@ pub struct UIKitFeatures {
     pub(super) scroll_drag_end: bool,
     /// A `contextmenu` handler outside the links that open a menu.
     pub(super) context_events: bool,
+    pub(super) inset_clip: bool,
     pub(super) vector_clips: bool,
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
@@ -635,6 +638,7 @@ pub struct CoreArchivePlan {
     pub text_language: bool,
     pub text_size_limit: bool,
     pub root_settings: bool,
+    pub restoration_state: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
@@ -704,6 +708,8 @@ impl CoreArchivePlan {
         self.uikit.slider_thumbless = hooks.slider_thumbless;
         self.slider_limits = hooks.slider_limits;
         self.suggestions = hooks.suggestions;
+        self.uikit.inset_clip = hooks.inset_clip;
+        self.text_size_limit = hooks.text_size_limit;
         self.date_picker = hooks.date_picker.any();
         self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
@@ -736,6 +742,7 @@ impl CoreArchivePlan {
             self.uikit.app_intents,
             gaps,
         )?;
+        self.restoration_state = plan.has_restoration_state();
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
@@ -755,6 +762,7 @@ impl CoreArchivePlan {
             && !self.paint_order
             && !self.bundle_version
             && !self.root_settings
+            && !self.restoration_state
             && !self.uikit.watch_state
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
@@ -845,6 +853,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
+        (plan.uikit.inset_clip, "exact_inset_clip"),
         (plan.text_size_limit, "exact_text_size_limit"),
         (plan.slider_limits, "exact_slider_limits"),
         (plan.suggestions, "exact_suggestions"),

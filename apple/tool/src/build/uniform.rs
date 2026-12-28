@@ -4,7 +4,7 @@ use super::*;
 
 /// The switches that the scene's generator reads. The renderer reads the rows of the app's engine,
 /// so both are built with the same ones.
-const SCENE: [&str; 35] = [
+const SCENE: &[&str] = &[
     "access_sets",
     "advisory",
     "apple_backdrop",
@@ -18,6 +18,7 @@ const SCENE: [&str; 35] = [
     "hatches",
     "host_appkit",
     "hover_look",
+    "inset_clip",
     "interest",
     "mac_table",
     "mac_type_select",
@@ -45,9 +46,9 @@ const SCENE: [&str; 35] = [
 /// The switches of [`SCENE`] in the recipe of the app's engine.
 fn scene_flags(recipe: &[String]) -> Vec<String> {
     let engine: Vec<&str> = recipe.iter().flat_map(|arg| arg.split('\'')).collect();
-    let flags = SCENE.map(|name| format!("exact_{name}"));
+    let flags = SCENE.iter().map(|name| format!("exact_{name}"));
     let chosen = |flag: &String| engine.contains(&flag.as_str());
-    let chosen = flags.into_iter().filter(chosen);
+    let chosen = flags.filter(chosen);
     chosen.map(|flag| format!("--cfg={flag}")).collect()
 }
 

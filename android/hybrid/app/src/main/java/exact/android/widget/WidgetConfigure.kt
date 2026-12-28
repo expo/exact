@@ -157,6 +157,8 @@ class WidgetConfigure : Activity() {
             // The insets of the bars and the keyboard become its padding.
             fitsSystemWindows = true
             for (part in listOf(heading, label, search, empty)) addView(part, MATCH_PARENT, WRAP_CONTENT)
+            // The field's background is inset by the other quarter.
+            (search.layoutParams as LinearLayout.LayoutParams).setMargins(gap * 3 / 4, 0, gap * 3 / 4, 0)
             addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
         setContentView(page)

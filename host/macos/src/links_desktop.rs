@@ -681,7 +681,19 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
     ]
     .map(picture);
     let report = optional(selected.video_reports, "  reportMacVideo(vid, host, id)\n");
-    swift_sources!(swift; selected.video_reports => [&format!(
+    let media = selected.archive_plan.playback;
+    swift_sources!(swift; selected.audio || selected.video_reports || selected.video_picture =>
+        [include_str!("../swift/MediaReport.swift")]);
+    swift_sources!(swift; selected.audio => [&media.swift(), include_str!("../swift/AudioView.swift")]);
+    hooks! { swift, selected.audio;
+        @MainActor "macAudioView(_ kind: UInt32, _ id: UInt32, _ scene: Snapshot, _ existing: NSView?) -> NSView?" =>
+            "SceneAudioView.matching(kind, id, scene, existing)", "nil";
+        @MainActor "retireMacAudio(_ view: NSView)" => "(view as? SceneAudioView)?.stop()";
+        @MainActor "closeMacAudio(_ host: SessionView)" => "for case let view as SceneAudioView in host.views.values { view.stop() }";
+        @MainActor "configureMacAudio(_ view: NSView, _ host: SessionView, _ id: UInt32, _ scene: Snapshot) -> Bool" =>
+            "guard let audio = view as? SceneAudioView else { return false }\n  audio.configure(host, id, scene)\n  return true", "false";
+    }
+    swift_sources!(swift; selected.video_reports && !selected.audio => [&format!(
         "enum MediaPlayback {{ static let videoTicks = {}\n  static let videoSeeked = {} }}\n",
         selected.archive_plan.playback.video_ticks, selected.archive_plan.playback.video_seeked
     )]);
@@ -691,14 +703,19 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 @inline(__always) func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool { false }
 "#);
     swift_sources!(swift; selected.video && !selected.video_controls => ["@inline(__always) func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}\n"]);
-    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift")] else &format!(r#"
+    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift"),
+        "@MainActor func seekMacPlayer(_ view: NSView?, _ second: Double) {\n",
+        optional(selected.audio, "  (view as? SceneAudioView)?.audio.seek(to: second)\n"),
+        optional(selected.video, "  (view as? SceneVideoView)?.seek(to: second)\n"),
+        "}\n"] else &format!(r#"
 struct MacVideoSeek {{
   @MainActor @inline(__always) func apply(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {{ {float} }}
 }}
 "#));
-    swift_sources!(swift; selected.video && !selected.video_picture => [r#"
+    swift_sources!(swift; (selected.video || selected.video_seeks) && !selected.video_picture => [r#"
 @inline(__always) func floatMacVideo(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {}
-@inline(__always) func adoptPicture(_ view: SceneVideoView, _ controls: NSView) {}
+"#]);
+    swift_sources!(swift; selected.video && !selected.video_picture => [r#"@inline(__always) func adoptPicture(_ view: SceneVideoView, _ controls: NSView) {}
 "#]);
     hooks! { swift, selected.video;
         @inline(__always) "isVideoSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.video.rawValue }"], "false";
@@ -930,7 +947,7 @@ extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool =
         let select = if selected.archive_plan.live_options {
             "LiveSelectView"
         } else {
-            "SceneSelectView"
+            "MacMenuView"
         };
         let controls = [
             (true, "select", select, node),
@@ -1126,10 +1143,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   return inv.target
 }"#], "nil";
         r#"collectAppContextMenuItems(
-  _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false
+  _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false, nodes: [UInt32]? = nil
 ) -> [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)]"# => [r#"{
   var items: [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
-  let nodes = snapshot.subtree([menuId])
+  let nodes = nodes ?? snapshot.subtree([menuId])
   // A submenu can be authored inside the menu that opens it.
   var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
   for sub in nodes where sub != menuId {

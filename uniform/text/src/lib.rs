@@ -24,10 +24,8 @@ const MONO_FAMILY: u8 = MONO as u8;
 const BACKUP: u32 = 6;
 /// Extra, for headings and the labels of buttons.
 const TITLE: u32 = 7;
-/// The italic of Explain Sans, which has one weight.
+/// The italic of Explain Sans.
 const ITALIC: u32 = 8;
-/// The heaviest text that is set in it. It would not stand out as bold.
-const HEAVIEST_ITALIC: u16 = 500;
 /// The least weight of a word in another font beside Extra.
 const BESIDE_TITLE: u32 = 600;
 
@@ -43,10 +41,11 @@ static FILES: [(u32, u16, &[u8]); 9] = [
     (SANS, 500, font!("explain-sans/ExplainSans-Medium")),
     (SANS, 600, font!("explain-sans/ExplainSans-SemiBold")),
     (SANS, 900, font!("explain-sans/ExplainSans-Bold")),
+    // It has an axis for its weight (400 to 700).
     (
         ITALIC,
-        HEAVIEST_ITALIC,
-        font!("explain-sans/ExplainSans-Italic"),
+        900,
+        font!("explain-sans/ExplainSans-VariableItalic"),
     ),
     (MONO, 500, font!("exchequer-mono/ExchequerMono-Regular")),
     (MONO, 900, font!("exchequer-mono/ExchequerMono-Bold")),
@@ -71,7 +70,7 @@ const ABSENT: [&str; 6] = [
     "in a serif font",
     "",
     "in a rounded font",
-    "in bold or monospaced italics",
+    "in monospaced italics",
     "in the app's own font",
 ];
 
@@ -95,8 +94,8 @@ impl Face {
     pub fn requested(font: FontId, weight: u16) -> Self {
         let absent = match (font.generic_spec(), font.custom_stack_spec()) {
             (_, Some(_)) => 5,
-            (Some((0 | 4, true)), _) if weight <= HEAVIEST_ITALIC => ITALIC,
-            (Some((0 | MONO_FAMILY | 4, true)), _) => 4,
+            (Some((0 | 4, true)), _) => ITALIC,
+            (Some((MONO_FAMILY, true)), _) => 4,
             (Some((4, false)), _) => TITLE,
             (Some((family, _)), _) => u32::from(family.min(3)),
             // Already resolved, or the default family, whose index is zero.

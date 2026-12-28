@@ -183,13 +183,15 @@ pub use queries::{
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
+#[cfg(any(not(exact_core_product), exact_inset_clip, exact_vector_clips))]
+pub mod inset;
 mod kinds;
 mod mounts;
 mod regions;
 mod runs;
 mod sites;
 mod state;
-pub use exact_core::layout_seam::read_border;
+pub use exact_core::layout_seam::{measured_button_size, read_border};
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::kinds;
@@ -1091,6 +1093,13 @@ impl Links {
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_restoration_state)]
+            if key == "table.restoration_state" {
+                return metadata(matches!(
+                    host,
+                    AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+                ));
+            }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {
                 return metadata(authored || host == AdmissionHost::AndroidCanvas);
@@ -1148,7 +1157,7 @@ impl Links {
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
-                        || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
+                        || apple && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
                 .or_else(|| metadata(players && apple
                     && (key == native_tables::SPEED_EVENT.1 || key == native_tables::SEEK_EVENT.1)))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
