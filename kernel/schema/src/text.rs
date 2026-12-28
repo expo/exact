@@ -123,7 +123,7 @@ impl ButtonFonts {
             crate::ControlSize::Mini => &self.mini,
             crate::ControlSize::Small => &self.small,
             crate::ControlSize::Medium => &self.medium,
-            crate::ControlSize::Large => &self.large,
+            crate::ControlSize::Large | crate::ControlSize::ExtraLarge => &self.large,
         }
         .as_ref()
     }
@@ -637,4 +637,16 @@ mod tests {
             assert_eq!(Language::from_bytes(language.bytes()), language);
         }
     }
+}
+
+/// Native controls whose fitting measurements are sampled before layout.
+#[derive(Clone, Copy, Debug)]
+#[repr(u32)]
+pub enum ControlSample {
+    /// A push button with a title.
+    Button,
+    /// A single-line text field.
+    Field,
+    /// A pop-up menu.
+    Select,
 }

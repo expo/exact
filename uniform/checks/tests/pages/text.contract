@@ -4,7 +4,7 @@ component Text:
       text "Weekend sale" font-size=24 font-weight=700
       text font-size=15:
         text "AVATAR Type "
-        text "bold" font-weight=700
+        text "bold" font-weight=700 font-style="italic"
         text " and "
         text "blue" color="#0a62d6" font-style="italic"
         text ", wrapped over lines — naïve Łódź."
