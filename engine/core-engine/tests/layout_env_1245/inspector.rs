@@ -205,6 +205,24 @@ fn keyed_info_attaches_only_to_its_live_detail_and_back_commits_once() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn only_an_unpainted_sheet_can_yield_its_background_to_uikit() {
+    for (fill, implicit) in [("", 1), (r#"background-color="Canvas""#, 0)] {
+        let source = SOURCE
+            .replace("navigationInspector=true", fill)
+            .replace("navigationSplit=\"split\"", "");
+        let plan = compile(&source);
+        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390., 810.).viewport())).unwrap();
+        engine.open("/info").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let info = node_id(&mut engine, "info");
+        let row = scene.row::<exact_scene::Chrome>(info).unwrap().0;
+        assert_eq!(row.implicit_backgrounds, implicit, "{fill}");
+    }
+}
+
 #[test]
 fn keyed_modal_without_an_inspector_is_an_ordinary_sheet() {
     use exact_plan::RoutePresentation::{FullScreen, Push, Sheet};
@@ -426,10 +444,7 @@ fn implicit_fills_follow_the_named_scroll_and_the_live_inspector_pair() {
         let check = |scene: &Snapshot, scroll, expected| {
             let row = scene.row::<exact_scene::Chrome>(info).unwrap().0;
             assert_eq!(row.scroll, scroll);
-            assert_eq!(
-                row.implicit_backgrounds,
-                if inspector { expected } else { 0 }
-            );
+            assert_eq!(row.implicit_backgrounds, expected);
         };
         check(&scene, node_id(&mut engine, "map"), 3);
         let node = node_id(&mut engine, "change");

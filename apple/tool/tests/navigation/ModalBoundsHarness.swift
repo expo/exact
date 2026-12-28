@@ -1083,7 +1083,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       snap.entries = [home, sheet]
       host.snapshot = snap
       host.entryByNode = [10: home, 20: sheet]
+      host.routeDetents[sheet.route] = [.medium(), .large()]
       present("sheet")
+      host.routeDetents[sheet.route] = nil
       _ = await waitUntil(timeoutMs: 1200) {
         host.modals.navigation[2]?.viewIfLoaded?.window != nil
           && recorder.calls.contains { $0.group == 2 }
@@ -1091,6 +1093,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       await drainPendingMainTurns()
 
       if let nav = host.modals.navigation[2], let vc = host.controllers[2] {
+        if #available(iOS 26, *) {
+          check(vc.view.backgroundColor == .clear, "unpainted sheet covered its material")
+          if let presentation = nav.sheetPresentationController {
+            let partial = vc.view.bounds.height
+            presentation.selectedDetentIdentifier = .large
+            nav.view.layoutIfNeeded()
+            let expanded = await waitUntil { vc.view.bounds.height > partial }
+            check(expanded && vc.view.backgroundColor == .clear, "expansion covered the material")
+            await drainPendingMainTurns()
+          }
+          host.paintProbe.implicit_backgrounds = 0
+          check(!sheetMaterial(host, sheet.node), "explicit default became glass")
+          host.paintProbe.implicit_backgrounds = 3
+        }
         let reference = UINavigationController(rootViewController: UIViewController())
         check(
           nav.modalPresentationStyle == reference.modalPresentationStyle,
@@ -1112,10 +1128,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let takesBeforeNoop = host.takeCount
         let body = CGRect(origin: .zero, size: CGSize(width: vc.view.bounds.width, height: 100))
         let layer = CALayer()
-        for colour in [UIColor.blue, UIColor.yellow] {
+        for colour in [UIColor.systemBackground, UIColor.blue, UIColor.yellow] {
           layer.backgroundColor = colour.cgColor
           applyFitSheetGround(vc.view, body, layer)
           check(vc.view.backgroundColor?.cgColor == colour.cgColor, "stale fit sheet ground")
+          if colour == .systemBackground {
+            nav.pushViewController(UIViewController(), animated: false)
+            nav.popViewController(animated: false)
+            check(vc.view.backgroundColor?.cgColor == colour.cgColor, "lost sheet fill on Back")
+          }
         }
         applyFitSheetGround(vc.view, body.insetBy(dx: 16, dy: 0), layer)
         check(vc.view.backgroundColor == .systemBackground, "inset card painted the sheet")

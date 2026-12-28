@@ -287,8 +287,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modalController.view = content
     controllers[entry.visit] = modalController
     content.backgroundColor =
-      routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
-      ?? .systemBackground
+      sheet && sheetMaterial(self, entry.node)
+      ? .clear
+      : routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
+        ?? .systemBackground
     routeTransition(self, entry, modalController)
     return modalController
   }
@@ -1380,3 +1382,5 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 }
 
 @MainActor private func interruptPointer(_: some AnyObject) {}
+
+private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }

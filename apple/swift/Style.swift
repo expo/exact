@@ -712,6 +712,9 @@ extension SessionView {
         if UniformPages.draws(view) { p.removeInk() }
       }
     #endif
+    if sheetMaterial(self, id) {
+      (p.background_light, p.background_dark) = (0, 0)
+    }
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     dimAccent(self, id, &p)
@@ -1158,3 +1161,5 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 @inline(__always) private func applyLeafClip(_: some UIView, _: UInt32) {}
 @inline(__always) private func leafClipContains(_: some UIView, _: CGPoint) -> Bool { true }
 @inline(__always) private func prepareLeafClip(_: some UIView, _: UInt32) {}
+
+private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }

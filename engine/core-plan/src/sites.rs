@@ -511,12 +511,10 @@ impl Site {
         }
     }
 
-    /// Only a compiler default can yield to the native column material.
+    /// Only a compiler default can yield to the native column or sheet material.
     #[cfg(exact_native)]
     pub fn implicit_background(&self, p: &Plan) -> bool {
-        if (p.route_inspectors.is_empty() && p.route_splits.is_empty())
-            || self.declaration == crate::lists::VIEW
-        {
+        if self.declaration == crate::lists::VIEW {
             return false;
         }
         let mut found = false;

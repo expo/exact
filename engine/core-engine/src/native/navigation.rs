@@ -538,7 +538,9 @@ impl Navigation {
                 if r.key
                     .and_then(|key| sides.entries.get(&key))
                     .is_some_and(|(entry, _)| {
-                        entry.node == r.node && self.column_routes.contains(&entry.route)
+                        entry.node == r.node
+                            && (entry.presentation == exact_scene::Presentation::Sheet as u32
+                                || self.column_routes.contains(&entry.route))
                     })
                 {
                     let implicit = |id| {
