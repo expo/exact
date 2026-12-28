@@ -31,6 +31,7 @@ path = "tests/wake_allocations.rs"
 [features]
 # A vector takes the platform colours that its host resolves.
 vector-roles = []
+uniform = []
 # The rows of a drawing hold what state gives its shapes, for a host in the engine's process.
 shape-values = ["dep:exact-vector"]
 desktop-audio = ["exact-core-plan/desktop-audio"]

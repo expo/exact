@@ -22,8 +22,8 @@ mod accents;
 use accents::terminal_accent;
 pub use accents::{accent_follows_dial, app_accent};
 pub(crate) use accents::{
-    accent_pair, fixed_role_pair, literal_pair, own_colour, resolve_role_pair, terminal_pair,
-    theme_colour_value, theme_pairs,
+    accent_pair, appkit_pair, fixed_role_pair, literal_pair, own_colour, resolve_role_pair,
+    terminal_pair, theme_colour_value, theme_pairs,
 };
 use accents::{fixed_or_pair, palette_role};
 #[path = "box_values.rs"]
@@ -755,7 +755,22 @@ fn set(
             Some(c) => StyleValue::ColorPair(literal_pair(platform_fallback(c)?)?),
         },
         K::TextColor => match patch.text_color {
-            ColorValue::Role(id) if allow_roles.keeps(plan, id) => StyleValue::ColorRole(id + 1),
+            ColorValue::Role(id)
+                if allow_roles.keeps(plan, id)
+                    || (allow_roles == (Roles::Accent { macos: true })
+                        && binding.direct_text(plan).is_none()
+                        && roles::role_of(id)
+                            .is_some_and(|r| fixed_role_pair(plan, r.name).is_none())
+                        && plan.nodes.iter().any(|node| {
+                            node.node_type == exact_kernel_style::generated::NodeType::Svg as u8
+                                && node.bindings.iter().any(|key| {
+                                    let b = plan.binding(key);
+                                    b.is_style(K::TextColor) && b.expr == binding.expr
+                                })
+                        })) =>
+            {
+                StyleValue::ColorRole(id + 1)
+            }
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
             c => fixed_or_pair(
                 platform_fallback(c)?,
@@ -1192,23 +1207,10 @@ pub(super) fn set_binding_style(
     Ok(style)
 }
 
-fn stack_keys(plan: &Plan) -> impl Iterator<Item = (String, u16)> + '_ {
-    plan.stacks.iter().enumerate().map(|(id, stack)| {
-        let names = stack.members.iter().map(|m| {
-            let member = plan.stack_member(m);
-            match member.family {
-                Some(f) => (true, plan.str(plan.familie(f).name)),
-                None => (false, member.kind.name()),
-            }
-        });
-        (typeface::family_key(names), id as u16)
-    })
-}
-
 /// The stack for a family that a page computes: one that the plan holds, or a generic one.
 pub fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
     let key = typeface::family_key_of(family);
-    if let Some((_, id)) = stack_keys(plan).find(|(k, _)| *k == key) {
+    if let Some((_, id)) = theme_batch::stack_keys(plan).find(|(k, _)| *k == key) {
         return Some(id);
     }
     exact_core_plan::generic_font_stack(family).map(|(_, index)| index)
@@ -1217,59 +1219,6 @@ pub fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
 #[cfg(test)]
 thread_local! {
     pub(super) static THEME_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The theme as `tuple` of the design's modes has it. The first is the default.
-fn plan_theme_table(
-    plan: &Plan,
-    tuple: usize,
-    #[cfg_attr(not(exact_dials), allow(unused_variables))] read: theme_batch::Read,
-) -> exact_kernel_style::style::theme::Table {
-    #[cfg(test)]
-    THEME_BUILDS.set(THEME_BUILDS.get() + 1);
-    use exact_kernel_style::style::theme::{self, Kind};
-    use std::borrow::Cow;
-    let stacks: Vec<_> = stack_keys(plan).collect();
-    let stack = |family: &str| {
-        let key = typeface::family_key_of(family);
-        stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
-    };
-    let mut entries = Vec::new();
-    #[cfg_attr(not(exact_dials), allow(unused_variables))]
-    for (index, row) in plan.theme.iter().enumerate() {
-        let Some(kind) = Kind::of(row.kind) else {
-            continue;
-        };
-        let role = plan.str(row.role);
-        if roles::role(role).is_some_and(roles::tint) {
-            continue;
-        }
-        let varies = row.slices.len > 0;
-        let raw = if varies {
-            plan.str(plan.theme_slices[row.slices.start as usize + tuple].value)
-        } else {
-            plan.str(row.value)
-        };
-        let value = match kind {
-            Kind::Type | Kind::Family => {
-                typeface::entry(kind, raw, stack).map_or(Cow::Borrowed(raw), Cow::Owned)
-            }
-            #[cfg(exact_dials)]
-            Kind::Color => {
-                dials::read(plan, index, raw, read).map_or(Cow::Borrowed(raw), Cow::Owned)
-            }
-            _ => Cow::Borrowed(raw),
-        };
-        entries.push((plan.str(row.name), value, false, kind, varies));
-        if kind == Kind::Color && !role.is_empty() {
-            entries.push((role, Cow::Borrowed(raw), true, kind, varies));
-        }
-    }
-    theme::kinded(
-        entries
-            .iter()
-            .map(|(n, v, r, k, va)| (*n, v.as_ref(), *r, *k, *va)),
-    )
 }
 
 // A calculation can keep its spelling when one of its theme inputs changes.
