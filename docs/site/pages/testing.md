@@ -68,6 +68,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
+| `pick "photo" error` | Fails the copy of the chosen files. The input's `error` action gets `"copy-failed"` once, and `input`, `change` and `cancel` stay silent. |
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
@@ -84,6 +85,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
 | `expect request GET "https://api.example.com/meal"` | Requires a batch of exactly one request. Match its method and full URL, then its JSON body if present. |
+| `expect request PUT "https://uploads.example.com/part" file "photo.jpg" bytes 0 1024` | Requires a batch of exactly one request, whose body is these bytes of a file under the test file's directory. The second number is exclusive. Leave out `bytes` to compare the whole file. |
 | `expect no requests` | Checks that the latest batch is empty. |
 | `fail fetch "url" times 1` | Fails the next matching request, as a lost connection does. |
 
@@ -91,11 +93,19 @@ In a hostless test, type `"true"`, `"on"` or `"1"` to turn a checkbox or switch 
 
 A radio takes its own `value`, or `"on"` if it has none. A `select` takes the value of an enabled option. If the option has no `value`, use its text with leading and trailing ASCII whitespace removed and internal runs collapsed to one space. On a `select multiple`, the value adds that option to the chosen ones or removes it. A range clamps a finite number to its bounds and snaps to its step unless `step="any"`.
 
-For these controls, a new value runs `input`, then `change` if the control and chosen option remain available. Repeating the value shown by `checked` or `value` runs neither action. For example, on a range with `min=0` and `step=5`, typing `"42"` when the value is already `40` does nothing. An unbound control reports every edit.
+For these controls and for a date or time input, a new value runs `input`, then `change` if the control and chosen option remain available. Repeating the value shown by `checked` or `value` runs neither action. For example, on a range with `min=0` and `step=5`, typing `"42"` when the value is already `40` does nothing. Neither does typing the date that a date input shows. An unbound control reports every edit.
 
-`exact record` names the actions in the order they ran, such as `handler preview at app.contract:4:3 then save at app.contract:6:3`. If neither ran, it shows `handler absent`. If the control has an action but cannot take the value, it also shows the reason, such as `edit refused: a range takes a finite number; no action ran`.
+`exact record` names the actions in the order they ran, such as `handler preview at app.contract:4:3 then save at app.contract:6:3`. If neither ran, it shows `handler absent`. If the control cannot take the value, it also shows the reason, such as `edit refused: a range takes a finite number; no action ran`.
 
-For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
+For each photo, `pick` supplies a file handle, name, media type and byte count. [Sending the file](typescript.md#send-an-app-file) from `app.ts` with `exactBodyFrom` sends the photo's bytes to the test's `answer fetch`, until the app reloads. Decoding the photo requires a host.
+
+```contract-test
+test "Upload the first kilobyte":
+  answer fetch "https://uploads.example.com/" with 200 header "ETag" "one" ""
+  pick "photo" "photo.jpg"
+  expect request PUT "https://uploads.example.com/part" file "photo.jpg" bytes 0 1024
+  expect state tag == "one"
+```
 
 The [authored test reference](../../@main/contract/reference/docs/contract-grammar.md#authored-tests) lists every step and which commands run it. `exact test` names the step when it cannot run one without a host.
 
@@ -104,7 +114,8 @@ The [authored test reference](../../@main/contract/reference/docs/contract-gramm
 If a button uses `disabled=pending(saved)`, a local function can finish
 before the test gets to the second tap. Put `defer send saved` before the
 first tap. In `send saved = save()`, `saved` names the mutation and `save`
-names the function. The function runs as usual. The mutation can belong to
+names the function. `defer send` takes the mutation, and `expect sent` takes
+the function, source or package operation. The function runs as usual. The mutation can belong to
 any component. If the app uses that component several times, or two
 components have a mutation with that name, all of them wait.
 
@@ -541,6 +552,21 @@ test "Save sends a content type":
 If several requests match, `has header` checks the last one the app sent, regardless of reply order. It fails if none matched or if that request lacked the header. You can check for `Authorization` without reading or printing its value.
 
 The [Notes tests](../../@main/apps/notes/app.test.contract) also check the body of each save request with `expect request` and retry after a failed read.
+
+### Answer a picture
+
+A source that [answers an `Image`](contract.md#show-a-picture-that-needs-a-header) takes the path of a picture in the app's `assets` folder as its reply:
+
+```contract-test
+answer fetch "https://photos.example.com/api" with 200 "assets/thumb.png"
+
+test "A reply that is no picture":
+  answer fetch "https://photos.example.com/api" with 200 "<html>Sign in</html>"
+  tap "again"
+  expect text "failure" == "error"
+```
+
+The file is a PNG, JPEG, GIF or WebP. In a hostless test `src` is that path, and `width` and `height` are the picture's size. In `exact test web` the page receives the file's bytes. Any other body fails the resource, as it does in the app.
 
 ### Tell requests to one URL apart
 

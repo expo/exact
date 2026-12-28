@@ -445,6 +445,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
+            include_str!("../swift/NoScrollDrag.swift"),
             include_str!("../swift/ListPlacement.swift"),
             include_str!("../swift/WheelDelta.swift"),
             include_str!("../swift/LineWheel.swift"),

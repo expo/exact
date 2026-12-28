@@ -141,10 +141,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             node,
             generation: self.slot_generation(row.id)?,
             source: carried_str(row, PropId::Src).unwrap_or_default(),
-            paused: match props.get(PropId::Paused as u16) {
-                Some(Column::Bool(paused)) => *paused,
-                _ => !carried_bool(row, PropId::Autoplay),
-            },
+            paused: !matches!(props.get(PropId::Paused as u16), Some(Column::Bool(false))),
         })
     }
 
@@ -250,8 +247,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(feature = "desktop-audio")]
             if let Some(old) = previous.audio.get(&node_num) {
                 if self.track(node_num, row).as_ref() != Some(old)
-                    || playback_settings(row).as_ref()
-                        != previous.playback.get(&node_num).map(Box::as_ref)
+                    || audio_volume(row) != previous.audio_volume.get(&node_num).copied()
+                    || audio_rate(row) != previous.audio_rate.get(&node_num).copied()
                 {
                     return true;
                 }
@@ -795,7 +792,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (buttons, pressure) = if sample.pressed { (1., 0.5) } else { (0., 0.) };
         let session = self.session.as_ref().ok_or("no session")?;
         let id = self.view.numbers.resolve(&session.reader(), node);
-        let facts = id.map_or_else(Vec::new, |id| session.pointer_facts(id, [0.; 2]));
+        let facts = id.map_or_else(Vec::new, |id| {
+            session.pointer_facts(id, [0.; 2], sample.border.map(f64::from))
+        });
         let record = super::input::pointer_record(
             ("mouse", 1.),
             sample.border.map(f64::from),
@@ -1104,8 +1103,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         meta.image_source = Some(track.source.clone());
                     }
                     companion.audio.insert(node_num, track);
-                    if let Some(settings) = playback_settings(row) {
-                        companion.playback.insert(node_num, Box::new(settings));
+                    if let Some(rate) = audio_rate(row) {
+                        companion.audio_rate.insert(node_num, rate);
+                    }
+                    if let Some(level) = audio_volume(row) {
+                        companion.audio_volume.insert(node_num, level);
                     }
                 }
             }

@@ -331,6 +331,11 @@ pub trait Sole {
     fn beside(&self, _region: u32) -> bool {
         false
     }
+    /// Whether it keeps every such region of a node and not only the first. A panel gate reads
+    /// the rows of these as other children of the node.
+    fn keeps_each(&self) -> bool {
+        false
+    }
     /// How many rows the least of the root's own lists has whose rows it keeps, where it
     /// keeps those. Each is a site among the root's siblings.
     fn roots(&self) -> Option<usize> {

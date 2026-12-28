@@ -44,7 +44,7 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
         ("text \"Hi\"", 0),
         ("link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Hi\"):\n      text \"Hi\"", 0),
         ("link href=\"/\" draggable=true dataTransfer=DataTransfer(files=[\"app:/tmp/a\"], names=[\"A\"]):\n      text \"A\"", 1),
-        ("image \"app:/data/photo.jpg\" width=32 height=32", 1),
+        ("image \"app:/data/photo.jpg\" alt=\"\" width=32 height=32", 1),
         ("video src=\"app:/data/clip.mp4\" width=32 height=32", 1),
     ] {
         let source = format!("component App:\n  view:\n    {element}\n");
@@ -111,7 +111,7 @@ fn video_controls_require_a_dedicated_development_host() {
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
     let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
-    let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\":\n      text \"Review\"";
+    let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\" aria-label=\"Review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
@@ -308,7 +308,7 @@ fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {
     status = message
   view:
     column:
-      image "assets/sample.png" load=loaded error=failed
+      image "assets/sample.png" alt="" load=loaded error=failed
       text status
 "#,
     )

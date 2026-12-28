@@ -946,7 +946,7 @@ fn duo_lab_validates_arrangement_menus_when_the_guard_can_select_them() {
     assert_eq!(groups.len(), 4);
     broken.bindings.to_mut()[groups[0].0 as usize].expr = fixed.binding(groups[1]).expr;
     let errors = crate::admit::admit_ios_plan(&broken, &dir, false).unwrap_err();
-    for expected in ["position_area", "menuitemradio", "popover"] {
+    for expected in ["position-area", "menuitemradio", "popover"] {
         assert!(
             errors.iter().any(|e| e.message.contains(expected)),
             "{expected}"
@@ -1212,6 +1212,12 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             "  resource release = exactDelivery() as shape Build\n  view:",
         )
         .replace("    column:", "    column:\n      text release.version");
+    let capped = |source: &str| {
+        source.replace(
+            "    column",
+            "    column -exact-max-text-size=\"xxx-large\"",
+        )
+    };
     let tagged = ORIGIN.replace("    column:", "    column lang=\"ja\":");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
@@ -1227,6 +1233,15 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         (App::new("versioned-origin", &versioned), &["-version"]),
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
         (App::new("tagged-origin", &tagged), &["-language"]),
+        (App::new("capped-origin", &capped(ORIGIN)), &["-text-size"]),
+        (
+            App::new("capped-language", &capped(&tagged)),
+            &["-language", "-text-size"],
+        ),
+        (
+            App::new("capped-cards", &capped(&cards)),
+            &["-list-selection", "-text-size"],
+        ),
         (
             App::new("pan-cards", &pan),
             &["-list-selection", "-conditional-pan"],
@@ -1272,6 +1287,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             origin: &selected,
             press_detail: false,
             pointer_events: true,
+            pointer_samples: true,
             context_events: true,
             apple_backdrop: false,
             popover_side: false,
@@ -1285,6 +1301,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         assert!(account.iter().any(|s| s.contains("exact_context_events")));
+        assert!(account.iter().any(|s| s.contains("exact_pointer_samples")));
         for (flag, suffix) in [
             ("exact_wall_clock", "-clock"),
             ("exact_page", "-page"),
@@ -1315,6 +1332,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 "-secrets",
                 "-localized",
                 "-language",
+                "-text-size",
                 "-conditional-pan",
                 "-slider-limits",
                 "-version",
@@ -1331,6 +1349,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_bundle_version", selects.contains(&"-version")),
                 ("exact_no_system_spacing", !spacing),
                 ("exact_text_language", language),
+                ("exact_text_size_limit", selects.contains(&"-text-size")),
                 ("exact_layout_pan", selects.contains(&"-conditional-pan")),
                 ("exact_slider_limits", selects.contains(&"-slider-limits")),
                 ("exact_typography", spacing || bound || language),

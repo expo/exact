@@ -23,8 +23,8 @@ fn inter() -> FontRef<'static> {
     FontRef::new(INTER).expect("the bundled font is well formed")
 }
 
-/// A weight of the font, or a request the font has no face for. Its index holds all of it, so
-/// an index means the same in every session and on every machine.
+/// A weight of the font, a request the font has no face for, or a font of the platform. The index
+/// of the first two holds all of it, so it means the same in every session and on every machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Face(u32);
 
@@ -37,7 +37,22 @@ const ABSENT: [&str; 6] = [
     "in the app's own font",
 ];
 
+/// Marks the index of a platform's font, which counts in the catalogue of its shaper. Layout's
+/// own requests have higher numbers.
+const LENT: u32 = 1 << 31;
+
 impl Face {
+    /// A font of the platform by its index in the platform's catalogue.
+    pub fn lent(index: u32) -> Self {
+        Self(index | LENT)
+    }
+
+    /// The index in the platform's catalogue, for a font of the platform.
+    pub fn platform(self) -> Option<u32> {
+        let requests = FontId::custom_stack(0, false).0;
+        (LENT..requests).contains(&self.0).then_some(self.0 & !LENT)
+    }
+
     /// The face a style asks for by its family and weight.
     pub fn requested(font: FontId, weight: u16) -> Self {
         let absent = match (font.generic_spec(), font.custom_stack_spec()) {
@@ -66,10 +81,11 @@ impl Face {
         FontId(self.0).at_size(size)
     }
 
-    /// What was asked for that the font does not have. Layout measures such text in the upright
-    /// face, and the renderer refuses to draw it.
+    /// What was asked for that the font does not have. Without a platform's shaper, layout
+    /// measures such text in the upright face, and the renderer refuses to draw it.
     pub fn absent(self) -> Option<&'static str> {
         match self.0 >> 16 {
+            _ if self.platform().is_some() => None,
             0 => None,
             kind => Some(
                 ABSENT

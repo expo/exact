@@ -267,6 +267,58 @@ fn boot_scroll_listener(source: &str) -> (Session, Mirror) {
 
 #[cfg(exact_native)]
 #[test]
+fn scroll_snap_runs_reach_android_before_the_rows_mount() {
+    let source = r#"component App:
+  state stop = false
+  action toggle:
+    stop = !stop
+  view:
+    column width=320 height=640:
+      button "Toggle" press=toggle testId="toggle"
+      list virtualized=true listStyle="none" estimated-item-height=100 width=240 height=200 scroll-snap-type="y mandatory" testId="list":
+        for i in range(200) key=i:
+          column width="100%" height=100 scroll-snap-align="start" STYLE:
+            text `Row ${i}`
+"#;
+    for (style, always, y, height) in [
+        (
+            r#"scroll-snap-stop=(stop && i == 1 ? "always" : "normal")"#,
+            1,
+            100.,
+            100.,
+        ),
+        ("scroll-margin-top=(stop && i == 1 ? 5 : 0)", 0, 95., 105.),
+        (
+            "scroll-margin-bottom=(stop && i == 1 ? 5 : 0)",
+            0,
+            100.,
+            105.,
+        ),
+    ] {
+        let (mut session, mut mirror) = boot_scroll_listener(&source.replace("STYLE", style));
+        let list = mirror.by_test_id("list").unwrap();
+        let toggle = mirror.by_test_id("toggle").unwrap();
+        assert_eq!(mirror.nodes[&list].snap_port, Some((2, 1, [0.; 4])));
+        assert_eq!(
+            mirror.nodes[&list].snap_runs.as_deref(),
+            Some("1 0 0 0 200 100")
+        );
+        assert!(session.press(mirror.revision, toggle, mirror.nodes[&toggle].generation, 1));
+        assert!(
+            !mirror
+                .apply(&session.take_and_acknowledge_delta().unwrap())
+                .whole
+        );
+        assert!(mirror
+            .nodes
+            .values()
+            .any(|node| node.snap_area == Some((list, [0, 1], always, [0., y, 240., height]))));
+        assert_eq!(mirror.nodes[&list].snap_runs, None);
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn scroll_snap_targets_reach_android_through_a_row_and_follow_style_changes() {
     let source = r#"component App:
   state stage = 0

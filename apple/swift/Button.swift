@@ -82,7 +82,7 @@ extension SessionView {
     let subtitle = buttonSubtitle(self, snapshot, id, ids, face)
     let title = subtitle?.title ?? (caption.first != nil ? caption.title : nil)
     let titleNode = caption.first ?? id
-    let traits = traitCollection
+    let traits = limitedTraits(self, id)
     let explicitFont =
       snapshot.font(titleNode) != nil ? measuredTitleFont(platformFont(titleNode), traits) : nil
     // Two lines of different colours paint themselves over the colour of the button.
@@ -249,3 +249,7 @@ extension SessionView {
 // An app with `lang` links the concrete overloads.
 @inline(__always) private func captionKey<T>(_ key: T, _: Snapshot, _: UInt32) -> T { key }
 @inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}
+
+/// An app with `-exact-max-text-size` links the concrete overload.
+@MainActor @inline(__always)
+func limitedTraits<T: UIView>(_ host: T, _: UInt32) -> UITraitCollection { host.traitCollection }

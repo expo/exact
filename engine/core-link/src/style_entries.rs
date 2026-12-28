@@ -185,8 +185,11 @@ pub(super) fn style_entries<const EMIT: bool>(
         let operand = style_operand(id);
         let literal = exact_core_plan::literal_value(p, &b);
         // A mounted box takes a new text size only through the body reader.
-        if let Some(Declaration::Set(StyleValue::Rem(_))) =
-            literal.as_ref().and_then(|v| parse_fn(p, &b, v))
+        if (host == AdmissionHost::UIKit && id == StyleId::MaxTextSize)
+            || matches!(
+                literal.as_ref().and_then(|v| parse_fn(p, &b, v)),
+                Some(Declaration::Set(StyleValue::Rem(_)))
+            )
         {
             body = true;
             record(index, "body", None)?;

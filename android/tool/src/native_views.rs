@@ -537,7 +537,8 @@ pub(crate) fn stage_or_check(
         || folds
         || plain_http
         || picture
-        || rtl;
+        || rtl
+        || (out.is_some() && plan.locales.len() > 1);
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
@@ -639,6 +640,13 @@ pub(crate) fn stage_or_check(
                         .unwrap_or("emptyList()"),
                     notifications::KOTLIN_PACKAGE
                 );
+                // Without one of them, Android can deliver an alarm an hour late.
+                for name in ["USE_EXACT_ALARM", "SCHEDULE_EXACT_ALARM"] {
+                    let name = format!("android.permission.{name}");
+                    if config["permissions"][&name].is_string() {
+                        permissions.insert(name);
+                    }
+                }
             }
             held.push_str(&format!("    private val reminders = exact.modules.exact_notifications.ReminderProvider({channels})\n"));
             closes.push("reminders.close()");
@@ -672,7 +680,7 @@ pub(crate) fn stage_or_check(
                 permissions.insert(permission);
             }
             let receiver = match targets[..] {
-                [_, _] => "(if (operation.endsWith(\"Local\")) reminders::invokeExact else push::invokeExact)".into(),
+                [_, _] => "(if (operation.contains(\"Push\", true)) push::invokeExact else reminders::invokeExact)".into(),
                 [one] => format!("{one}.invokeExact"),
                 _ => bail!("Missing reminder operations"),
             };
@@ -971,6 +979,7 @@ pub(crate) fn stage_or_check(
     if pushes {
         manifest = channels::name_icon(&root, &manifest)?;
     }
+    crate::activity::stage_languages(plan, &dir.join(channels::RESOURCES), &mut manifest)?;
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {

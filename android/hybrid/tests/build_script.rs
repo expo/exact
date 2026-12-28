@@ -300,6 +300,8 @@ fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
         .map(|(block, _)| block.replace("cargo build ", "python3 probe.py "))
         .collect::<Vec<_>>();
     assert_eq!(builds.len(), 3);
+    let queries = include_str!("../rust-queries.sh");
+    let queries = &queries[queries.find("query_flags() {").unwrap()..];
     let probe = format!(
         r#"set -e
 {helper}
@@ -311,10 +313,12 @@ root="$stage/Project SDK, copy"
 storage="$root/target/android"
 mkdir -p "$storage" unstripped
 echo world_multi_touch=1 > world-table.meta
+{queries}
 {cfgs}
 has_native_views=0
 has_local_calls=0
 has_app_http=0
+rust_queries=0
 {flags}
 set -u
 android_lock="$storage/android.lock"
@@ -324,6 +328,7 @@ clang=clang
 ar_bin=ar
 links=""
 cat >probe.py <<'PY'
+#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
@@ -333,7 +338,17 @@ if ("link-arg=-Wl,--build-id=sha1" in flags) != play or (
         os.environ.get("CARGO_PROFILE_RELEASE_DEBUG") == "line-tables-only") != play:
     sys.exit("Play needs build IDs and debug lines in both native libraries")
 maps = [f for f in flags if "--version-script" in f]
-if "--profile" in sys.argv:
+if "build-queries" in sys.argv:
+    assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
+    # Cargo runs in the data crate, but the target belongs to the caller.
+    assert Path(sys.argv[4]) / "data" / sys.argv[6] == Path.cwd() / "target/custom build"
+    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
+    assert "exact_rust_sources" in flags
+    assert "link-arg=-Wl,--icf=all" in flags
+    assert "link-arg=-Wl,--pack-dyn-relocs=android+relr" in flags
+    assert "link-arg=-Wl,--exclude-libs,ALL" not in flags
+    assert "link-arg=-Wl,--no-eh-frame-hdr" not in flags
+elif "--profile" in sys.argv:
     path = Path.cwd() / "Project SDK, copy/target/android/jni.map"
     arg = f"link-arg=--version-script={{path}}"
     if maps != [arg] or flags[-4:] != ["-C", "link-arg=-Xlinker", "-C", arg]:
@@ -350,6 +365,18 @@ Path("library.so").touch()
 print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=["library.so"])))
 PY
 export play_input=""
+profile=release
+app_dir="$root/app"
+EXACT_ANDROID_TOOLS="$stage/probe.py"
+chmod +x probe.py
+(
+export CARGO_TARGET_DIR="target/custom build"
+rust_queries=1
+set +u
+{flags}
+set -u
+query_library
+)
 profile=web
 ({})
 export CARGO_ENCODED_RUSTFLAGS="--cfg=inherited"
@@ -493,9 +520,10 @@ printf '%s' "$out_apk"
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(stdout.lines().last(), expected.to_str());
 
-    // Verify every run_locked_cdylib_build block in build.sh runs in a subshell so exported
+    // Verify every run_locked_cdylib_build block runs in a subshell so exported
     // Android RUSTFLAGS do not leak into subsequent host cargo invocations under POSIX /bin/sh.
-    let lines: Vec<&str> = script.lines().collect();
+    let queries = include_str!("../rust-queries.sh").replace("query_library() (", "(");
+    let lines: Vec<&str> = script.lines().chain(queries.lines()).collect();
     let mut blocks = 0usize;
     for (idx, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
@@ -528,7 +556,7 @@ printf '%s' "$out_apk"
                 .join("\n");
             let exports = |body: &str| {
                 let probe = format!(
-                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
+                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs= app_dir=app stage=stage profile=release cargo_feature_flags=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
                 );
                 let out = Command::new("/bin/sh")
                     .env_remove("RUSTFLAGS")
@@ -560,8 +588,8 @@ printf '%s' "$out_apk"
         }
     }
     assert_eq!(
-        blocks, 3,
-        "expected 3 isolated run_locked_cdylib_build subshell blocks in android/hybrid/build.sh"
+        blocks, 4,
+        "expected 4 isolated run_locked_cdylib_build subshell blocks in the build scripts"
     );
 }
 
@@ -813,6 +841,8 @@ fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
     let metadata = section("> \"$stage/providers.meta\"\n", "api_level=");
     let fonts = section("has_scene_admission=0\n", "if [ \"$has_clock\"");
     let selection = section("links=\"\"\nstub_gestures=0\n", "sysroot=\"\"");
+    let queries = include_str!("../rust-queries.sh");
+    let queries = &queries[queries.find("query_flags() {").unwrap()..];
     let probe = format!(
         r#"set -eu
 stage=$(mktemp -d)
@@ -822,6 +852,7 @@ dev_host=0
 use_core=1
 has_delivery=0
 has_ibc=0
+rust_queries=0
 has_pan=0
 has_route_sheets=0
 has_native_views=0
@@ -867,6 +898,7 @@ has_atom_press=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
+{queries}
 printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
@@ -1353,10 +1385,50 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
-/// The markers of a map take their pictures from the APK, also in an app without an `image`.
+/// The tool decides from app.json, and does not check the widgets that it has a reason to leave out.
 #[cfg(unix)]
 #[test]
-fn a_map_with_markers_packages_the_pictures() {
+fn a_build_without_a_widget_library_gives_the_tool_its_reason() {
+    let app = tempfile::tempdir().unwrap();
+    let build = |set: &str| {
+        let script = format!(
+            "set -eu; app_dir=$1 stage=$1 nv_stage=$1 installed=0 export_kit= has_delivery=0
+host_tool() {{ echo \"$2 reason=$6\" >&2; echo has_widgets=0 widget_pictures=0; }}
+{set}
+. \"$2\"
+echo \"$has_widgets$widget_pictures\""
+        );
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &script, "sh"])
+            .arg(app.path())
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/widgets.sh"))
+            .output()
+            .unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    // The options can name the app instead of an app.json.
+    assert_eq!(build(""), ("00\n".into(), String::new()));
+    std::fs::write(app.path().join("app.json"), "{}").unwrap();
+    for (set, why) in [
+        ("", ""),
+        ("installed=1", "no widget library"),
+        ("export_kit=kit", "no widget library"),
+        ("has_delivery=1", "a signed update"),
+    ] {
+        let (facts, call) = build(set);
+        assert_eq!(facts, "00\n", "{set}: {call}");
+        let reason = call.strip_prefix("stage-widgets reason=").unwrap();
+        assert!(reason.contains(why), "{set}: {call}");
+        assert_eq!(reason.trim().is_empty(), why.is_empty(), "{set}: {call}");
+    }
+}
+
+/// The markers of a map and the widgets take their pictures from the APK, also in an app without an
+/// `image`.
+#[cfg(unix)]
+#[test]
+fn a_map_with_markers_and_a_widget_package_the_pictures() {
     let script = include_str!("../package-apk.sh");
     let (_, pictures) = script.split_once("has_pictures=$has_images\n").unwrap();
     let (pictures, _) = pictures
@@ -1366,13 +1438,17 @@ fn a_map_with_markers_packages_the_pictures() {
     let probe = format!(
         r#"set -eu
 app_dir=$1/app stage=$1/stage nv_stage=$1/nv
-has_images=0 has_video=0 has_audio=0 has_fonts=0 has_sounds=0 has_background_playback=0 has_media_artwork=0
+has_images=0 has_video=0 has_audio=0 has_fonts=0 has_sounds=0 has_background_playback=0 has_media_artwork=0 widget_pictures=0
 mkdir -p "$app_dir/assets" "$nv_stage/src"
 touch "$app_dir/assets/shop.png" "$app_dir/assets/notes.txt"
 has_pictures=$has_images
 {pictures}
 test ! -e "$stage"
 touch "$nv_stage/src/MapLayers.kt"
+{pictures}
+test "$(ls "$stage/assets/app_assets")" = shop.png
+rm -r "$stage" "$nv_stage/src/MapLayers.kt"
+widget_pictures=1
 {pictures}
 test "$(ls "$stage/assets/app_assets")" = shop.png
 "#
