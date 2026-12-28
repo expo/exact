@@ -1792,7 +1792,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android, Windows |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
-| `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
+| `select` | A Markdown editor | `selection: MarkdownSelection` | | Web, Linux |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
@@ -1801,6 +1801,22 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |
 
 `select` on a text field always passes its record, so its action must take it.
+
+In a Markdown editor, `select` tells a toolbar which formats are active. It runs when the editor gets the focus and whenever the formats at the caret or across the selection change. The web also runs it for other moves of the selection. On Linux a `readonly` editor shows a preview and does not run it. `formats` holds the formats that the whole selection has, separated by spaces: `bold`, `italic`, `code`, `strike`, `link`, `heading1` to `heading6`, `bullet`, `ordered`, `task`, `quote` and `codeblock`. `mixed` is `true` when parts of the selection differ. `link` is the address of the link. `unavailable` names the `format` commands that cannot run there, as in a code block.
+
+```contract
+component App:
+  state body = "Some **bold** text."
+  state formats = ""
+  action remember(s: MarkdownSelection):
+    formats = s.formats
+  action bold:
+    format("draft", "bold")
+  view:
+    column:
+      button "Bold" press=bold retainFocus=true aria-pressed=(` ${formats} `.includes(" bold "))
+      textarea id="draft" aria-label="Draft" bind=body markup="markdown" select=remember
+```
 
 An input method, such as a Japanese keyboard, writes provisional text and confirms it later. `compositionstart` runs once as this begins, with the field as it was. Windows reports the start only and refuses `compositionstart` on password fields. On the web, iOS, macOS and Android, `compositionend` follows every start, also when the person cancels, the field loses the focus or the app disables it. So a flag that hides suggestions in the meantime is always cleared:
 
@@ -1960,7 +1976,7 @@ These events end a drag that resizes or moves an element:
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
-| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
+| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Linux, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
 | `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer, `surfaces` or `worlds`, Android. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
 | `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer, `surfaces` or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
@@ -2036,6 +2052,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |
+| `beforeunload` | One `column`, `row` or `box` that is [always at the root](windows.md#finish-work-before-a-window-closes) | | | Linux |
 
 ### Media
 
@@ -2615,7 +2632,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut` and `paste`. |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut` and `paste`, and Linux on `beforeunload`. |
 | `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS and Android on `keydown`, `keyup` and `keycapture`. Linux on `keydown`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
 
 ### Scrolling

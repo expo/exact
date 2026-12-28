@@ -188,6 +188,10 @@ pub fn reads_page(plan: &Plan) -> bool {
     plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
 }
 
+pub fn before_unload(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
+}
+
 /// Whether a command only changes the colours of its window, so that a window without other
 /// commands can take it.
 #[cfg(any(feature = "activities", feature = "signed-live"))]
@@ -266,9 +270,9 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    clock, context_menus, context_part, field_groups, menus, module_commands, unsupported,
-    DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DROP_REPAIR,
-    HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
+    unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
+    DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -394,7 +398,10 @@ pub fn symbol(source: &str) -> Option<&'static str> {
 
 use exact_core_plan::native_tables::NativeTables;
 const WINDOW: NativeTables = {
-    let window = NativeTables::GTK.with_full_screen().with_intersections();
+    let window = NativeTables::GTK
+        .with_full_screen()
+        .with_intersections()
+        .with_before_unload();
     #[cfg(feature = "reader")]
     let window = window.with_frame_moves();
     window
@@ -471,6 +478,15 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
+    if exact_core_plan::native_tables::root_before_unload(p).map_err(|e| format!("Linux {e}"))? {
+        let ordinary = presenter.before_unload();
+        #[cfg(feature = "providers")]
+        let ordinary = ordinary
+            || matches!(&app.payload, Some(Payload::Providers(data)) if data.collection.is_none() && !providers::reminders(p));
+        if !ordinary {
+            return Err(presenter::BEFORE_UNLOAD_REFUSAL.into());
+        }
+    }
     streams::admit(app, presenter)?;
     if cfg!(not(feature = "wall-clock")) && clock(app, p) {
         return Err(CLOCK_REPAIR.into());
