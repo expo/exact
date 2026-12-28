@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Decided. Android is built; iOS follows
 **Related:** LLP 1172.008.000 (the package roster)
-**Governs:** `modules/packages/app-icon/`, `modules/registry/declarations/app-icon.json`, `contract/cli/src/app_icons.rs`, `contract/cli/src/manifest/icons.rs`, `android/tool/src/native_views/app_icon.rs`
+**Governs:** `modules/packages/app-icon/`, `modules/registry/declarations/app-icon.json`, `contract/cli/src/app_icons.rs`, `contract/cli/src/manifest/icons.rs`, `android/tool/src/native_views/app_icon.rs`, `android/hybrid/icons.sh`
 
 ## D1. One source for the icons
 
