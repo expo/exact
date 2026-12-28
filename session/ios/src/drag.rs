@@ -9,21 +9,11 @@ impl Ios {
         let Answered::DragPath { from, to } = self.exchange(record)? else {
             return Err(refused("The iOS host did not return a drag path."));
         };
-        if let Record::Drag {
-            horizontal: Some(across),
-            ..
-        } = record
-        {
-            if *across != (from[0] != to[0]) {
-                let _ = self.exchange(&Record::FinishDrag);
-                return Err(refused("Drag along the scroll view's main axis."));
-            }
-        }
         let driven = self.run_drag(from, to, ms);
         let delivered = self.exchange(&Record::FinishDrag);
         driven.map_err(|error| {
             Box::new(Diagnostic::new(
-                ids::SESSION_REFUSED,
+                exact_apple_tool::failure::ENVIRONMENT,
                 format!("XCTest drag failed. Check the simulator and Xcode. {error}"),
             ))
         })?;

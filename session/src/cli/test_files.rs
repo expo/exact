@@ -265,7 +265,7 @@ fn hosted(
         let cases: Vec<_> = cases.collect();
         let rows: Vec<_> = match driver {
             Driver::Web(publish) => web_test::run(publish, &file.app, &cases, findings).collect(),
-            Driver::Ios(launch) => ios_test::run(launch, &file.app, &cases),
+            Driver::Ios(launch) => ios_test::run(launch, &file.app, &cases, findings),
         };
         let mut results = rows.into_iter();
         for at in members {

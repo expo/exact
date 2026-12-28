@@ -108,10 +108,10 @@ impl From<String> for Unset {
     }
 }
 
-/// Why an app has no published page.
+/// Why a host could not publish an app.
 #[derive(Debug)]
 pub enum Unpublished {
-    /// The web build refuses the app.
+    /// The build refuses the app.
     Refused(Vec<Diagnostic>),
     Failed(String),
 }
@@ -877,25 +877,9 @@ pub(super) fn run(
             }
         };
         let session = published.get_or_insert_with(|| {
-            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let component = dir.path().join("component");
-            let root = if app.is_file() {
-                standalone(app, source, &component, "web")?;
-                &component
-            } else {
-                app
-            };
-            match publish(root, &dir.path().join("web")) {
-                Ok(browser) => Ok((browser, dir)),
-                Err(Unpublished::Failed(why)) => Err(why),
-                Err(Unpublished::Refused(mut found)) => {
-                    for range in found.iter_mut().filter_map(|f| f.range.as_mut()) {
-                        name_source(range, root, app, source);
-                    }
-                    findings.append(&mut found);
-                    Err("the web build refused the app, so no page opened".to_owned())
-                }
-            }
+            case.publish(app, "web", findings, |root, out| {
+                publish(root, &out.join("web"))
+            })
         });
         let (browser, _) = match session {
             Ok(session) => session,
@@ -1241,6 +1225,42 @@ fn rgba(encoded: &str, width: u32, height: u32) -> Result<Vec<u8>, Box<dyn std::
     Ok(pixels)
 }
 
+impl Case<'_> {
+    /// The first admitted case publishes the app for every file that tests it.
+    pub(super) fn publish<T>(
+        &self,
+        app: &Path,
+        platform: &str,
+        findings: &mut Vec<Diagnostic>,
+        launch: impl FnOnce(&Path, &Path) -> Result<T, Unpublished>,
+    ) -> Result<(T, tempfile::TempDir), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let component = dir.path().join("component");
+        let root = if app.is_file() {
+            standalone(app, self.source, &component, platform)?;
+            &component
+        } else {
+            app
+        };
+        match launch(root, dir.path()) {
+            Ok(host) => Ok((host, dir)),
+            Err(Unpublished::Failed(why)) => Err(why),
+            Err(Unpublished::Refused(mut found)) => {
+                for range in found.iter_mut().filter_map(|f| f.range.as_mut()) {
+                    name_source(range, root, app, self.source);
+                }
+                findings.append(&mut found);
+                Err(if platform == "web" {
+                    "the web build refused the app, so no page opened"
+                } else {
+                    "the iOS build refused the app"
+                }
+                .into())
+            }
+        }
+    }
+}
+
 /// The folder that holds what a component file may import.
 fn component_root(parent: &Path) -> &Path {
     let mut folders = parent.ancestors();
@@ -1250,6 +1270,7 @@ fn component_root(parent: &Path) -> &Path {
 /// Turn a place in the published copy `root` into one in the files of the app or component `app`.
 fn name_source(range: &mut exact_diag::Range, root: &Path, app: &Path, source: &str) {
     let copied = Path::new(&range.file);
+    let copied = copied.strip_prefix(root).unwrap_or(copied);
     // The build names some files from the parent of the app's folder.
     let own = root
         .file_name()
@@ -1272,12 +1293,7 @@ fn name_source(range: &mut exact_diag::Range, root: &Path, app: &Path, source: &
 
 // A development publication reads app.contract. Keep the selected component
 // first and resolve its relative imports from the original directory.
-pub(super) fn standalone(
-    entry: &Path,
-    source: &str,
-    dir: &Path,
-    platform: &str,
-) -> Result<(), String> {
+fn standalone(entry: &Path, source: &str, dir: &Path, platform: &str) -> Result<(), String> {
     use contract_syntax::{Lexer, TokenKind};
     use std::fs;
     let io = |e: std::io::Error| e.to_string();

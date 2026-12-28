@@ -20,7 +20,7 @@ exact close ios
 
 **Run tests on Simulator.** On a Mac with Xcode, run `exact test ios` beside
 `app.contract` to run `app.test.contract`. To keep iPhone cases in their own file,
-run `exact check ios phone.test.contract` and then `exact test ios phone.test.contract`.
+run `exact test ios phone.test.contract`. The command checks each case before launch.
 
 ```contract-test
 test "Read the title after scrolling" on ios:
@@ -34,6 +34,8 @@ Each case starts with a fresh install. Use a leading `at` for the opening URL,
 over 300 ms on a vertical scroll view. Omit `over` for the same duration.
 A drag uses live time for the case, so its checkpoint is null.
 
+A hidden or missing title fails the assertion, even when the expected text is empty.
+A disabled control, Back at the root or a drag across the scroll axis fails the step.
 A test that excludes iOS or uses an unsupported step is `unknown`. Plain
 `exact test`, `exact test --target ios` and `exact verify` run without a host
 and leave `on ios` tests unknown.

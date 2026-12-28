@@ -636,6 +636,14 @@ fn ios_tests_read_the_presented_title_and_edit_a_native_field() {
         r#"test "wrong title" on web, ios
   expect text "title" == "Changed"
   expect text "missing" == ""
+  expect text "hidden" == "Hidden"
+  tap "clear"
+  expect text "title" == ""
+  back
+test "disabled" on ios
+  tap "disabled"
+test "wrong axis" on ios
+  tap "list" drag -80 0 over 300
 "#,
     )
     .unwrap();
@@ -646,7 +654,7 @@ fn ios_tests_read_the_presented_title_and_edit_a_native_field() {
     .unwrap();
     assert_eq!(out["exit_code"], 1, "{out}");
     let rows = out["result"]["tests"].as_array().unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 5);
     assert!(rows.iter().all(|row| row.get("unknown").is_none()), "{out}");
     assert_eq!(
         rows[0]["inputs"],
@@ -659,12 +667,17 @@ fn ios_tests_read_the_presented_title_and_edit_a_native_field() {
     );
     assert!(rows[0]["checkpoint"].is_null());
     assert!(rows[1]["checkpoint"].is_string());
-    assert_eq!(out["findings"].as_array().unwrap().len(), 2, "{out}");
-    for i in 0..2 {
+    let lines = [2, 3, 4, 7, 9, 11];
+    assert_eq!(
+        out["findings"].as_array().unwrap().len(),
+        lines.len(),
+        "{out}"
+    );
+    for (i, line) in lines.into_iter().enumerate() {
         let finding = &out["findings"][i];
         assert_eq!(finding["id"], "verify.false");
         assert_eq!(finding["range"]["file"], "wrong.test.contract");
-        assert_eq!(finding["range"]["line"], i + 2);
+        assert_eq!(finding["range"]["line"], line);
     }
 }
 

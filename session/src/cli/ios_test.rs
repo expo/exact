@@ -13,11 +13,6 @@ enum Action<'a> {
     Text(&'a str, &'a str),
 }
 
-/// The check command and the simulator accept the same steps.
-pub fn ios_step_refusal(step: &Step) -> Option<String> {
-    action(step).err()
-}
-
 fn action(step: &Step) -> Result<Action<'_>, String> {
     Ok(match step {
         Step::At { location, .. } => Action::Open(location, false),
@@ -115,14 +110,28 @@ impl Action<'_> {
         if matches!(self, Self::Open(_, false)) {
             *journal = Some(TestJournal::new("ios", &json!(host.about().design)));
         }
+        let expected = match self {
+            Self::Text(id, value) => Some((id, value)),
+            _ => None,
+        };
+        let opening = matches!(self, Self::Open(..));
         let mut send = |record| {
             let answer = match journal {
                 Some(log) => log.send(host, record),
                 None => host.send(record),
             };
             let value = answer.result.map_err(|e| {
-                if e.id == ids::SESSION_NO_TARGET.name {
-                    Failed(e.message)
+                if e.id == ids::SESSION_NO_TARGET.name
+                    || !opening && e.id == ids::SESSION_REFUSED.name
+                {
+                    if let Some((id, value)) = expected {
+                        Failed(format!(
+                            "expected text {id:?} to be {value:?}, {}",
+                            e.message
+                        ))
+                    } else {
+                        Failed(e.message)
+                    }
                 } else {
                     Incomplete(e.message)
                 }
@@ -132,7 +141,7 @@ impl Action<'_> {
                     "UIKit has not presented the current revision.".into(),
                 ));
             }
-            Ok((value, answer.at))
+            Ok(value)
         };
         match self {
             Self::Open(url, live) => {
@@ -141,7 +150,7 @@ impl Action<'_> {
                 } else {
                     Record::Open(url.into())
                 };
-                match send(record)?.0 {
+                match send(record)? {
                     Hosted::Opened(Ok(_)) => inputs.push(format!("open {url}")),
                     Hosted::Opened(Err(e)) => {
                         return Err(Failed(format!("open {url}: {}. {}", e.detail, e.fix)))
@@ -151,7 +160,7 @@ impl Action<'_> {
             }
             Self::Input(record, name) => {
                 let drag = matches!(record, Record::Drag { .. });
-                match send(record)?.0 {
+                match send(record)? {
                     Hosted::Input {
                         verdict: Verdict::Accepted,
                         through: Through::Platform,
@@ -163,28 +172,21 @@ impl Action<'_> {
                     Hosted::Input {
                         through: Through::Engine(why),
                         ..
-                    } => return Err(Incomplete(format!("{name}: {why}"))),
+                    } => return Err(Failed(format!("{name}: {why}"))),
+                    Hosted::Input { verdict, .. } if !drag => {
+                        return Err(Failed(format!("{name}: {verdict:?}")))
+                    }
                     _ => return Err(Incomplete(format!("No UIKit receipt for {name}."))),
                 }
             }
             Self::Text(id, expected) => {
-                let (Hosted::Texts(parts), at) = send(Record::Texts(id.into()))? else {
+                let Hosted::Texts(parts) = send(Record::Texts(id.into()))? else {
                     return Err(Incomplete(format!("No UIKit text for {id:?}.")));
                 };
-                // UIKit omits blank labels. A missing test ID also returns no texts.
-                let actual = if parts.is_empty() {
-                    match send(Record::Has(id.into()))? {
-                        (Hosted::Has(present), read) if read == at => present.then(String::new),
-                        _ => {
-                            return Err(Incomplete(format!(
-                                "Could not confirm {id:?} on the same frame."
-                            )))
-                        }
-                    }
-                } else {
-                    Some(parts.concat())
-                };
-                if let Some(why) = expect::text(id, expected, actual.as_deref(), String::new) {
+                if parts.is_empty() {
+                    return Err(Failed(format!("expected text {id:?} to be {expected:?}, but UIKit showed no text for that ID")));
+                }
+                if let Some(why) = expect::text(id, expected, Some(&parts.concat()), String::new) {
                     return Err(Failed(why));
                 }
             }
@@ -197,6 +199,7 @@ pub(super) fn run(
     launch: &LaunchIos,
     app: &Path,
     cases: &[Case<'_>],
+    findings: &mut Vec<Diagnostic>,
 ) -> Vec<(TestResult, Vec<String>)> {
     let mut rows: Vec<_> = cases
         .iter()
@@ -215,17 +218,7 @@ pub(super) fn run(
             }
         };
         let restart = session.is_some();
-        let started = session.get_or_insert_with(|| {
-            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let component = dir.path().join("component");
-            let root = if app.is_file() {
-                web_test::standalone(app, case.source, &component, "ios")?;
-                &component
-            } else {
-                app
-            };
-            launch(root, dir.path()).map(|host| (host, dir))
-        });
+        let started = session.get_or_insert_with(|| case.publish(app, "ios", findings, launch));
         let setup = |why: &str| (test.span, format!("iOS launch: {why}"));
         let (host, _) = match started {
             Ok(pair) => pair,
@@ -279,7 +272,9 @@ pub(super) fn run(
             *why = format!("{why} iOS cleanup: {}", problems.join(". "))
                 .trim()
                 .into();
-            result.checkpoint = None;
+            if result.failures.is_empty() {
+                result.checkpoint = None;
+            }
         }
     }
     rows
@@ -294,7 +289,18 @@ mod tests {
 
     impl IosTestHost for Phone {
         fn reset_case(&mut self) -> Result<(), String> {
-            panic!("one case")
+            match self.1 {
+                "reset" => {
+                    self.1 = "reinstall";
+                    Err("reinstall failed".into())
+                }
+                "reinstall" => {
+                    self.1 = "static";
+                    Ok(())
+                }
+                "other host" => panic!("a non-iOS session must never be reset"),
+                _ => panic!("one case"),
+            }
         }
     }
 
@@ -308,20 +314,12 @@ mod tests {
             let value = match record {
                 Record::OpenLive(url) if self.1 != "static" => Hosted::Opened(Ok(url)),
                 Record::Open(url)
-                    if matches!(self.1, "static" | "blank" | "missing" | "changed") =>
+                    if matches!(self.1, "static" | "blank" | "missing" | "reset" | "cleanup") =>
                 {
                     Hosted::Opened(Ok(url))
                 }
-                Record::Texts(_) if matches!(self.1, "blank" | "missing" | "changed") => {
-                    Hosted::Texts(Vec::new())
-                }
-                Record::Has(_) => {
-                    if self.1 == "changed" {
-                        at.applied = 2;
-                        at.presented = 2;
-                    }
-                    Hosted::Has(self.1 != "missing")
-                }
+                Record::Texts(_) if self.1 == "missing" => Hosted::Texts(vec![]),
+                Record::Texts(_) if self.1 == "blank" => Hosted::Texts(vec![String::new()]),
                 Record::Texts(id) if id == "title" => {
                     if self.1 == "stale" {
                         at.applied = 1;
@@ -331,7 +329,11 @@ mod tests {
                 Record::Type { test_id, text } => {
                     assert_eq!((test_id.as_str(), text.as_str()), ("field", "private"));
                     Hosted::Input {
-                        verdict: Verdict::Accepted,
+                        verdict: if self.1 == "drop" {
+                            Verdict::Dropped
+                        } else {
+                            Verdict::Accepted
+                        },
                         through: if self.1 == "engine" {
                             Through::Engine("fallback".into())
                         } else {
@@ -354,7 +356,7 @@ mod tests {
                         through: Through::Platform,
                     }
                 }
-                Record::Close if self.1 == "leak" => Hosted::Relaunched,
+                Record::Close if matches!(self.1, "leak" | "cleanup") => Hosted::Relaunched,
                 Record::Close => Hosted::Closed,
                 _ => panic!("unexpected {record:?}"),
             };
@@ -363,6 +365,32 @@ mod tests {
                 result: Ok(value),
             }
         }
+    }
+
+    fn suite_rows(
+        fault: &'static str,
+        source: &str,
+        count: usize,
+    ) -> Vec<(TestResult, Vec<String>)> {
+        let launch = |_: &Path, _: &Path| -> Result<Box<dyn IosTestHost>, web_test::Unpublished> {
+            if fault == "absent" {
+                return Err("No simulator".into());
+            }
+            let about = About {
+                platform: Some("ios".into()),
+                host: if fault == "other host" { "web" } else { "ios" }.into(),
+                design: "test".into(),
+                refuses: vec![],
+            };
+            Ok(Box::new(Phone(about, fault)))
+        };
+        let test = contract_syntax::parse(source).unwrap().tests.remove(0);
+        let case = Case {
+            test: &test,
+            source,
+            root: Path::new("."),
+        };
+        run(&launch, case.root, &vec![case; count], &mut vec![])
     }
 
     #[test]
@@ -377,41 +405,26 @@ mod tests {
             "wrong",
             "stale",
             "engine",
+            "drop",
             "leak",
             "absent",
             "other host",
             "static",
             "blank",
             "missing",
-            "changed",
         ] {
-            let launch = |_: &Path, _: &Path| -> Result<Box<dyn IosTestHost>, String> {
-                if fault == "absent" {
-                    return Err("No simulator".into());
-                }
-                let about = About {
-                    platform: Some("ios".into()),
-                    host: if fault == "other host" { "web" } else { "ios" }.into(),
-                    design: "test".into(),
-                    refuses: vec![],
-                };
-                Ok(Box::new(Phone(about, fault)))
-            };
             let title = source.split_once("  type").unwrap().0;
             let suite = match fault {
                 "wrong" => source.replace("Title", "Other"),
                 "static" => title.into(),
-                "blank" | "missing" | "changed" => title.replace("Title", ""),
+                "blank" | "missing" => title.replace("Title", ""),
                 _ => source.into(),
             };
-            let test = contract_syntax::parse(&suite).unwrap().tests.remove(0);
-            let case = Case {
-                test: &test,
-                source: &suite,
-                root: Path::new("."),
-            };
-            let (result, inputs) = run(&launch, case.root, &[case]).pop().unwrap();
-            let complete = matches!(fault, "" | "wrong" | "static" | "blank" | "missing");
+            let (result, inputs) = suite_rows(fault, &suite, 1).pop().unwrap();
+            let complete = matches!(
+                fault,
+                "" | "wrong" | "static" | "blank" | "missing" | "engine" | "drop"
+            );
             assert_eq!(
                 result.unknown.is_none(),
                 complete,
@@ -420,15 +433,42 @@ mod tests {
             );
             assert_eq!(
                 result.failures.len(),
-                usize::from(matches!(fault, "wrong" | "missing"))
+                usize::from(matches!(fault, "wrong" | "missing" | "engine" | "drop"))
             );
             let replayable = matches!(fault, "static" | "blank" | "missing");
             assert_eq!(result.checkpoint.is_some(), replayable, "{fault}");
-            if replayable {
+            if replayable || matches!(fault, "engine" | "drop") {
                 assert_eq!(inputs, ["open /"]);
             } else if complete {
                 assert_eq!(inputs, ["open /", "type field", "drag list 0 -42 over 120"]);
             }
         }
+    }
+
+    #[test]
+    fn each_case_requires_an_ios_installation_even_after_a_failed_reset() {
+        let source = r#"test "title" on ios
+  expect text "title" == "Title"
+"#;
+        for fault in ["reset", "other host"] {
+            let rows = suite_rows(fault, source, 3);
+            for (i, (result, inputs)) in rows.iter().enumerate() {
+                let blocked = fault == "other host" || i == 1;
+                assert_eq!(inputs.is_empty(), blocked);
+                assert_eq!(result.unknown.is_some(), blocked);
+                assert_eq!(result.checkpoint.is_some(), !blocked);
+            }
+        }
+    }
+
+    #[test]
+    fn cleanup_preserves_the_failed_assertion_and_its_checkpoint() {
+        let source = r#"test "wrong" on ios
+  expect text "title" == "Other"
+"#;
+        let (result, _) = suite_rows("cleanup", source, 1).pop().unwrap();
+        assert_eq!(result.failures.len(), 1);
+        assert!(result.unknown.unwrap().1.contains("cleanup"));
+        assert!(result.checkpoint.is_some());
     }
 }

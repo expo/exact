@@ -134,14 +134,13 @@ pub fn web_test(request: &Request, publish: &web_test::Publish) -> Outcome {
     run_tests(request, None, Some(Driver::Web(publish)))
 }
 
-pub use ios_test::ios_step_refusal;
-
 /// Reinstall the publication between cases, including after a live gesture.
 pub trait IosTestHost: exact_session_host::Host {
     fn reset_case(&mut self) -> Result<(), String>;
 }
 
-type LaunchIos<'a> = dyn Fn(&Path, &Path) -> Result<Box<dyn IosTestHost>, String> + 'a;
+type LaunchIos<'a> =
+    dyn Fn(&Path, &Path) -> Result<Box<dyn IosTestHost>, web_test::Unpublished> + 'a;
 
 #[derive(Clone, Copy)]
 enum Driver<'a> {

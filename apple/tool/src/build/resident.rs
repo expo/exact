@@ -134,7 +134,26 @@ impl Resident {
         let (plan, map) = origin::compile(
             &app.join("app.contract"),
             origin::Target::Resident,
-            |errors| contract::format_compile_errors(&errors).into(),
+            |errors| {
+                let findings = errors
+                    .into_iter()
+                    .map(|error| {
+                        let mut finding = crate::failure::check_failed(
+                            format!("[{}] {}", error.id, error.message),
+                            &["exact", "check", "ios"],
+                        );
+                        let file = error.file.unwrap_or_else(|| app.join("app.contract"));
+                        if let Ok(text) = fs::read_to_string(&file) {
+                            finding.range = contract::edits::diagnostic_ranges(
+                                file.display().to_string(),
+                                &text,
+                            )(error.span);
+                        }
+                        finding
+                    })
+                    .collect();
+                Failure::Admission(findings)
+            },
         )?;
         Ok((manifest, plan, map))
     }
