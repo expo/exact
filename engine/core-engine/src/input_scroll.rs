@@ -714,8 +714,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[allow(unused_mut)]
         let mut horizontal = style.horizontal_scroll();
         #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
-        if self.follows_content(session, id) {
-            horizontal = Self::scrolls_across(&style, &port);
+        {
+            // Looking up who hears the scroller is only worth its cost where the axes differ.
+            let across = Self::scrolls_across(&style, &port);
+            if across != horizontal && self.follows_content(session, id) {
+                horizontal = across;
+            }
         }
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
