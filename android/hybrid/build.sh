@@ -343,6 +343,7 @@ for row in \
     has_launch:launch.kt \
     has_clipboard_html:WriteHtml.kt \
     has_clipboard_png:WritePng.kt \
+    has_live_updates:activities/Declared.kt \
     has_audio_level:PlaybackLevel.kt \
     has_native_views:nv_entry.kt
 do

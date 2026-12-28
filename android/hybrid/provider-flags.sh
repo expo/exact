@@ -11,9 +11,6 @@ provider_flag() {
 has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
 has_image_data=$(provider_flag image_data)
-# The file is there for an app that shows live activities.
-has_live_updates=0
-[ ! -f "$nv_stage/src/activities/Declared.kt" ] || has_live_updates=1
 for name in child_order material_backdrop text_root tap_positions gestures bound_shapes \
     bound_dashes bound_outlines vector_loops field_length viewport_scheme shared_streams
 do
