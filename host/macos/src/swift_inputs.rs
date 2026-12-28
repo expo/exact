@@ -183,7 +183,7 @@ fn only_a_named_sound_can_supply_playback_levels() {
     let entry = app.join("app.contract");
     let check = |plan: &exact_plan::Plan, reads: bool| {
         let selected = select_for_plan(plan, &MacosAppConfig::defaults_for("Note"), true);
-        let sources = host_sources(&selected, app, selected.archive_plan.app_modules);
+        let sources = host_sources(&selected, app, false);
         assert_eq!(
             sources.iter().any(|p| p.ends_with("AudioLevel.swift")),
             reads
@@ -231,5 +231,23 @@ component App:
         }
         admission.unwrap();
         check(&plan, true);
+        let refusals = admit_plan(&plan, app, true).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r
+                .message
+                .contains("Build a standalone Mac app to read playbackLevel.")),
+            "{refusals:?}"
+        );
+        let config = MacosAppConfig::defaults_for("Note");
+        let shared = super::select::dynamic_dev_selection(&config.minimum_os);
+        assert!(!host_sources(&shared, app, false)
+            .iter()
+            .any(|p| p.ends_with("AudioLevel.swift")));
+        #[cfg(target_os = "macos")]
+        super::tests::typecheck_sources(
+            &config,
+            select_for_plan(&plan, &config, true),
+            Some(super::local::macos(&plan, app).unwrap()),
+        );
     }
 }
