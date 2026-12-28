@@ -202,21 +202,28 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit_press_activation(&self, out: &mut String) {
-        return_if!(!self.press_activation && !self.inset_clip);
+        let own = self.press_activation || self.inset_clip;
+        return_if!(!own && !self.button_menus);
         if self.inset_clip && self.text_controls {
             out.push_str(include_str!("../../../clip/TextClip.swift"));
         }
         let press = format!("class PressControl: {}", self.plain_control());
         let control = swift(self.appearance, "extension SceneControl", &press);
-        for declaration in [
-            (self.press_activation || self.appearance).then_some(control),
-            self.button.then_some("extension SceneButton"),
-            self.text_controls.then_some("extension TextControl"),
+        for (declaration, menu) in [
+            (own && (self.press_activation || self.appearance)).then_some((control, false)),
+            self.button
+                .then_some(("extension SceneButton", self.button_menus)),
+            (own && self.text_controls).then_some(("extension TextControl", false)),
         ]
         .into_iter()
         .flatten()
         {
-            activation::emit(out, declaration, self.press_activation);
+            let by = activation::Activation {
+                menu,
+                press_detail: self.press_activation,
+                clip: self.inset_clip,
+            };
+            activation::emit(out, declaration, by);
         }
     }
 
