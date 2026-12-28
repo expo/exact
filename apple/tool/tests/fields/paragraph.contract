@@ -1,0 +1,12 @@
+component App:
+  state passage = "生と生"
+  state reading = "Ready"
+  action capture(e: Selection):
+    reading = `${e.start}:${e.end}:${e.rects.length}:${e.text}`
+  action replace:
+    passage = "本と本"
+  view:
+    column padding=40:
+      text passage user-select="text" selectionchange=capture width=240 height=50
+      button "Replace" press=replace
+      text reading

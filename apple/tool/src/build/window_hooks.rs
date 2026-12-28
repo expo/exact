@@ -1426,6 +1426,16 @@ pub(crate) fn attach_effect_hosts(
                 "selection",
                 &["ParagraphStorage", "SelectableParagraph", file],
             );
+            sources.swift(
+                reloadable
+                    || plan.nodes.iter().any(|node| {
+                        node.node_type == exact_schema::NodeType::Text as u8
+                            && node.handlers.iter().any(|id| {
+                                plan.handler(id).event == exact_plan::EventKind::Selectionchange
+                            })
+                    }),
+                "selection/ParagraphSelection",
+            );
             let undo = reloadable || crate::selection::undo_button(plan);
             sources.swift(undo, "selection/ParagraphUndo");
             sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");

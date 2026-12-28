@@ -19,6 +19,10 @@ final class FieldChecks {
       Task { @MainActor in await checkFocus(host, sheet: sheet) }
       return
     }
+    if let host, CommandLine.arguments.contains("--a-edit-rotor") {
+      Task { @MainActor in await checkParagraph(host) }
+      return
+    }
     if let host, CommandLine.arguments.contains("--selection-menu") {
       Task { @MainActor in await checkMenus(host) }
       return
@@ -1018,6 +1022,32 @@ final class FieldChecks {
       if field.text != cut { failures.append("Plain cut to \(field.text ?? "")") }
       press("Help")
     }
+  }
+
+  @MainActor private func checkParagraph(_ host: SessionView) async {
+    defer { finish() }
+    await expect("mount") { host.window?.isKeyWindow == true && shows("Ready") }
+    guard
+      let view = host.views.values.compactMap({ $0 as? UITextView }).first(where: {
+        $0.text == "生と生"
+      }),
+      view.becomeFirstResponder()
+    else { return failures.append("missing reader") }
+    view.selectedRange = NSRange(location: 2, length: 1)
+    await expect("second occurrence") { shows("2:3:1:生") }
+    view.selectedRange = NSRange()
+    await expect("collapse") { shows("0:0:0:") }
+    view.selectedRange = NSRange(location: 0, length: 1)
+    await expect("first occurrence") { shows("0:1:1:生") }
+    press("Replace")
+    await expect("replacement") {
+      view.text == "本と本" && view.selectedRange.length == 0 && shows("0:0:0:")
+    }
+    guard let field = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
+      field.becomeFirstResponder()
+    else { return failures.append("missing field") }
+    select(field, NSRange(location: 1, length: 2))
+    await expect("field after paragraph") { shows("field 1:3") }
   }
 
   private func finish() {

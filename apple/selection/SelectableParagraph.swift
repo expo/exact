@@ -6,6 +6,7 @@ import UIKit
 
 @MainActor class SelectableParagraph: UITextView {
   func resetForReuse() {
+    observeParagraph(self, nil, 0)
     if isFirstResponder { resignFirstResponder() }
     isAccessibilityElement = true
     accessibilityTraits = .staticText
@@ -74,6 +75,7 @@ import UIKit
 
 @MainActor func applySelectableParagraph(_ host: SessionView, _ id: UInt32, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph, let snapshot = host.snapshot else { return }
+  defer { observeParagraph(paragraph, host, id) }
   let row = host.textStyle(id)
   let font = host.platformFont(id)
   let white = row?.whitespace ?? 0
@@ -112,6 +114,8 @@ import UIKit
   guard let paragraph = view as? SelectableParagraph else { return }
   paragraph.resetForReuse()
 }
+
+@inline(__always) private func observeParagraph(_: some UIView, _: SessionView?, _: UInt32) {}
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func atomText<T>(_: some UIView, _: UInt32, _ source: T, _: UIView) -> T {

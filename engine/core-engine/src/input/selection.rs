@@ -43,9 +43,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let (field, secure) = match self.view.sites.site(session.core(), slot) {
             Some((Kind::Field, site)) => (true, self.is_secure_slot(session, slot, site)),
-            Some((Kind::Text, _)) if cfg!(any(exact_host_appkit, exact_android_canvas)) => {
-                (false, false)
-            }
+            Some((Kind::Text, _)) if kind == EventKind::Selectionchange => (false, false),
             _ => return Verdict::Dropped,
         };
         // An Android canvas reports from its own thread, so the app's answer to one range can

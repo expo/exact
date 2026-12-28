@@ -522,6 +522,7 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
         "TransitionTiming.swift",
         "SystemBackground.swift",
         "AccentPaint.swift",
+        "ParagraphSelection.swift",
     ];
     let readers = |plan: &exact_plan::Plan, canvas, resident, dynamic_core| {
         let mut sources = Vec::new();
@@ -567,6 +568,9 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
 "#,
     )
     .unwrap();
+    let observed =
+        contract::compile(include_str!("../../tests/fields/paragraph.contract")).unwrap();
+    assert!(readers(&observed, false, false, false).contains(&"ParagraphSelection.swift"));
     assert_eq!(readers(&selectable, false, false, false), files[..1]);
     assert_eq!(readers(&linked, false, false, false), files[..2]);
     assert_eq!(readers(&grouped, false, false, false), files[2..4]);

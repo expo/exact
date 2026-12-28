@@ -879,7 +879,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Pan if host == AndroidCanvas && presentation::owns_drag(p, &n) => {
                     Some("handlers.pan-target")
                 }
-                E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
+                E::Selectionchange
+                    if uikit
+                        && !native_tables::editor(p, &n, Site::SELECTION)
+                        && !(Site::SELECTION && selectable_text::<SELECT>(p, node_id, host)) =>
+                {
                     Some("handlers.selectionchange-target")
                 }
                 E::Selectionchange

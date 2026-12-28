@@ -85,7 +85,8 @@ impl SwiftHooks {
             "swift/TextAreaDismissal",
         );
         self.field_selection = self.field && enabled(selection::field_selection);
-        config.selection_events = self.field_selection;
+        config.selection_events =
+            self.field_selection || !canvas && enabled(exact_core_plan::selection_events);
         self.selection_actions = self.field && enabled(selection::selection_actions);
         sources.swift(self.selection_actions, "scene/ActionButtons");
         sources.swift(self.selection_actions, "selection/SelectionActions");
@@ -232,5 +233,21 @@ fn keyboard_context_emits_the_override_and_reader_together() {
             swift.contains("override var textInputContextIdentifier"),
             selected
         );
+    }
+}
+
+#[test]
+fn paragraphs_select_reports_without_editors() {
+    let fixture = include_str!("../../tests/fields/paragraph.contract");
+    for observed in [true, false] {
+        let source = if observed {
+            fixture.to_owned()
+        } else {
+            fixture.replace(" selectionchange=capture", "")
+        };
+        let plan = contract::compile(&source).unwrap();
+        let (config, _, hooks) = field_sources(&plan, false, false);
+        assert_eq!(config.selection_events, observed);
+        assert!(!hooks.field_selection);
     }
 }

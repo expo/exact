@@ -243,7 +243,7 @@ fn malformed_or_stale_selection_produces_no_revision() {
 
 #[test]
 #[cfg(not(exact_host_appkit))]
-fn uikit_selection_requires_a_text_editor() {
+fn uikit_refuses_selection_on_an_unselectable_label() {
     let reader = r#"component App:
   state changed = false
   action moved(e: Selection):
@@ -475,5 +475,43 @@ fn an_edit_reports_the_selection_that_the_host_posted_with_it() {
             engine.slot_by_name("report"),
             Some(&exact_plan::Value::str(expected))
         );
+    }
+}
+
+#[test]
+fn paragraph_selection_reports_the_occurrence_and_clears() {
+    let mut engine = open(
+        r#"component App:
+  state report = ""
+  action capture(e: Selection):
+    report = `${e.start}:${e.end}:${e.rects.length}:${e.text}`
+  view:
+    column:
+      text "生と生🌊" user-select="text" selectionchange=capture
+      text report
+"#,
+    )
+    .unwrap();
+    let mut scene = Snapshot::default();
+    show(&mut engine, &mut scene);
+    let kids = &scene.item(scene.tables().roots[0]).unwrap().children;
+    let (reader, result) = (kids[0], kids[1]);
+    #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+    assert_eq!(scene.row::<Text>(reader).unwrap().0.selectable, 3);
+    for (request, value, expected) in [
+        (1, "2 3 none change 12 13 5 10\n生", "2:3:1:生"),
+        (2, "3 5 none change 17 13 8 10\n🌊", "3:5:1:🌊"),
+        (3, "0 0 none change\n", "0:0:0:"),
+    ] {
+        let event = Event::Native {
+            target: target(&scene, reader),
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request,
+            value: value.into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        show(&mut engine, &mut scene);
+        assert_eq!(scene.row::<Text>(result).unwrap().1, expected);
     }
 }

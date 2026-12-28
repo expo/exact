@@ -477,7 +477,7 @@ fn build_at(
                 || search
                 || own.config.composition
                 || hooks.paste
-                || hooks.field_selection
+                || own.config.selection_events
                 || hooks.growing_textarea
                 || canvas_field_events
                 || hooks.native_views
