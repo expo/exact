@@ -70,6 +70,8 @@ Exact links at every build for other apps with a canvas and for apps with a cont
 
 Use this build for Swift files in `modules/apple/` and the other features above when you want the app itself, without `exact dev ios`. Install the [TypeScript tools](../start.md#typescript-tools) first if the app uses `app.ts`.
 
+If your [Rust data crate](../rust-data.md) draws a 2D canvas, register its name and argument count in `canvas_surfaces` and implement `draw_2d`. From the app directory, run `exact build ios --sdk simulator --plan` to check that Exact can link the app locally. Run it again without `--plan` to check the registrations and build the app. Omit `--host-pack` because a prebuilt host has no copy of your drawer.
+
 From the root of a fresh clone, prebuild the Simulator catalogue of Rust libraries. The first run can take several minutes. Cargo can download missing packages when it resolves the catalogue’s locked dependencies. For offline work, run `cargo fetch --locked` from the clone while online.
 
 ```sh
