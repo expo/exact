@@ -80,6 +80,36 @@ fn seeded_text_in_a_neighbouring_weight_is_refused() {
 }
 
 #[test]
+fn digits_have_one_width_where_the_text_asks_for_it() {
+    let mut shaper = InterShaper::default();
+    let mut widths = |features| {
+        let request = ShapeRequest {
+            paragraph: "0123456789",
+            shared: None,
+            context: 0..10,
+            target: 0..10,
+            font: FontId(0),
+            features,
+            level: BidiLevel(0),
+            script: Script(0),
+            lang: Lang(0),
+        };
+        let mut widths = shaper
+            .shape(&request)
+            .glyphs
+            .iter()
+            .map(|digit| digit.advance)
+            .collect::<Vec<_>>();
+        widths.sort_by(f32::total_cmp);
+        widths.dedup();
+        widths.len()
+    };
+    assert_eq!(widths(FeatureSetId::TABULAR), 1);
+    // A plan of the one is not the other's.
+    assert!(widths(FeatureSetId(0)) > 1);
+}
+
+#[test]
 fn a_text_cut_where_it_may_be_has_the_same_glyphs() {
     let text = "AVATAR Type -> f\u{301}e\u{301}, 10x20 office.";
     let style = styled(400, 17.);
