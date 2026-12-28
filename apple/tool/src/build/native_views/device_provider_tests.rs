@@ -410,6 +410,39 @@ fn an_app_with_background_calls_is_linked_whole() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn apple_sign_in_links_only_apple_when_called() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let entry = app.join("app.contract");
+    let example = root().join("modules/packages/sign-in/tests/apple");
+    fs::copy(example.join("app.contract"), &entry).unwrap();
+    let unused = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    for host in ["ios", "macos"] {
+        fs::copy(example.join("app.json"), app.join("app.json")).unwrap();
+        let select = if host == "ios" { ios } else { macos };
+        let plain = select(&unused, app).unwrap();
+        assert!(!plain.apple_sign_in && !plain.has_module("ExactSignIn"));
+        let pkg = packages_for(app, host);
+        assert!(pkg.apple_sign_in);
+        let provider = &pkg.providers[0];
+        assert_eq!(provider.module, "ExactSignIn");
+        assert!(provider
+            .sources
+            .iter()
+            .any(|s| s.ends_with("ExactSignIn.swift")));
+        assert!(!provider.bindings.contains("signInWithGoogle"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the Swift sign-in provider"]
+fn builds_the_apple_sign_in_provider_for_both_apple_hosts() {
+    compile_example("sign-in/tests/apple");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "hourly: compiles the Swift passkey provider"]
 fn builds_the_passkey_provider_for_both_apple_hosts() {
     compile_example("passkeys/tests/account");
@@ -717,6 +750,15 @@ fn gamepad_shortcuts_follow_the_connected_profiles() {
 #[test]
 fn midi_notes_keep_the_time_of_their_virtual_source() {
     run_installed("midi", include_str!("../../../tests/MidiTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seeded_focused_text_checks_the_caret_before_and_after_the_read() {
+    run_installed(
+        "desktop-accessibility",
+        include_str!("../../../tests/FocusedTextTest.swift"),
+    );
 }
 
 #[cfg(target_os = "macos")]

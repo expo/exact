@@ -1310,6 +1310,7 @@ Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture
 Linux process
+Mac desktop-accessibility
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Android/web microphone

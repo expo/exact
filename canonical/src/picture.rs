@@ -8,6 +8,21 @@ pub struct Picture {
     pub pixels: Vec<u8>,
 }
 
+impl Picture {
+    /// A picture whose colours are multiplied by its alpha.
+    pub fn from_premultiplied(size: [u32; 2], mut pixels: Vec<u8>) -> Self {
+        for [red, green, blue, alpha] in pixels.as_chunks_mut::<4>().0 {
+            if !matches!(*alpha, 0 | 255) {
+                let alpha = u32::from(*alpha);
+                for channel in [red, green, blue] {
+                    *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                }
+            }
+        }
+        Self { size, pixels }
+    }
+}
+
 /// The pictures a host has, by the source that a page names. A page is drawn without a picture
 /// that is not here, until the host adds it and lowers the page again. The host's fonts give
 /// letters as pictures or outlines, and those are here too.
@@ -39,6 +54,11 @@ impl Pictures {
     /// Adds what a glyph of one of the platform's fonts draws.
     pub fn letter(&mut self, key: LetterKey, letter: Letter) {
         self.letters.insert(key, letter);
+    }
+
+    /// Lets go of the letters, whose faces have other numbers now.
+    pub fn forget_letters(&mut self) {
+        self.letters.clear();
     }
 
     pub fn find_letter(&self, key: &LetterKey) -> Option<&Letter> {

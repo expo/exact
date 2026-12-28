@@ -349,7 +349,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Content that overflows on one side only cannot move along the other.
-    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    #[cfg(any(exact_scroll_metrics, not(all(exact_core_product, exact_core_no_std))))]
     pub(crate) fn scrolls_across(
         style: &exact_core::style_ir::ComputedStyle,
         port: &exact_core::layout_seam::ScrollPort,
