@@ -265,6 +265,25 @@ test('destroying the page reader cancels pending and later calls', async () => {
   await expect(open()).rejects.toThrow('Cancelled');
 });
 
+test('sign-out retires the clipboard before another login makes a call', async () => {
+  let login = new AbortController();
+  const retired = [];
+  const host = modules({}, {
+    clipboard: async () => ({implementation() {
+      const owner = login;
+      return { writeText() {}, destroy() { retired.push(owner); } };
+    }}),
+  }, {}, {}, { login: () => login });
+  await host.call('clipboard', 'writeText', [{text: 'first'}]);
+  login.abort();
+  expect(retired).toEqual([login]);
+  login = new AbortController();
+  await host.call('clipboard', 'writeText', [{text: 'second'}]);
+  host.destroy();
+  expect(retired).toHaveLength(2);
+  expect(retired[1]).toBe(login);
+});
+
 test('modules.js drops a queued call that its caller gave up on, and passes the signal to one that runs', async () => {
   const ran = [];
   let release;

@@ -276,7 +276,10 @@ impl Selected {
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        self.config.clipboard_html = super::native_views::local::writes_clipboard_html(plan);
+        use exact_module_schema::local::{clipboard, sanitizes_clipboard};
+        self.config.clipboard_html = [clipboard::WRITE_HTML, clipboard::WRITE_PNG]
+            .into_iter()
+            .any(|call| sanitizes_clipboard(plan, call));
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks = tasks.is_some_and(|entries| !entries.is_empty());
         self.module_tasks =

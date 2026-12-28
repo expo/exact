@@ -41,6 +41,7 @@ paths = [
   "modules/packages/clipboard/tests/code",
   "modules/packages/clipboard/tests/copy",
   "modules/packages/clipboard/tests/paste",
+  "modules/packages/clipboard/tests/picture",
   "modules/packages/contacts/tests/Choose.swift",
   "modules/packages/dictionary/tests/words/Observe.swift",
   "modules/packages/local-auth/tests/unlock",

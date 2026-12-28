@@ -165,7 +165,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
@@ -725,10 +725,18 @@ for more than 1 MiB of text.
 | Android 12 and later | A notice that the app pasted from the clipboard |
 | Web | A question or a paste button, as the browser decides |
 
-If the person does not allow it, the call fails and `failure(pasted)?.code` is
-`PermissionDenied` on iOS and macOS, and `PERMISSION_DENIED` on the web. On
-Linux, a read fails after five seconds when the app that copied the text does
-not answer, and the app can open a dialog, copy or read again meanwhile.
+If the person denies a read, `failure(pasted)?.code` is `PermissionDenied`
+on iOS, macOS and the web. To handle older web builds too, accept both
+spellings in the component that declares `pasted`.
+
+```contract
+  derive code = failure(pasted)?.code ?? ""
+  derive denied = code == "PermissionDenied" || code == "PERMISSION_DENIED"
+```
+
+A denied web write still gives `PERMISSION_DENIED`. On Linux a read fails
+after five seconds if the app that copied the text does not answer. Meanwhile
+the app can open a dialog, copy or read again.
 
 On some Macs the iOS simulator cannot show the question, and the call fails
 at once. After the first try, open Settings in the simulator, choose Apps,
@@ -740,26 +748,27 @@ The host takes the picture and writes the PNG.
 
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
-On Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
-with a `Uint8Array`:
+On iOS, Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
+with a `Uint8Array`. Keep the bytes in TypeScript and call this helper from
+the function that creates the image.
 
 ```ts
 import { writePng } from "@exact/clipboard";
 
 export const grants = `clipboard.write`;
 
-export async function copyPicture(png: Uint8Array): Promise<boolean> {
+async function copyPicture(png: Uint8Array): Promise<void> {
   await writePng({ png });
-  return true;
 }
 ```
 
 The other app gets the pixels without the comments, dates and place that a PNG
-can hold. On Android it reads the picture from a file in your app's cache,
-which stays until the next `writePng`. It can read that file only after a
-person pastes, and cannot change it. A call with bytes that are no PNG fails
-with the `code` `INVALID_PNG`, and one with more than 64 MiB with
-`PAYLOAD_TOO_LARGE`. The clipboard then keeps what it had.
+can hold. On iOS the app must still be active when it writes the sanitized PNG
+to the pasteboard. On Android the other app reads the picture from a file in
+your app's cache, which stays until the next `writePng`. It can read that file
+only after a person pastes, and cannot change it. Invalid PNG data fails with
+`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. The clipboard
+then keeps what it had.
 
 #### Copy HTML or an address
 
@@ -778,9 +787,14 @@ macOS the title goes with that address, as its `public.url-name`. The call
 fails for an address without a scheme, or with a space in it. The code is
 `invalidArgument` on iOS and macOS, and `INVALID_URL` on Linux and the web.
 
-On Linux, the calls of a press run in their order, so its last write stays on
-the clipboard. On the other hosts, make one copy per press. If you make two,
-either can be the one that stays.
+On Linux, writes from one press run in order. On the web, calls to
+`@exact/clipboard` from `app.ts` run in order. The last successful write
+stays on the clipboard. For example, calling `writeHtml` then `writeText`
+from the same function leaves only plain text.
+
+In a web Contract action, make one copy per press. The built-in `copyText`
+runs separately, and a `writeText` command can run before an earlier
+`send` to `writeHtml`. On other hosts, make one copy per press too.
 
 ```contract
 use writeHtml, writeUrl from "@exact/clipboard"
@@ -925,7 +939,7 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or PNG.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `writeHtml`, `writeUrl` and `clipboardKinds` when built
+  `readText`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit account collections. With `app.ts` or a device-local

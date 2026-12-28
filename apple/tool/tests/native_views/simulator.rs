@@ -315,6 +315,17 @@ fn check_clipboard_copy(test: &str) -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "copies a PNG from app.ts on an owned iOS simulator"]
+fn a_refused_png_leaves_the_copied_picture_in_place() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-picture",
+        "../../../modules/packages/clipboard/tests/picture/app.contract",
+        "testPicture",
+        include_str!("../../../../modules/packages/clipboard/tests/picture/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "waits for a copied text to expire on an owned iOS simulator"]
 fn a_copied_code_expires() -> exact_apple_tool::Result<()> {
     check_native_fixture(
