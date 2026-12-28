@@ -349,6 +349,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_event_facts"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
+        (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
         (true, "exact_file_input"),
         (true, "exact_mac_file_drops"),
@@ -594,6 +595,7 @@ pub struct CoreArchivePlan {
     pub button_subtitles: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub accessibility_actions: bool,
     pub date_picker: bool,
     pub color_well: bool,
     pub control_label: bool,
@@ -787,6 +789,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.select_control, "exact_select_control"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
+        (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,

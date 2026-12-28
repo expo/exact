@@ -282,6 +282,7 @@ selection_flags! {
         title_segments: true from selection::headers::controls(plan).segments,
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
+        accessibility_actions: true from exact_core_plan::accessibility_actions(plan),
         invokers: true,
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),

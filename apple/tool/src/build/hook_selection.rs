@@ -44,6 +44,7 @@ impl SwiftHooks {
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
+        self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;
@@ -245,6 +246,7 @@ impl SwiftHooks {
                 | "tab-hints"
                 | "editor-hints"
                 | "disclosure-access"
+                | "system-actions"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

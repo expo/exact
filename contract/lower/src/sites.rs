@@ -267,6 +267,10 @@ pub struct Sites {
     pub picker_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,
+    /// First button designated for Magic Tap.
+    pub magic_tap: Option<Span>,
+    /// First button designated for accessibility Escape.
+    pub escape_action: Option<Span>,
     /// First button with other spoken names.
     pub input_labels: Option<Span>,
     /// First button with a spoken value.

@@ -1,0 +1,46 @@
+routes nav:
+  home "/" Home:
+    card "/card" Card
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Home(visitId: string):
+  action open:
+    nav = push(nav, path("card"))
+  view:
+    column padding=32:
+      button "Open" press=open testId="open"
+
+component Card(visitId: string):
+  state playing = false
+  state selecting = true
+  state competing = false
+  state count = 0
+  action togglePlayback:
+    playing = !playing
+    count = count + 1
+  action compete:
+    competing = !competing
+  action cancelSelection:
+    selecting = false
+  view:
+    column padding=32 gap=12:
+      header:
+        h1 "Card"
+      text "Definition" testId="definition"
+      button (playing ? "Stop" : "Play") press=togglePlayback -exact-accessibility-action="magic-tap" aria-keyshortcuts="Space" appearance="none" testId="play"
+      button "Other" press=togglePlayback disabled=(!competing) testId="other" -exact-accessibility-action="magic-tap"
+      button "Compete" press=compete testId="compete"
+      if selecting:
+        button "Cancel" press=cancelSelection -exact-accessibility-action="escape" testId="cancel"
+      button "Edit" commandfor="sheet" command="show-modal" testId="sheet"
+      dialog id="sheet" aria-label="Edit item" height=240:
+        button "Done" commandfor="sheet" command="close" testId="done"
+      button "Remove" commandfor="confirm" command="show-modal" testId="confirm"
+      text `Press count ${count}`
+      dialog id="confirm" role="alertdialog" aria-label="Remove item?":
+        button "Cancel" commandfor="confirm" command="close"
+        button "Remove" commandfor="confirm" command="close" press=cancelSelection destructive=true

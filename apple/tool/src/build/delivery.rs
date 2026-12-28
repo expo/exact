@@ -601,6 +601,7 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
     pub access_options: bool,
+    pub accessibility_actions: bool,
     pub access_focus: bool,
     pub press_detail: bool,
     pub pointer_events: bool,
@@ -643,6 +644,10 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
+        (
+            account.is_some_and(|a| a.accessibility_actions),
+            "-access-actions",
+        ),
         (account.is_some_and(|a| a.apple_backdrop), "-apple-backdrop"),
         (
             account.is_some_and(|a| a.origin.account_modal_panels),
@@ -730,6 +735,7 @@ pub(super) fn archive_command(
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
             (account.access_options, "exact_access_options"),
+            (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
             (account.press_detail, "exact_press_detail"),
             (account.pointer_events, "exact_pointer_events"),

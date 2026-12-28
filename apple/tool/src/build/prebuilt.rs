@@ -199,6 +199,10 @@ impl Recipe {
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.access_options, "exact_access_options"),
+            (
+                shared || app.accessibility_actions,
+                "exact_accessibility_actions",
+            ),
             (shared || app.access_focus, "exact_access_focus"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),

@@ -73,6 +73,9 @@ final class AccessibilityChecks {
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
+    if CommandLine.arguments.contains("--system-actions") {
+      return checkActionsInPage(host, snapshot)
+    }
     if CommandLine.arguments.contains("--input-labels") { return checkNames(host, snapshot) }
     if CommandLine.arguments.contains("--access-focus") { return checkFocus(host, snapshot) }
     if CommandLine.arguments.contains("--button-value") { return checkValues(host, snapshot) }
@@ -159,6 +162,81 @@ final class AccessibilityChecks {
     else { return poll() }
     record(field)
     finish()
+  }
+  private func checkActionsInPage(_ host: SessionView, _ scene: Snapshot) {
+    func button(_ name: String) -> UIControl? {
+      host.views.values.first { $0.accessibilityIdentifier == name } as? UIControl
+    }
+    func shows(_ text: String) -> Bool { scene.all.contains { scene.text($0) == text } }
+    guard let window = host.window, window.isKeyWindow, let root = window.rootViewController,
+      let control = button(step == 0 || step == 10 ? "open" : "play"),
+      let page = sequence(first: control as UIResponder, next: \.next)
+        .compactMap({ $0 as? UIViewController }).first,
+      let nav = page.navigationController, nav.topViewController === page,
+      nav.transitionCoordinator == nil, control.window === window
+    else { return poll() }
+    func gesture(_ magic: Bool) {
+      var posts = 0
+      host.pressSink = { _ in posts += 1 }
+      let focus = UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject?
+      let handled =
+        magic ? page.view.accessibilityPerformMagicTap() : page.view.accessibilityPerformEscape()
+      host.pressSink = nil
+      if posts != (handled ? 1 : 0) { failures.append("step \(step) posted \(posts) times") }
+      if focus !== UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject? {
+        failures.append("focus moved at step \(step)")
+      }
+      records.append([magic ? "magic" : "escape": handled])
+    }
+    func tap(_ id: String) { button(id)?.sendActions(for: .touchUpInside) }
+    switch step {
+    case 0:
+      gesture(true)
+      tap("open")
+    case 1:
+      gesture(true)
+    case 2:
+      guard shows("Press count 1") else { return poll() }
+      tap("compete")
+    case 3:
+      guard button("other")?.isEnabled == true else { return poll() }
+      gesture(true)
+      tap("compete")
+    case 4:
+      guard button("other")?.isEnabled == false else { return poll() }
+      tap("sheet")
+    case 5:
+      guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
+        sheet.transitionCoordinator == nil, button("done")?.window === window
+      else { return poll() }
+      gesture(true)
+      tap("done")
+    case 6:
+      guard root.presentedViewController == nil else { return poll() }
+      tap("confirm")
+    case 7:
+      guard let alert = root.presentedViewController as? UIAlertController,
+        !alert.isBeingPresented, alert.transitionCoordinator == nil
+      else { return poll() }
+      gesture(true)
+      gesture(false)
+      if !alert.view.accessibilityPerformEscape() { failures.append("alert refused Escape") }
+    case 8:
+      guard root.presentedViewController == nil, button("cancel") != nil else { return poll() }
+      gesture(true)
+      gesture(false)
+    case 9:
+      guard shows("Press count 2"), button("cancel") == nil else { return poll() }
+      gesture(false)
+      if !nav.view.accessibilityPerformEscape() && !nav.navigationBar.accessibilityPerformEscape() {
+        failures.append("navigation refused Escape")
+      }
+    default:
+      gesture(true)
+      return finish()
+    }
+    step += 1
+    poll()
   }
   /// The names that Voice Control and VoiceOver get, before and after a press and a removal.
   private func checkNames(_ host: SessionView, _ snapshot: Snapshot) {

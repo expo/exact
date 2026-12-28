@@ -736,6 +736,10 @@
   {
    "property": "barAxis",
    "reason": "Remove `-exact-bar-axis` outside iOS."
+  },
+  {
+   "property": "accessibilityAction",
+   "reason": "Remove `-exact-accessibility-action` and keep the visible button."
   }
  ],
  "View": {

@@ -364,6 +364,33 @@ component App:
 
 ## Actions beyond a press
 
+On iOS, let VoiceOver's two-finger double tap play or stop audio while
+focus stays on the text. Give the playback button `magic-tap`. To let the
+two-finger scrub cancel a selection, show a button with `escape` only
+while selecting. The same `escape` button handles Cancel on macOS.
+
+```contract
+component App:
+  state playing = false
+  state selecting = true
+  action togglePlayback:
+    playing = !playing
+  action cancelSelection:
+    selecting = false
+  view:
+    column:
+      text "Pronunciation"
+      button (playing ? "Stop" : "Play") press=togglePlayback -exact-accessibility-action="magic-tap"
+      if selecting:
+        button "Cancel" press=cancelSelection -exact-accessibility-action="escape"
+```
+
+Only a single visible, enabled button in the front screen or dialog can
+handle each action. If no button qualifies or two compete, the system
+keeps handling the gesture. A confirmation gets the first scrub. Once
+it closes, the next scrub cancels selection and the one after can go Back.
+For a macOS build, omit the `magic-tap` attribute.
+
 - **Reorder.** A row that can be dragged by a handle also gets "Move up" and "Move down" on iOS, macOS and Android. iOS and Android add "Move to" for each other list that takes the row. The host announces the move.
 - **Swipe to delete.** Give the row or [card](interactions.md#let-people-swipe-a-card-to-delete-it) a visible delete button too. The web, Linux and Windows refuse `delete` on either.
 - **Sliders.** VoiceOver on iOS and macOS and TalkBack on Android adjust an `input type="range"`. TalkBack moves it by one step, or by a twentieth of its range with `step="any"`. All of them read `aria-valuetext` if you give one, and the number otherwise.

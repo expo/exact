@@ -477,6 +477,20 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
 }
 
 #[test]
+#[ignore = "resolves Magic Tap and Escape in a presented UIKit stack"]
+fn system_actions_follow_the_presentation() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("system-actions")?,
+        serde_json::json!([
+            {"magic": false}, {"magic": true}, {"magic": false}, {"magic": false}, {"magic": false},
+            {"escape": false}, {"magic": true}, {"escape": true}, {"escape": false},
+            {"magic": false}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "sends UIKit's accessibility focus notification on a simulator"]
 fn a_group_hears_when_voiceover_comes_and_goes() -> Result<()> {
     let step = |heard: &str| serde_json::json!({"heard": heard, "editing": true, "selected": 9});

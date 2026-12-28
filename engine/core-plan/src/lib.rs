@@ -580,6 +580,18 @@ pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
 }
 
+/// Whether the presentation can answer a screen reader's system action.
+pub fn accessibility_actions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityAction)
+}
+
+pub fn has_accessibility_action(plan: &Plan, action: exact_schema::AccessibilityAction) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(exact_schema::PropId::AccessibilityAction)
+            && native_tables::literal_string(plan, b.expr) == Some(action.name())
+    })
+}
+
 /// Whether an element names keys that press it.
 pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
