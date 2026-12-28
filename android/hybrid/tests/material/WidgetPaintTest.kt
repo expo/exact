@@ -109,6 +109,14 @@ class WidgetPaintTest {
         for (frame in frames) {
             val expected = app(frame, dark)
             val shown = pixels(widget(frame.width, frame.height, frame.fields))
+            // Both hosts can leave the same empty space for a symbol with no Android artwork.
+            val symbol = frame.fields.chunked(WidgetItem.FIELDS).map(::WidgetItem).single { it.symbol }
+            val ink = if (dark) Color.CYAN else Color.RED
+            assertTrue("the symbol has its own ink", (0 until symbol.height.toInt()).any { y ->
+                (0 until symbol.width.toInt()).any { x ->
+                    shown.getPixel(INSET + symbol.x.toInt() + x, INSET + symbol.y.toInt() + y) == ink
+                }
+            })
             val away = (0 until frame.width * frame.height).map { at ->
                 val (x, y) = at % frame.width to at / frame.width
                 val (a, b) = expected.getPixel(x, y) to shown.getPixel(x + INSET, y + INSET)
