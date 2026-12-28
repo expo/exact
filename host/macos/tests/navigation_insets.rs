@@ -122,6 +122,7 @@ fn vector_sources(full_text: bool) -> String {
             ""
         },
         &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
+        include_str!("../swift/NoAccessSets.swift"),
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
         "let macosIsUniform = false",
@@ -167,6 +168,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
     run_appkit(&[
         include_str!("../swift/TextBox.swift"),
         include_str!("../swift/ActualSize.swift"),
+        include_str!("../swift/NoAccessSets.swift"),
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../swift/Borders.swift"),
         include_str!("../../../apple/image-pipeline/EdgeBands.swift"),
@@ -571,6 +573,7 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../swift/ActualSize.swift"),
+        include_str!("../swift/NoAccessSets.swift"),
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../swift/Borders.swift"),
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
@@ -580,6 +583,7 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../../../apple/image-pipeline/EdgeBands.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
         include_str!("ImageEdges.swift"),
+        include_str!("../../../apple/share-files/ShareCopies.swift"),
         include_str!("images/AppImageFiles.swift"),
         include_str!("../../../apple/swift/ImageLoad.swift"),
         include_str!("../swift/ImageEvents.swift"),

@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 27 standard packages, named `@exact/<name>`. Their
+Exact includes 29 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -104,6 +104,8 @@ Check each package's entry for browser requirements.
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
+| [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
+| [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
@@ -136,7 +138,8 @@ view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `hingeChanges` stream from
-`@exact/sensors`, the `clipboardKinds` stream from
+`@exact/sensors`, the `state`, `scan` and `notifications` streams from
+`@exact/bluetooth`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
@@ -612,6 +615,49 @@ name the package in `app.json`:
 
 `"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
 files.
+
+### `@exact/bluetooth`
+
+In a standalone iOS or Android app without collections, grant
+`device.bluetooth` and explain the permissions. Call `requestBluetooth()`
+from a press. Read `state()` for availability and `scan(services=["180D"])`
+for nearby devices. An empty filter fails with `InvalidServices`.
+
+Read `notifications(device, service, characteristic)` with named arguments
+to connect and subscribe. Each packet has a sequence number and a hex value.
+Use `write` with the same arguments and a hex `value` for an acknowledged
+write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
+
+| Operation | Options | Result |
+|---|---|---|
+| `requestBluetooth` | none | `bool` |
+| `write` | `device: string`, `service: string`, `characteristic: string`, `value: string` (hex) | `bool` |
+
+### `@exact/calls`
+
+Ring an iPhone app for an incoming call, also when the app is not running.
+First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios).
+Then add `@exact/calls` to `packages` in `app.json`, and add `app.launch` and
+`device.calls-push` to `grants` beside the transport's own.
+
+`callEvents()` is a stream of what happens to a call:
+
+```contract
+use callEvents, CallEvent from "@exact/calls"
+
+component App:
+  resource event = callEvents() as shape CallEvent
+  view:
+    text event.kind
+```
+
+`CallEvent` is
+`{ kind: string, id: string, displayName: string, video: bool, token: string }`.
+`kind` is `token`, `incoming`, `answer`, `decline` or `end`. Send the `token`
+to your server, which rings the phone with a VoIP push.
+
+Keep the resource on the root component of one window. See
+[the push payload, the order of the events and how to test on a locked phone](https://github.com/expo/exact/blob/main/modules/packages/calls/README.md).
 
 ### `@exact/clipboard`
 
@@ -1500,7 +1546,8 @@ fails if the reason is blank, no press started it or a prompt is already open.
 On iOS and Android, a prompt closes when the screen with the pressed button
 goes away. The call then has no answer, so nothing unlocks.
 
-`LocalAuthCapabilities` is `{ available: bool, biometry: string }`.
+`LocalAuthCapabilities` is
+`{ available: bool, biometry: string, biometryType?: string }`.
 `available` is false on a device without a passcode. `biometry` is `"none"`,
 `"weak-class2"` or `"strong-class3"` and describes what the person has set up
 and lets this app use. Apple devices report `"strong-class3"`. On Android,
@@ -1509,12 +1556,56 @@ and Android 10 reports it for all biometry. From Android 11, the prompt asks a
 person with only weak biometry for the passcode. Reading the capabilities
 shows nothing and needs no press.
 
+`biometryType` is `"face"`, `"fingerprint"` or `"iris"` on Android when the
+prompt asks for biometry and the device has one kind of sensor. It is absent
+otherwise. Android does not say which sensor the person set up, so a device
+with several has no answer. iOS and macOS do not report it. Give the button a
+label that is right without it.
+
 A pass shows that someone could unlock this device just now. It does not tell
 a server who they are, so keep your [sign-in](../docs/site/pages/sign-in.md).
 It does not encrypt anything either: code that skips the check can still read
 what the app stored. To protect a key, keep it in the Keychain or the Android
 Keystore under a rule that asks for the person on every read, from an
 [app-owned module](AUTHORING.md).
+
+#### Lock again when the person leaves
+
+Write `none` to the mutation when the page becomes hidden. The content goes,
+and the next prompt waits for a press. The label is read again at each return,
+because the person can change the device's settings while they are away.
+
+```contract
+use authenticate, canAuthenticate, LocalAuthCapabilities, LocalAuthResult from "@exact/local-auth"
+type Page = { visibilityState: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation ability as shape LocalAuthCapabilities
+  mutation result as shape LocalAuthResult
+  derive type = ability?.biometryType ?? ""
+  derive open = match result { case some(r) => r.status == "authenticated", case none => false }
+  action read:
+    send ability = canAuthenticate()
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  action lock:
+    if !pending(result):
+      result = none
+  task reading when page.visibilityState == "visible" key=page.visibilityState:
+    change(read)
+  task locking when page.visibilityState == "hidden" key=page.visibilityState:
+    change(lock)
+  view:
+    column:
+      if open:
+        text "correct horse battery staple"
+      else:
+        button (type == "face" ? "Unlock with your face" : type == "fingerprint" ? "Unlock with your fingerprint" : "Unlock") press=unlock disabled=pending(result)
+```
+
+`lock` leaves an open prompt alone, because a passcode screen of the system can
+hide the app while the person types. [Page fields](BUILTINS.md#page-fields) says when
+each host reports `"hidden"`, and how to cover content in the iOS app switcher.
 
 ### `@exact/local-network`
 

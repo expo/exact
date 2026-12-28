@@ -165,7 +165,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
-| [`reading-text`](#put-readings-above-a-sentence) | web | None | None |
+| [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
@@ -763,6 +763,110 @@ On Windows:
 On Linux `exact check linux` refuses the module, since Wayland does not let
 an app place its window.
 
+## Read a heart rate strap
+
+Let the person choose a strap advertising the Heart Rate service (`180D`).
+Keep its Heart Rate Measurement characteristic (`2A37`) open while recording.
+The phone must be in the foreground. Use a standalone iOS or Android app
+without collections.
+
+Put the following in `app.json`. Use this package only if your app never derives
+location from scans. On Android 12 and later the scan permission declares
+[`neverForLocation`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions#assert-never-for-location),
+which can filter out some beacons. If `host.android.minSdkVersion` is 31 or
+higher, omit the `ACCESS_FINE_LOCATION` entry below. Android 10 and 11 need
+both location permission and the system Location switch for discovery.
+If `scan` fails with `LocationDisabled`, turn on Location in Settings and
+scan again.
+
+```json
+{
+  "app": {"id":"dev.exact.strap","name":"Strap"},
+  "packages": ["@exact/bluetooth"],
+  "grants": ["device.bluetooth"],
+  "apple": {"launchLink":false,"permissions":{"NSBluetoothAlwaysUsageDescription":"Connect to the heart rate strap you choose."}},
+  "permissions": {
+    "android.permission.BLUETOOTH_SCAN": "Find nearby heart rate straps.",
+    "android.permission.BLUETOOTH_CONNECT": "Read your chosen strap.",
+    "android.permission.ACCESS_FINE_LOCATION": "Android 10 and 11 require location access to find nearby straps."
+  }
+}
+```
+
+In `app.contract`, ask for permission from a press. The radio reports `on`,
+`off`, `unauthorized` or `unsupported`. The scan shows up to 128 matching
+devices with a session ID, name (possibly empty) and signal strength in dBm.
+The ID of a device you have connected to stays valid for the session.
+Selecting a strap stops the scan. Stop releases the reader.
+
+```contract
+use state as bluetoothState, requestBluetooth, scan, notifications, BluetoothState, ScanResult, Packet from "@exact/bluetooth"
+
+component App:
+  resource radio = bluetoothState() as shape BluetoothState
+  mutation access as shape bool
+  state chosen = ""
+  state looking = false
+  state last = ""
+  derive granted = match access { case some(ok) => ok, case none => false }
+  resource nearby = scan(services=["180D"]) when looking && granted && radio.status == "on" as shape ScanResult else empty()
+  resource packet = notifications(device=chosen, service="180D", characteristic="2A37") when chosen != "" as shape Packet else empty()
+  task collect when current(packet) key=packet.sequence:
+    change(record)
+  action record:
+    last = packet.value
+  action search:
+    send access = requestBluetooth()
+    looking = true
+  action pick(id: string):
+    looking = false
+    chosen = id
+    last = ""
+  action leave:
+    looking = false
+    chosen = ""
+  view:
+    scroll width="100%" height="100%":
+      text radio.status
+      button "Find a strap" press=search testId="find"
+      for strap in nearby.devices key=strap.id:
+        button `${strap.name} ${strap.rssi}` press=pick(strap.id) testId=strap.id
+      text last testId="last"
+      text (failed(packet) ? "Disconnected" : current(packet) ? "Receiving" : "Waiting") testId="status"
+      button "Stop" press=leave testId="stop"
+```
+
+Each subscription starts at sequence 1. Two successive `0048` packets are
+two readings. Key the task by sequence and save each packet in `record` with
+the video time. The example displays just the last packet. Values are
+hexadecimal in wire order. For a strap reporting an 8-bit heart rate with no
+extra fields, `0048` means 72 beats per minute.
+
+Read the cause with
+`match failure(packet) { case some(e) => e.code, case none => "" }`.
+On `Disconnected`, reconnect by choosing the strap again. On
+`PermissionDenied`, check the app's Bluetooth access. On `OverflowError`,
+discard an incomplete batch and request it again. Each reader can hold 32
+pending notifications. Readers of the same characteristic share a radio
+subscription.
+
+For stored readings, use the service and control UUIDs and command bytes
+from the device manual. Both short UUIDs and full UUIDs with hyphens work.
+Import `write` too. Declare `mutation acknowledged as shape bool` and send
+the command from an action, for example:
+
+```contract
+  action history(serviceId: string, control: string, command: string):
+    send acknowledged = write(device=chosen, service=serviceId, characteristic=control, value=command)
+```
+
+Write one to 512 bytes as pairs of hex digits. The device can impose a
+smaller limit. Writes on a connection run one at a time. A successful answer
+means the peripheral acknowledged the write. The readings arrive separately
+on its notification characteristic. A disconnect fails pending writes.
+A command still pending after ten seconds fails with `Timeout` and closes
+that connection.
+
 ## Run a command-line tool
 
 Run `exact module install process` for a Linux app. In the `grants` of
@@ -1067,10 +1171,11 @@ the new files. Take `local/speech-synthesis` out of `packages`, move
 ## Put readings above a sentence
 
 Run `exact module install reading-text` for a sentence with furigana or
-pinyin on the web. The view lays out each reading above its run with the
-browser's [`ruby`](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-ruby-element)
-element. The sentence wraps and stays one selectable text. A copy leaves
-the readings out.
+pinyin in a standalone iOS or macOS app or on the scripted web. Each
+reading stays above its run as the sentence wraps. The view uses
+[Core Text ruby annotations](https://developer.apple.com/documentation/coretext/ctrubyannotation)
+on Apple platforms and [`ruby`](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-ruby-element)
+in a browser. Select and copy across runs to get just the base text.
 
 ```contract
 use { reading-text, ReadingRun, ReadingSpan } from "local/reading-text"
@@ -1108,15 +1213,17 @@ component App:
   that no run or span has does nothing. The lines, the selection and the
   scroll position stay in place. Assistive technology hears no change, so
   also say in text what a highlight means.
-- `highlightColor` is any CSS color, such as
-  `light-dark(#ffe08a, #6b5200)`. The default is the app's accent color
-  at a quarter of its strength.
+- For `highlightColor`, use a CSS hex color or two of them in
+  `light-dark(#ffe08a, #6b5200)`. The web also takes other CSS colors.
+  The default is the view's accent color at a quarter of its strength.
 - `scale` is the size of a reading relative to its base, above 0 and up
   to 1. The default is 0.5.
 - `spans` marks the parts of a base that a person can press. `start` and
   `end` count UTF-16 code units from the start of the base. A span covers
-  whole characters and overlaps no other. A click, a tap, Enter or Space
-  sends its ID to `activated`. A drag selects text and sends nothing.
+  whole characters and overlaps no other. A click or tap sends its ID to
+  `activated`. On the web, Enter and Space do too. A drag selects text and
+  sends nothing. On iOS and macOS, a double tap or double click selects
+  a word. Selecting text or dismissing a selection sends no action.
 
 Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A change to `runs` replaces the text

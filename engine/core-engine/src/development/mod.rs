@@ -1281,6 +1281,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Replace only the design/theme publication of the running plan while preserving state
     /// and mounted node identities. Refuses any structural plan change.
     pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.replace_publication(bytes, false)
+    }
+
+    /// Apply a Contract save only when all programs retained by the running
+    /// session still address the same code and the changed literals can repaint.
+    pub fn replace_presentation(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.replace_publication(bytes, true)
+    }
+
+    fn replace_publication(&mut self, bytes: &[u8], literals: bool) -> Result<(), String> {
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
         // Development tables use the exact compiler publication as their identity.
         let shared = exact_core_plan::PlanRef::new(plan);
@@ -1299,11 +1309,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         {
             let session = self.session.as_mut().ok_or("open the app before editing")?;
-            session.replace_design_plan(
-                shared.clone(),
-                *self.admitted.links(),
-                &self.view.sites.roots,
-            )?;
+            let links = *self.admitted.links();
+            let roots = &self.view.sites.roots;
+            if literals {
+                let edit = exact_core_plan::presentation::literals::Edit::prepare::<SELECT>(
+                    self.plan.clone(),
+                    shared.clone(),
+                    links,
+                )?;
+                session.apply_presentation(edit, links, roots)?;
+            } else {
+                session.replace_design_plan(shared.clone(), links, roots)?;
+            }
         }
         sites.roots = core::mem::take(&mut self.view.sites.roots);
         self.plan = shared;

@@ -344,6 +344,11 @@ class ScreenController: WindowScreen {
         }
       } else if let first = sessions.first {
         first.openInteractive(location)
+        if let path = argument("--edit-socket") {
+          do { listener = try ResidentListener(first, path) } catch {
+            NSLog("Cannot listen for Contract saves: %@", String(describing: error))
+          }
+        }
       }
     #endif
     #if ACCEPTANCE

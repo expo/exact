@@ -194,6 +194,7 @@ paths = [
     "apple/swift/ShareRequest.swift",
     "apple/excerpt/Excerpt.swift",
     "apple/excerpt/Plain.swift",
+    "apple/share-outcome/ShareAnswer.swift",
     "apple/share-preview/None.swift",
     "apple/share-preview/Preview.swift",
     "apple/swift/SnapAreas.swift",
