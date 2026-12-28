@@ -64,12 +64,19 @@ fn ios_refuses_launch_modules_before_selecting_a_host() {
         assert_eq!(error.file, app.0.join("app.json"));
         assert_eq!(error.pointer, format!("/launch/{index}"));
         assert_eq!(error.name.as_deref(), Some(name));
-        assert!(error
-            .remedy
-            .contains(&format!("Remove `{name}` from `launch`")));
+        assert!(error.remedy.contains(&format!(
+            "Move `{name}` from `launch` to `host.macos.launch`"
+        )));
         assert!(!error.remedy.contains("127.0.0.1"));
     }
     contract::preflight(&app.0, Some("macos")).unwrap();
+    let mut mac_only = manifest.clone();
+    mac_only.as_object_mut().unwrap().remove("moduleConfig");
+    mac_only["launch"] = json!([]);
+    mac_only["host"] = json!({"macos": {"launch": ["mac-alerts"]}});
+    app.manifest(&mac_only);
+    contract::preflight(&app.0, Some("ios")).unwrap();
+    app.manifest(&manifest);
 
     let path = app.0.join("app.contract");
     manifest["launch"] = json!(["observe"]);
@@ -1002,16 +1009,16 @@ component App:
     column:
       button "Change" press=change()
 {images}
-      image (icon(item) == "" ? "assets/empty.png" : `https://example.org/${{item}}`)
-      image "data:image/png;base64,AA=="
+      image (icon(item) == "" ? "assets/empty.png" : `https://example.org/${{item}}`) alt=""
+      image "data:image/png;base64,AA==" alt=""
       svg width=80 height=80 viewBox="0 0 24 24":
         path d=(item == "box" ? "M2 2H22V22H2Z" : "") fill="#016645"
 "##
         )
     };
-    let images = r#"      image icon(item) width=80 height=80
-      image "DATA:IMAGE/SVG+XML;charset=utf-8;base64,PHN2Zy8+" width=80 height=80
-      image ("data:image/svg+xml," + item) width=80 height=80"#;
+    let images = r#"      image icon(item) alt="" width=80 height=80
+      image "DATA:IMAGE/SVG+XML;charset=utf-8;base64,PHN2Zy8+" alt="" width=80 height=80
+      image ("data:image/svg+xml," + item) alt="" width=80 height=80"#;
     app.write("app.contract", &source(images));
     let path = app.0.join("app.contract");
     contract::compile_path_ported(&path).unwrap();
@@ -1039,24 +1046,59 @@ fn interestfor_requires_host_tooltip_presentation() {
         r#"component App:
   view:
     column:
-      button "Help" interestfor="tip"
-      text "More" id="tip" popover="hint"
+      for label in ["Draft", "Report"] key=label:
+        row:
+          button label interestfor="tip" aria-describedby="tip"
+          text ("Save " + label) id="tip" role="tooltip" popover="hint"
 "#,
     );
     let path = app.0.join("app.contract");
-    for target in ["web", "macos", "linux", "windows"] {
+    for target in ["web", "macos", "linux", "windows", "android"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
     }
-    for target in ["ios", "android"] {
-        let errors = contract::compile_path_ported_for_target(&path, target)
-            .err()
-            .unwrap();
+    let target = "ios";
+    let errors = contract::compile_path_ported_for_target(&path, target)
+        .err()
+        .unwrap();
+    assert!(
+        errors.iter().any(
+            |e| ["interestfor", target, "aria-describedby", "showPopover"]
+                .iter()
+                .all(|word| e.message.contains(word))
+        ),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn android_interestfor_hints_show_text_only() {
+    let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.hint", "name": "Hint"}}));
+    let hint = |content: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Help" interestfor="tip"
+      box id="tip" popover="hint":
+        {content}
+"#
+        );
+        app.write("app.contract", &source);
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android")
+    };
+    hint("p:\n          text \"Save \"\n          strong \"all\"").unwrap();
+    for content in [
+        r#"button "More""#,
+        r#"text "More" contextPopover="choices"
+      column id="choices" popover="auto" role="menu":
+        button "More" role="menuitem""#,
+    ] {
+        let errors = hint(content).err().expect("accepted an interactive hint");
         assert!(
-            errors.iter().any(
-                |e| ["interestfor", target, "aria-describedby", "showPopover"]
-                    .iter()
-                    .all(|word| e.message.contains(word))
-            ),
+            errors
+                .iter()
+                .any(|e| e.span.line == 6 && e.message.contains("text only")),
             "{errors:?}"
         );
     }

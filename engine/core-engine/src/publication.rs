@@ -64,6 +64,8 @@ pub(super) struct Sites<const SELECT: u32> {
     root_font: bool,
     pub(super) hidden_text: bool,
     pub stacking: bool,
+    #[cfg(exact_fixed_boxes)]
+    fixed: bool,
     /// Tracks writes and clone copies of retained stacking inputs during development.
     pub(super) stacking_written: crate::stacking::Written,
     pub(super) plan: exact_core_plan::PlanRef,
@@ -122,8 +124,6 @@ pub(super) struct Sites<const SELECT: u32> {
     accents: Option<Box<accents::Accents>>,
     #[cfg(exact_native)]
     pub snap: bool,
-    #[cfg(exact_native)]
-    snap_spacing: bool,
     #[cfg(exact_native)]
     pub reorder: bool,
     #[cfg(exact_native)]
@@ -240,7 +240,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
                     let (kind, site) = site_pair;
-                    let inputs = Self::stacking_inputs(core, &host.row, kind, site);
+                    let inputs = self.stacking_inputs(core, &host.row, kind, site);
                     if crate::stacking::can_change(&self.plan, site) {
                         stacking_inputs.insert(host.row.id, inputs);
                     }
@@ -292,7 +292,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         if SELECT & exact_core_plan::PAINT_ORDER != 0 {
             if let Some(stacking) = stacking {
-                let compared = stacking.publish::<{ exact_core::style_ir::ITEM_ORDER }>(tables);
+                let compared = stacking
+                    .publish::<{ exact_core::style_ir::ITEM_ORDER }, { crate::stacking::FIXED }>(
+                        tables,
+                    );
                 core.table_work().count(|c| c.entries_compared += compared);
             }
         }
@@ -303,6 +306,7 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 
     pub(super) fn stacking_inputs(
+        &self,
         core: &exact_core_plan::paint::Reader<'_>,
         row: &TextNode,
         kind: Kind,
@@ -312,7 +316,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             && kind == Kind::Button
             && site.node_type == NodeType::Control as u8
             && crate::carried::button_policy(&row.properties);
-        crate::stacking::read(core, row, site, button)
+        #[cfg(not(exact_fixed_boxes))]
+        let fixed = Default::default();
+        #[cfg(exact_fixed_boxes)]
+        let fixed = match self.fixed {
+            true => crate::stacking::fixed(&self.plan, row, site),
+            false => Default::default(),
+        };
+        crate::stacking::read(core, row, site, button, fixed)
     }
 
     fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
@@ -576,6 +587,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
             .map(|index| self.presentation[index].1)
             .unwrap_or_default();
+        #[cfg(all(exact_native, any(target_os = "ios", test)))]
+        if presentation.grouped_edges == 0
+            && carried_ref.is_some_and(|set| {
+                set.get(exact_schema::PropId::NavigationDetent as u16)
+                    .is_some()
+            })
+            && row
+                .properties
+                .string(StringProperty::NavigationKey)
+                .is_some()
+        {
+            side(sides, exact_scene::Site::new(node, site.declaration));
+        }
         #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
         if presentation.grouped_edges != 0 {
             let mut record = exact_scene::Site::new(node, site.declaration);
@@ -701,17 +725,20 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
         // the side at which a slider, a stepper, a switch and a select begin.
-        let directed = matches!(
-            kind,
-            Kind::Text
-                | Kind::Field
-                | Kind::Progress
-                | Kind::Button
-                | Kind::Switch
-                | Kind::Range
-                | Kind::Stepper
-                | Kind::Select
-        );
+        let picker =
+            helpers::PICKERS && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal);
+        let directed = picker
+            || matches!(
+                kind,
+                Kind::Text
+                    | Kind::Field
+                    | Kind::Progress
+                    | Kind::Button
+                    | Kind::Switch
+                    | Kind::Range
+                    | Kind::Stepper
+                    | Kind::Select
+            );
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
@@ -1366,12 +1393,22 @@ impl<const SELECT: u32> Sites<SELECT> {
                     && carried_ref.is_some_and(|set| {
                         carried::column_text(set, PropId::AccessibilityHint).is_some()
                     });
-            if let Some(row) = extended.filter(|_| typeset || named) {
+            if let Some(row) = extended.filter(|_| typeset || named || picker) {
                 let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
                 if !language.tag().is_empty() {
                     let row = exact_scene::TextLanguage::new(node);
                     insert(sides, row, language.tag().into());
                 }
+            }
+        }
+        #[cfg(any(
+            exact_text_size_limit,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        if kind.drawn_by_role() || kind == Kind::NativeView {
+            let limit = row.layout.map_or(0, |l| l.text_limit());
+            if limit != 0 {
+                side(sides, exact_scene::TextSizeLimit::new(node, limit.into()));
             }
         }
         if let Some(text) = fields.typography {

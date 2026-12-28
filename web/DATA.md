@@ -8,6 +8,7 @@ Author app logic on the `Contract -> .ts -> Rust` ladder:
 
 - **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header`) in Contract and call them from `resource` and `mutation` (`send`).
 - **Reads that stay up to date:** add `live` to a `source` to [show other people's changes](../docs/site/pages/contract.md#keep-a-resource-up-to-date). A page asks from the browser, so a source on another origin needs CORS as any read does. A hidden tab stops asking and asks at once when it returns.
+- **Pictures that need a header:** declare a source that [answers an `Image`](../docs/site/pages/contract.md#show-a-picture-that-needs-a-header). The page fetches it and gives `image` a `blob:` address, which it revokes when the resource lets go. If `host.web.csp` names `img-src`, the build adds `blob:` to it for such an app only.
 - **Requests that never end:** a browser sets no limit on a request. Add [`timeout`](../docs/site/pages/contract.md#limit-how-long-a-request-may-take) to a `source` or an `api`.
 - **Durable local rows** on hosts with an origin collection port use Contract `collection` and `write`. For static publication, see [Offline data on the web](#offline-data-on-the-web).
 - **TypeScript (`app.ts`)** exports one named function per Contract source. Declare [clock and UUID grants](../docs/site/pages/typescript.md#what-a-function-can-use) in the entry module to use those operations in a function. Share helpers with named relative imports such as `import { label } from "./effects/label"`, which the web resolves to `effects/label.ts` or else `effects/label/index.ts`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. A relative file reached only through type imports, such as `import type { Name } from "./types"` or `import("./types").Name`, joins the signature check and is not published. Use declared Contract sources for HTTP mutations and authenticated requests. A keyed resource can call the same export for each item. For example, `resource answers = read(id) for id in ids as shape string` calls `read(id)` and returns answers in the order of `ids`.
@@ -340,6 +341,18 @@ On iOS and Android, the system can suspend an app in the background and close it
 
 On Android, when the app returns to the foreground or the default network becomes available, Exact starts a pending retry immediately. The time to connect still depends on the network and server. If the attempt fails, the next delay follows the same growing schedule.
 
+On iOS and macOS, an app with [an account partition](../docs/site/pages/sign-in.md#keep-records-per-account) can use the same source headers for server-sent events, NDJSON and a WebSocket handshake as for a fetch. For example, if `auth.secret` is `auth.access_token`, declare the header on the source and gate the resource on the account.
+
+```contract
+source updates() -> string:
+  url "https://api.example.org/updates"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+```
+
+Inside the component, use `resource event = updates() when account.state == "signed-in" as shape string else empty()`. Name `event` in `event_streams`. Each connection waits for a confirmed login. If a fetch refreshes the token during a reconnect delay, the next connection uses the new token. A stream cannot refresh an expired token itself. Signing out closes the connection and discards any queued messages from that login.
+
+For a credential scoped to an HTTP origin, `wss` uses the grant for `https` and `ws` uses the grant for `http` at the same host and port. The socket still needs its own `net.websocket` grant.
+
 On Linux and Windows, a stream follows no redirect and sends no cookies. Its source can set literal headers and headers from arguments, but no `{secret:NAME}` except in a Linux app with an account. A Linux app with a stream cannot also have sample rows, a collection without an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. A Windows app with a stream cannot have sample rows.
 
 In a Linux app whose collection has an [account partition](../docs/site/pages/sign-in.md#keep-records-per-account), use server-sent events or NDJSON over HTTP. Linux account apps cannot open WebSocket streams. An HTTP stream can send the sign-in credential that `auth.secret` names, as in `header "Authorization" "Bearer {secret:auth.access_token}"`. The URL of such a stream must be at `auth.issuer`. Open it with `when account.state == "signed-in"`. When the person signs out or another account signs in, the connection closes, and the next account opens its own. A stream does not refresh an expired credential by itself. It opens again with the new one after another request has refreshed it, if `reconnect` is on.
@@ -400,7 +413,7 @@ In this example, each line has a number and the server can start from any of the
 
 `stop`, a change to `run` and leaving the page close the connection.
 
-The token is an argument, because `event_streams` takes no `auth` block on iOS and macOS, and a `{secret:…}` header needs one there. Do not write a real token in the source, which a site publishes.
+The example takes a token argument. Keep real tokens out of published source. In an iOS or macOS account app, use the secret header shown above.
 
 ## Preview a selected Markdown document
 

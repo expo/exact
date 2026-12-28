@@ -1,9 +1,9 @@
 use crate::{
-    Gradient, Outline, Pictures, Shadow, Vectors,
+    Gradient, LetterKey, Outline, Pictures, Shadow, Vectors,
     picture::{Fit, RasterKey},
 };
 use exact_canonical_text::{Face, GlyphKey, crossing, line_through};
-use exact_painted::{Clip, Clipper, Drawing, Figure};
+use exact_painted::{APART, Clip, Clipper, Drawing, Figure};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
@@ -122,6 +122,9 @@ pub struct Page {
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
     pub fades: Vec<Fade>,
+    /// How many items are before each part of the page that a view of its own shows, and the node
+    /// of that part. The items after it are over that view.
+    pub apart: Vec<(usize, u32)>,
 }
 
 /// Items that are put together before an opacity applies to them.
@@ -245,7 +248,7 @@ impl Shape {
         }
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         let [l, t, r, b] = self.edges;
         r <= l || b <= t
     }
@@ -333,6 +336,7 @@ fn glyphs(
     scale: f32,
     group: u32,
     colour: [u8; 4],
+    pictures: &Pictures,
     out: &mut Vec<Item>,
 ) -> Result<(), String> {
     for run in text.lines.iter().flat_map(|line| &line.runs) {
@@ -353,7 +357,7 @@ fn glyphs(
         };
         let letters = out.len();
         for glyph in &run.glyphs {
-            if glyph.gid == 0 {
+            if glyph.gid == 0 && face.platform().is_none() {
                 let missing = text.source_text[glyph.source_start as usize..]
                     .chars()
                     .next();
@@ -364,15 +368,29 @@ fn glyphs(
             }
             let quarters = ((corner[0] + glyph.x) * scale * 4. + 0.5).floor() as i32;
             let baseline = ((corner[1] + glyph.y) * scale + 0.5).floor() as i32;
-            out.push(Item::Glyph(Glyph {
-                key: GlyphKey {
-                    face,
-                    glyph: glyph.gid,
+            let key = GlyphKey {
+                face,
+                glyph: glyph.gid,
+                size: run.size_bits,
+                scale: scale.to_bits(),
+                quarter: quarters.rem_euclid(4) as u8,
+            };
+            let origin = [quarters.div_euclid(4), baseline];
+            if face.platform().is_some() {
+                let named = LetterKey {
+                    face: run.face_index,
                     size: run.size_bits,
-                    scale: scale.to_bits(),
-                    quarter: quarters.rem_euclid(4) as u8,
-                },
-                origin: [quarters.div_euclid(4), baseline],
+                    glyph: glyph.gid,
+                };
+                let letter = pictures
+                    .find_letter(&named)
+                    .ok_or("text in a font that the host did not give")?;
+                out.extend(letter.item(key, origin, group, colour));
+                continue;
+            }
+            out.push(Item::Glyph(Glyph {
+                key,
+                origin,
                 group,
                 colour,
             }));
@@ -428,6 +446,7 @@ pub fn lower(
     }
     let mut out = Vec::new();
     let mut fades: Vec<Fade> = vec![];
+    let mut apart = vec![];
     // The translucent nodes around what is drawn now, the outermost first, each with its fade.
     let mut open: Vec<(u32, usize)> = vec![];
     for drawing in list {
@@ -469,6 +488,13 @@ pub fn lower(
             });
         }
         if around.iter().any(|faded| opacity(faded.opacity) == 0) {
+            continue;
+        }
+        if *unread == Some(APART) {
+            // What fades together is put together in one place.
+            if open.is_empty() {
+                apart.push((out.len(), *node));
+            }
             continue;
         }
         let refuse = |what: &str| {
@@ -526,7 +552,8 @@ pub fn lower(
             (None, scheme) => scheme.ink(),
         };
         let corner = [rectangle.0, rectangle.1];
-        glyphs(lines, corner, scale, group, colour.to_be_bytes(), &mut out)
+        let colour = colour.to_be_bytes();
+        glyphs(lines, corner, scale, group, colour, pictures, &mut out)
             .map_err(|what| refuse(&what))?;
     }
     for (_, fade) in open {
@@ -537,6 +564,7 @@ pub fn lower(
         items: out,
         groups,
         fades,
+        apart,
     })
 }
 

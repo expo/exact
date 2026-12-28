@@ -19,7 +19,7 @@ nothing.
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| `copyText` | Not with account operations | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Plain and module apps](#copy-text) | Yes |
+| `copyText` | Not with account operations | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
@@ -101,6 +101,11 @@ Every host accepts all nine fields of `exactTime()`.
 | `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
 | `seed` | `number` | Random whole number below 2^32, new at each launch |
 
+On iOS, macOS and Android, `formatLocale` includes `hc-h23` or `hc-h12`
+when the person chose 24- or 12-hour time and the locale has the other, as in
+`en-US-u-hc-h23`. Linux, Windows, the web and a macOS app with an account
+collection do not tell this choice.
+
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
 person's own choice in system settings. Android, Linux and the web follow
 `formatLocale`, which includes that choice on Android 14 and later. A
@@ -116,7 +121,7 @@ account. Changes to those settings take effect on the next mount.
 |---|---|---|---|
 | `width`, `height` | `number` | All | |
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
-| `keyboardHeight` | `number` | Web, iOS, Android | 0 |
+| [`keyboardHeight`](../docs/site/pages/styles.md#safe-areas-and-layout-regions) | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
 | `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
@@ -145,6 +150,12 @@ account. Changes to those settings take effect on the next mount.
 On iOS, build with the iOS 27.1 SDK or later to read fold posture and
 viewport segments. With an older SDK, even on a newer device, the app
 reports `"continuous"`, one segment on each axis and an empty `segments` list.
+
+To know that the on-screen keyboard is up, test `keyboardHeight > 0`. On iOS
+and Android it is the height of the whole keyboard, also where the page
+already ends above the keys and `height` is smaller for it. On the web it is
+the part of the page that the keyboard covers. It stays 0 in a browser that
+makes the page shorter instead.
 
 `pointer` and `hover` describe the main input. `anyPointer` lists `"coarse"`,
 then `"fine"`, for each kind of pointer that is present, and `anyHover` is
@@ -203,8 +214,19 @@ On iOS, `visibilityState` is `"hidden"` while the window's
 is in the background: the person went to the Home Screen or another app, or
 locked the screen. `hasFocus` is `true` while the scene is active. A call or
 Control Center over the app makes it `false` and leaves the page `"visible"`.
+To hide private content in the app switcher, cover it while `hasFocus` is
+`false`. iOS sends that change before the app enters the background, and [takes
+the switcher's picture](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)
+after it.
 An app with an account collection reads the scene state each time it mounts
 a view and follows that scene while the view is open.
+
+On Android, `visibilityState` is `"hidden"` after
+[`onStop`](https://developer.android.com/guide/components/activities/activity-lifecycle#onstop):
+the person went to the Home Screen or another app, or turned the screen off.
+`hasFocus` is also `false` while the notification shade covers the app. A
+`change` on either field runs at once, before Android can end the process, and
+a state with `persist` that its action sets is saved.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
@@ -470,11 +492,13 @@ need to list `@exact/clipboard`.
 The web refuses `copyText` alongside account operations. iOS refuses it with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
-plain views, text fields, HTTP requests, context menus, a status item and
-`local/*` modules. `exact check linux` refuses it beside a `collection`,
-`app.ts`, Rust queries, reminders, motion, `openWindow`, `exactPage()`, live
-activities, signed updates, games, and controls such as `select` or a
-checkbox.
+plain views, text fields, HTTP requests, context menus, a status item,
+`local/*` modules and `app.ts`. With `app.ts` it can have no HTTP requests or
+remote images. It can also have a device-local `collection`, but then no HTTP
+requests, remote images or `local/*` modules. `exact check linux` refuses
+`copyText` beside an account collection, Rust queries, reminders, motion,
+`openWindow`, `exactPage()`, live activities, signed updates and games.
+Without a collection it also refuses controls such as `select` or a checkbox.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the

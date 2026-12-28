@@ -81,7 +81,7 @@ Add `--release` to also write a Debian package, `<app.id>_<version>_amd64.deb`, 
 
 On Wayland, an app built with the `wayland-desktop` presenters draws its own window when it uses only boxes, text, pictures, vertical scrolling, plain text fields and buttons that set `appearance` to `none`. This keeps long lists and window resizing smooth. Every other app, and any app on X11 or in `exact dev linux`, opens in a GTK window.
 
-An app also opens in GTK if it has a field without a background color, a button without `appearance="none"`, a `symbol:` picture, an `:active` look or `-exact-press-opacity`. A `:hover` or `:focus-visible` look does the same, unless it sets only `box-shadow` or `outline`. To compare the two windows, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
+An app also opens in GTK if it has a field without a background color, a button without `appearance="none"`, a `symbol:` picture outside a paragraph, an `:active` look or `-exact-press-opacity`. A `:hover` or `:focus-visible` look does the same, unless it sets only `box-shadow` or `outline`. To compare the two windows, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
 
 A built or installed app keeps its data, including root state declared with `persist`, in `exact/apps/<app.id>` under `$XDG_DATA_HOME` (or `$HOME/.local/share` when that is unset), and `exact dev linux` keeps a separate directory at `exact/dev/<app.id>`.
 
@@ -241,7 +241,7 @@ The round corners of a box blend into your picture. When someone presses a link 
 
 ## Show large photos
 
-An `image` can show a JPEG straight from a phone or a camera, from the web, from the app's package or from a file that the person chose. Nothing needs to be set. Linux reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded.
+An `image` can show a JPEG straight from a phone or a camera, from the web, from the app's package or from a file that the person chose. Nothing needs to be set. Linux reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A file name such as `IMG_0001.JPG` can keep its case, and records that the camera appended to the photo do no harm.
 
 | Picture | Largest file | Most pixels |
 | --- | --- | --- |
@@ -251,6 +251,30 @@ An `image` can show a JPEG straight from a phone or a camera, from the web, from
 A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. The build reduces a photo in the app's package to at most 4 megapixels, and all packaged pictures share 16 MiB and 8 megapixels.
 
 When a picture cannot be shown, its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev linux` prints the same reason.
+
+## Show a picture that a module saved
+
+A function of a [native module](../../../@main/modules/AUTHORING.md) can save a picture under its context's `data_dir()` and answer the address `app:/data/modules/<name>/<file>`. Declare the function with `read`:
+
+```contract modules/snapshots/module.contract
+module:
+  read still(number: number) -> string
+```
+
+Use the answer as the source of an `image`:
+
+```contract
+use still from "local/snapshots"
+
+component App:
+  resource shot = still(number=1) as shape string else empty()
+  view:
+    main:
+      if shot != "":
+        image shot alt="Camera still"
+```
+
+The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and 8192 pixels on a side, or a [HEIC or AVIF photo](#show-heic-and-avif-photos) within the limits of a packaged one. All pictures in a window share 16 megapixels, and one that gives way to another counts until the other is there. Save small copies for a grid, and pictures of up to 8 megapixels for a viewer. Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
 
 ## Show HEIC and AVIF photos
 

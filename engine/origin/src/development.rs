@@ -20,6 +20,9 @@ impl Collecting {
     }
 
     forward_methods! { Collecting;
+        /// Update a buffered list between frames without dispatching a scroll turn.
+        #[cfg(feature = "intersections")]
+        pub fn move_quiet_window(&mut self, node: u32, offset: f64) -> bool;
         /// Take the displayed revision with its matching desktop metadata (LLP 1231.000 D10).
         pub fn take_revision_with_terminal(
             &mut self,
@@ -36,6 +39,11 @@ impl Collecting {
         /// The next window that the app asked for, on a host that opens one.
         pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));
+        #[cfg(feature = "clipboard-order")]
+        pub fn take_ordered_clipboard_writes(
+            &mut self,
+            calls: &mut Vec<Call<Capability>>,
+        ) -> Vec<(Vec<Call<Capability>>, String)>;
         pub fn take_delivery_check(&mut self) -> bool;
         /// Drain committed feedback from the collection's current engine.
         pub fn take_haptics(&mut self, emit: impl FnMut(u8));
@@ -49,6 +57,22 @@ impl Collecting {
         pub fn native_decision(&self) -> exact_scene::NativeDecision;
         /// Install the compiler's site table for the plan with its collection window.
         pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String>;
+    }
+
+    /// Show the value of a module's stream, as [`CoreEngine::publish_module_value`] does.
+    #[cfg(feature = "app-modules")]
+    pub fn publish_module_value(
+        &mut self,
+        capability: &Capability,
+        sequence: u64,
+        value: Value,
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => {
+                self.dispatch(|engine| engine.publish_module_value(cap, sequence, value))
+            }
+            Capability::Source(_) => Verdict::AppRefused,
+        }
     }
 
     /// Close a presented dialog on a host that admits no Cancel or Close handlers.

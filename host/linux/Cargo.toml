@@ -132,6 +132,7 @@ serde_json = "1"
 
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
+app-surfaces = []
 headless = ["bitmap-wrap", "dep:contract", "dep:exact-painted"]
 # Scroll bars, hover, cursors and sideways travel for a window that paints itself (LLP 1271.005).
 pointing = []
@@ -208,15 +209,15 @@ text-export = ["exact-core-plan/text-export"]
 range-text = ["exact-core-plan/range-text"]
 clipboard = ["providers", "dep:exact-pkg-clipboard"]
 # The clipboard package, for an app that calls more of it than `writeText`.
-clipboard-read = ["providers", "exact-core-engine/clipboard-order"]
+clipboard-read = ["providers", "exact-core-engine/clipboard-order", "exact-engine-origin?/clipboard-order"]
 # `writeHtml` and `writeUrl`, with the sanitizer.
 clipboard-rich = ["clipboard-read", "dep:exact-pkg-clipboard"]
 notifications = ["providers"]
 nearby = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
-providers = ["desktop", "services", "dep:qrcodegen", "exact-linux-api/providers"]
+providers = ["desktop", "services", "dep:exact-fs", "dep:qrcodegen", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).
-services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
+services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules", "exact-engine-origin?/app-modules"]
 facts = ["exact-linux-api/facts"]
 queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
@@ -249,7 +250,7 @@ documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The read carrier without a desktop presenter (LLP 1197 D1).
@@ -293,6 +294,12 @@ test = false
 name = "exact-linux-script-motion"
 path = "src/script_motion_main.rs"
 required-features = ["script"]
+test = false
+
+[[bin]]
+name = "exact-linux-script-transfer"
+path = "src/script_transfer_main.rs"
+required-features = ["script", "transfers"]
 test = false
 
 [[bin]]

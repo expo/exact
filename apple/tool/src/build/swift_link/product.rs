@@ -121,6 +121,11 @@ pub(super) fn link_and_finalize(
     if let Some(archive) = &ctx.world_archive {
         world::link(archive, &mut args);
     }
+    if let Some(object) = &ctx.canonical {
+        args.push(object.display().to_string());
+        let frameworks = ["Metal", "MetalPerformanceShaders", "Accelerate"];
+        args.extend(swift_args("-framework", frameworks));
+    }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;
     args.push("-liconv".into());
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,
@@ -220,6 +225,7 @@ pub(super) fn link_and_finalize(
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.paste, "`paste` handlers", "PasteReport.swift" => ["FieldPastes", "PasteOrder"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
+        hooks.date_picker.multiple, "multiple dates", "MultipleDates.swift" => ["SceneMultipleDates"];
         hooks.date_suggestions, "date suggestions", "DateSuggestions.swift" => ["DateSuggestions"];
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];

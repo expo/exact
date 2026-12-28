@@ -8,12 +8,22 @@ pub mod native;
 mod tests;
 
 use exact_module_doubles::{L1Reducer, ReducerEffect, ReducerInput, ReducerState, StepEnv};
+pub use exact_module_schema::local::photos::*;
 use exact_module_schema::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
 
-pub const PACKAGE_ID: &str = "@exact/photos";
+pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_photos";
+pub const ANDROID_PICKER: &str = include_str!("../android/Picker.kt");
+pub const PICKER_QUERIES: &str = r#"<queries>
+        <intent><action android:name="android.provider.action.PICK_IMAGES" /></intent>
+        <intent>
+            <action android:name="android.intent.action.PICK" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>"#;
+pub const ANDROID_SELECTION: &str = include_str!("../android/PhotoSelection.kt");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -58,15 +68,17 @@ pub fn validate_android_media_uri(uri: &str) -> Result<MediaKind, PhotosError> {
             return Ok(MediaKind::Video);
         }
     }
-    if let Some(rest) = uri.strip_prefix("content://media/picker/") {
+    if let Some(rest) = uri
+        .strip_prefix("content://media/picker/")
+        .or_else(|| uri.strip_prefix("content://media/picker_get_content/"))
+    {
         let segs: Vec<&str> = rest.split('/').collect();
         if segs.len() == 4
             && !segs[0].is_empty()
             && segs[0].bytes().all(|b| b.is_ascii_digit())
-            && segs[1] == "com.android.providers.media.photopicker"
+            && !segs[1].is_empty()
             && segs[2] == "media"
             && !segs[3].is_empty()
-            && segs[3].bytes().all(|b| b.is_ascii_digit())
         {
             return Ok(MediaKind::Image);
         }
@@ -121,7 +133,7 @@ pub fn schema() -> ModuleSchema {
         binding: Some(binding.into()),
         predicates: vec![SupportPredicate {
             field: SLICE_PREDICATE.into(),
-            allowed_values: vec!["picker".into()],
+            allowed_values: vec![PICKER.into()],
         }],
         receipt_class,
     };
@@ -162,12 +174,15 @@ pub fn schema() -> ModuleSchema {
         }],
         slices: vec![
             SliceDecl {
-                name: "picker".into(),
+                name: PICKER.into(),
                 link_unit: "exact_pkg_photos_picker".into(),
                 shared_rust_core: Some("exact-pkg-photos".into()),
                 host_services: vec!["image-handle".into()],
                 grants: vec![],
-                contributions: vec![],
+                contributions: vec![BundleContribution::AdapterSources {
+                    target: Target::Ios,
+                    paths: vec!["swift/ExactPhotos.swift".into(), "swift/PickerProvider.swift".into()],
+                }],
                 required_config_keys: vec![],
                 doc: "Permissionless system Photo Picker and camera sheet.".into(),
             },
@@ -262,8 +277,8 @@ pub fn schema() -> ModuleSchema {
         }],
         operations: vec![
             OperationDecl {
-                name: "pickMedia".into(),
-                slice: "picker".into(),
+                name: PICK_MEDIA.into(),
+                slice: PICKER.into(),
                 affinity: ExecutionAffinity::Main,
                 sync_from_owner: false,
                 args: vec![],
@@ -344,7 +359,7 @@ impl L1Reducer for PhotosReducer {
                 request_id,
                 operation,
                 ..
-            } if operation == "pickMedia" || operation == "queryLibrary" => (
+            } if operation == PICK_MEDIA || operation == "queryLibrary" => (
                 next,
                 vec![ReducerEffect::Reply {
                     request_id: *request_id,

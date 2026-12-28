@@ -202,7 +202,7 @@ impl NativePhotosHost {
         };
         if let Some(uri) = android_uri {
             let uri_kind = validate_android_media_uri(uri)?;
-            if uri_kind != kind && !uri.starts_with("content://media/picker/") {
+            if uri_kind != kind && uri.starts_with("content://media/external/") {
                 self.session.cancel_load(request_id);
                 return Err(PhotosError::UnsupportedMime(
                     "Android MediaStore URI kind does not match MIME type".into(),

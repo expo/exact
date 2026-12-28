@@ -195,11 +195,11 @@ pub use sites::{
     file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton,
     key_surfaces, keyboard_dismissal, mount_parents, names_shortcut, needs_clips,
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
-    node_bindings, own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look,
-    pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags,
-    selection_events, shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, text_fields,
-    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
+    node_bindings, own_spinbutton, permanent_title, pinches, plain_line, pointer_events,
+    pressed_look, pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner,
+    scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
+    snap_changes, text_fields, unkept_date_step, uses_display_corner, vertical_input, BindingKey,
+    Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -221,8 +221,6 @@ pub use exact_scroll_placement::{
 pub use state::hooks::{
     geometry_record, ActionHook, CanonicalPlanOptions, Geometry, RangeReader, RootSettings,
 };
-#[cfg(not(exact_core_product))]
-pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
@@ -238,6 +236,8 @@ pub use state::{
     ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
+#[cfg(not(exact_core_product))]
+pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 
 /// Internal command carrying the dialog that follows a committed blur.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
@@ -346,6 +346,21 @@ use columns::rule_of;
 pub struct Bodies {
     pub admits: Option<fn(&[u8]) -> bool>,
     pub lower: BodyLink,
+}
+
+impl Bodies {
+    /// A replacement for a single text node can introduce literal table tags.
+    pub const LITERAL_STRINGS: Self = Self {
+        admits: Some(|wire| direct(wire, Opcode::Str).is_some()),
+        lower: |wire| {
+            direct(wire, Opcode::Str).ok_or("expected a literal string")?;
+            exact_core_eval::lower_linked(wire, |op, _| match op {
+                Opcode::Str => Some(exact_core_eval::op::string),
+                Opcode::Return => Some(exact_core_eval::op::finish),
+                _ => None,
+            })
+        },
+    };
 }
 
 /// The immutable plan's decoder and its matching admission check. Keep the
@@ -565,6 +580,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a controller needs a system gesture preference.
+pub fn gesture_edges(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::DeferredGestureEdges)
+}
+
 /// Whether a select presents its options on an inline wheel.
 pub fn select_wheel(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SelectWheel)
@@ -573,6 +593,13 @@ pub fn select_wheel(plan: &Plan) -> bool {
 /// Whether a range can show its track without a thumb.
 pub fn slider_thumbless(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SliderThumbless)
+}
+
+/// Whether an element limits the text size of what it holds.
+pub fn text_size_limit(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(vocab::StyleId::MaxTextSize))
 }
 
 /// Whether a slider limits selection independently of its track.
@@ -584,6 +611,19 @@ pub fn slider_limits(plan: &Plan) -> bool {
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
+}
+
+/// Whether an inline calendar selects several days.
+pub fn multiple_dates(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.bindings
+            .iter()
+            .any(|id| plan.binding(id).is_prop(crate::vocab::PropId::Multiple))
+            && matches!(
+                sites::form_control(plan, &n),
+                Some(exact_core::layout_seam::LayoutKind::Date)
+            )
+    })
 }
 
 /// Whether a date picker limits selection to the listed days.
@@ -673,6 +713,11 @@ pub fn two_states(plan: &Plan) -> bool {
         })
 }
 
+/// Whether a button or link opens a hint.
+pub fn interest_hints(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Interestfor)
+}
+
 /// Whether an element has a description that assistive technology reads after its name.
 pub fn descriptions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityHint)
@@ -729,8 +774,13 @@ fn draws_look(plan: &Plan, held: u8) -> bool {
     })
 }
 
-/// Whether an element declares the language of the texts in it.
+/// Whether a catalog or a lang attribute sets the language of the text.
 pub fn text_language(plan: &Plan) -> bool {
+    plan.locale.is_some() || declares_text_language(plan)
+}
+
+/// Only an authored lang attribute requires a host that can typeset each run in its language.
+pub fn declares_text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
 }
 
@@ -819,6 +869,15 @@ pub fn orientationlock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Orientationlock)
 }
 
+/// Effective binding keys after the host has selected the looks it plays.
+pub fn needs_live_time(has: impl Fn(&str) -> bool) -> bool {
+    has("prop.datetime") || has("prop.start")
+}
+
+pub fn needs_transitions(has: impl Fn(&str) -> bool) -> bool {
+    has("style.transition") || has("style.layout_transition")
+}
+
 pub fn sets_root_font(used: &Counts) -> bool {
     used.contains_key(support::ROOT_FONT_KEY)
 }
@@ -845,6 +904,11 @@ impl Links {
             self.property_mask &= !bit;
         }
         self
+    }
+
+    /// The presenter reports the failure of an app's own canvas.
+    pub const fn with_surface_errors(self, linked: bool) -> Self {
+        self.with_provider(links::SURFACE_ERRORS, linked)
     }
 
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
@@ -1095,7 +1159,7 @@ impl Links {
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
-                return metadata(!apple && !preview || authored);
+                return Some(Lower::Metadata);
             }
             #[cfg(exact_timeouts)]
             if self.decoder.tables.timeouts && key == "table.timeouts" {
@@ -1122,17 +1186,18 @@ impl Links {
                 .or_else(|| metadata(clipboard_writer && key == "command.copyText"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
+                .or_else(|| metadata(REVEAL_RESULTS && host == AdmissionHost::Gtk && key == "command.setSelectionRange.then"))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
-                .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))
+                .or_else(|| metadata(RANGE_FRAMES && (apple || host == AdmissionHost::Gtk) && key == "stdlib.rangeFrame"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
@@ -1302,6 +1367,10 @@ impl Links {
         admission.require_supported()
     }
 }
+#[cfg(exact_fixed_boxes)]
+mod fixed;
+#[cfg(exact_fixed_boxes)]
+pub use tags::contains_fixed;
 pub mod lists;
 mod rows;
 mod support;
@@ -1313,7 +1382,7 @@ use rows::Sources;
 #[cfg(not(exact_core_no_std))]
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
-pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
+pub use translate::{fixed_position, href, mount_order, uses_fixed, valid_href_scheme};
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;

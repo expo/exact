@@ -65,9 +65,9 @@ pub struct LowerOptions {
     pub capture_framing_census: bool,
     /// Record target selection and asset reads ([`LowerCapture::reads`]).
     pub record_reads: bool,
-    /// Components to expand inside a `canvas`, which takes the platform's look from a button in
-    /// them. Lowering adds to it when it compiles a page again.
-    pub in_canvas: std::collections::BTreeSet<String>,
+    /// Components to expand inside a `canvas` or a `button`, which takes the platform's look from
+    /// a button in them. Lowering adds to it when it compiles a page again.
+    pub in_box: std::collections::BTreeSet<String>,
 }
 
 /// Lowering outputs requested by design tools and live previews.
@@ -91,8 +91,8 @@ pub struct LowerCapture {
     pub reads: Option<LowerReads>,
     /// The task of each `timer_delays` row of the plan, in order.
     pub delays: Vec<contract_syntax::Task>,
-    /// The calls that include each image and dialog that has no name.
-    pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
+    /// The calls that include each image and dialog that has no name, by its span and message.
+    pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -163,7 +163,7 @@ pub(crate) struct LowerCx {
     pub reserved_routes: Option<exact_route::Table>,
     /// The alerts whose first text is their name on this target.
     pub titled_alerts: std::collections::BTreeSet<Span>,
-    pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
+    pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
     pub icons: Vec<ResolvedIcon>,
@@ -235,8 +235,8 @@ pub(crate) struct LowerCx {
     /// Components to expand, since a call changes the look of a button in them. Lowering
     /// stops when it finds one.
     pub apart: std::collections::BTreeSet<String>,
-    /// [`LowerOptions::in_canvas`]. Lowering stops when it finds another.
-    pub in_canvas: std::collections::BTreeSet<String>,
+    /// [`LowerOptions::in_box`]. Lowering stops when it finds another.
+    pub in_box: std::collections::BTreeSet<String>,
 }
 
 impl LowerCx {
@@ -257,7 +257,7 @@ impl LowerCx {
             keep_design_scan: options.keep_design_scan,
             design_scan: options.offered_design_scan,
             capture_framing_census: options.capture_framing_census,
-            in_canvas: options.in_canvas,
+            in_box: options.in_box,
             ..Self::default()
         }
     }

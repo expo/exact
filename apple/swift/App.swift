@@ -52,6 +52,7 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
     _ application: UIApplication, configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions
   ) -> UISceneConfiguration {
+    guard ownsScene(session) else { return session.configuration }
     let configuration = UISceneConfiguration(name: "Exact", sessionRole: session.role)
     configuration.delegateClass = appSceneDelegate(SceneDelegate.self)
     return configuration
@@ -326,6 +327,7 @@ class ScreenController: WindowScreen {
       installIbexCarrier(self, session)
       followPage(self, session)
       followPlacedWidgets(session)
+      followWatchState(session)
       adoptLaunchedModules(self, session)
       #if !RESIDENT
         session.open(location, launching: true)
@@ -558,6 +560,9 @@ class ScreenController: WindowScreen {
 #endif
 
 @inline(__always)
+private func ownsScene(_ session: some AnyObject) -> Bool { true }
+
+@inline(__always)
 private func appSceneDelegate<T: UIResponder>(_ ordinary: T.Type) -> AnyClass { ordinary }
 private func ensureSharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutableRawPointer?)
   -> UnsafeMutableRawPointer?
@@ -570,6 +575,7 @@ private func keepsViewportHeight(_: some UIView) -> Bool { false }
 @MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
+@MainActor private func followWatchState(_: some UIView) {}
 @MainActor private func followPlacedWidgets(_: some UIView) {}
 @MainActor private func followPage(_: some UIViewController, _: some UIView) {}
 @MainActor private func adoptLaunchedModules(_: some UIViewController, _: some UIView) {}

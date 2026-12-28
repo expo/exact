@@ -9,10 +9,12 @@ use std::{
 
 /// Compilation flags that are set only in an app that links the file. `native_session.rs` in the
 /// build names more of them. Add the pair for a new use.
-const FLAGS: [(&str, &str); 29] = [
+const FLAGS: [(&str, &str); 31] = [
     ("ACCESSIBILITY_HIDDEN", "accessibility/Accessibility.swift"),
     ("APPEARANCE", "appearance/SessionAppearance.swift"),
     ("AUTHORED_INERT", "accessibility/Accessibility.swift"),
+    ("CANONICAL", "canonical/Pages.swift"),
+    ("CANONICAL", "canonical/UIKitPages.swift"),
     ("CANVAS", "canvas/swift/CanvasView.swift"),
     ("CANVAS", "canvas/swift/ResidentCanvas.swift"),
     ("CANVAS_DEVELOPMENT", "canvas/swift/CanvasView.swift"),

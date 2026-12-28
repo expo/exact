@@ -602,7 +602,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     return dispatchShortcut(chord, in: window)
   }
 
-  func dispatchShortcut(_ chord: MacKeyChord, in window: NSWindow? = nil) -> Bool {
+  func dispatchShortcut(
+    _ chord: MacKeyChord, in window: NSWindow? = nil,
+    handle: (ExactSceneNode) -> Bool = { _ in false }
+  ) -> Bool {
     guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot
     else { return false }
     let responder = (window ?? macInputWindow(host))?.firstResponder
@@ -625,7 +628,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
           at = snapshot.parent(UInt32(at))
         }
       }
-      return pressMacAlertButton(host, id)
+      return handle(node) || pressMacAlertButton(host, id)
         || host.performAccessiblePress(
           id, shortcut: host.isWindowKey || macInputWindow(host) !== host.window)
     }
@@ -676,7 +679,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       // As in a browser, a Control-click presses the first button. Neither click has a pressure.
       let buttons = event?.type == .leftMouseDown ? 1 : 2
       value =
-        "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map(macMouseModifiers) ?? 0)"
+        "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map { macPointerModifiers($0) } ?? 0)"
         + macCharacterRange(host.views[target], event?.locationInWindow)
     }
     guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {

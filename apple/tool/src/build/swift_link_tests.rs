@@ -218,6 +218,7 @@ fn status_bar_declarations_select_only_the_optional_controller_source() {
         ("", false, false),
         (r#"status-bar-animation="fade""#, false, false),
         (r#"status-bar-style="auto""#, false, true),
+        (r#"-exact-defer-system-gestures="bottom""#, false, true),
         ("system-bars-hidden=false", false, true),
         ("", true, true),
     ] {
@@ -1251,6 +1252,7 @@ component App:
     assert_eq!(selects(&page("", menu)), [true, false, true]);
     assert_eq!(selects(&page("", action)), [false, false, true]);
     assert_eq!(selects(&page("", drop)), [false, true, true]);
+    assert_eq!(selects(&page("", "drop=receive")), [false, true, true]);
     let files = page("", r#"dropAccept="x-exact/file" drop=receive"#).replace(
         r#"draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1")"#,
         "",

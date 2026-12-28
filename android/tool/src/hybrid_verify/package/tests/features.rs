@@ -185,6 +185,30 @@ fn only_a_listening_scroller_that_snaps_selects_the_snap_changes() {
 }
 
 #[test]
+fn only_an_app_that_hears_a_pinch_selects_its_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attrs, selected) in [
+        (r#"gesture="pinch(min-delta=0.05)""#, false),
+        (r#"gesture="tap(taps=2)""#, false),
+        (r#"gesture="pinch" pinch=heard"#, true),
+        (r#"gesture="pinch" pinchrelease=heard"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state scale = 1\n  action heard(by: number, x: number, y: number):\n    scale = by\n  view:\n    column height=80 {attrs}:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("gestures/Pinches.kt"), selected, "{attrs}");
+        assert_eq!(has("PinchesStub.kt"), !selected, "{attrs}");
+        let flag = "--cfg=exact_pinch";
+        assert_eq!(features.link_flags.contains(&flag), selected, "{attrs}");
+    }
+}
+
+#[test]
 fn a_markdown_text_selects_its_runs_and_faces_select_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -718,7 +742,8 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
       text "Row" height=144 scroll-snap-align="start""#;
     let rounded = r#"column border-radius=12 overflow="hidden":
       text "Row""#;
-    let mixed = format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48");
+    let mixed =
+        format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48 alt=\"\"");
     for body in [
         r#"text "Card""#,
         r#"input aria-label="Name""#,
@@ -830,7 +855,7 @@ fn each_box_feature_ships_only_its_own_reader() {
             Some(3),
         ),
         (
-            "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
+            "\n      image \"assets/a.png\" filter=\"blur(4px)\" alt=\"\"",
             Some(4),
         ),
         (r#" animation="none""#, None),
@@ -1029,6 +1054,44 @@ fn only_an_own_spinbutton_ships_its_steps() {
 }
 
 #[test]
+fn interestfor_selects_the_android_hint_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for attr in ["", "aria-describedby=\"tip\"", "interestfor=\"tip\""] {
+        write_contract(
+            app,
+            &format!(
+                r#"component App:
+  view:
+    column:
+      button "Save" {attr}
+      text "Save this draft" id="tip" role="tooltip" popover="hint"
+"#
+            ),
+        );
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let ships = attr.starts_with("interestfor");
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("controls/Interest.kt")),
+            ships
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("InterestStub.kt")),
+            !ships
+        );
+        let dex = ["exact.android.InterestKt".to_owned()].into();
+        assert_eq!(
+            crate::hybrid_verify::jni::verify(&plan, false, &dex, "").is_ok(),
+            ships
+        );
+    }
+}
+
+#[test]
 fn a_value_and_a_description_ship_their_readers() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -1200,6 +1263,15 @@ fn source_catalog_selects_the_clock_and_language_list() {
         assert_eq!(has("clock/ExactWallClock.kt"), localized);
         assert_eq!(has("ExactWallClockStub.kt"), !localized);
         assert_eq!(has("clock/PreferredLanguages.kt"), localized);
+        assert_eq!(has("clock/ChosenHoursStub.kt"), localized);
+    }
+    for body in [
+        "  resource clock = exactTime()\n  view:\n    text clock.formatLocale\n",
+        "  view:\n    text formatTime(0, 0, \"short\")\n",
+        "  state time = formatTime(0, 0, \"short\")\n  view:\n    text time\n",
+    ] {
+        let plan = contract::compile_path_source(&file, &format!("component App:\n{body}"));
+        assert!(check_resource_plan(None, &plan.unwrap()).is_err(), "{body}");
     }
     assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
 }

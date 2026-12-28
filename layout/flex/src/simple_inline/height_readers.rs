@@ -74,7 +74,7 @@ fn reads_percent_inside(
         {
             continue;
         }
-        let basis = col_flex && cs.flex_basis.reads_basis(calc);
+        let basis = col_flex && (cs.flex_basis.reads_basis(calc) || cs.flex_basis.is_stretch());
         let fills = basis && keeps_height && fills_column(cs, calc) && sole_grower();
         if basis && !fills {
             return true;

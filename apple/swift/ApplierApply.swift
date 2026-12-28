@@ -369,6 +369,10 @@ extension SessionView {
       try snapshot.apply(revision)
     #endif
     pointerGates(revision, snapshot, &gates)
+    #if CANONICAL
+      CanonicalPages.of(self)?.apply(revision, snapshot)
+      defer { CanonicalPages.of(self)?.show() }
+    #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
     syncSharedElements(self, applying: true)
     defer { syncSharedElements(self, applying: false) }
@@ -389,7 +393,7 @@ extension SessionView {
     updateShortcutMenu(revision, whole, generations, rootsChanged, reordered)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
-    var touched = Set(withLanguages(revision.presented, revision))
+    var touched = Set(withTextSizeLimits(withLanguages(revision.presented, revision), revision))
     #if APPEARANCE
       for id in raisedNodes(self, revision, revision.raising) + movedChildren {
         let view = views[id]
@@ -526,7 +530,7 @@ extension SessionView {
           #else
             return false
           #endif
-        } onBlurSwap: {
+        } onViewSwap: {
           guard !whole else { return }
           gates.insert(id)
           geometry.append(id)

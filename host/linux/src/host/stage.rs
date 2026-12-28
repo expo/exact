@@ -73,6 +73,8 @@ impl<
     /// would discard it.
     pub(super) fn obey(&mut self) {
         self.drain_input();
+        #[cfg(feature = "app-surfaces")]
+        self.engine.collect_surface_messages();
         for (name, arguments) in self.engine.drain_terminal_commands() {
             self.command(&name, &arguments);
         }
@@ -274,9 +276,30 @@ impl<
             return;
         }
         #[cfg(feature = "commands")]
-        if let Some((id, edit)) = exact_core_engine::EditorCommand::read(name, arguments) {
-            self.aimed.push(Aim::Element(Aimed::Edit(edit), id));
-            return;
+        {
+            use exact_core_engine::EditorCommand;
+            if let Some((id, edit)) = EditorCommand::read(name, arguments) {
+                self.aimed.push(Aim::Element(Aimed::Edit(edit), id));
+                return;
+            }
+            // The ticket follows its command, which has no target if its arguments name no range.
+            if name == "setSelectionRange" {
+                self.aimed.push(Aim::Element(
+                    Aimed::Edit(EditorCommand::NO_RANGE),
+                    String::new(),
+                ));
+                return;
+            }
+            if name.starts_with(exact_plan::SELECTION_THEN) {
+                if let (
+                    Some(Aim::Element(Aimed::Edit(EditorCommand::Range { ticket, .. }), _)),
+                    Some(Value::Number(n)),
+                ) = (self.aimed.last_mut(), arguments.first())
+                {
+                    *ticket = *n as u32;
+                }
+                return;
+            }
         }
         let word = |at: usize| arguments.get(at).and_then(Value::as_str);
         match (name, word(0)) {
@@ -422,6 +445,10 @@ impl<
                 _ => self.find(&target),
             };
             let Some(node) = node else {
+                #[cfg(feature = "commands")]
+                if let Aimed::Edit(edit) = &name {
+                    self.decline(edit);
+                }
                 #[cfg(feature = "list-seek")]
                 if let (Aimed::Focus, Some(Aim::Row(args, Some(check)))) =
                     (name, self.aimed.last_mut())
@@ -450,7 +477,18 @@ impl<
                 }
                 Aimed::Reveal => self.reveal(node),
                 #[cfg(feature = "commands")]
-                Aimed::Edit(_) => (),
+                Aimed::Edit(edit) => self.decline(&edit),
+            }
+        }
+    }
+
+    /// Tell the action of a `setSelectionRange` that no field took it.
+    #[cfg(feature = "commands")]
+    fn decline(&mut self, edit: &exact_core_engine::EditorCommand) {
+        if let &exact_core_engine::EditorCommand::Range { ticket, .. } = edit {
+            if ticket != 0 {
+                self.engine.terminal_selected(ticket, "unavailable");
+                self.posted = true;
             }
         }
     }

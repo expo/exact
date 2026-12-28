@@ -13,6 +13,7 @@ CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
 ChildOrderStubKt.class
+ChosenHoursStubKt.class
 CompositionStubKt.class
 ContextPressStubKt.class
 DeliveryStubKt.class
@@ -55,6 +56,7 @@ ImageBlurStubKt.class
 ImageEventsStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
+InterestStubKt.class
 KeptSecretsStubKt.class
 KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
@@ -74,6 +76,7 @@ OffsetWakeStubKt.class
 OpenUrlStubKt.class
 OptionGroupsStubKt.class
 OptionLinesStubKt.class
+PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
 PointerInputStubKt.class
@@ -129,6 +132,7 @@ VideoPictureStubKt.class
 VideoPosterStubKt.class
 VirtualHitTestStubKt.class
 WheelScrollStubKt.class
+WidgetValuesStubKt.class
 WindowSchemeStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class

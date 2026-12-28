@@ -106,6 +106,12 @@ fn collection(
             declaration.name
         ));
     }
+    if exact_core_plan::native_tables::plan_uses_transfers(plan.plan()) {
+        return Err(format!(
+            "A Linux window with the collection `{}` cannot drag. Remove the drag sources and drop targets from the Linux entry, and move the item with a button.",
+            declaration.name
+        ));
+    }
     let root = map.compiled_app_root();
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
@@ -116,16 +122,25 @@ fn collection(
         return Err("Linux updates do not support collections.".into());
     }
     let drawing = drawing::setting(root)?;
-    if api::providers::reminders(plan.plan()) {
+    let reminders = api::providers::reminders(plan.plan());
+    if reminders {
         providers::check_settings(plan.plan(), drawing.is_some())?;
-        if plan.account_partition().is_some() {
-            return Err("Use scheduleLocal, cancelLocal or setAppBadge with a device-local collection on Linux. Omit the account partition.".into());
-        }
-        let app = providers::reminders(map, plan.plan(), dev, release, Some(bytes))?;
-        return Ok((app, plan.plan().clone()));
     }
     if drawing.is_some() {
         return Err("Linux drawings need an ordinary Contract app.".into());
+    }
+    if reminders || api::providers::clipboard(plan.plan()) {
+        if plan.account_partition().is_some() {
+            let uses = match reminders {
+                true => "scheduleLocal, cancelLocal or setAppBadge",
+                false => "the clipboard",
+            };
+            return Err(format!(
+                "Use {uses} with a device-local collection on Linux. Omit the account partition."
+            ));
+        }
+        let app = providers::window(map, plan.plan(), dev, release, Some(bytes))?;
+        return Ok((app, plan.plan().clone()));
     }
     let script = root.join("app.ts").exists();
     if script
@@ -170,6 +185,11 @@ fn collection(
         scopes: auth.scopes,
         callback_uri: auth.callback,
         access_secret: auth.secret,
+        token_request: auth
+            .token_request
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| format!("app.json auth.tokenRequest: {error}"))?,
     };
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
@@ -288,7 +308,7 @@ fn described(
     if api::providers::reminders(plan) {
         providers::check_settings(plan, drawing.is_some())?;
         return Ok((
-            providers::reminders(map, plan, dev, release.is_some(), None)?,
+            providers::window(map, plan, dev, release.is_some(), None)?,
             None,
         ));
     }
@@ -831,7 +851,7 @@ fn compact_pngs(images: &mut api::Images) {
     let mut files: Vec<_> = images
         .files
         .iter_mut()
-        .filter(|(path, _)| path.ends_with(".png"))
+        .filter(|(path, _)| path.to_ascii_lowercase().ends_with(".png"))
         .collect();
     files.sort_unstable_by(|(_, a), (_, b)| (a.len(), a).cmp(&(b.len(), b)));
     let mut groups: Vec<_> = files.chunk_by_mut(|a, b| a.1 == b.1).collect();

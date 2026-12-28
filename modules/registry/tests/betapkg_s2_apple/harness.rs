@@ -354,7 +354,10 @@ pub fn run_probe(
         path_str(&runtime),
     ]);
     args.push("-lExactModules".into());
-    if matches!(probe.name, "media-video" | "notifications") {
+    if matches!(
+        probe.name,
+        "media-video" | "notifications" | "photos" | "photo-provider"
+    ) {
         args.push("-lExactAppModules".into());
     }
     args.extend(include_args(probe.dir));

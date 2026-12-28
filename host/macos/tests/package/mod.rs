@@ -144,6 +144,7 @@ fn check_damaged_bundle(build_image: bool) {
         piece: String::new(),
         no_std: false,
         dsym_archive: None,
+        compiler_work: dir.path().join("work"),
         executable_bytes: 0,
         bundle_bytes: 0,
         plan_digest: String::new(),
@@ -349,8 +350,8 @@ pub(super) fn check_image_results(app: &Path, out: &Path) {
     fallback = true
   view:
     column:
-      image (fallback ? "assets/sample.png" : "assets/missing.png") width=80 height=40 load=photoLoaded error=failed
-      image "symbol:sf/star.fill" width=40 height=40 load=symbolLoaded
+      image (fallback ? "assets/sample.png" : "assets/missing.png") alt="" width=80 height=40 load=photoLoaded error=failed
+      image "symbol:sf/star.fill" alt="" width=40 height=40 load=symbolLoaded
       text `${reason} ${failures}, photo ${photos}, symbol ${symbols}`
 "#;
     fs::write(app.join("app.contract"), fixture).unwrap();

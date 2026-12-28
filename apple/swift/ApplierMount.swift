@@ -126,7 +126,7 @@ extension SessionView {
   }
   func update(
     _ id: UInt32, skipAccess: Bool = false, hold: (UIView) -> Bool = { _ in false },
-    onBlurSwap: () -> Void = {}
+    onViewSwap: () -> Void = {}
   ) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     if let editor = views[id], nativeSearchField(editor) {
@@ -177,14 +177,13 @@ extension SessionView {
         type = inlineTextType(self, n, type)
         type = textBoxType(self, id, type)
       #endif
-      if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
+      #if !CANONICAL  // The glyph view selects by the glyphs that the renderer draws.
+        if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
+      #endif
       type = foregroundTextType(self, id, type)
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
-        // Blur can switch label classes. Empty text can do so even at a fixed blur radius. So can
-        // the first pill of a text that hears a press.
-        if replacesBlurLabel(self, held, type) || replacesAtomLabel(self, held, type) {
-          onBlurSwap()
-        }
+        // A side row can change the view class without changing the node or its frame.
+        onViewSwap()
         remove(id)
       }
       #if APPEARANCE
@@ -234,7 +233,9 @@ extension SessionView {
     controlFace(id)
     applyControlFace(self, id, n.kind)
     bindPressFeedback(self, id)
-    vectorFace(id)
+    #if !CANONICAL
+      vectorFace(id)
+    #endif
     hrefFace(id)
     gestureFace(id)
     imageFace(id)
@@ -526,9 +527,6 @@ private func foregroundTextType(_: some UIView, _: UInt32, _ type: UIView.Type) 
 private func applyForegroundBlur(_: some UIView, _: UInt32) {}
 private func retireTextSelection(_: some UIView, _: UIView) {}
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
-private func replacesBlurLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
-@inline(__always)
-private func replacesAtomLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits

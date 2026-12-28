@@ -57,6 +57,16 @@ pub const ANDROID_PUSH_PROJECT: [(&str, &str); 4] = [
         include_str!("../android/push/gradle/verification-metadata.xml"),
     ),
 ];
+/// Keep push-only apps on the smaller graph. The second lock aligns shared AndroidX libraries.
+pub const ANDROID_PUSH_WITH_CREDENTIALS: [(&str, &str); 4] = [
+    ANDROID_PUSH_PROJECT[0],
+    ANDROID_PUSH_PROJECT[1],
+    (
+        "gradle.lockfile",
+        include_str!("../android/push/credentials.lockfile"),
+    ),
+    ANDROID_PUSH_PROJECT[3],
+];
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_notifications";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -612,7 +622,7 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
-                    vec!["local".into(), "dismiss".into(), "push".into(), "events".into()],
+                    vec!["local".into(), "dismiss".into(), "push".into(), "events".into(), "settings".into()],
                 ),
                 limited(
                     Target::Web,
@@ -668,7 +678,7 @@ pub fn schema() -> ModuleSchema {
                         name: "tapUrl".into(),
                         ty: TypeRef::String { max_bytes: Some(2048) },
                         optional: true,
-                        doc: "Local application path that a tap opens on iOS, Android and Linux.".into(),
+                        doc: "Local application path that a tap opens on iOS, macOS, Android and Linux.".into(),
                     },
                     FieldDecl {
                         name: "channelId".into(),
