@@ -386,6 +386,13 @@ component App:
         text "No connection. Try again."
       text note
 ---
+== lower-shared-twice
+component App:
+  view:
+    row:
+      text "Find" sharedElement="label"
+      text "Search" sharedElement="label"
+---
 == lower-lowest-param
 routes nav:
   home "/"
@@ -450,6 +457,15 @@ component Row:
   resource result = fetchPage(item, time.epochAtZero) as shape number
   view:
     text `${result}`
+---
+== lower-repeated-id
+component App:
+  view:
+    column:
+      text "First name" id="name"
+      input aria-labelledby="name" aria-label="First name"
+      text "Last name" id="name"
+      input aria-labelledby="name" aria-label="Last name"
 ---
 == lower-role-keys
 component App:

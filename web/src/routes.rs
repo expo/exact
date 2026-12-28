@@ -463,11 +463,11 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
         && (exact_paths
             || !stateful(plan)
             || !plan.routes.iter().any(|r| plan.str(r.pattern) == "/")
-            || !all_render(plan, RenderPolicy::Client))
+            || (plan.routes.iter()).any(|r| r.render == RenderPolicy::Build))
     {
         return Err(unsupported(
             "Cannot publish a single client shell",
-            "Use a stateful router at /, client-rendered routes and a pattern-capable host, or remove web_routes.client_shell",
+            "Use a stateful router at /, routes that render in the client or for a request, and a pattern-capable host, or remove web_routes.client_shell",
         ));
     }
     let mut documents = vec![];
@@ -515,11 +515,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
         } else {
             document_path(pattern)
         };
-        let sample = pattern
-            .split('/')
-            .map(|s| s.strip_prefix(':').map_or(s, |_| "__exact_param"))
-            .collect::<Vec<_>>()
-            .join("/");
+        let sample = requests::sample(pattern);
         if !parameter && pattern != "/" {
             rows.push(crate::static_pages::literal_escape_redirect_row(
                 pattern, &document,
@@ -808,7 +804,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     census.emitted_component_defs.clear();
     let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
-    crate::projection::nodes::specialize(plan, page, &mut runtime)?;
+    crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;
     js.push_str(&runtime);
     crate::list_maximum::route_helpers(plan, &mut js);
     if plan.facts.route_href.get() {

@@ -495,17 +495,21 @@ pub(crate) fn project(
                     head::settle_hidden(plan, census);
                 }
                 census.local_turn |= turned;
-                if !census.native
-                    && options.fragment.is_none()
-                    && regions::guarded_page(plan, &runner)
-                {
-                    let requested = crate::request_answers::enabled(plan, census)
+                if !census.native && options.fragment.is_none() {
+                    let requests = crate::request_answers::enabled(plan, census);
+                    let shell = requests && shared.client_shell;
+                    let requested = requests
                         && (plan.route_pattern(url))
                             .is_some_and(|i| plan.routes[i].render == RenderPolicy::Request);
-                    page.host_head.push_str(match requested {
-                        true => routes::requests::GUARDED_REQUEST_HEAD,
-                        false => routes::requests::GUARDED_HEAD,
-                    });
+                    page.host_head
+                        .push_str(match regions::guarded_page(plan, &runner) {
+                            true if requested || shell => routes::requests::GUARDED_REQUEST_HEAD,
+                            true => routes::requests::GUARDED_HEAD,
+                            false if shell && !plan.route_guards.is_empty() => {
+                                routes::requests::GUARDED_SHELL_HEAD
+                            }
+                            false => "",
+                        });
                 }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
@@ -999,6 +1003,7 @@ pub(crate) fn project_parallel(
     let facts = plan.facts.worker();
     let worker_census = census.worker();
     let raw: &exact_plan::Plan = plan;
+    let (expansions, moved) = (plan.expansions, plan.moved);
     let routing = plan.shared_routing();
     let checked_locations = plan
         .locations
@@ -1017,6 +1022,8 @@ pub(crate) fn project_parallel(
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
                     let mut plan = plan::Plan::with_facts(raw, facts());
+                    plan.expansions = expansions;
+                    plan.moved = moved;
                     #[cfg(all(test, debug_assertions))]
                     if let Some(work) = work {
                         plan.facts.publication_work = std::rc::Rc::new(census::PublicationWork {

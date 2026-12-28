@@ -214,9 +214,20 @@ fn component_needs_normalization(c: &Component) -> bool {
         Node::Empty(_) | Node::WithStyle { .. } | Node::Section { .. } | Node::MatchArms { .. } => {
             true
         }
-        Node::Element { attrs, .. } => attrs
-            .iter()
-            .any(|a| a.name == STYLE_LIST_ATTR || a.name == "bind"),
+        Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } => {
+            attrs.iter().any(|a| {
+                a.name == STYLE_LIST_ATTR
+                    || a.name == "bind"
+                    || (tag == "input" && a.name == "multiple")
+            }) || positional
+                .iter()
+                .any(|word| crate::ast::is_input_multiple(tag, word))
+        }
         _ => false,
     });
     let has_vnext_stmt = c.actions.iter().any(|a| stmts_have_match_arms(&a.body));
@@ -897,7 +908,7 @@ fn normalize_component(
     // 2. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
 
-    desugar_binds(c, pairs)?;
+    desugar_binds(c, pairs, shapes)?;
 
     // 2b. Attach `chrome` `title`/`bar` on single-element route roots pre-inlining so dynamic
     //     references to props/state/resources get rewritten by `rewrite_component_outcomes` and

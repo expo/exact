@@ -41,12 +41,59 @@ public final class ExactAppSurface extends ExactWorldSurface implements TextureV
     private static native void nativeSetArgs(long handle, byte[] args);
     private static native String nativeTakeMessage(long handle);
 
+    private static native void nativeSetReading(long handle, boolean reading);
+    private static native String nativeTakeDescription(long handle);
+
+    public void setReading(boolean reading) {
+        synchronized (handleLock) {
+            if (handle != 0) nativeSetReading(handle, reading);
+        }
+    }
+
+    public String takeDescription() {
+        synchronized (handleLock) {
+            return handle == 0 ? null : nativeTakeDescription(handle);
+        }
+    }
+
+    private static native void nativePointer(long handle, int action, int slot, float x, float y);
+    private static native void nativePinch(long handle, int action, float x, float y, float scale);
+    private static native void nativeWheel(long handle, float x, float y, float dx, float dy);
+
+    public void pointer(int action, int slot, float x, float y) {
+        synchronized (handleLock) {
+            if (handle != 0) nativePointer(handle, action, slot, x, y);
+        }
+    }
+
+    public void pinch(int action, float x, float y, float scale) {
+        synchronized (handleLock) {
+            if (handle != 0) nativePinch(handle, action, x, y, scale);
+        }
+    }
+
+    public void wheel(float x, float y, float dx, float dy) {
+        synchronized (handleLock) {
+            if (handle != 0) nativeWheel(handle, x, y, dx, dy);
+        }
+    }
+
+    public interface Glyphs {
+        byte[] draw(String family, int weight, boolean italic, float size, String cluster);
+    }
+
+    private final Glyphs glyphs;
     private final Runnable heard;
 
+    private byte[] onNativeGlyph(String family, int weight, boolean italic, float size, String cluster) {
+        return glyphs.draw(family, weight, italic, size, cluster);
+    }
+
     /** {@code heard} runs on the surface's frame thread, and says that a message waits. */
-    public ExactAppSurface(Activity activity, String name, Listener listener, Runnable heard) {
+    public ExactAppSurface(Activity activity, String name, Listener listener, Runnable heard, Glyphs glyphs) {
         super(activity, listener);
         this.heard = heard;
+        this.glyphs = glyphs;
         open(name);
         // The renderer waits for insets. The page has already applied them to the canvas.
         canvasInsets(Insets.NONE);

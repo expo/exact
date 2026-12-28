@@ -120,7 +120,7 @@ export const sections: NavSection[] = [
           'give-a-module-a-server-address': 'Set the address in .env, read it in app.ts and hand it to the module, on the web, iOS, Android and macOS.',
           'reuse-a-swift-package-result': "Convert a Swift package's own type to the type Exact generates, and keep SQLiteData inside a static framework.",
           'build-for-a-phone': 'Build an unsigned IPA or a test-signed APK for a preview, and sign a development build for your own iPhone.',
-          'build-a-widget': 'Give each host a native view with the same props and events, open a SwiftUI Settings scene on a Mac, show a hosted page on iOS and fit an HTML note.',
+          'build-a-widget': 'Give each host a native view with the same props and events, open a SwiftUI Settings scene on a Mac, show a camera prompt on iPhone Duo and fit an HTML note.',
           'ask-for-access': 'Declare a capability, approve its grant, request permission from a foreground action and record a route on iOS.',
           'open-a-link-in-the-app': 'Give a custom URL scheme a route in app.json, and read the original link when that route opens.',
           'rebuild-after-a-native-edit': 'See which Swift, Kotlin and provider edits can reuse the built host, and which changes need a fresh build.',
@@ -574,7 +574,7 @@ export const sections: NavSection[] = [
         split: true,
         sectionDescriptions: {
           'identity-and-install': "Set the app's identity, name, icons, launch colors, appearance and store categories in app.json.",
-          'system-integration': 'Declare shortcuts, URL schemes, file types, share targets, Live Activities and in-app purchases. Add Edit Widget menus or embed a SwiftUI WidgetBundle on iOS.',
+          'system-integration': 'Declare shortcuts, URL schemes, file types, share targets, widgets, Live Activities and in-app purchases. Add Edit Widget menus or embed a SwiftUI WidgetBundle on iOS.',
           'packages-and-modules': 'Name the packages and native modules an app links, their settings, hatch words and data attributes.',
           'module-capabilities': 'Grant a module capability such as the camera, the clipboard or push notifications in app.json.',
           'grant-lines': 'Check which grants work in named TypeScript sources and look up the syntax for data module grants.',

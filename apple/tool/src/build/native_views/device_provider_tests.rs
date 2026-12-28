@@ -2,6 +2,7 @@ use super::*;
 
 const APP: &str = r#"use { AddressEntry, findContacts } from "local/contacts"
 use listFiles from "local/storage"
+use gamepadShortcuts from "local/gamepad"
 use addReminder from "local/reminders"
 use { requestCamera, camera-preview } from "local/camera"
 use { startListening, stopListening } from "local/speech"
@@ -16,6 +17,8 @@ component App:
   mutation words as shape string
   mutation reading as shape SpeechUtteranceInfo
   resource word = speechSynthesisState() as shape SpeechSynthesisState
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
+  state phase = "starting"
   state message = ""
   action search:
     send names = listFiles(cache=false)
@@ -24,6 +27,12 @@ component App:
     send reminder = addReminder(title="Read", timeZone="America/Los_Angeles", year=2028, month=2, day=29, hour=16, minute=30)
   action enable:
     send allowed = requestCamera()
+  action update(value: string):
+    phase = value
+  action shoot:
+    camera-preview.shutter(target="finder")
+  action again:
+    camera-preview.retake(target="finder")
   action listen:
     send listening = startListening(locale="en-US")
   action finish:
@@ -44,7 +53,10 @@ component App:
       button "Read" press=read
       button "Stop" press=stop
       text word.utterance
-      camera-preview(width="100%", height=160, unavailable=unavailable)
+      text shortcuts.length.toString()
+      camera-preview(id="finder", front=true, phase=update, width="100%", height=160, unavailable=unavailable)
+      button "Shoot" press=shoot disabled=(phase != "live")
+      button "Retake" press=again disabled=(phase != "review")
       text message
 "#;
 
@@ -53,6 +65,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let app = dir.path();
     for name in [
         "contacts",
+        "gamepad",
         "reminders",
         "camera",
         "speech",
@@ -68,7 +81,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     }
     let manifest = serde_json::json!({
         "app":{"name":"Device","id":"dev.exact.device"},
-        "packages":["local/contacts", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
+        "packages":["local/contacts","local/gamepad", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
         "grants":["contacts.read","reminders.write","media.camera","speech.recognize","media.microphone","storage.files"],
         "apple":{"permissions":{
             "NSContactsUsageDescription":"Find a delivery contact.",
@@ -93,7 +106,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
             macos(&plan, app)
         }
         .unwrap();
-        assert_eq!(selected.providers.len(), 6);
+        assert_eq!(selected.providers.len(), 7);
         assert_eq!(selected.purposes.len(), 5);
         assert!(selected.calls && selected.views);
         check(host, &selected);
@@ -153,6 +166,122 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let selected = macos(&plan, app).unwrap();
     assert!(selected.providers[0].sources.contains(&encoder));
     check("macos", &selected);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn camera_scene_routing() {
+    let app = fs::read_to_string(root().join("apple/swift/App.swift")).unwrap();
+    let native =
+        fs::read_to_string(root().join("apple/native-views/NativeViewHost.swift")).unwrap();
+    let start = app.find("  func application(").unwrap();
+    let method = app[start..].split_once("\n}").unwrap().0;
+    let hooks = app
+        .lines()
+        .chain(native.lines())
+        .filter(|line| line.contains("func ownsScene("))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+class UIApplication {{}}
+class UIScene {{ class ConnectionOptions {{}} }}
+enum Role {{ case windowApplication, accessory }}
+class UISceneConfiguration {{
+  var delegateClass: AnyClass?
+  init(name: String, sessionRole: Role) {{}}
+}}
+class UISceneSession {{
+  var role = Role.windowApplication
+  let configuration = UISceneConfiguration(name: "System", sessionRole: .accessory)
+}}
+class SceneDelegate {{}}
+func appSceneDelegate(_ type: AnyClass) -> AnyClass {{ type }}
+{hooks}
+class AppDelegate {{
+{method}
+}}
+let session = UISceneSession()
+func connect() -> UISceneConfiguration {{
+  AppDelegate().application(UIApplication(), configurationForConnecting: session, options: .init())
+}}
+precondition(connect().delegateClass === SceneDelegate.self)
+session.role = .accessory
+precondition(connect() === session.configuration)
+precondition(session.configuration.delegateClass == nil)
+"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.swift");
+    fs::write(&file, source).unwrap();
+    assert!(std::process::Command::new("swift")
+        .arg(file)
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Xcode 27.1 or later and both Apple SDKs"]
+fn camera_prompt_guide() {
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let section = guide
+        .split_once("### Show a sentence on the outer display of iPhone Duo")
+        .unwrap()
+        .1
+        .split_once("\n## ")
+        .unwrap()
+        .0;
+    let mut swift = section
+        .split("```swift\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0);
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let camera = app.join("modules/camera");
+    for (file, content) in local::install::files("camera").unwrap() {
+        let path = camera.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let manifest = serde_json::json!({
+        "app":{"name":"Prompt","id":"dev.exact.prompt"},
+        "packages":["local/camera"],
+        "grants":["media.camera"],
+        "apple":{"permissions":{"NSCameraUsageDescription":"Show the rear camera during practice."}}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        section
+            .split_once("```contract\n")
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0,
+    )
+    .unwrap();
+    let literal = |prefix: &str| section.split('`').find(|s| s.starts_with(prefix)).unwrap();
+    let schema = camera.join("module.contract");
+    let mut contract = fs::read_to_string(&schema).unwrap();
+    contract.push_str(&format!("\n    {}\n", literal("prop sentence")));
+    fs::write(schema, contract).unwrap();
+    let provider = camera.join("apple/Provider.swift");
+    let mut source = fs::read_to_string(&provider).unwrap().replace(
+        "AVCaptureDevice.default(for: .video)",
+        literal("previewCamera()"),
+    );
+    source.insert_str(
+        source.find("private final class Surface").unwrap(),
+        swift.next().unwrap(),
+    );
+    for marker in ["  let image =", "  override func destroy()"] {
+        source.insert_str(source.find(marker).unwrap(), swift.next().unwrap());
+    }
+    fs::write(provider, source).unwrap();
+    compile_app(app);
 }
 
 fn dictionary_app() -> (tempfile::TempDir, Packages) {
@@ -515,6 +644,13 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 #[test]
 fn speech_stop_waits_for_the_last_words() {
     run_installed("speech", include_str!("../../../tests/SpeechTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gamepad_shortcuts_follow_the_connected_profiles() {
+    let provider = provider_source("gamepad").replace("GCController.controllers()", "[initial]");
+    run_provider(include_str!("../../../tests/GamepadTest.swift"), &provider);
 }
 
 #[cfg(target_os = "macos")]
@@ -890,4 +1026,67 @@ extension CaptionLabel {
             fs::read_to_string(provider.join("macos/FitCaption.swift")).unwrap()
         ),
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the installed camera state with a stand-in lens"]
+fn camera_review_keeps_the_shot_until_retake() {
+    run_provider(
+        include_str!("../../../tests/CameraPreview.swift"),
+        &fs::read_to_string(root().join("modules/schema/src/local/install/camera/Preview.swift"))
+            .unwrap(),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gallery_saves_only_a_readable_image_after_authorization() {
+    run_installed("gallery", include_str!("../../../tests/GalleryTest.swift"));
+}
+
+#[test]
+fn gallery_requires_add_access_on_both_mobile_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("gallery").unwrap() {
+        let path = app.join("modules/gallery").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use saveImage from "local/gallery"
+component App:
+  mutation result as shape string
+  action keep:
+    send result = saveImage(path="app:/data/edit.png")
+  view:
+    button "Save" press=keep
+"#,
+    )
+    .unwrap();
+    for approved in [false, true] {
+        let manifest = serde_json::json!({
+            "app":{"name":"Gallery","id":"dev.exact.gallery"},
+            "packages":["local/gallery"],
+            "grants":if approved {vec!["device.photos-add"]} else {vec![]},
+            "apple":{"permissions":{"NSPhotoLibraryAddUsageDescription":"Save an edited copy."}}
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        for host in ["ios", "android"] {
+            let result = contract::compile_path_ported_for_target(&entry, host);
+            if approved {
+                result.unwrap();
+            } else {
+                let error = result.err().unwrap();
+                assert!(
+                    error.iter().any(|e| e.id == "manifest-grant-missing"
+                        && e.message == "Add `device.photos-add` to grants in app.json."),
+                    "{error:?}"
+                );
+            }
+        }
+    }
 }

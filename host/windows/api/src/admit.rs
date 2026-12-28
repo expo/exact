@@ -818,6 +818,12 @@ impl Report<'_> {
                 return self.refuse(message, Some(site));
             }
             None if !ANY.contains(&style) => {
+                if style == StyleId::MaxTextSize {
+                    return self.refuse(
+                        "Omit `-exact-max-text-size` from the Windows entry. Let the row wrap with `flex-wrap=\"wrap\"`.".into(),
+                        Some(site),
+                    );
+                }
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
                     message.push_str(" Remove `rotate` from the Windows entry.");
@@ -1025,6 +1031,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
                 } else if handler.event == EventKind::Compositionstart {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
+                } else if handler.event == EventKind::Blur && owner.is_some_and(|n| {
+                    literal(plan, &plan.node(NodesId(n as u32)), PropId::InputMode)
+                        .is_some_and(|mode| mode.eq_ignore_ascii_case("decimal"))
+                }) {
+                    "Windows does not deliver `blur`, which numeric `bind` with `inputmode=\"decimal\"` needs. Bind a string and call `parseNumber` from a button action.".into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
                 } else if handler.event == EventKind::Accessibilityfocuschange {

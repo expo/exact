@@ -91,6 +91,9 @@
 -keep class exact.android.CompositionNative {
     public static native <methods>;
 }
+-keep class exact.android.RustSources {
+    public static native <methods>;
+}
 -keep class exact.android.Native {
     public static native <methods>;
     public static <methods>;
@@ -154,6 +157,7 @@
 -keep class dev.exact.shell.ExactAppSurface {
     private static native <methods>;
     private void onNativeMessage();
+    private byte[] onNativeGlyph(java.lang.String, int, boolean, float, java.lang.String);
 }
 -keep class exact.android.SurfaceNative {
     public static native <methods>;

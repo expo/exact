@@ -4,36 +4,92 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 45] = [
-    ("only_one", "mounted.count { !it.ending } < 4", "mounted.isEmpty()"),
-    ("failed_pane_counts", "mounted.count { !it.ending } < 4", "mounted.size < 4"),
+const SEEDS: [(&str, &str, &str); 65] = [
+    ("page_key", "!focused || !page.isFocused", "!page.isFocused"),
+    ("back_touch", "page.predictiveBackTakes(event)", "false"),
+    ("page_hears_all", "page.handleTouch(event, hit.scrolling())", "page.handleTouch(event, null)"),
+    ("page_keeps_scroll", "    fun cancel() {\n        unwatch()\n", "    fun cancel() {\n"),
+    ("pinch_keeps_scroll", "            unwatch()\n            pinch", "            pinch"),
+    ("contact_returns", "        ended = true\n    }\n}", "    }\n}"),
+    ("pause_keeps_contact", "        page.cancelSurfaces()\n        resumed", "        resumed"),
+    ("covered_key", "        cancel()\n        releaseKeys()\n    }\n\n", "        cancel()\n    }\n\n"),
+    ("press_keeps_key", "                releaseKeys()\n                return false", "                return false"),
+    ("field_keeps_key", "if (!gained) for (view in surfaces) view.input.releaseKeys()", "Unit"),
+    ("window_keeps_key", "            current.view.input.releaseKeys()\n", ""),
+    ("released_twice", "        held.clear()\n", ""),
+    ("index_as_id", "event.findPointerIndex(finger.id)", "0"),
+    ("window_point", "x / page.density, y / page.density", "x, y"),
+    ("scroll_keeps_contact", "if (page.draggingScroll)", "if (false)"),
+    ("pinch_keeps_contact", "            pointers(MotionEvent.ACTION_CANCEL)\n", ""),
+    ("repeated_text", "if (description == text) return", "Unit"),
+    ("old_generation", "page.scene.nodes[row.node]?.let(::matches) == true", "page.scene.nodes[row.node] != null"),
+    ("lost_reader", "surface.setReading(it)", "Unit"),
+    ("one_pane_hears", "mounted.count { it.view.input.touch(event) } > 0", "mounted.any { it.view.input.touch(event) }"),
+    (
+        "only_one",
+        "mounted.count { !it.ending } < 4",
+        "mounted.isEmpty()",
+    ),
+    (
+        "failed_pane_counts",
+        "mounted.count { !it.ending } < 4",
+        "mounted.size < 4",
+    ),
     (
         "outgoing_pane_counts",
         "if (shown.none(current.row::isSame)) unmount(current)",
         "if (shown.none(current.row::isSame)) activity.postOwnerResult { unmount(current) }",
     ),
-    ("first_texture", "surfaces.find { it.matches(node) }", "surfaces.firstOrNull()"),
-    ("first_recipient", "ExactWorldSurface.POST_ACCEPTED -> continue", "ExactWorldSurface.POST_ACCEPTED -> return"),
+    (
+        "first_texture",
+        "surfaces.find { it.matches(node) }",
+        "surfaces.firstOrNull()",
+    ),
+    (
+        "first_recipient",
+        "ExactWorldSurface.POST_ACCEPTED -> continue",
+        "ExactWorldSurface.POST_ACCEPTED -> return",
+    ),
     ("no_scale", "canvas.scale(width / w, height / h)", "Unit"),
-    ("failure_keeps_view", "                        unmount(next)\n", ""),
-    ("cached_parent", "page.scene.markAncestors(row.node, ancestors)", "Unit"),
+    (
+        "failure_keeps_view",
+        "                        unmount(next)\n",
+        "",
+    ),
+    (
+        "cached_parent",
+        "page.scene.markAncestors(row.node, ancestors)",
+        "Unit",
+    ),
     ("old_parent", "ancestors.clear()", "Unit"),
     ("wrong_mount", " && node.generation == row.generation", ""),
-    ("cached_frame", "        dirty()\n        super.", "        super."),
+    (
+        "cached_frame",
+        "        dirty()\n        super.",
+        "        super.",
+    ),
     ("no_size", "texture.layout(0, 0, w, h)", "Unit"),
     ("square", "if (corners != null) clipPath(corners)", "Unit"),
-    ("no_clip", "if (!ready) canvas.clipRect(0f, 0f, 0f, 0f)", "Unit"),
+    (
+        "no_clip",
+        "if (!ready) canvas.clipRect(0f, 0f, 0f, 0f)",
+        "Unit",
+    ),
     ("no_invalidation", "        invalidate()\n", ""),
     ("no_draw", "        texture.draw(canvas)", "        Unit"),
     ("stalled", "current.texture.draw(canvas)", "Unit"),
     ("no_limit", "w > limit || h > limit", "false"),
-    ("changed_args", "current != null -> current.surface.setArgs(row.args)", "current != null -> Unit"),
     (
-        "first_args",
-        "        next.surface.setArgs(row.args)\n",
-        "",
+        "changed_args",
+        "current != null -> current.surface.setArgs(row.args)",
+        "current != null -> Unit",
     ),
-    ("mounts_again", "if (shown.none(current.row::isSame))", "if (shown.none { it.isSame(current.row) && it.args.contentEquals(current.row.args) })"),
+    ("first_args", "        next.surface.setArgs(row.args)\n", ""),
+    (
+        "mounts_again",
+        "if (shown.none(current.row::isSame))",
+        "if (shown.none { it.isSame(current.row) && it.args.contentEquals(current.row.args) })",
+    ),
     ("generation", " && generation == other.generation", ""),
     (
         "args_after_posts",
@@ -51,14 +107,34 @@ const SEEDS: [(&str, &str, &str); 45] = [
         "            failed = failed || why != null\n",
         "",
     ),
-    ("no_retry", "for (current in mounted) retry(current.report)", "Unit"),
-    ("no_retry_of_a_refusal", "for (report in ended) retry(report)", "Unit"),
-    ("endless_retry", "ended = ended.filter { shown.any(it.row::isSame) }", "Unit"),
+    (
+        "no_retry",
+        "for (current in mounted) retry(current.report)",
+        "Unit",
+    ),
+    (
+        "no_retry_of_a_refusal",
+        "for (report in ended) retry(report)",
+        "Unit",
+    ),
+    (
+        "endless_retry",
+        "ended = ended.filter { shown.any(it.row::isSame) }",
+        "Unit",
+    ),
     ("no_drain", "        if (gave) activity.drainOwner()\n", ""),
     ("lives_on", "        last.surface.onDestroy()\n", ""),
     ("view_stays", "        root.removeView(last.view)\n", ""),
-    ("fifth_is_silent", "                        hear(report)\n                    }\n                }\n            }", "                    }\n                }\n            }"),
-    ("refused_again", "ended.any { it.row.isSame(row) } -> continue", "false -> continue"),
+    (
+        "fifth_is_silent",
+        "                        hear(report)\n                    }\n                }\n            }",
+        "                    }\n                }\n            }",
+    ),
+    (
+        "refused_again",
+        "ended.any { it.row.isSame(row) } -> continue",
+        "false -> continue",
+    ),
     ("any_name", "current.row.name != name || ", ""),
     ("silent_drop", "\"its earlier messages wait\"", "return"),
     ("after_the_end", "        if (destroyed) return\n", ""),
@@ -67,7 +143,11 @@ const SEEDS: [(&str, &str, &str); 45] = [
         "        if (started) next.surface.onStart()\n",
         "",
     ),
-    ("no_stop", "for (current in mounted) current.surface.onStop()", "Unit"),
+    (
+        "no_stop",
+        "for (current in mounted) current.surface.onStop()",
+        "Unit",
+    ),
     (
         "no_first_turn",
         "        activity.owner.execute { activity.sessionHandle.takeIf { it != 0L }?.let(::turned) }\n",
@@ -78,10 +158,26 @@ const SEEDS: [(&str, &str, &str); 45] = [
         "        if (!::activity.isInitialized) return\n",
         "",
     ),
-    ("never_ready", "if (next in mounted) next.view.ready = true", "Unit"),
-    ("old_picture", "if (next in mounted) next.view.ready = true", "page.surfaces.firstOrNull()?.ready = true"),
-    ("revive_after_failure", "                        ended = ended + report\n", ""),
-    ("picture_after_unmount", "page.changeSurface(last.view, false)", "Unit"),
+    (
+        "never_ready",
+        "if (next in mounted) next.view.ready = true",
+        "Unit",
+    ),
+    (
+        "old_picture",
+        "if (next in mounted) next.view.ready = true",
+        "page.surfaces.firstOrNull()?.ready = true",
+    ),
+    (
+        "revive_after_failure",
+        "                        ended = ended + report\n",
+        "",
+    ),
+    (
+        "picture_after_unmount",
+        "page.changeSurface(last.view, false)",
+        "Unit",
+    ),
 ];
 
 /// Each seeded copy has a package of its own, so one compile holds them all.
@@ -101,7 +197,8 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
         .args(
             [
-                "Android", "Context", "Graphics", "Layout", "Log", "Surface", "View",
+                "Access", "Android", "Clock", "Context", "Graphics", "Layout", "Log", "Surface",
+                "View",
             ]
             .map(|n| doubles.join(format!("{n}.kt"))),
         );
@@ -157,4 +254,44 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         let refused = !output.status.success() && why.contains("SurfaceHostTestKt.main");
         assert!(refused, "{name} was not refused\n{why}");
     }
+}
+
+#[test]
+#[ignore = "compiles the surface rasterizer with kotlinc and runs it on the JVM"]
+fn surface_glyphs_use_the_page_fonts_and_encode_the_bitmap() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let hybrid = repo_root().join("android/hybrid");
+    let stage = TempDir(std::env::temp_dir().join(format!("exact-glyphs-{}", std::process::id())));
+    fs::create_dir(&stage.0).unwrap();
+    let jar = stage.0.join("glyphs.jar");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stdlib)
+            .arg(hybrid.join("app/src/main/java/exact/android/world/SurfaceNative.kt"))
+            .args(
+                [
+                    "Access",
+                    "Android",
+                    "Context",
+                    "Graphics",
+                    "Log",
+                    "Surface",
+                    "View",
+                    "GlyphTest",
+                ]
+                .map(|n| hybrid.join(format!("tests/jvm/surface/{n}.kt"))),
+            )
+            .arg("-d")
+            .arg(&jar),
+        "kotlinc GlyphTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&jar, &stdlib]).unwrap())
+            .arg("exact.android.GlyphTestKt"),
+        "java GlyphTest",
+    );
 }

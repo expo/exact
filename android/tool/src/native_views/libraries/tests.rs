@@ -630,6 +630,8 @@ fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
 #[test]
 fn seeded_protected_components_match_the_whole_declaration() {
     let xml = r#"
+        <provider android:name="sdk.Share" android:authorities="${applicationId}.share"
+            android:exported="false" android:grantUriPermissions="true"/>
         <provider android:name="sdk.Sync" android:authorities="${applicationId}.sync"
             android:enabled="false" android:exported="true" android:grantUriPermissions="false">
             <intent-filter><action android:name="sdk.SYNC"/></intent-filter>
@@ -656,6 +658,10 @@ fn seeded_protected_components_match_the_whole_declaration() {
     assert!(linked.contains("ExactDocumentActivity") && linked.contains("sdk.Entry"));
     for (value, changed) in [
         (".sync", ".other"),
+        (
+            r#"grantUriPermissions="true""#,
+            r#"grantUriPermissions="false""#,
+        ),
         (r#"exported="true""#, r#"exported="false""#),
         ("local", "remote"),
         ("sdk.INSTALL", "sdk.RUN"),
@@ -670,6 +676,10 @@ fn seeded_protected_components_match_the_whole_declaration() {
     }
     for unsafe_xml in [
         xml.replace(r#"android:permission="android.permission.DUMP""#, ""),
+        xml.replace(
+            r#"grantUriPermissions="false""#,
+            r#"grantUriPermissions="true""#,
+        ),
         xml.replace("sdk.SYNC", "android.intent.action.MAIN"),
         xml.replace(r#"enabled="false""#, r#"enabled="true""#),
         xml.replace("sdk.Entry", "sdk.Rationale"),

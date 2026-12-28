@@ -127,7 +127,7 @@ class ExactCanvasView(
             val hit = if ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && origin != 0 && event.actionMasked == MotionEvent.ACTION_DOWN) {
                 hitTest(event.x / density, event.y / density).also {
                     if (it.nativeViewId != origin) return@routeCanvasTouch false
-                }
+                }.let { fieldHit ?: it }
             } else fieldHit
             processTouch(event, hit)
         }
@@ -246,6 +246,7 @@ class ExactCanvasView(
         reports.discardAuthored(renderRootOverride, capturedScroll)
         if (LAYOUT_PANS) gestures.refreshLayoutPans(downHit)
         if (POINTER_EVENTS) pointers.recheck()
+        if (APP_SURFACES) recheckSurfaces()
         if (lastGesturesVersion != scene.gesturesVersion) {
             lastGesturesVersion = scene.gesturesVersion
             val hadHandoff = gestures.handoffPointerId >= 0
@@ -320,6 +321,12 @@ class ExactCanvasView(
         if (CONTEXT_MENUS) scene.dropContext(this)
     }
 
+    /** Neither an element nor a GPU surface hears more of the touch. */
+    internal fun takeAwayPointers() {
+        if (POINTER_EVENTS) pointers.takeAway()
+        if (APP_SURFACES) cancelSurfaces()
+    }
+
     internal fun cancelActiveInteractionForPredictiveBack() {
         if (KEYBOARD_DISMISSAL) scene.keyboardDismissal.dragEnded(0f)
         if (SCROLL_DRAGS) drags?.ended()
@@ -327,7 +334,7 @@ class ExactCanvasView(
         if (PULL_REFRESH) scene.cancelPull(this)
         if (SCROLL_ZOOM) scene.cancelZoomTouch(this)
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
-        if (POINTER_EVENTS) pointers.takeAway()
+        takeAwayPointers()
         cancelActivePress()
         releaseVelocityTracker()
         if (dragging) reportVelocity(0f)
@@ -486,7 +493,7 @@ class ExactCanvasView(
             val newY = end?.second ?: if (!across || landing != null) {
                 // A reveal animates toward an offset in the new document.
                 val start = if (landing != null) 0f else scene.scrollStart(node, false)
-                val shift = if (SCROLL_SNAP && landing == null) scene.glideY else 0f
+                val shift = if (SCROLL_SNAP && landing == null) scene.glideShift(node, start) else 0f
                 (scroller.currY / density + shift).coerceIn(start, scene.scrollLimit(node, false))
             } else node.scrollY
             val moved = newX != node.scrollX || newY != node.scrollY
@@ -1414,7 +1421,7 @@ class ExactCanvasView(
     /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
-        if (POINTER_EVENTS && !active) pointers.takeAway()
+        if (!active) takeAwayPointers()
         if (INTEREST && !active) endHint()
         ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
@@ -1424,7 +1431,7 @@ class ExactCanvasView(
         // Go on, before the next draw, with the keyframes that nobody could see.
         if (KEYFRAMES && visibility == VISIBLE) gestures.syncFromScene()
         if (LAYOUT_PANS && visibility != VISIBLE) gestures.cancelLayoutPan(downHit, drain = true)
-        if (POINTER_EVENTS && visibility != VISIBLE) pointers.takeAway()
+        if (visibility != VISIBLE) takeAwayPointers()
         if (INTEREST && visibility != VISIBLE) endHint()
         ax.onSurfaceVisibilityChanged(visibility == VISIBLE)
     }

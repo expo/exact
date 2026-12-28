@@ -1612,6 +1612,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
+ "exact-engine-carrier",
  "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1644,6 +1645,22 @@ dependencies = [
  "tempfile",
  "toml",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "exact-android-widget"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-plan",
+ "exact-plan-observe",
+ "exact-scene",
+ "exact-schema",
+ "jni",
 ]
 
 [[package]]
@@ -2603,11 +2620,13 @@ name = "exact-engine-carrier"
 version = "0.1.0"
 dependencies = [
  "exact-canvas-fixture",
+ "exact-core-plan",
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-logic-abi",
  "exact-module-schema",
+ "exact-plan",
  "getrandom 0.4.4",
  "miow",
  "serde",
@@ -3407,6 +3426,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-module-schema",
  "exact-native-cache",
  "exact-origin-start",
  "exact-pkg-webview",
@@ -4101,6 +4121,7 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "getrandom 0.4.4",
+ "imagesize",
  "libc",
  "png",
  "rustix",
@@ -4206,6 +4227,7 @@ dependencies = [
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
+ "exact-pkg-clipboard",
  "exact-plan",
  "exact-plan-observe",
  "exact-route",
