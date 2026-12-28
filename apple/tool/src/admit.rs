@@ -643,7 +643,7 @@ pub fn check_ios_plan(
     is_origin: bool,
     check_links: bool,
 ) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
-    check_ios_product(plan, app_dir, is_origin, false, check_links)
+    check_ios_product(plan, app_dir, is_origin, false, check_links, false)
 }
 
 /// Only a checked account partition has a door to fill stream headers.
@@ -653,6 +653,7 @@ pub fn check_ios_product(
     is_origin: bool,
     account: bool,
     check_links: bool,
+    release: bool,
 ) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
     let app_error = |key, message, guidance| IosAdmissionRefusal {
         key,
@@ -719,10 +720,9 @@ pub fn check_ios_product(
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
-    if let Err(message) = build::streams::rows(&manifest, plan, standalone, shares && account, true)
-    {
-        refusals.push(app_error(Some("event_streams".into()), message, None));
-    }
+    let stream =
+        build::streams::ios_refusal(&manifest, plan, standalone, shares && account, release);
+    refusals.extend(stream);
     if let Err(message) = build::clipboard::select(plan, &manifest.json, standalone) {
         let key = if exact_core_plan::copy_image_required(plan) {
             "command.copyImage"

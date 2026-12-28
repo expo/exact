@@ -860,6 +860,7 @@ fn check_report(
             }
         }
         let app_dir = map.compiled_app_root();
+        let release = request.flags.get("release") == Some(&true);
         let manifest_file;
         if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
             // Play's worker takes the icon from `--icon` and sets its own version.
@@ -1076,7 +1077,14 @@ fn check_report(
                     );
                 }
             }
-            match ios::check_ios_product(&plan, app_dir, is_origin, account, engine_admitted) {
+            match ios::check_ios_product(
+                &plan,
+                app_dir,
+                is_origin,
+                account,
+                engine_admitted,
+                release,
+            ) {
                 Err(errors) => {
                     for error in errors {
                         if let Some(mut range) = error.range {
@@ -1159,7 +1167,7 @@ fn check_report(
             );
         }
         if !is_origin {
-            findings.extend(admit::app_module(&ctx, request.verb));
+            findings.extend(admit::app_module(&ctx, request));
             findings.extend(admit::android_driver(&ctx, request.verb));
         }
         if host == "linux" {
@@ -1180,6 +1188,7 @@ fn check_report(
                 }
             }
         }
+        let mut android_queries = false;
         let previous = findings.len();
         let mut in_app_module = Vec::new();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
@@ -1288,6 +1297,7 @@ fn check_report(
                     }
                 }
             }
+            android_queries = matches!(queries, Ok(true));
             if let Err(message) = queries {
                 refuse(
                     message,
@@ -1363,6 +1373,7 @@ fn check_report(
                 is_origin,
                 account,
                 engine_admitted,
+                release,
             ) {
                 for r in refusals {
                     if let Some(mut range) = r.range {
@@ -1393,6 +1404,9 @@ fn check_report(
             refuse(r.message, r.key, r.guidance, sites);
         }
         findings.append(&mut in_app_module);
+        if release && !findings.iter().any(is_error) {
+            findings.extend(admit::release_inputs(&ctx, is_origin, android_queries));
+        }
         if let Some(Err(why)) = map.admitted_manifest().map(|(m, _)| {
             m.check_files(app_dir, host)
                 .and_then(|()| m.check_assets(app_dir, host, &plan))

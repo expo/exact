@@ -855,3 +855,92 @@ fn macos_explains_why_it_ignores_a_text_size_limit() {
         }
     }
 }
+
+fn release_refusal(
+    host: &str,
+    source: &str,
+    manifest: Option<&str>,
+    reasons: &[&str],
+    lines: &[usize],
+) {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    if let Some(json) = manifest {
+        std::fs::write(app.path().join("app.json"), json).unwrap();
+    }
+    let run = |verb: &str, release| {
+        let mut args = vec![verb.to_owned(), host.to_owned()];
+        if release {
+            args.push("--release".into());
+        }
+        crate::run(&args, app.path())
+    };
+    let plain = run("check", false);
+    assert_eq!(plain.exit_code, 0, "{host}: {:?}", plain.findings);
+    let refused = |out: exact_op::Envelope| {
+        assert_ne!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let [finding] = out.findings.as_slice() else {
+            panic!("{host}: {:?}", out.findings);
+        };
+        for reason in reasons {
+            assert!(finding.message.contains(reason), "{host}: {finding:?}");
+        }
+        finding.clone()
+    };
+    let finding = refused(run("check", true));
+    // The Mac builder checks for macOS before reading the app.
+    if host != "macos" || cfg!(target_os = "macos") {
+        let built = refused(run("build", true));
+        assert_eq!(built.message, finding.message);
+        assert_eq!(built.range, finding.range);
+        assert_eq!(built.related, finding.related);
+    }
+    let sites = finding
+        .range
+        .iter()
+        .chain(finding.related.iter().map(|r| &r.range));
+    let actual: Vec<_> = sites
+        .map(|range| {
+            assert_eq!(range.file, "app.contract");
+            range.line
+        })
+        .collect();
+    assert_eq!(actual, lines);
+}
+
+#[test]
+fn release_refuses_unanswered_mobile_calls() {
+    let source = include_str!("../../../apple/tool/tests/unanswered.contract");
+    for host in ["ios", "android"] {
+        release_refusal(host, source, None, &["board", "nearest", "app.ts"], &[4, 5]);
+    }
+}
+
+#[test]
+fn release_refuses_a_development_socket() {
+    let source = r#"source updates() -> string:
+  url "ws://127.0.0.1/updates"
+component App:
+  resource value = updates() as shape string else empty()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    text `${count} ${value}`
+"#;
+    let manifest = r#"{"app":{"id":"dev.exact.live","name":"Live"},"grants":["net.websocket ws://127.0.0.1"],"event_streams":{"value":{"on_event":"record"}}}"#;
+    for host in ["ios", "macos"] {
+        release_refusal(host, source, Some(manifest), &["needs wss://"], &[4]);
+    }
+}
+
+#[test]
+fn release_refuses_a_debian_package_without_a_manifest() {
+    release_refusal(
+        "linux",
+        "component App:\n  view:\n    text \"Hello\"\n",
+        None,
+        &["set a unique app id"],
+        &[],
+    );
+}
