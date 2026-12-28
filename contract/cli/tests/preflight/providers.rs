@@ -1350,10 +1350,10 @@ fn language_model_checks_the_request_and_names_hosts_without_a_provider() {
     let chat = include_str!("../../../../modules/packages/language-model/tests/chat/app.contract");
     app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": ["@exact/language-model"]}));
     app.write("app.contract", chat);
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android"] {
         contract::compile_path_ported_for_target(&app.0.join("app.contract"), host).unwrap();
     }
-    for host in ["web", "windows", "linux", "tvos", "android"] {
+    for host in ["web", "windows", "linux", "tvos"] {
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
         assert!(
             diagnosed(
@@ -1366,4 +1366,36 @@ fn language_model_checks_the_request_and_names_hosts_without_a_provider() {
     }
     app.write("app.contract", &chat.replace("prompt=", "question="));
     assert!(contract::compile_path_ported_for_target(&app.0.join("app.contract"), "ios").is_err());
+}
+
+#[test]
+fn a_model_status_read_links_no_prompt_adapter() {
+    use exact_module_schema::{local::language_model, Target};
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": [language_model::PACKAGE_ID]}));
+    app.write(
+        "app.contract",
+        r#"use availability, LanguageModelAvailability from "@exact/language-model"
+component App:
+  resource status = availability() as shape LanguageModelAvailability
+  view:
+    text status.availability
+"#,
+    );
+    for host in [Target::Ios, Target::Macos, Target::Android] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&app.0.join("app.contract"), host.as_str())
+                .unwrap()
+        else {
+            unreachable!()
+        };
+        let schema = language_model::linked(&plan, "local/@exact/language-model").unwrap();
+        assert!(schema.streams.is_empty());
+        let [slice] = schema.slices.as_slice() else {
+            panic!("expected only status")
+        };
+        assert_eq!(slice.name, "status");
+        let files = slice.adapter_sources(host).unwrap();
+        assert!(files.iter().all(|path| !path.contains("Prompt")));
+    }
 }

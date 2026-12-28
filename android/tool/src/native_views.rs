@@ -338,6 +338,7 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
         photos::PACKAGE_ID => local::photos_provider(plan, id, photos::schema()),
         scanner::ID => local::scanner::linked(plan),
+        language_model::ID => local::language_model::linked(plan, id),
         _ => {
             exact_core_plan::native_tables::reads_audio_level(plan, local::reads_level)?;
             local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android)
@@ -450,6 +451,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | notifications::PACKAGE_ID
         | passkeys::PACKAGE_ID
         | photos::PACKAGE_ID
+        | language_model::ID
         | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
@@ -798,18 +800,27 @@ pub(crate) fn stage_or_check(
             sources += 1;
             prompts.push_str(&prompt(id, location::POSITION, &permission));
             (schema, location::KOTLIN_PACKAGE.into(), vec![permission])
-        } else if local::provider_interface(id) == passkeys::PACKAGE_ID {
+        } else if matches!(
+            local::provider_interface(id),
+            passkeys::PACKAGE_ID | language_model::ID
+        ) {
             let (mut schema, _) = granted(plan, id, &root)?;
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
             let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
             let shapes = types.shapes.into_iter().cloned().collect();
             schema.enums = types.enums.into_iter().cloned().collect();
             schema.shapes = shapes;
-            for (name, source) in passkey_sources(&schema)? {
+            let (package, files) = if schema.package_id == language_model::ID {
+                permissions.insert(language_model::BIND.into());
+                (language_model::PACKAGE, language_model::sources(&schema)?)
+            } else {
+                (passkeys::KOTLIN_PACKAGE, passkey_sources(&schema)?)
+            };
+            for (name, source) in files {
                 write(dir, name, source)?;
                 sources += 1;
             }
-            (schema, passkeys::KOTLIN_PACKAGE.into(), Vec::new())
+            (schema, package.into(), Vec::new())
         } else if id == local::SCANNER_PROVIDER {
             // The view and the calls are two extensions of the package.
             if std::mem::replace(&mut scanned, true) {
@@ -926,6 +937,9 @@ pub(crate) fn stage_or_check(
     }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
+    }
+    if language_model::provider(plan).is_some() {
+        language_model::link(&mut libraries, dir, min_sdk)?;
     }
     if scanner::used(plan) {
         scanner::link(&mut libraries, dir, min_sdk)?;
@@ -1222,6 +1236,7 @@ pub(crate) fn check_release_class(
 
 mod channels;
 mod gradle;
+mod language_model;
 mod libraries;
 pub(crate) mod library;
 mod maps;

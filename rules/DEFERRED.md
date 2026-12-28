@@ -160,7 +160,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web, with iOS, macOS, Android and the desktops to follow. Textures as inputs, several passes and compute stay out.
 
-- **`@exact/language-model`** (LLP 1133.016). The owner waiver of 2026-12-23 releases on-device availability and one cancellable foreground prompt on iOS and macOS.
+- **`@exact/language-model`** (LLP 1133.016). The owner waiver of 2026-12-23 releases on-device availability and one cancellable foreground prompt on iOS, macOS and Android.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 

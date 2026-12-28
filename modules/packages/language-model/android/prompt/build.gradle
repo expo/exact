@@ -1,0 +1,33 @@
+plugins {
+    id 'base'
+    id 'jvm-ecosystem'
+}
+
+dependencyLocking { lockAllConfigurations() }
+
+configurations {
+    runtimeClasspath {
+        canBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(Attribute.of('org.jetbrains.kotlin.platform.type', String), 'jvm')
+        }
+        // The compiler supplies the standard library.
+        exclude group: 'org.jetbrains.kotlin'
+        // The prompt client uses no compatibility activities.
+        exclude group: 'androidx.appcompat'
+    }
+}
+
+dependencies {
+    constraints {
+        runtimeClasspath 'com.google.android.gms:play-services-base:18.9.0'
+        runtimeClasspath 'com.google.guava:guava:33.5.0-android'
+        runtimeClasspath 'androidx.concurrent:concurrent-futures:1.1.0'
+    }
+    runtimeClasspath 'com.google.mlkit:genai-prompt:1.0.0'
+    runtimeClasspath 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+}
+
+tasks.register('jar', Jar)

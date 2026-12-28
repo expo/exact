@@ -1082,6 +1082,31 @@ fn passkeys_signal_through_generated_calls() {
     run_generated_calls("passkeys", "details", "exact.android.DetailsTestKt");
 }
 
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Gradle"]
+fn language_model_links_offline_and_retires_the_client() {
+    if ran_with_kotlin("native_views_tests::language_model_links_offline_and_retires_the_client") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/language-model/tests");
+    let app = fixtures.join("chat");
+    let staged = dir.path().join("chat");
+    let plan = android_plan(&app);
+    crate::native_views::stage_or_check(&plan, &app, Some(&staged), None, true).unwrap();
+    let manifest = std::fs::read_to_string(staged.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("com.google.android.apps.aicore.service.BIND_SERVICE"));
+    assert!(manifest.contains("com.google.android.aicore"));
+    assert!(!manifest.contains("android.permission.INTERNET"));
+    assert!(!manifest.contains("android.permission.ACCESS_NETWORK_STATE"));
+    run_staged(
+        &staged,
+        "exact.android.ModelTestKt",
+        &[fixtures.join("android"), activity_types(dir.path())],
+    );
+}
+
 /// `ran_apart` for a test whose app also links libraries against the host's Kotlin.
 fn ran_with_kotlin(test: &str) -> bool {
     let apart = !links();
@@ -1338,6 +1363,13 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
     run_staged(&staged, main, &doubles);
 }
 
+fn staged_jars(staged: &std::path::Path) -> impl Iterator<Item = std::path::PathBuf> {
+    std::fs::read_dir(staged)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jar"))
+}
+
 fn run_staged(staged: &std::path::Path, main: &str, doubles: &[std::path::PathBuf]) {
     let jdk = tools::Jdk::resolve(&["java"]);
     let sdk = tools::android_jar(36, true);
@@ -1348,7 +1380,14 @@ fn run_staged(staged: &std::path::Path, main: &str, doubles: &[std::path::PathBu
     run.current_dir(dir)
         .arg("-Djava.library.path=libraries")
         .arg("-cp")
-        .arg(std::env::join_paths([&dir.join("classes"), &stdlib, &sdk]).unwrap())
+        .arg(
+            std::env::join_paths(
+                [dir.join("classes"), stdlib, sdk]
+                    .into_iter()
+                    .chain(staged_jars(staged)),
+            )
+            .unwrap(),
+        )
         .arg(main);
     for mut command in [compile, run] {
         let output = command.output().unwrap();
@@ -1372,7 +1411,14 @@ fn compile_generated_calls(
     let mut compile = kotlinc();
     compile
         .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-        .arg(std::env::join_paths([&tools::android_jar(36, true), &stdlib]).unwrap())
+        .arg(
+            std::env::join_paths(
+                [tools::android_jar(36, true), stdlib]
+                    .into_iter()
+                    .chain(staged_jars(staged)),
+            )
+            .unwrap(),
+        )
         .arg("-d")
         .arg(staged.with_file_name("classes"))
         .arg(staged)

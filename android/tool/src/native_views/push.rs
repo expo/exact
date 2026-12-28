@@ -1,7 +1,9 @@
 //! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`, or reads `pushEvents`,
 //! and the alarms of one that sets a time for a reminder.
 
-use super::{libraries::Libraries, library, maps, scanner, sharing, webkit, write, Result};
+use super::{
+    language_model, libraries::Libraries, library, maps, scanner, sharing, webkit, write, Result,
+};
 use exact_module_schema::{local, ModuleKind, ModuleSchema, Target};
 use exact_pkg_clipboard as clipboard;
 use exact_pkg_notifications as notifications;
@@ -96,6 +98,7 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend(pictures(plan).map(local::provider_interface));
     ids.extend(sharing::used(plan).then_some(sharing::ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
+    ids.extend(language_model::provider(plan).map(|_| language_model::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
     ids.extend(credential_manager(plan).map(|_| passkeys::PACKAGE_ID));
     ids.extend(maps::used(plan).then_some(maps::ID));
@@ -170,6 +173,9 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
             webkit::ID,
             webkit::PROJECT.map(|(_, source)| source),
         ));
+    }
+    if let Some(id) = language_model::provider(plan) {
+        linked.push(language_model::record(plan, id)?);
     }
     if scanner::used(plan) {
         linked.push(scanner::record(plan)?);

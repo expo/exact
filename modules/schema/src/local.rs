@@ -982,6 +982,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
+        | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1010,7 +1011,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
-        (dictionary::PACKAGE_ID | translation::PACKAGE_ID | language_model::PACKAGE_ID, _, _) => {
+        (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
         (NOTIFICATIONS, "local", SCHEDULE) => {
@@ -1033,19 +1034,35 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
 
 /// Completes the interface of a toolchain package that only the Apple hosts provide.
 fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>), elsewhere: &str) {
+    native_targets(
+        schema,
+        |target| matches!(target, Target::Ios | Target::Macos).then_some((binding, min_os)),
+        elsewhere,
+    );
+}
+
+fn native_targets<'a>(
+    schema: &mut ModuleSchema,
+    binding: impl Fn(Target) -> Option<(&'a str, Option<&'a str>)>,
+    elsewhere: &str,
+) {
     schema.kind = ModuleKind::FirstParty;
     schema.version = env!("CARGO_PKG_VERSION").into();
     let provider = &mut schema.providers[0];
-    provider.default_for_targets = vec![Target::Ios, Target::Macos];
+    provider.default_for_targets = Target::ALL
+        .into_iter()
+        .filter(|&t| binding(t).is_some())
+        .collect();
     provider.targets = Target::ALL
         .into_iter()
         .map(|target| {
-            let supported = provider.default_for_targets.contains(&target);
+            let sdk = binding(target);
+            let supported = sdk.is_some();
             TargetSupport {
                 target,
                 supported,
-                min_os: min_os.filter(|_| supported).map(str::to_owned),
-                binding: supported.then(|| binding.into()),
+                min_os: sdk.and_then(|(_, min)| min.map(str::to_owned)),
+                binding: sdk.map(|(name, _)| name.into()),
                 refusal_reason: (!supported).then(|| elsewhere.into()),
                 predicates: vec![],
                 receipt_class: ReceiptClass::Unattended,

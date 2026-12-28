@@ -37,7 +37,7 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   The Android apps can also read [how the app ended before](#read-how-the-app-ended-before).
-- Standalone iOS and macOS apps without collections can ask the
+- Standalone iOS, macOS and Android apps without collections can ask the
   [on-device language model](#exactlanguage-model) a question.
 - Standalone iOS, macOS and Android apps without collections can ask for
   Face ID, a fingerprint or the device passcode with
@@ -1161,7 +1161,7 @@ Web only. Removes focus from a text field in the app. Contract's
 ### `@exact/language-model`
 
 Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
-iOS or macOS app without collections. The package sends prompts only to
+iOS, macOS or Android app without collections. The package sends prompts only to
 the on-device model. It never falls back to a network model or starts a
 download. Each prompt starts a new conversation.
 
@@ -1174,6 +1174,13 @@ when the model is ready. Otherwise show `status.reason`. Apple devices can
 report `os` before iOS or macOS 26, `device-not-eligible`, `not-enabled` or
 `model-not-ready`. An unknown reason is `not-supported`. The result's
 `leavesDevice` is always false.
+
+The Android build uses Gradle to link ML Kit. AICore can report
+`downloadable` or `downloading`, both with reason `model-not-ready`.
+If the feature is unavailable, `device-not-eligible` can also mean
+the device has yet to receive its configuration. Check again later.
+On models without a separate system instruction, the instructions precede
+the prompt as plain text.
 
 ```contract
 use availability, LanguageModelAvailability, promptStreaming, LanguageModelResponse from "@exact/language-model"

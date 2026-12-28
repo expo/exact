@@ -12,10 +12,14 @@ pub fn schema() -> ModuleSchema {
     let mut schema = interface.schema;
     schema.doc =
         "Check the on-device model and stream one answer without a network fallback.".into();
-    apple_only(
+    native_targets(
         &mut schema,
-        ("FoundationModels", None),
-        "Use @exact/language-model on iOS or macOS. On this host, omit local generation.",
+        |target| match target {
+            Target::Ios | Target::Macos => Some(("FoundationModels", None)),
+            Target::Android => Some(("com.google.mlkit.genai.prompt.Generation", None)),
+            _ => None,
+        },
+        "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation.",
     );
     schema.operations[0].slice = STATUS.into();
     schema.streams[0].slice = PROMPT.into();
@@ -24,10 +28,20 @@ pub fn schema() -> ModuleSchema {
         schema.slices.push(SliceDecl {
             name: slice.into(),
             link_unit: format!("exact_pkg_language_model_{slice}"),
-            contributions: [Target::Ios, Target::Macos]
-                .map(|target| BundleContribution::AdapterSources {
-                    target,
-                    paths: vec!["swift/Model.swift".into(), format!("swift/{source}.swift")],
+            contributions: [Target::Ios, Target::Macos, Target::Android]
+                .map(|target| {
+                    let (dir, ext) = if target == Target::Android {
+                        ("android", "kt")
+                    } else {
+                        ("swift", "swift")
+                    };
+                    BundleContribution::AdapterSources {
+                        target,
+                        paths: vec![
+                            format!("{dir}/Model.{ext}"),
+                            format!("{dir}/{source}.{ext}"),
+                        ],
+                    }
                 })
                 .into(),
             ..core.clone()

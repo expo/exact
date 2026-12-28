@@ -90,6 +90,10 @@
   "slices": {
     "prompt": {
       "adapterSources": {
+        "android": [
+          "android/Model.kt",
+          "android/Prompt.kt"
+        ],
         "ios": [
           "swift/Model.swift",
           "swift/Prompt.swift"
@@ -104,6 +108,10 @@
     },
     "status": {
       "adapterSources": {
+        "android": [
+          "android/Model.kt",
+          "android/Availability.kt"
+        ],
         "ios": [
           "swift/Model.swift",
           "swift/Availability.swift"
@@ -172,11 +180,10 @@
     }
   },
   "targetRefusals": {
-    "android": "Use @exact/language-model on iOS or macOS. On this host, omit local generation.",
-    "linux": "Use @exact/language-model on iOS or macOS. On this host, omit local generation.",
-    "tvos": "Use @exact/language-model on iOS or macOS. On this host, omit local generation.",
-    "web": "Use @exact/language-model on iOS or macOS. On this host, omit local generation.",
-    "windows": "Use @exact/language-model on iOS or macOS. On this host, omit local generation."
+    "linux": "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation.",
+    "tvos": "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation.",
+    "web": "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation.",
+    "windows": "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation."
   },
   "version": "0.1.0",
   "views": {}
