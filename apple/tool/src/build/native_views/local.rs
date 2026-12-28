@@ -16,6 +16,10 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
+#[path = "editor.rs"]
+mod editor;
+
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
@@ -1221,7 +1225,8 @@ impl Packages {
                 .flatten()
                 .cloned(),
         );
-        let compile = |provider: &Provider| {
+        let mut inputs = Vec::with_capacity(self.providers.len());
+        for provider in &self.providers {
             let name = &provider.module;
             let glue = ctx.out.join(format!("{name}Bindings.swift"));
             fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
@@ -1237,20 +1242,28 @@ impl Packages {
                 }
             }
             files.push(glue);
-            ctx.compile(name, &files, &search, product, flags)
+            inputs.push((provider, files));
+        }
+        #[cfg(target_os = "macos")]
+        if !matches!(mode, Composition::Installed(_)) {
+            editor::export(ctx, &inputs, &search)?;
+        }
+        let compile = |(provider, files): &(&Provider, Vec<PathBuf>)| {
+            ctx.compile(&provider.module, files, &search, product, flags)
                 .map_err(|error| readable(at_class(error, provider)))
         };
         let parallel = matches!(mode, Composition::Development)
             && ctx.sdk_name == "macosx"
             && self.independent_providers();
-        for group in self.providers.chunks(if parallel { 6 } else { 1 }) {
+        let batch = if parallel { 6 } else { 1 };
+        for group in inputs.chunks(batch) {
             let outputs = std::thread::scope(|scope| {
                 let jobs: Vec<_> = group.iter().map(|p| scope.spawn(|| compile(p))).collect();
                 jobs.into_iter()
                     .map(|job| job.join().map_err(|_| "Swift provider build panicked")?)
                     .collect::<Result<Vec<_>, String>>()
             })?;
-            for (provider, output) in group.iter().zip(outputs) {
+            for ((provider, _), output) in group.iter().zip(outputs) {
                 let name = &provider.module;
                 if separate {
                     registry.push_str("internal ");
@@ -1342,6 +1355,8 @@ impl Packages {
         development_help: Option<&str>,
         mac_release: bool,
     ) -> Result<Vec<String>, String> {
+        #[cfg(target_os = "macos")]
+        editor::clear(ctx.out)?;
         let development = development_help.filter(|_| self.can_reuse_host());
         let separate = development.is_some();
         let mut registry = String::new();

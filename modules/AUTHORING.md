@@ -1956,6 +1956,29 @@ that is not called on the main thread and whose type is not marked
 given to `installTap`. Create the closure in a `nonisolated` function outside
 the class, and pass it what it needs as arguments.
 
+For completion and Go to Definition in SourceKit-LSP, build the app from
+source for the target you edit. For example, in Stocktake’s app directory,
+run these commands once with no existing compilation database at the root.
+
+```sh
+exact build macos --unsigned
+ln -s .exact/build/macos/work/ExactEditor/compile_commands.json compile_commands.json
+```
+
+Open the app directory as the workspace. In `modules/stock/apple/Stock.swift`,
+Go to Definition on `LocalStock_TallyArgs` opens the generated Swift file.
+After changing `module.contract` or an import, rebuild and reopen the workspace.
+Exact writes the bindings and commands for all selected local providers before
+compiling the first one. Even if Swift rejects an old argument name, the editor
+can show the new one. Removing the last provider leaves an empty database.
+
+With a custom Mac output, use `result.compiler_work` from the build’s `--json`
+output in place of `.exact/build/macos/work`. For an iOS app linked from source
+with `exact build ios --sdk simulator`, link the database under
+`.exact/build/ios/simulator/ExactEditor/` instead. Use `device` for a device
+build. Prebuilt hosts have no persistent compiler work directory. Keep the
+link local to your machine and select one target at a time.
+
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
 
