@@ -358,7 +358,8 @@ extension SessionView {
   #endif
   func packedColour(_ light: UInt32, _ dark: UInt32, in traits: UITraitCollection? = nil) -> UIColor
   {
-    rgbaColor((traits ?? traitCollection).userInterfaceStyle == .dark ? dark : light)
+    let (light, dark) = systemPair(self, light, dark)
+    return rgbaColor((traits ?? traitCollection).userInterfaceStyle == .dark ? dark : light)
   }
   func dynamicColor(_ light: UInt32, _ dark: UInt32) -> UIColor {
     let k = (UInt64(light) << 32) | UInt64(dark)
@@ -572,7 +573,8 @@ extension SessionView {
   }
   func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {
     guard let ink else { return .label }
-    return dynamicColor(ink.light, ink.dark)
+    let pair = systemPair(self, ink.light, ink.dark)
+    return dynamicColor(pair.0, pair.1)
   }
   // UIKit samples the front content at zero for its scroll edges. Positive
   // depths cover the edge, and moving the entire stack below zero changes
@@ -831,7 +833,9 @@ extension SessionView {
   ) {
     let traits = appearance ?? traitCollection
     let scheme = traits.userInterfaceStyle.rawValue
-    let colour: (UInt32, UInt32) -> UIColor = { self.packedColour($0, $1, in: traits) }
+    let colour: (UInt32, UInt32) -> UIColor = {
+      rgbaColor(traits.userInterfaceStyle == .dark ? $1 : $0)
+    }
     let key = ObjectIdentifier(layer)
     let patterns = borderPatternsHook(self, p)
     let resolved = fill?.resolvedColor(with: traits).cgColor
@@ -1124,6 +1128,9 @@ private func adjustSidebarPaint(_: some UIView, _: UInt32, _: inout ExactScenePa
 
 private func clearAccent(_: some UIView, _: UInt32) {}
 private func dimAccent(_: some UIView, _: UInt32, _: inout ExactScenePaint) {}
+private func systemPair(_: some UIView, _ light: UInt32, _ dark: UInt32) -> (UInt32, UInt32) {
+  (light, dark)
+}
 private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}
 private func resultParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func paintGroupedLines(_: some UIView, _: UInt32) {}

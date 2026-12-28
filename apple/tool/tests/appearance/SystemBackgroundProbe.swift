@@ -32,7 +32,7 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
       scene.nodes[id] = node
       var paint = ExactScenePaint()
       (paint.background_light, paint.background_dark) = (light, dark)
-      (paint.top, paint.top_light, paint.top_dark) = (border, 0xff, 0xff)
+      (paint.top, paint.top_light, paint.top_dark) = (border, red.0, red.1)
       scene.paints[id] = paint
     }
     var reds = Set<[Int]>()
@@ -56,8 +56,14 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
         precondition(shown(1) == red && shown(2) == red, "\(shown(1)) \(shown(2)) \(red)")
         let quiet = dark ? [235, 235, 245, 153] : [60, 60, 67, 153]
         let label = high ? rgba(UIColor.secondaryLabel.resolvedColor(with: traits)) : quiet
+        var ink = ExactSceneTextColour()
+        (ink.light, ink.dark) = (0x3c3c_4399, 0xebeb_f599)
+        precondition(rgba(host.labelInk(ink).resolvedColor(with: traits)) == label)
+        precondition(rgba(host.packedColour(0xff38_3cff, 0xff42_45ff, in: traits)) == red)
         precondition(shown(3) == label, "\(shown(3)) \(label)")
         precondition(shown(4) == (dark ? [255, 66, 70, 255] : pair), "\(shown(4))")
+        let edge = host.layers[2]!.sublayers!.first!.backgroundColor!
+        precondition(rgba(UIColor(cgColor: edge)) == red)
         reds.insert(red)
       }
     }
