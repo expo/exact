@@ -11,6 +11,7 @@ final class UikitModule: ExactModule {
 /// Tells what UIKit itself says about the page that holds this view, in window coordinates.
 final class Facts: LocalUikit_UikitFacts {
   private let anchor = ExactNativeView()
+  private var firstPanes: [ObjectIdentifier]?
   private lazy var controller: GCController = {
     let pad = GCController.withExtendedGamepad()
     NotificationCenter.default.post(name: .GCControllerDidConnect, object: pad)
@@ -19,6 +20,12 @@ final class Facts: LocalUikit_UikitFacts {
   override var view: ExactNativeView { anchor }
 
   override func perform(_ command: Command) throws {
+    if case .mirror = command {
+      if #available(iOS 17.0, *) {
+        anchor.window?.traitOverrides.layoutDirection = .rightToLeft
+      }
+      return
+    }
     if case .pad = command {
       let pad = controller.extendedGamepad!
       for button in [pad.buttonA, pad.buttonB] {
@@ -55,14 +62,23 @@ final class Facts: LocalUikit_UikitFacts {
     guard let pair = children.lazy.compactMap({ $0 as? UIArrangementViewController }).first else {
       return "none"
     }
-    return [UIArrangementViewController.ViewPlacement.primary, .secondary].map { placement in
-      guard let state = pair.state(for: placement) else { return "none" }
-      let frame = pair.viewController(for: placement)?.viewIfLoaded.map {
-        Self.words($0.convert($0.bounds, to: nil))
+    let placements: [UIArrangementViewController.ViewPlacement] = [.primary, .secondary]
+    let panes =
+      [ObjectIdentifier(pair)]
+      + placements.compactMap {
+        pair.viewController(for: $0).map(ObjectIdentifier.init)
       }
-      let hidden = state.isHidden ? " hidden" : ""
-      return "z\(state.zIndex) axis\(state.splitAxis.rawValue)\(hidden) \(frame ?? "")"
-    }.joined(separator: " | ")
+    if firstPanes == nil { firstPanes = panes }
+    let retained = panes.count == 3 && panes == firstPanes
+    return "retained \(retained); "
+      + placements.map { placement in
+        guard let state = pair.state(for: placement) else { return "none" }
+        let frame = pair.viewController(for: placement)?.viewIfLoaded.map {
+          Self.words($0.convert($0.bounds, to: nil))
+        }
+        let hidden = state.isHidden ? " hidden" : ""
+        return "z\(state.zIndex) axis\(state.splitAxis.rawValue)\(hidden) \(frame ?? "")"
+      }.joined(separator: " | ")
   }
 
   private static func words(_ r: CGRect) -> String {
