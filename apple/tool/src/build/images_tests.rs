@@ -51,7 +51,7 @@ fn image_snapshot_visitors_are_c_callbacks() {
     )
     .unwrap();
     let callbacks = "
-import Foundation
+import CoreGraphics
 struct Snapshot { let raw: UnsafeRawPointer }
 let readMargin: (UnsafeRawPointer?, UInt32) -> UnsafePointer<ExactScrollClip>? = exact_images_snapshot_scroll_clip
 let reorder: ExactReorderVisit = exact_snapshot_visit_reorders
