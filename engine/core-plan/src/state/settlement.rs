@@ -747,14 +747,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Destination::Style(..) if SELECT & crate::BOUND_STYLE == 0 => {
                             return Err(CoreFault::InvalidPlan);
                         }
-                        Destination::Style(ref style) => style.publish(
-                            &self.plan,
-                            paint_rows,
-                            turn,
-                            value.as_ref(),
-                            &mut journal,
-                            &refused_style,
-                        )?,
+                        Destination::Style(ref style) => {
+                            style.publish(
+                                &self.plan,
+                                paint_rows,
+                                turn,
+                                value.as_ref(),
+                                &mut journal,
+                                &refused_style,
+                            )?;
+                            #[cfg(exact_localized)]
+                            if matches!(
+                                style.1,
+                                Field::Style(exact_core::style_ir::StylePropId::DIRECTION, _)
+                            ) {
+                                locale::restore_direction(turn, style.0, &staging)?;
+                            }
+                        }
                         Destination::Derive(slot, ty, id) => {
                             let v = value.ok_or(CoreFault::TypeMismatch)?;
                             check_derive(&self.plan, ty, id, &v, pc)

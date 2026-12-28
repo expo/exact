@@ -160,21 +160,10 @@ pub(super) fn root_style(
     tag: &str,
 ) -> Result<(), CoreFault> {
     use crate::sites::{node_bindings, BindingKey};
-    use crate::vocab::{PropId, StyleId};
-    use exact_core::style_ir::{Direction, Language, StyleOperand, StylePropId, StyleValue};
+    use crate::vocab::PropId;
+    use exact_core::style_ir::{Language, StyleOperand, StylePropId, StyleValue};
 
-    if !node_bindings(plan, node).any(|b| b.is_style(StyleId::Direction)) {
-        let direction = if plan.direction_in(tag) == "rtl" {
-            Direction::Rtl
-        } else {
-            Direction::Ltr
-        };
-        turn.set_style_value(
-            site,
-            StylePropId::DIRECTION,
-            Some(StyleOperand::Value(StyleValue::Direction(direction))),
-        )?;
-    }
+    root_direction(turn, plan, site, tag)?;
     if exact_core::style_ir::TEXT_LANGUAGE
         && !node_bindings(plan, node).any(|b| b.is_prop(PropId::Lang))
     {
@@ -183,6 +172,54 @@ pub(super) fn root_style(
             site,
             StylePropId::LANGUAGE,
             Some(StyleOperand::Value(StyleValue::Language(language))),
+        )?;
+    }
+    Ok(())
+}
+
+/// A computed direction can clear its declaration in the same turn that changes the table.
+pub(super) fn restore_direction(
+    turn: &mut Turn<'_>,
+    site: SlotId,
+    staging: &data::Staging<'_>,
+) -> Result<(), CoreFault> {
+    if let Some(id) = staging.plan.locale {
+        if turn.layout_parent(site).is_none() {
+            let index = id.0 as usize;
+            let tag = staging
+                .candidate
+                .changes
+                .get(&index)
+                .unwrap_or(&staging.state.graph.slots[index].value)
+                .as_str()
+                .ok_or(CoreFault::TypeMismatch)?;
+            root_direction(turn, staging.plan, site, tag)?;
+        }
+    }
+    Ok(())
+}
+
+fn root_direction(
+    turn: &mut Turn<'_>,
+    plan: &Plan,
+    site: SlotId,
+    tag: &str,
+) -> Result<(), CoreFault> {
+    use exact_core::style_ir::{Direction, StyleOperand, StylePropId, StyleValue};
+
+    if matches!(
+        turn.inline_style_value(site, StylePropId::DIRECTION),
+        None | Some(StyleOperand::Implied(_))
+    ) {
+        let direction = if plan.direction_in(tag) == "rtl" {
+            Direction::Rtl
+        } else {
+            Direction::Ltr
+        };
+        turn.set_style_value(
+            site,
+            StylePropId::DIRECTION,
+            Some(StyleOperand::Implied(StyleValue::Direction(direction))),
         )?;
     }
     Ok(())

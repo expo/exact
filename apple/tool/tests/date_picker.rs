@@ -218,6 +218,13 @@ fn empty_day_is_unselected_until_chosen() {
         "presentedViewController !== sheet",
     );
     let tall = time.replace("picker.frame.height + space", "2000");
+    let untranslated_day = date.replace("days.locale = locale", "_ = locale");
+    let untranslated_time = time.replace(
+        "picker.locale = value.calendar.locale",
+        "picker.locale = nil",
+    );
+    let unaligned_day = date.replace("alignPicker(days)", "");
+    let unaligned_time = time.replace("alignPicker(picker)", "");
     let grey = date.replace("configuration = .plain()", "configuration = .gray()");
     let selected = date.replace("value.valid ? components : nil", "components");
     let sheet = date.replace("{ .none }", "{ .automatic }");
@@ -303,6 +310,10 @@ fn empty_day_is_unselected_until_chosen() {
     };
     probe(None, "Calendar checks passed");
     for ((name, original, only), seed, expected) in [
+        (&calendar, untranslated_day, "Wrong picker language"),
+        (&clock, untranslated_time, "Wrong picker language"),
+        (&calendar, unaligned_day, "Wrong picker direction"),
+        (&clock, unaligned_time, "Wrong picker direction"),
         (&clock, dismissed, "Dismissed time still owns input"),
         (&clock, tall, "The sheet leaves space"),
         (&calendar, selected, "Unexpected selected day"),

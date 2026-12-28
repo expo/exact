@@ -879,10 +879,6 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 .then(|| crate::sites::literal_prop(p, &node, crate::vocab::PropId::Type))
                 .flatten();
             mounted.mount(p, site, id, control)?;
-            #[cfg(exact_localized)]
-            if let Some((_, tag)) = locale.filter(|_| node.parent.is_none()) {
-                locale::root_style(turn, p, site, &node, tag)?;
-            }
             if let Some(style) = headers.and_then(|lookup| lookup(id.0)) {
                 turn.set_layout_style(site, style)?;
             }
@@ -927,6 +923,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         reads,
                     });
                 }
+            }
+            #[cfg(exact_localized)]
+            if let Some((_, tag)) = locale.filter(|_| node.parent.is_none()) {
+                locale::root_style(turn, p, site, &node, tag)?;
             }
             if let Some((parent, cut, ..)) = &region {
                 if order[index] == *parent {
