@@ -122,6 +122,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
+    ("--has-point-reads", exact_core_plan::reads_points),
     ("--has-pointer-events", features::pointer_events),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();

@@ -818,11 +818,14 @@ component App:
         if apple && crate::support::WRITING_SUGGESTIONS {
             assert!(expected.insert("prop.writingSuggestions".into()));
         }
-        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
+        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"]
+            .into_iter()
+            .chain(crate::support::POINT_KEYS)
+        {
             expected.remove(key);
-            let reads = apple
+            let reads = apple && !crate::support::POINT_KEYS.contains(&key)
                 || host == AdmissionHost::Gtk
-                || host == AdmissionHost::AndroidCanvas && key == "stdlib.scrollMetrics";
+                || host == AdmissionHost::AndroidCanvas && key != "stdlib.rangeFrame";
             assert_eq!(lookup(key).is_some(), reads, "{key}");
             if reads {
                 expected.insert(key.into());

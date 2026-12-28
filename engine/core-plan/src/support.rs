@@ -359,6 +359,8 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
 pub(crate) const SCROLL_PHASE: &str = "resource.exactGeometry.scroll.phase";
 pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 
+/// What an action asks of a point, which a host that shows the engine's own layout answers.
+pub(crate) const POINT_KEYS: [&str; 2] = ["stdlib.elementFromPoint", "stdlib.elementsFromPoint"];
 /// The rows that show in a list, which a host answers from its own scroll reports.
 pub(crate) const VISIBLE_KEYS: &str = "resource.exactGeometry.visibleKeys";
 
@@ -373,10 +375,15 @@ pub(crate) fn node(id: u8) -> Option<Lower> {
 pub(crate) fn lookup(key: &str) -> Option<Lower> {
     if let Some(name) = key.strip_prefix("stdlib.") {
         return exact_plan::Stdlib::from_name(name)
-            // Only a host that reports scrollers and reads fields answers these two.
+            // Only a host that reports scrollers and reads fields answers these.
             .filter(|f| {
-                use exact_plan::Stdlib::{RangeFrame, ScrollMetrics};
-                !matches!(f, RangeFrame | ScrollMetrics) && exact_core_eval::calls::supports(*f)
+                use exact_plan::Stdlib::{
+                    ElementFromPoint, ElementsFromPoint, RangeFrame, ScrollMetrics,
+                };
+                !matches!(
+                    f,
+                    ElementFromPoint | ElementsFromPoint | RangeFrame | ScrollMetrics
+                ) && exact_core_eval::calls::supports(*f)
             })
             .map(|_| Literal);
     }

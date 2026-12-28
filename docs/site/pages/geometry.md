@@ -37,8 +37,8 @@ This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
 | `langOf(id)` | The language of the text there. See [the language of a section](contract.md#the-language-of-a-section) | All six |
 | `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web, iOS, Android, macOS and Linux |
-| `elementFromPoint(x, y)` | The `id` of the element in front at a point. See [What is under the pointer?](#what-is-under-the-pointer) | Web |
-| `elementsFromPoint(x, y)` | The `id`s of all elements at a point, front to back | Web |
+| `elementFromPoint(x, y)` | The `id` of the element in front at a point. See [What is under the pointer?](#what-is-under-the-pointer) | Web, Android and Linux |
+| `elementsFromPoint(x, y)` | The `id`s of all elements at a point, front to back | Web, Android and Linux |
 
 `frame`, `measure` and `rangeFrame` return a `Geometry`:
 
@@ -88,7 +88,7 @@ component App:
 
 ## What is under the pointer?
 
-Put a handler on the element itself when you can: it then runs only for that element, on every host. When a drag crosses many elements, ask for the one under the pointer. This works on the web:
+Put a handler on the element itself when you can: it then runs only for that element, on every host. When a drag crosses many elements, ask for the one under the pointer. This works on the web, Android and Linux, and in `exact test`:
 
 ```contract
 component App:
@@ -106,7 +106,7 @@ component App:
 
 - `elementFromPoint` returns the `id` of the front element, or of the nearest element around it that has an `id`. A press on the text in a row gives the `id` of the row. It returns `none` when no element there has one.
 - `elementsFromPoint` returns the `id`s of all elements at the point, front to back, with the elements around them. It leaves out elements without an `id`.
-- `x` and `y` are `clientX` and `clientY` of a pointer event: CSS pixels from the top left of the window.
+- `x` and `y` are `clientX` and `clientY` of a pointer event: measured from the top left of the window, as `frame` is.
 - Both see what a pointer would hit. They pass over an element with `pointer-events="none"` and the parts that a scroller cuts off. While a modal dialog is open, they see only the dialog.
 - In an app that is embedded in another page, `elementFromPoint` returns `none` where an element of that page is in front.
 

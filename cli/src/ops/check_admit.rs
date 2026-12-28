@@ -377,7 +377,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.scrollsnapchange" => "Only the web and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
         "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
         "resource.exactGeometry.visibleKeys" => "Only the web and Android report which rows of a list show. On iOS and macOS, put `intersect` on each row and keep the keys whose last entry had `isIntersecting`. On Linux, `scroll` on the list reports the first row as `firstVisibleKey`.",
-        "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
+        "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web, Android and Linux answer what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
@@ -982,7 +982,7 @@ fn select_repairs_distinguish_host_support_from_invalid_children() {
     for name in ["elementFromPoint", "elementsFromPoint"] {
         assert!(binding_repair(&format!("stdlib.{name}"))
             .unwrap()
-            .contains("Only the web"));
+            .contains("Only the web, Android and Linux"));
     }
     assert!(binding_repair("select.options")
         .unwrap()

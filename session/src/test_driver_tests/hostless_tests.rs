@@ -825,6 +825,50 @@ test "scroll after a drag":
     );
 }
 
+#[test]
+fn an_action_finds_what_shows_at_a_point_of_an_overlap_and_a_clip() {
+    let source = r#"component App:
+  state all = ""
+  action look(id: string, x: number, y: number):
+    let at = frame(id)
+    let one = (match elementFromPoint(at.x + x, at.y + y) { case some(id) => id, case none => "none" })
+    all = `${one}: ${elementsFromPoint(at.x + x, at.y + y).join(" ")}`
+  action ask:
+    showModal("ask")
+  view:
+    column:
+      view position="relative" height=40 id="pile":
+        view id="high" z-index=2 position="absolute" top=0 left=0 width=50 height=40
+        view id="low" position="absolute" top=0 left=0 width=50 height=40
+        view id="glass" pointer-events="none" z-index=3 position="absolute" top=0 left=0 width=50 height=40
+      column id="box" testId="box" overflow="auto" width=100 height=40:
+        column id="long" height=120 flex-shrink=0
+      button "Pile" testId="pile" press=look("pile", 5, 5)
+      button "Long" testId="long" press=look("box", 5, 35)
+      button "Past" testId="past" press=look("box", 5, 45)
+      button "Ask" testId="ask" press=ask
+      dialog id="ask" aria-label="Ask":
+        button "Behind" testId="behind" press=look("pile", 5, 5)
+"#;
+    passes(
+        source,
+        r#"test "points":
+  tap "pile"
+  expect state all == "high: high low pile"
+  tap "long"
+  expect state all == "long: long box"
+  tap "past"
+  expect state all == "none: "
+  tap "box" drag 0 -90
+  tap "pile"
+  expect state all == "high: high low pile"
+  tap "ask"
+  tap "behind"
+  expect state all == "ask: ask"
+"#,
+    );
+}
+
 const TILE: &str = "  column width=200 height=300 flex-shrink=0";
 
 fn dragged(view: &str, by: &str) -> serde_json::Value {
