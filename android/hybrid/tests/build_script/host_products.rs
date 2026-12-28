@@ -14,7 +14,7 @@ mkdir -p target/android android/hybrid/compile "$stage" "$nv_stage" jdk/bin jdk/
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
 touch jdk/bin/java jdk/bin/javac jdk/lib/modules
 set -- android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh \
-    android/hybrid/rust-queries.sh android/hybrid/sounds.sh android/hybrid/widgets.sh
+    android/hybrid/rust-queries.sh android/hybrid/sounds.sh android/hybrid/widgets.sh android/hybrid/offline.sh
 omissions=android/hybrid/compile/compile-only.txt
 touch "$@" "$omissions"
 chmod +x jdk/bin/java jdk/bin/javac

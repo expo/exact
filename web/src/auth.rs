@@ -202,13 +202,14 @@ pub(crate) fn runtime(
         |name| sources::fetch_index(plan, name).map_or_else(|| "-1".into(), |i| i.to_string());
     let mut script = account_script(!plan.resource_pages.is_empty())?;
     let settings = crate::web_persist::has_persisted_slots(plan);
-    let host = plan.facts.modules.account_sources;
+    let host = plan.facts.modules.app_sources;
     let handlers = !plan.mutation_failures.is_empty();
     for (feature, enabled) in [
         ("public", web.pkce.is_some()),
         ("esm", crate::app_data::esm::enabled(plan)),
         ("settings", settings),
         ("source-host", host),
+        ("module-login", plan.facts.modules.account_sources),
         ("partition", settings || host),
         ("development", plan.facts.development),
         ("views", views),

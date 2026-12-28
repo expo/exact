@@ -461,9 +461,6 @@ impl<T: LayoutTree> Asking<'_, T> {
             Some(_) => None,
             None => work.joins,
         };
-        if layout && joins.is_none() && !self.state.txn.isolated.is_empty() {
-            self.state.txn.isolated.remove(&node);
-        }
         match (answer, input) {
             (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
                 let cache = self.state.caches.cache_for(&self.state.arena, node);

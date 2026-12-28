@@ -562,7 +562,7 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn() -> Option<Mous
 }
 
 /// The root overlay, which sits below the title and menu bars, outside page scrolling.
-pub(super) fn viewport(window: &Window) -> Option<Widget> {
+pub(in super::super) fn viewport(window: &Window) -> Option<Widget> {
     let root = window.child()?;
     if root.is::<gtk4::Box>() {
         root.last_child()
