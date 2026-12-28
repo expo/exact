@@ -1093,3 +1093,31 @@ fn repeat_button() -> exact_apple_tool::Result<()> {
         include_str!("native_views/undo/Observe.swift"),
     )
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requests a grade reversal on an owned simulator"]
+fn review_undo() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "k-apple-module-examples-review",
+        "native_views/review/app.contract",
+        "testReview",
+        include_str!("native_views/review/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens and closes a TipKit lesson with fresh simulator history"]
+fn inline_tip() -> exact_apple_tool::Result<()> {
+    for test in ["testBrowse", "testClose", "testAdd"] {
+        check_fixture_on(
+            exact_apple_tool::simulator::Simulator::fresh_named,
+            "k-apple-module-examples-tip",
+            "../../../apps/apple-alerts/inline-tip/app.contract",
+            test,
+            include_str!("native_views/InlineTip.swift"),
+        )?;
+    }
+    Ok(())
+}

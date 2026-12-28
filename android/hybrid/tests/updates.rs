@@ -228,10 +228,13 @@ fn windows_hear_of_a_refusal_before_they_open_and_after_the_check() {
 #[cfg(unix)]
 #[test]
 fn only_an_app_that_reads_the_reason_builds_its_parts() {
-    let choice = include_str!("../build.sh")
-        .lines()
-        .find(|line| line.contains("$refusals_source"))
-        .unwrap();
+    let choice = concat!(
+        include_str!("../build.sh"),
+        include_str!("../host-sources.sh")
+    )
+    .lines()
+    .find(|line| line.contains("$refusals_source"))
+    .unwrap();
     let script = format!(
         r#"set -eu
 app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2; has_collection=$4

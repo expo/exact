@@ -7,7 +7,7 @@ fn preview_and_product_select_pan_and_viewport_scheme() {
     let script = include_str!("../../build.sh");
     let start = script.find("links=\"\"\n").unwrap();
     let end = script[start..].find("sysroot=\"\"\n").unwrap();
-    let cases = script
+    let cases = include_str!("../../host-sources.sh")
         .split_once("case \"$base\" in")
         .unwrap()
         .1

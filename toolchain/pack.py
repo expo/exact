@@ -515,7 +515,7 @@ def stage_android(core, directory, commit):
         # Only the kit of an app with sounds has the second library.
         for library in kit.glob("libexact_*.so"):
             shutil.copyfile(library, dest / library.name)
-    for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
+    for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh", "android/hybrid/host-sources.sh",
                  "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
                  "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh", "android/hybrid/icons.sh",
                  "android/hybrid/provider-flags.sh",
