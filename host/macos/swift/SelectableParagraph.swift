@@ -49,7 +49,7 @@ import AppKit
   ) {
     let old = reader(view)
     let row: ExactSceneText? = snapshot.row(id, .text)
-    guard (row?.selectable ?? 0) != 0 || snapshot.readingArticle(id) != nil else {
+    guard (row?.selectable ?? 0) != 0 else {
       guard let old else { return }
       old.removeFromSuperview()
       view.needsDisplay = true

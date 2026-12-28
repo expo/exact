@@ -72,7 +72,7 @@ pub fn container_nodes(plan: &Plan) -> impl Iterator<Item = NodesId> + '_ {
 }
 
 // UIKit takes each run’s paragraph settings from the enclosing label.
-// Selection supports automatic hyphenation but takes over the baselines used for trimming.
+// An article keeps the trimmed label and gives it its own selection interaction.
 fn owns_paragraph(mounts: &Mounts, node: &NodesRow, style: StyleId) -> bool {
     use exact_schema::NodeType;
     let plan = mounts.plan();
@@ -81,7 +81,14 @@ fn owns_paragraph(mounts: &Mounts, node: &NodesRow, style: StyleId) -> bool {
         let parent = plan.node(id);
         match NodeType::from_wire(parent.node_type) {
             Some(NodeType::Text | NodeType::Control | NodeType::TextInput) => false,
-            _ if style == StyleId::TextBoxTrim => !parent.bindings.iter().any(selected),
+            _ if style == StyleId::TextBoxTrim => {
+                !parent.bindings.iter().any(selected)
+                    || exact_core_plan::literal_text(
+                        plan,
+                        &parent,
+                        exact_schema::PropId::SemanticTag,
+                    ) == Some("article")
+            }
             _ if style == StyleId::OverflowWrap => true,
             _ => !exact_core_plan::button_box(plan, &parent),
         }

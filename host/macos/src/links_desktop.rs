@@ -528,9 +528,6 @@ extension SceneLinkTextView {
             r#"struct MacReadingOrder {
   @inline(__always) init(host: SessionView? = nil, id: UInt32 = 0) {}
 }
-extension Snapshot {
-  @inline(__always) func readingArticle(_ id: UInt32) -> UInt32? { nil }
-}
 "#
         },
         if selected.paragraph_links {

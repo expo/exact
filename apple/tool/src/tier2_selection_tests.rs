@@ -1237,3 +1237,16 @@ fn an_origin_check_refuses_the_text_its_build_cannot_link() {
         );
     }
 }
+
+#[test]
+fn article_reader_styles() {
+    for body in [
+        "text \"Trim\" text-box-trim=\"trim-both\"",
+        "text:\n        text \"Run\" font-weight=700\n      text \"Glyph\" overflow-wrap=\"anywhere\"",
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    article user-select=\"text\":\n      {body}\n")).unwrap();
+        assert!(style_refusals(&plan).is_empty(), "{body}");
+        assert!(exact_apple_stamp::classify::uikit_style_refusals(&plan).is_empty());
+        assert!(!exact_core_plan::selectable_text::<{u32::MAX}>(&plan,exact_plan::NodesId(1),exact_core_plan::AdmissionHost::UIKit));
+    }
+}

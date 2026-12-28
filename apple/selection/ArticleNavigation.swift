@@ -1,10 +1,5 @@
 import UIKit
 
-@MainActor func articleParagraph(_ host: SessionView, _ id: UInt32) -> Bool {
-  guard let scene = host.snapshot, scene.children(id).isEmpty else { return false }
-  return scene.readingArticle(id) != nil
-}
-
 // Inline controls stay in their label. Give that label its own selection
 // interaction instead of joining its text to the other paragraphs.
 @MainActor func articleSelection(_ host: SessionView, _ id: UInt32, _ view: UIView) -> Bool? {
@@ -15,14 +10,30 @@ import UIKit
   return true
 }
 
+@MainActor private func exposed(
+  _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ view: UIView
+)
+  -> Bool
+{
+  #if ACCESSIBILITY
+    guard host.accessReachable(id, in: scene, covered: coveredControllerRoots(host)) else {
+      return false
+    }
+  #endif
+  return view.window != nil
+    && !sequence(first: view, next: \.superview).contains {
+      $0.isHidden || $0.accessibilityElementsHidden || $0.alpha <= 0.01
+    }
+}
+
 @MainActor func articleNeighbour(_ host: SessionView?, _ view: UIView, _ offset: Int) -> UIView? {
   guard let host, let scene = host.snapshot, let id = UInt32(exactly: view.tag),
-    host.views[id] === view, let article = scene.readingArticle(id)
+    host.views[id] === view, exposed(host, scene, id, view), let article = scene.readingArticle(id)
   else { return nil }
   var neighbour: UIView?
   scene.visitParagraphs(article, from: id, backwards: offset < 0) { node in
     guard let reader = host.views[node], reader.isAccessibilityElement,
-      reader.window != nil, !reader.isHidden, !reader.accessibilityElementsHidden
+      exposed(host, scene, node, reader)
     else { return false }
     neighbour = reader
     return true
@@ -43,6 +54,7 @@ extension SelectableParagraph {
 }
 
 #if TYPOGRAPHY
+  private func selectionHost(_: some UIView) -> SessionView? { nil }
 
   @available(iOS 18, *)
   extension PlainTypographyLabel {

@@ -573,14 +573,7 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
         "component App:\n  view:\n    article user-select=\"text\":\n      text \"One\"\n      text \"Two\"\n",
     )
     .unwrap();
-    assert_eq!(
-        readers(&article, false, false, false),
-        [
-            "SelectableParagraph.swift",
-            "TextSelection.swift",
-            "TextSelectionLayout.swift"
-        ]
-    );
+    assert_eq!(readers(&article, false, false, false), files[..1]);
     assert_eq!(readers(&grouped, false, false, false), files[2..4]);
     assert!(readers(&grouped, true, false, false).is_empty());
     assert_eq!(readers(&painted, false, false, false), files[4..10]);

@@ -70,7 +70,7 @@ import UIKit
   -> UIView.Type
 {
   let text: ExactSceneText? = host.snapshot?.row(id, .text)
-  guard (text?.selectable ?? 0) != 0 || articleParagraph(host, id) else { return type }
+  guard (text?.selectable ?? 0) != 0 else { return type }
   return paragraphType(host, type)
 }
 
@@ -115,8 +115,6 @@ import UIKit
   guard let paragraph = view as? SelectableParagraph else { return }
   paragraph.resetForReuse()
 }
-
-private func articleParagraph(_: some UIView, _: UInt32) -> Bool { false }
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func atomText<T>(_: some UIView, _: UInt32, _ source: T, _: UIView) -> T {

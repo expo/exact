@@ -40,7 +40,8 @@ component App:
               text "directions" font-weight=700
           text " now"
         if count == 0:
-          text "Middle" testId="middle"
+          scroll testId="passage" height=24 width=180 background-color="#eeeeee":
+            text "Middle" testId="middle"
         text testId="actions" width=116 font-size=17:
           text "Try "
           text role="button" press=increment testId="more":
