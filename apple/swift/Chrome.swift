@@ -116,6 +116,8 @@ private struct ChromeBackKey: Equatable {
   let id: UInt32
   let testId: String?
   let label: String?
+  let display: BarBackTitle
+  var title: String? { display.text }
   let disabled: Bool
 }
 
@@ -612,10 +614,11 @@ extension SessionView {
         let explicit: ExactSceneLabel? = s.row(backNode, .label)
         let name = explicit == nil ? "" : s.name(backNode)
         let label = name.allSatisfy(\.isWhitespace) ? nil : name
-        if disabled || label != nil {
+        let title = barBackTitle(self, backNode)
+        if disabled || label != nil || title != nil {
           backKey = ChromeBackKey(
             id: backNode, testId: barIdentifier(testIdentifier(backNode)), label: label,
-            disabled: disabled)
+            display: BarBackTitle(text: title), disabled: disabled)
         }
       }
     #endif
@@ -737,8 +740,8 @@ extension SessionView {
     var leftItems: [UIBarButtonItem] = []
     if let back = sig.back {
       let backButton = BoundBackItem()
-      backButton.primaryAction = UIAction(title: "", image: UIImage(systemName: "chevron.backward"))
-      {
+      let chevron = back.title == nil ? UIImage(systemName: "chevron.backward") : nil
+      backButton.primaryAction = UIAction(title: back.title ?? "", image: chevron) {
         [weak controller, weak backButton] _ in
         guard let controller, let backButton, backButton.isEnabled,
           controller.navigationItem.leftBarButtonItem === backButton,
@@ -752,7 +755,7 @@ extension SessionView {
       }
       backButton.isEnabled = !back.disabled
       backButton.accessibilityLabel =
-        back.label
+        back.label ?? back.title
         ?? Bundle(for: UINavigationBar.self).localizedString(forKey: "Back", value: nil, table: nil)
       backButton.accessibilityIdentifier = back.testId
       leftItems.append(backButton)

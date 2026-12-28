@@ -543,3 +543,103 @@ component App:
         host.apply(&Op::Present);
     }
 }
+
+#[test]
+fn a_pushed_route_shows_the_title_of_its_back_control() {
+    let source = r#"routes nav:
+  home "/":
+    edit "/edit"
+component App:
+  state word = "Cancel"
+  state shown = true
+  action open:
+    nav = push(nav, "/edit")
+  action leave:
+    nav = back(nav)
+  action rename:
+    word = word == "Cancel" ? "Discard" : (word == "Discard" ? " " : "Cancel")
+  action hide:
+    shown = !shown
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" ROOT:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}`:
+            header:
+              button "Close" id="back" testId="close" press=leave
+              h2 "Home"
+            button "Open" testId="open" press=open
+        else:
+          column navigationKey=`${e.id}` ROUTE:
+            header:
+              button id="back" testId="back" press=leave:
+                image "symbol:close"
+                text word
+              h2 "Edit"
+            button "Rename" testId="rename" press=rename
+            button "Hide" testId="hide" press=hide
+"#;
+    let text = r#"navigationBackDisplay="text""#;
+    let chosen = r#"navigationBackDisplay=(shown ? "text" : "automatic")"#;
+    let title = |host: &mut Host| {
+        let back = host.node("back");
+        let row = host.scene.row::<ChromeItem>(back);
+        row.filter(|(item, _)| item.flags & (1 << 20) != 0)
+            .map(|(item, spec)| {
+                assert_eq!(item.header, 0, "the bar has no second item for Back");
+                spec.clone()
+            })
+    };
+    let open = |source: &str, root: &str, route: &str| {
+        let mut host = presented(&source.replace("ROOT", root).replace("ROUTE", route));
+        let close = host.node("close");
+        let close = host.scene.row::<ChromeItem>(close).unwrap().0;
+        assert_eq!(close.flags & (1 << 20), 0, "the first page has no Back");
+        assert!(host.apply(&Op::Press("open")).contains("Accepted"));
+        host.apply(&Op::Present);
+        host
+    };
+    let cancel = Some("6:Cancel0:0:".to_owned());
+    for (root, route, expected) in [
+        ("", "", None),
+        ("", text, cancel.clone()),
+        (text, "", cancel.clone()),
+        (text, r#"navigationBackDisplay="automatic""#, None),
+        (
+            "",
+            r#"navigationBackDisplay="text" navigationBar="none""#,
+            None,
+        ),
+    ] {
+        assert_eq!(
+            title(&mut open(source, root, route)),
+            expected,
+            "{root} / {route}"
+        );
+    }
+    // An image makes a change to the title refresh the whole button.
+    let inline = source
+        .replace(
+            "header:\n              button id",
+            "row:\n              button id",
+        )
+        .replace(r#"image "symbol:close""#, "");
+    for (view, root, route) in [
+        (source, "", chosen),
+        (source, chosen, ""),
+        (inline.as_str(), "", chosen),
+    ] {
+        let mut host = open(view, root, route);
+        for (press, expected) in [
+            ("hide", None),
+            ("hide", cancel.clone()),
+            ("rename", Some("7:Discard0:0:".to_owned())),
+            ("rename", Some("0:0:0:".to_owned())),
+            ("rename", cancel.clone()),
+        ] {
+            assert!(host.apply(&Op::Press(press)).contains("Accepted"));
+            host.apply(&Op::Present);
+            assert_eq!(title(&mut host), expected, "{press}");
+        }
+    }
+}

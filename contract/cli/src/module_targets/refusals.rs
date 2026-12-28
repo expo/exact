@@ -54,6 +54,18 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::back_display,
+        site: |sites| sites.back_display,
+        message: "cannot show a title in place of the Back chevron. Remove `navigationBackDisplay` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::tab_placement,
+        site: |sites| sites.tab_placement,
+        message: "cannot set a tab apart from the others. Remove `tabPlacement` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::gesture_edges,
         site: |sites| sites.gesture_edges,
         message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",
@@ -524,6 +536,15 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
+}
+
+/// `list_selection_refusal` already answers for a host whose lists have no selection.
+pub(crate) fn list_menu_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (can_select_rows(target) && target != "macos").then(|| name_error(
+        "lower-handler-type",
+        format!("On `{target}`, a menu cannot take the selection of a list. Put the `ListActionEvent` button into the keyed row, or pass the row key explicitly."),
+        span,
+    ))
 }
 
 /// Only the Apple hosts hide a split's pane and hear the system hide it.

@@ -248,7 +248,7 @@ pub(crate) fn lookup_for(
             crate::vocab::PropId::Screenbrightness as u16,
             K::Float,
         )),
-        "prop.textAxis" if VERTICAL_INPUT && canvas => Some(Metadata),
+        "prop.textAxis" if VERTICAL_INPUT && apple_canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))

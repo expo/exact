@@ -1272,10 +1272,9 @@ echo "$f"
         ),
         (
             "FocusStopsStub.kt",
-            "has_key_routes",
+            "has_focus_stops",
             "keyboard/FocusStops.kt",
         ),
-        ("FocusStopsStub.kt", "has_slider", "keyboard/FocusStops.kt"),
         (
             "FocusPairsStub.kt",
             "has_focus_pairs",
@@ -1318,10 +1317,7 @@ echo "$f"
             let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &select])
                 .env("base", base)
-                .envs(
-                    ["has_keyboard", "has_frames", "has_key_routes", "has_slider"]
-                        .map(|f| (f, "0")),
-                )
+                .envs(["has_keyboard", "has_frames"].map(|f| (f, "0")))
                 .env(flag, value)
                 .output()
                 .unwrap();
