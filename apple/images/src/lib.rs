@@ -200,6 +200,17 @@ impl ImageSession {
         Ok(())
     }
 
+    /// Report the dialogs on screen, also to the inputs that wait here.
+    #[cfg(exact_native)]
+    fn present_dialogs(&mut self, open: &[Node], panels: &[(u32, u32)]) {
+        let loaded = self.base.engine();
+        let engine = &mut loaded
+            .expect("report dialogs to a live image session")
+            .engine;
+        engine.report_modal_panels(panels);
+        engine.present_dialogs(open, self.pending.iter_mut().map(Pending::input));
+    }
+
     fn run_next(&mut self) -> Result<(Verdict, bool), String> {
         let Some(pending) = self.pending.pop_front() else {
             return run_captured(&mut self.base, Engine::run);

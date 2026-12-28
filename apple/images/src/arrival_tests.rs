@@ -112,6 +112,10 @@ impl Clocked {
         assert!(accepted && queued);
     }
 
+    fn present(&mut self, open: &[Node]) {
+        self.session.present_dialogs(open, &[]);
+    }
+
     /// Runs every waiting input at `at` and returns what the actions did, in order.
     fn finish(&mut self, at: f64) -> String {
         self.time.set(at);
@@ -207,5 +211,73 @@ component App
             }
             assert_eq!(host.finish(10.), trace, "at={at} direct={direct}");
         }
+    }
+}
+
+#[test]
+fn a_waiting_close_ends_only_its_own_opening_of_a_bound_dialog() {
+    let source = r#"component App
+  state trace = ""
+  state item: string? = none
+  action ask(name: string)
+    item = some(name)
+  action clear
+    item = none
+  action finish
+    trace = trace + (match item { case some(name) => name, case none => "" })
+  view
+    column
+      image "symbol:star"
+      button "One" press=ask("1") testId="one"
+      button "Two" press=ask("2") testId="two"
+      button "None" press=clear testId="none"
+      dialog bind=item id="ask" close=finish testId="ask"
+        text "Ask"
+"#;
+    for direct in [true, false] {
+        let mut host = Clocked::new(source, direct);
+        let dialog = host.target("ask").node;
+        host.post(1., "one", press);
+        host.finish(1.);
+        host.session.publish();
+        host.present(&[dialog]);
+        host.post(2., "none", press);
+        host.post(2., "two", press);
+        host.finish(2.);
+        host.session.publish();
+        // The host closes the first opening and presents the second before the close has run.
+        host.present(&[]);
+        host.post(3., "ask", native(NativeEvent::Close));
+        host.present(&[dialog]);
+        assert_eq!(host.finish(3.), "", "direct={direct}");
+        host.present(&[]);
+        host.post(4., "ask", native(NativeEvent::Close));
+        assert_eq!(host.finish(4.), "2", "direct={direct}");
+    }
+}
+
+#[test]
+fn an_input_from_a_refused_image_frame_reaches_no_control() {
+    for (name, input) in [
+        ("a", press as fn(Target) -> Event),
+        ("field", |t| Input::Text.event(t)),
+        ("field", |t| Input::Key.event(t)),
+    ] {
+        let mut host = Clocked::new(SOURCE, false);
+        host.post(1., "b", press);
+        assert_eq!(host.finish(1.), "B");
+        let revision = unsafe { *Box::from_raw(host.session.take(false).cast::<Revision>()) };
+        let h = revision.header;
+        // The input waits while the host refuses the frame that it came from.
+        host.post(2., name, input);
+        let lost = host.target(name);
+        assert_eq!(lost.revision, h.revision);
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        let engine = &mut host.session.base.engine().unwrap().engine;
+        assert_eq!(host.session.images.refuse(engine, ack), Verdict::Accepted);
+        host.session.publish();
+        assert_eq!(host.finish(3.), "B", "{name}");
+        host.post(4., name, input);
+        assert_eq!(host.finish(4.).len(), 2, "{name}");
     }
 }

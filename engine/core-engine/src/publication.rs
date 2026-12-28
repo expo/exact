@@ -95,8 +95,6 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub submit: bool,
     #[cfg(exact_native)]
-    pub native_views: bool,
-    #[cfg(exact_native)]
     pub field_policy: bool,
     #[cfg(exact_native)]
     pub selectable_paragraphs: bool,

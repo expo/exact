@@ -284,10 +284,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(any(exact_host_appkit, exact_pointer_events)))]
         let ends_press = false;
         let id = self.displayed(target, |scene, t| {
-            let Some(item) = Self::mounted_item(scene, t) else {
+            if Self::mounted_item(scene, t).is_none() {
                 return false;
-            };
-            let node = &item.node;
+            }
             if finish.is_some() || ends_press {
                 return true;
             }
@@ -304,10 +303,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if super::tab_bar::owns_image(scene, t.node, kind) {
                 return true;
             }
-            let refused = &self.receiver.refused;
-            (node.kind != Kind::NativeView as u32
-                || refused.binary_search(&target.revision).is_err())
-                && (reached || self.reachable(scene, t, kind))
+            !self.receiver.refuses(target.revision) && (reached || self.reachable(scene, t, kind))
         })?;
         if let Some(handler) = finish {
             self.session.as_ref()?.handler(id, handler)?;
@@ -368,6 +364,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn accepts_shown(&self, target: Target, input: &Event) -> bool {
+        #[cfg(exact_native)]
+        if self.receiver.refuses(target.revision) {
+            return false;
+        }
         let accepts = |scene: &Snapshot, t: &Target| {
             scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
         };

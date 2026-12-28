@@ -308,10 +308,8 @@ macro_rules! entry {
         #[export_name = concat!($prefix, "set_presented_dialogs")]
         unsafe extern "C" fn set_presented_dialogs(raw: *mut c_void, nodes: *const u32, count: usize, snapshot: *const c_void) {
             let session = &mut *raw.cast::<SelectedSession>();
-            let loaded = session.base.engine().expect("report the dialog stack to a live image session");
             let open = if count == 0 { &[] } else { slice::from_raw_parts(nodes, count) };
-            loaded.engine.report_modal_panels(exact_apple_session::modal_panels(snapshot));
-            session.images.set_presented_dialogs(&mut loaded.engine, open);
+            session.present_dialogs(open, exact_apple_session::modal_panels(snapshot));
         }
     };
     (clock, $prefix:literal) => {

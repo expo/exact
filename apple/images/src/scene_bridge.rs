@@ -34,6 +34,8 @@ pub struct CoreImageScene {
     inner_shown: Option<(u64, u64)>,
     accessible: bool,
     applied_sizes: BTreeMap<u32, (f32, f32)>,
+    /// The revisions that the host refused, in order.
+    refused: Vec<u64>,
 }
 
 impl CoreImageScene {
@@ -44,6 +46,7 @@ impl CoreImageScene {
             inner_shown: None,
             accessible: false,
             applied_sizes: BTreeMap::new(),
+            refused: Vec::new(),
         })
     }
 
@@ -124,6 +127,7 @@ impl CoreImageScene {
             if self.producer.generation != ack.generation {
                 self.producer.inner = scene::Producer::new(ack.session, ack.generation)?;
                 self.producer.generation = ack.generation;
+                self.refused.clear();
             }
         } else if self.producer.snapshot().header.revision != 0 {
             return Ok(None);
@@ -277,11 +281,6 @@ impl CoreImageScene {
         self.acknowledge_with(a, |inner| engine.acknowledge_dialogs(inner))
     }
 
-    #[cfg(exact_native)]
-    pub fn set_presented_dialogs(&mut self, engine: &mut CoreEngine, open: &[Node]) {
-        engine.set_presented_dialogs(open);
-    }
-
     pub fn refuse(&mut self, engine: &mut CoreEngine, a: Acknowledgement) -> Verdict {
         if let Err(v) = self.check_flight(a) {
             return v;
@@ -292,6 +291,7 @@ impl CoreImageScene {
             self.inner_flight = None;
         }
         self.producer.inner.refused();
+        self.refused.push(a.revision);
         self.producer.taken = false;
         Verdict::Accepted
     }
@@ -353,7 +353,8 @@ impl CoreImageScene {
 
     fn accepts(&self, t: exact_core_scene::Target) -> bool {
         let held = scene::Target::new(t.revision, t.node, t.generation);
-        self.producer.snapshot().accepts_target(&held)
+        self.refused.binary_search(&t.revision).is_err()
+            && self.producer.snapshot().accepts_target(&held)
     }
 
     /// Run a parked press or edit, judged against the image scene.

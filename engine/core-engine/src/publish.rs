@@ -94,7 +94,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !present {
             self.view.scene.refused();
             #[cfg(exact_native)]
-            if self.view.sites.submit || (self.receiver.captured && self.view.sites.native_views) {
+            if self.view.sites.submit || self.receiver.captured {
                 self.receiver.refused.push(shown.revision);
             }
             #[cfg(all(exact_native, not(exact_core_no_std)))]

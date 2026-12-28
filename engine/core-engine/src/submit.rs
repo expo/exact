@@ -97,6 +97,13 @@ impl Receiver {
             composing: Default::default(),
         }
     }
+    /// Whether the host refused this revision. A later one can show the same mount again, but an
+    /// input from the refused one names a control that the person never saw.
+    #[cfg(exact_native)]
+    pub fn refuses(&self, revision: u64) -> bool {
+        self.refused.binary_search(&revision).is_ok()
+    }
+
     #[cfg(exact_native)]
     /// Compare tables while text is held and once more to release the last overlay.
     pub fn needs_text_comparison(&self) -> bool {
@@ -422,11 +429,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         size: Option<(f32, f32)>,
         baseline: Option<f32>,
     ) -> Verdict {
-        let refused = &self.receiver.refused;
         let Some(id) = self.displayed(target, |scene, t| {
             t.revision != 0
                 && t.revision == scene.header.revision
-                && refused.binary_search(&target.revision).is_err()
+                && !self.receiver.refuses(target.revision)
                 && scene.item(t.node).is_some_and(|item| {
                     item.node.generation == t.generation
                         && item.node.kind == Kind::NativeView as u32
@@ -1122,7 +1128,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 if revision != target.revision
                     || generation != target.generation
-                    || self.receiver.refused.binary_search(&revision).is_ok()
+                    || self.receiver.refuses(revision)
                 {
                     return Err(Verdict::Dropped);
                 }
