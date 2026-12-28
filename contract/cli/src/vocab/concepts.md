@@ -81,10 +81,10 @@ component App
 - `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
   On macOS, `scroll-padding-bottom=80` keeps the end of an `iframe` document clear of a bar
   over it. It works with both `sandbox=""` and `sandbox="allow-scripts"`.
-- `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
-  `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
+  `exact check` refuses it for Linux and Windows, which take the other two.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
-  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. The web and Android.
+  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
 
 ## rich-text: a highlighted or pressable word in a paragraph
 names: runs, highlight, attributed-string, inline-link

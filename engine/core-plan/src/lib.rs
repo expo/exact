@@ -1160,8 +1160,8 @@ impl Links {
                     && key == "command.forget"))
                 .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(uikit && matches!(key, support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.

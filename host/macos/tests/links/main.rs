@@ -15,7 +15,12 @@ mod wheel_history;
 fn only_bound_lists_link_selection_and_mouse_modifiers() {
     use exact_macos::build::{emit_links, preview_recipe_args};
     let config = exact_macos::MacosAppConfig::defaults_for("List");
-    for bind in ["", " bind=selected", " bind=selected delete=ask"] {
+    for bind in [
+        "",
+        " keep-mounted=[1]",
+        " bind=selected",
+        " bind=selected delete=ask",
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state selected: number[] = []
@@ -29,7 +34,11 @@ fn only_bound_lists_link_selection_and_mouse_modifiers() {
         ))
         .unwrap();
         let (selected, args) = preview_recipe_args(&plan, &config, true).unwrap();
-        let bound = !bind.is_empty();
+        let bound = bind.contains("bind=");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_list_pins")),
+            bind.contains("keep-mounted")
+        );
         assert_eq!(
             args.iter().any(|a| a.contains("exact_list_selection")),
             bound

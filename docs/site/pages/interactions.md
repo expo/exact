@@ -1149,7 +1149,7 @@ On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card
 
 ### Know which card a scroll rests on
 
-On the web and Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
+On the web, in standalone iOS apps, on macOS and on Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
 
 ```contract
 component Shelf:
@@ -1171,10 +1171,10 @@ component Shelf:
 - `id` is empty when the element has none. Put `id=` on the element that has `scroll-snap-align`. `key` is `none` outside a `for`, and text for a number: `"7"`.
 - The event runs before `scrollend`. The element at the start is not reported, so give the state its first value yourself.
 - A scroll that ends on the same element sends no event. Neither does a book that arrives before the one shown.
-- When the element at rest is removed, a browser can report the next one at once. Android reports it when the next scroll ends.
+- When the element at rest is removed, a browser can report the next one at once. iOS, macOS and Android report it when the next scroll ends.
 - In a browser without the event, Exact finds the element from the layout at `scrollend`.
 
-iOS, macOS, Linux and Windows do not send it yet, and `exact check` refuses it there by name.
+Linux and Windows do not send it yet, and `exact check` refuses it there by name.
 
 ### Show the shadows of a row of cards
 
@@ -1296,6 +1296,8 @@ component Feed:
         row height=48:
           text i.title
 ```
+
+On iOS and macOS, add `keep-mounted=[editing]` to a virtualized list to keep a row mounted outside the visible area. Set `editing` to the row key on focus and clear it on blur. You can request up to 64 distinct keys. Repeated keys, missing rows and `none` add no rows. On iOS, scrolling away, inserting a row above the field and returning preserves the field, its selection and marked text. On macOS, row retention uses the same list policy. Marked text and selection still need verification in an active window.
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 

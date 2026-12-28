@@ -924,6 +924,7 @@ extension SessionView {
         || !revision.scroll_extents.isEmpty
         || frameSet.contains { views[$0] is UIScrollView })
     writes.apply(to: self)
+    noteSnapStarts(self, snapshot, revision)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
     #endif
@@ -1028,3 +1029,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func refreshSuggestions<T>(_: T) {}
 @inline(__always) private func syncStatusBarPorts(_: some UIView, _: @autoclosure () -> Bool) {}
+
+@inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}

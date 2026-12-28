@@ -3977,10 +3977,10 @@
       "rows": "scroll_extents",
       "native_fields": [
         [
-          "drag_start",
+          "scroll_events",
           "u32",
-          [0, 1],
-          "Report the start of a user drag on this scroller (LLP 1172.002 E7)."
+          [0, 3],
+          "Bit 0 reports user drags. Bit 1 reports changes of snap target (LLP 1172.002 E7)."
         ],
         [
           "overscroll_y",
