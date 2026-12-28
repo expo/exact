@@ -827,6 +827,8 @@ impl Report<'_> {
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
                     message.push_str(" Remove `rotate` from the Windows entry.");
+                } else if style == StyleId::SymbolEffect {
+                    message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }
                 return self.refuse(message, Some(site));
             }

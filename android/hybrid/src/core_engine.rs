@@ -3,6 +3,8 @@ use exact_core_engine::HostInputs;
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::{native_tables, StyleColumn};
 use exact_engine_api::{StyledPlatform, Viewport};
+#[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+use exact_plan::input::IntoPlan;
 use exact_plan::input::{PlanInput, PlanRef};
 #[cfg(not(exact_core_product))]
 use exact_plan::Plan;
@@ -70,6 +72,11 @@ pub fn check_colour_boot_admission(
 #[cfg(all(target_os = "android", not(exact_no_markdown)))]
 #[no_mangle]
 pub static EXACT_MARKDOWN: u8 = 1;
+
+/// The core engine below a collection, for code that is generic over the engine.
+pub(crate) fn core(engine: &mut CoreEngine) -> &mut CoreEngine {
+    engine
+}
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<PlanInput, String> {
     decode_with_markdown(bytes, !cfg!(exact_no_markdown))
@@ -396,8 +403,39 @@ pub(crate) fn boot_in_app(
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
     wake: impl Fn() + Send + Sync + 'static,
-) -> Result<CoreEngine, String> {
+) -> Result<crate::ActiveEngine, String> {
+    #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+    if let Some(kept) = app.collection.get() {
+        let wake = std::sync::Arc::new(wake);
+        let answered = wake.clone();
+        return crate::collection::start(
+            app,
+            kept,
+            session_id,
+            platform,
+            viewport,
+            move || answered(),
+            move |app, platform, plan| {
+                let mut engine = from_plan(&plan.into_input(), session_id, platform, viewport)?;
+                attach(&mut engine, app, is_primary, rooted, move || wake());
+                Ok(engine)
+            },
+        );
+    }
     let mut engine = from_plan(&app.app.plan_input(), session_id, platform, viewport)?;
+    attach(&mut engine, app, is_primary, rooted, wake);
+    #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+    let engine = crate::ActiveEngine::Core(engine);
+    Ok(engine)
+}
+
+fn attach(
+    engine: &mut CoreEngine,
+    app: &crate::window::AndroidApp,
+    is_primary: bool,
+    rooted: bool,
+    wake: impl Fn() + Send + Sync + 'static,
+) {
     engine.set_rooted(rooted);
     #[cfg(any(test, exact_android_delivery))]
     if app.release_sequence != 0 {
@@ -413,7 +451,6 @@ pub(crate) fn boot_in_app(
         engine.set_root_settings(settings.clone());
     }
     engine.attach_app(app.app.clone(), is_primary, wake);
-    Ok(engine)
 }
 
 #[cfg(feature = "ibex-carrier")]

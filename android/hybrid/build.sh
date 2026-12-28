@@ -2,7 +2,8 @@
 set -eu
 
 # Build a release ARM64 Android APK for any Exact Contract app using the hybrid HWUI host.
-# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
+# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
+# `--offline` omits both network permissions and refuses features that require them.
 # `--all-features` builds a development host that later edits reuse. Do not share its APK.
 # `--steps` prints the steps alone, without the notes of the tools or the sizes of the APK.
 # `--origin` sends requests whose URL starts with <from> to <to> instead (a local replay server
@@ -11,7 +12,7 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ $# -lt 1 ]; then
-    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]" >&2
+    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]" >&2
     exit 2
 fi
 
@@ -25,6 +26,7 @@ profile="web"
 use_core="0"
 force_tier2="0"
 back_to_first_tab="0"
+offline=0
 allow_cleartext="0"
 origin=""
 origin_set="0"
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
         --core) use_core="1"; shift ;;
         --back-to-first-tab) back_to_first_tab="1"; shift ;;
         --tier2) force_tier2="1"; shift ;;
+        --offline) offline=1; shift ;;
         --allow-cleartext) allow_cleartext="1"; shift ;;
         --steps) report=0; shift ;;
         --all-features) all_features=1; shift ;;
@@ -77,6 +80,7 @@ if [ -d "$root/android/hosts" ]; then
     fi
 fi
 . "$root/android/hybrid/delivery.sh"
+. "$root/android/hybrid/offline.sh"
 # The steps have a descriptor of their own. R8 and other tools print notes to standard output.
 exec 3>&1
 [ "$report" = 1 ] || exec > /dev/null
@@ -314,18 +318,12 @@ fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
-# The rows of `event_streams` in `app.json`. The APK carries them, so one host serves every app with
-# the same features.
-EXACT_EVENT_STREAMS=$(host_tool exact-android-tool event-streams "$stage/assets/app.plan" "$app_dir")
-has_event_streams=0
-if [ -n "$EXACT_EVENT_STREAMS" ]; then
-    has_event_streams=1
-    printf '%s' "$EXACT_EVENT_STREAMS" > "$stage/assets/event-streams"
-fi
-has_socket_streams=0
-if printf '%s\n' "$EXACT_EVENT_STREAMS" | grep -q ' socket$'; then has_socket_streams=1; fi
+stage_event_streams
 host_tool exact-android-tool \
     gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" "$EXACT_EVENT_STREAMS" >/dev/null
+
+# A `collection` compiles to a second asset, which names its records beside the plan.
+if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collection=0; fi
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
@@ -339,6 +337,7 @@ fi
 set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
+if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$@" > "$stage/providers.meta"
@@ -544,6 +543,7 @@ for option in \
     "$has_socket_streams:--cfg exact_socket_streams" \
     "$has_page:--cfg exact_page" \
     "$has_delivery_refusals:--cfg exact_delivery_refusals" \
+    "$has_collection:--cfg exact_collection" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
     "$has_resize:--cfg exact_geometry_observers" \
@@ -768,6 +768,7 @@ for option in \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
+    "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
@@ -856,11 +857,11 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
-# Published module previews read layout through the dynamic engine. So does an app with
-# signed updates, because an update brings another plan.
+# Published module previews read layout through the dynamic engine. So does an app with signed
+# updates, which bring another plan, or with a collection, whose engine adds records to the plan.
 links=""
 stub_gestures=0
-if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery" = 00 ] && {
+if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
     [ "$profile" != host-dev ] || [ "$has_native_views$has_local_calls" = "00" ] ||
         { [ -z "$export_kit" ] && [ "$installed" = 0 ]; }
 }; then
@@ -1221,6 +1222,7 @@ for f in "$host_dir"/*.kt; do
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_app_http:ibex/AppHttp.kt" \
         "$has_event_streams:streams/EventStreams.kt" \
+        "$has_collection:collection/Collection.kt" \
         "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \

@@ -241,3 +241,35 @@ fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
     assert_eq!(select(&remote, false, false, true), (false, false));
     assert_eq!(select(local, false, false, true), (true, false));
 }
+
+#[test]
+fn symbol_replacement_links_only_for_images_that_request_it() {
+    for effect in [
+        "",
+        r#" -exact-symbol-effect="none""#,
+        r#" -exact-symbol-effect="replace""#,
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    image \"symbol:play-fill\"{effect}\n"
+        ))
+        .unwrap();
+        for (reloadable, button) in [(false, false), (false, true), (true, true)] {
+            let mut hooks = swift_hooks::SwiftHooks {
+                images: true,
+                button,
+                ..Default::default()
+            };
+            hooks.select_image_readers(&plan, reloadable);
+            let mut links = String::new();
+            hooks.emit(&mut links);
+            assert_eq!(
+                links.contains("setSymbolImage("),
+                reloadable || effect.contains("replace")
+            );
+            assert_eq!(
+                links.contains("func buttonReplacement("),
+                button && (reloadable || effect.contains("replace"))
+            );
+        }
+    }
+}

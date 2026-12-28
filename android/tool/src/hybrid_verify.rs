@@ -11,6 +11,7 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod assets;
+mod collection;
 pub(crate) mod delivery;
 mod identity;
 pub(crate) mod jni;
@@ -644,42 +645,6 @@ pub(crate) mod package;
 #[cfg(windows)]
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
-// Video and font payloads have independent per-entry and total budgets in MiB. A sound has none:
-// `sound` clips are at most 10 s, and an `audio` streams its file from the APK.
-pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
-    let name = item.name;
-    if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) {
-        reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
-            "bundled image asset {name} is empty");
-        return Ok(());
-    }
-    let len = item.data.len() as u64;
-    let (any, [clip, clips]) = (u64::MAX / MIB, VIDEO_MIB);
-    let (kind, unit, extensions, per_file, combined, total): (_, _, &[&str], _, _, _) =
-        if is_bundled_asset(name, &BUNDLED_VIDEO_EXTS) {
-            ("video", "clip", &BUNDLED_VIDEO_EXTS, clip, clips, video)
-        } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
-            ("audio", "clip", &BUNDLED_AUDIO_EXTS, any, any, audio)
-        } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
-            // One face for Chinese, Japanese or Korean takes 9 to 24 MiB.
-            ("font", "file", &BUNDLED_FONT_EXTS, 32, 128, font)
-        } else {
-            bail!("unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets");
-        };
-    reject_if!(item.method != 0 =>
-        "bundled {kind} asset {name} must be stored uncompressed (aapt2 -0 {})", extensions.join(" -0 "));
-    reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
-        "bundled {kind} asset {name} is empty");
-    let single = per_file * MIB;
-    reject_if!(len > single =>
-        "bundled {kind} asset {name} ({len} bytes) exceeds per-{unit} limit ({single} bytes)");
-    *total = total.saturating_add(len);
-    let limit = combined * MIB;
-    reject_if!(*total > limit =>
-        "bundled {kind} assets total ({total} bytes) exceeds limit ({limit} bytes)");
-    Ok(())
-}
-
 pub(crate) fn order_dex<T>(dex: &mut [(usize, T)]) -> Result<()> {
     dex.sort_by_key(|item| item.0);
     reject_if!(dex.is_empty() || dex.iter().enumerate().any(|(i, item)| item.0 != i + 1) =>
@@ -781,6 +746,7 @@ pub(crate) fn verify_hybrid_with(
     let mut resources = native_views::resources::Receipt::default();
     let mut notices = None;
     let mut stream_rows = None;
+    let mut records = None;
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
     let mut library_assets = BTreeMap::new();
@@ -843,6 +809,10 @@ pub(crate) fn verify_hybrid_with(
             }
             STREAMS_ASSET => {
                 stream_rows = Some(item);
+                sizes.plan += len;
+            }
+            collection::ASSET => {
+                records = Some(item);
                 sizes.plan += len;
             }
             HYBRID_VECTORS => {
@@ -963,7 +933,7 @@ pub(crate) fn verify_hybrid_with(
                 continue;
             }
             _ => {
-                check_media(&item, &mut media_bytes)?;
+                assets::check_media(&item, &mut media_bytes)?;
                 sizes.resources += len;
                 continue;
             }
@@ -1218,6 +1188,7 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
+    collection::check(records.as_ref(), raw_plan, &dex_classes, &android_dynsym)?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {

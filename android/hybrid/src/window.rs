@@ -5,12 +5,16 @@
 //! without requiring the Android NDK or `EXACT_CORE_LINKS`.
 
 use crate::{AndroidMeasure, Session};
-use exact_engine_api::{Engine, SafeAreaInsets, SegmentRect, Viewport, ViewportFold, WindowIntent};
+// Without a collection, the core engine opens through this trait.
+#[allow(unused_imports)]
+use exact_engine_api::Engine;
+use exact_engine_api::{SafeAreaInsets, SegmentRect, Viewport, ViewportFold, WindowIntent};
 use std::sync::Arc;
 
 #[cfg(any(test, exact_root_settings))]
 pub(crate) mod settings;
 
+#[derive(Clone)]
 pub struct AndroidApp {
     #[cfg(any(test, exact_android_delivery))]
     pub(crate) release_sequence: u64,
@@ -22,6 +26,8 @@ pub struct AndroidApp {
     /// The rows of `event_streams`, which the APK carries.
     #[cfg(exact_event_streams)]
     pub event_streams: std::sync::OnceLock<String>,
+    #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+    pub(crate) collection: std::sync::OnceLock<Arc<crate::collection::Kept>>,
     pub app: Arc<exact_core_engine::ExactApp>,
 }
 
@@ -38,6 +44,8 @@ impl AndroidApp {
             settings: None,
             #[cfg(exact_event_streams)]
             event_streams: Default::default(),
+            #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+            collection: Default::default(),
         })
     }
 
@@ -389,13 +397,19 @@ impl Session {
         changed
     }
 
-    /// Take what the app's other windows did: a sign-out or a saved setting (`LLP 1172.009` E7).
+    /// Take what the app's other windows did: a sign-out or a saved setting (`LLP 1172.009` E7),
+    /// and the answers of the collection's store.
     /// When this is true, the host drains the session.
     pub fn wake_window(&mut self, now_ms: u64) -> bool {
         let fenced = self.sync_auth_fence_at(now_ms);
         let adopted = self.engine.take_adopted_settings();
         if adopted {
             self.pump_loader(now_ms);
+        }
+        #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+        if self.engine.take_answers() {
+            self.pump_loader(now_ms);
+            return true;
         }
         fenced || adopted
     }

@@ -265,6 +265,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::ZIndex, V::Index(z)) => format!("z_index({z:?})"),
                         (F::VectorMetric(i), V::Points(n)) => format!("vector_metric({i},{n})"),
                         (F::Opacity, V::Opacity(bits)) => format!("opacity({bits})"),
+                        (F::SymbolEffect, V::Fit(i)) => format!("symbol_replace({i})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
                         (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
