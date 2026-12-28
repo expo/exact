@@ -10,12 +10,17 @@ private final class MiddleClick: NSEvent {
   override var type: NSEvent.EventType { down ? .otherMouseDown : .otherMouseUp }
 }
 
+// The fixture runs before AppKit's event loop can send key-window notifications.
+final class PageApplication: NSApplication {
+  weak var focused: NSWindow?
+  override var keyWindow: NSWindow? { focused ?? super.keyWindow }
+}
+
 extension ExactMacAppDelegate {
   @MainActor private func exerciseTabs(_ main: ExactWindow, _ registry: MacWindowRegistry) {
     let always = CommandLine.arguments.last == "always"
     precondition(NSWindow.userTabbingPreference == (always ? .always : .manual))
     func open(_ source: ExactWindow, _ key: String, _ code: UInt16, _ id: UInt64) -> ExactWindow {
-      source.becomeKey()
       let event = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
         windowNumber: source.windowNumber, context: nil, characters: key,
@@ -25,15 +30,20 @@ extension ExactMacAppDelegate {
       else { fatalError("shortcut \(key) failed to open session \(id)") }
       return opened
     }
+    main.becomeKey()
     let settings = open(main, ",", 43, 2)
     let second = open(main, "n", 45, 3)
+    main.resignKey()
+    second.becomeKey()
     let separate = open(second, "n", 45, 4)
-    // Focus moved to the third window before the second window issued its request.
     let tab = open(second, "t", 17, 5)
     for win in [main, settings, separate] {
       precondition((win.tabbedWindows?.count ?? 0) < 2)
     }
     precondition(second.tabbedWindows?.count == 2 && second.tabbedWindows?.contains(tab) == true)
+    let epoch = exact_app_auth_epoch(appHandle)
+    let candidates = registry.protocolCandidates(epoch: epoch)
+    precondition(candidates.prefix(2).map(\.sessionId) == [5, 3], "background tab lost its place")
     let page = tab.sessionView!
     let detail = page.testIds.first { $0.value == "detail" }!.key
     precondition(page.performAccessiblePress(detail))
@@ -44,6 +54,34 @@ extension ExactMacAppDelegate {
     tab.moveTabToNewWindow(nil)
     precondition((tab.tabbedWindows?.count ?? 0) < 2)
     precondition(page.performNavigationBack() && location(tab) == "/preferences")
+
+    // Finish a second shortcut on its original host after another window takes focus.
+    let event = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+      windowNumber: second.windowNumber, context: nil, characters: "t",
+      charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!
+    let menu = second.sessionView!.menuHostStorage as! MacMenuHost
+    second.resignKey()
+    separate.becomeKey()
+    let app = NSApp as! PageApplication
+    app.focused = separate
+    precondition(NSApp.keyWindow === separate && !second.sessionView!.isWindowKey)
+    precondition(menu.dispatchShortcut(MacKeyChord.from(event)!, in: second))
+    let next = registry.findWindow(sessionId: 6, targetId: nil)!
+    precondition(second.tabbedWindows?.contains(next) == true)
+    precondition((separate.tabbedWindows?.count ?? 0) < 2)
+    app.focused = nil
+
+    let name = "exact:window:compose"
+    let saved = NSStringFromRect(NSRect(x: 80, y: 150, width: 870, height: 620))
+    UserDefaults.standard.set(saved, forKey: name)
+    let compose = registry.openAuxiliaryWindow(
+      planData: planData, url: "/preferences", title: "", size: main.frame.size,
+      targetId: name, reuse: false, epoch: epoch, placement: .tab, source: second)
+    precondition(compose.tabbedWindows?.contains(second) == true)
+    precondition(NSStringFromRect(compose.frame) != saved)
+    compose.close()
+    precondition(UserDefaults.standard.string(forKey: name) == saved, "saved the tab group's frame")
   }
 
   @MainActor func exerciseWindow() {

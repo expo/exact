@@ -335,7 +335,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
 
   /// Records where a named window reopens. A window that closes before its first page has not
   /// been placed by anyone, and full screen is not a place to return to.
-  private func saveFrame(of window: ExactWindow) {
+  func saveFrame(of window: ExactWindow) {
     guard (window.tabbedWindows?.count ?? 0) < 2,
       let host = window.sessionView, host.snapshot != nil, !windowName(host.sessionId).isEmpty,
       let target = requests[host.sessionId]?.target
@@ -466,7 +466,6 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
         let pane = stringBytes { exact_session_url(session, $0) }
         lastSettings = (request.url, pane, request.epoch)
       }
-      if macosHasNamedWindows { saveFrame(of: win) }
       sv.retireWindow()
       (NSApp.delegate as? ExactMacAppDelegate)?.releasePrimaryWindow(win)
     }

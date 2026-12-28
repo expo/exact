@@ -354,6 +354,8 @@ impl MacosAppConfig {
                     .ok_or("host.macos.window.named must map window names to dimensions")?
                 {
                     let path = format!("host.macos.window.named.{name}");
+                    reject_if!(name == "main" =>
+                        "{path} cannot size the main window. For its dimensions use host.macos.window.");
                     reject_if!(!exact_core_plan::native_tables::appkit_window_name(name) || name.chars().any(char::is_control) =>
                         "{path} needs a valid named link target");
                     let mut sizes = *w;

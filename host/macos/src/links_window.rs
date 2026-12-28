@@ -70,6 +70,14 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
 @inline(__always) func clearMacReopen(_ window: ExactWindow) {}
 "#);
     let has_registry = selected.has_window_registry();
+    swift_sources!(swift; has_registry && selected.named_windows => [r#"extension ExactWindow {
+  override func close() {
+    // AppKit detaches the tab before windowWillClose, losing the group that owns the frame.
+    (delegate as? MacWindowRegistry)?.saveFrame(of: self)
+    super.close()
+  }
+}
+"#]);
     let install = optional(retains_window, "win.delegate = app");
     swift_sources!(swift; has_registry => [r#"func registerAppWindow(_ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1) {
   let reg = (app.windowRegistryStorage as? MacWindowRegistry) ?? MacWindowRegistry()

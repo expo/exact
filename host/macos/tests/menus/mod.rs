@@ -636,7 +636,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
         let selected = select_for_plan(&plan, &config, true);
         let found = (selected.multi_window, selected.named_windows);
         assert_eq!(found, (windows, named), "{href} {target:?}");
-        let (header, _) = exact_macos::links::emit_links(&selected);
+        let (header, swift) = exact_macos::links::emit_links(&selected);
+        assert_eq!(swift.contains("saveFrame(of: self)"), named);
         assert_eq!(header.contains("exact_app_for_window("), windows);
     }
     let no_names = app

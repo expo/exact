@@ -311,6 +311,16 @@ fn seeded_manifest_and_plist_validation_refuses_bad_bounds_and_escapes_xml() {
     assert!(xml.contains("NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac"));
     assert!(xml.contains("<real>800</real>"));
 
+    let error = MacosAppConfig::parse_json(
+        r#"{"host":{"macos":{"window":{"named":{"main":{"width":1000}}}}}}"#,
+        "shop",
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("window.named.main") && error.contains("use host.macos.window"),
+        "{error}"
+    );
+
     let named = |entry: serde_json::Value| {
         let manifest = serde_json::json!({"host":{"macos":{"window":{
             "minWidth":820, "named":{"tools&more":entry}

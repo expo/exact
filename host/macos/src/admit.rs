@@ -108,6 +108,21 @@ pub(crate) fn collection_product(
         || config.store
         || crate::build::app_has_worlds(dir)? =>
         "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from the macOS account collection `{name}`.");
+    use exact_core_plan::{native_tables::literal_string, BindingKey};
+    for binding in plan
+        .bindings
+        .iter()
+        .filter(|b| b.is_prop(exact_schema::PropId::Target))
+    {
+        let placement = match literal_string(plan, binding.expr) {
+            Some("_exact_tab") => "tab",
+            Some("_exact_separate") => "separate",
+            _ => continue,
+        };
+        return Err(format!(
+            r#"The macOS account collection `{name}` cannot open `window="{placement}"`. Use an internal link with `target="_blank"` and no press handler."#
+        ));
+    }
     reject_if!(selected.hrefs =>
         "In the macOS account collection `{name}`, use an internal link with target=\"_blank\" and no press handler, or a button with openWindow.");
     reject_if!(selected.native_events
