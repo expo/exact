@@ -404,6 +404,8 @@ than the beta still needs that reason answered.
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or
   with pinned dependencies (LLP 1199 D3).
+  The owner released the app-owned circular goal gauge for iOS and macOS
+  under the waiver of 2026-12-23.
   Under the same waiver the owner released line bounds and language hints
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.

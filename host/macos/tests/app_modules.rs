@@ -326,3 +326,18 @@ fn inline_tip() -> exact_apple_tool::Result<()> {
         ],
     )
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compares the daily goal with SwiftUI gauges in an AppKit window"]
+fn goal_gauge() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apple/tool/tests/native_views/gauge"),
+        &["GoalGauge"],
+        &[
+            "modules/goal-gauge/apple/GoalGauge.swift",
+            "modules/goal-gauge/macos/Face.swift",
+            "../MacGoal.swift",
+        ],
+    )
+}
