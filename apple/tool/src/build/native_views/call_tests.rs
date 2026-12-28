@@ -105,7 +105,8 @@ component App:
     ios(&plan, app).unwrap();
 
     let mut incoming = doc.clone();
-    incoming["packages"][1] = local::calls::PACKAGE_ID.into();
+    let calls = local::calls::PACKAGE_ID;
+    incoming["packages"][1] = calls.into();
     fs::write(app.join("app.json"), incoming.to_string()).unwrap();
     let events = contract.replace(
         "  view:",
@@ -113,9 +114,7 @@ component App:
     );
     fs::write(
         &entry,
-        format!(
-            "use callEvents, CallEvent from \"@exact/calls\"\n{events}      text events.kind\n"
-        ),
+        format!("use callEvents, CallEvent from \"{calls}\"\n{events}      text events.kind\n"),
     )
     .unwrap();
     for grant in [local::LAUNCH, local::calls::PUSH] {
