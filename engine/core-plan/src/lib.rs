@@ -585,6 +585,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether any bar button requests an axis.
+pub fn bar_axis(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::BarAxis)
+}
+
 /// Whether a controller needs a system gesture preference.
 pub fn gesture_edges(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::DeferredGestureEdges)

@@ -226,7 +226,7 @@ pub(crate) fn bridges(
         ("SoundNative", sounds, &["take", "files"]),
         ("SoundOutput", sounds, &[]),
         ("SoundsStubKt", false, &[]),
-        ("WidgetValuesNative", widgets, &["read"]),
+        ("WidgetValuesNative", widgets, &["read", "placed"]),
         ("WidgetValuesStubKt", false, &[]),
         (
             "OpenUrlNative",

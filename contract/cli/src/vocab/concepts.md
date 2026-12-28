@@ -1912,6 +1912,8 @@ next group. Leave their size, colour and padding unsaid. A button whose face is 
 written (a status dot beside its label, or a label in a `font-family` of yours) keeps its
 left and right padding as room inside its capsule.
 
+On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
+
 ```contract
 routes nav
   home "/"
