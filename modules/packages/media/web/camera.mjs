@@ -115,7 +115,9 @@ export function createCameraMediaSession(context = {}) {
       if (active !== null) {
         throw makeError("Busy", "camera capture already in progress");
       }
-      if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
+      /*finder{*/const finder = [...finders].filter((f) => f.visible()).pop();
+      // The view says for itself why the camera is missing.
+      if (!finder) /*}else{*//*}finder*/if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
         throw makeError("CameraUnavailable", "navigator.mediaDevices.getUserMedia is unavailable");
       }
       if (!URLObj || typeof URLObj.createObjectURL !== "function") {
@@ -127,8 +129,7 @@ export function createCameraMediaSession(context = {}) {
         if (active === mine) active = null;
         stopStreamTracks(mine.stream);
       };
-      /*finder{*/const finder = [...finders].filter((f) => f.visible()).pop();
-      /*}else{*//*}finder*/const ensureCurrent = () => {
+      const ensureCurrent = () => {
         ensureAlive();
         if (active !== mine) throw makeError("Cancelled", "the photo was cancelled");
       };

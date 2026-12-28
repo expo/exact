@@ -165,7 +165,7 @@ fn video_options() -> Vec<FieldDecl> {
 
 const FINDER_HINT: &str = "Use Viewfinder only in a web app.";
 const PREVIEW_HINT: &str =
-    "On iOS and macOS, `exact module install camera` adds a view that shows the camera.";
+    "On iOS, macOS and Android, `exact module install camera` adds a view that shows the camera.";
 
 fn viewfinder() -> ViewDecl {
     let named = |name: &str| TypeRef::Named { name: name.into() };
@@ -606,13 +606,9 @@ pub fn schema() -> ModuleSchema {
                 video_hint.clone()
             }
             Target::Macos => format!("{video_hint} {playback_hint} {FINDER_HINT} {PREVIEW_HINT}"),
-            host => {
+            _ => {
                 served.extend([PLAYBACK.into(), VIDEO.into()]);
-                let instead = match host {
-                    Target::Ios => PREVIEW_HINT,
-                    _ => "On Android, startVideoRecording records without a picture on screen.",
-                };
-                format!("{FINDER_HINT} {instead}")
+                format!("{FINDER_HINT} {PREVIEW_HINT}")
             }
         };
         target.predicates.push(SupportPredicate {

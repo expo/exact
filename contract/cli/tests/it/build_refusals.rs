@@ -1318,7 +1318,7 @@ component Scan:
     for (target, instead) in [
         ("ios", "module install camera"),
         ("macos", "module install camera"),
-        ("android", "startVideoRecording"),
+        ("android", "module install camera"),
         ("linux", "web app"),
         ("windows", "web app"),
         ("tvos", "web app"),

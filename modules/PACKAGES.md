@@ -1697,11 +1697,12 @@ If no `Viewfinder` is on screen, `takePhoto` opens the camera for one photo
 and stores the whole picture.
 
 The browser asks for the camera when the view appears after a press. If the
-page opens with the view, it asks at the first press. The page must use HTTPS
-or run on `localhost`. When the camera does not run, `error` passes the reason
-as a sentence to show. The next `takePhoto`, or a view that is mounted again,
-asks for the camera again. After a person blocks the camera, most browsers refuse without asking until the
-person allows it in the settings for the page.
+page opens with the view, it asks at the first press or the first `takePhoto`.
+The page must use HTTPS or run on `localhost`. When the camera does not run,
+`error` passes the reason as a sentence to show. The next `takePhoto`, or a
+view that is mounted again, asks for the camera again. After a person blocks
+the camera, most browsers refuse without asking until the person allows it in
+the settings for the page.
 
 #### Record video on Android
 

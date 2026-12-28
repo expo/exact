@@ -21,19 +21,27 @@ function refusal(error) {
 }
 
 // A page that opens with the view asks for the camera at the first press, not as it loads.
-async function pressed(document, signal) {
+// `press` is aborted by that press, by a photo and by the end of the view.
+async function pressed(document, press) {
+  const { signal } = press;
   const { permissions, userActivation } = navigator;
   if (!userActivation || userActivation.hasBeenActive) return;
+  // A browser that cannot say whether the camera is allowed may show its question, so it waits too.
   const answer = await permissions?.query({ name: 'camera' }).catch(() => null);
-  if (answer?.state !== 'prompt' || userActivation.hasBeenActive || signal.aborted) return;
+  if ((answer && answer.state !== 'prompt') || userActivation.hasBeenActive || signal.aborted) return;
   await new Promise((done) => {
-    for (const type of ['pointerup', 'keydown']) document.addEventListener(type, done, { capture: true, signal });
     signal.addEventListener('abort', done);
+    // A screen reader can click without a pointer or a key.
+    for (const type of ['pointerup', 'keydown', 'click']) {
+      document.addEventListener(type, () => press.abort(), { capture: true, signal });
+    }
   });
 }
 
 class Viewfinder {
   shown = false;
+  sized = false;
+  press = new AbortController();
   // The camera that was asked for, or false.
   running = false;
   // The camera that could not run. It waits for a photo or for a change of `facingMode`.
@@ -64,6 +72,12 @@ class Viewfinder {
       this.sync();
     });
     this.screen.observe(element);
+    // `IntersectionObserver` reports a view without an area as on screen too.
+    this.size = new ResizeObserver(([{ contentRect }]) => {
+      this.sized = contentRect.width * contentRect.height > 0;
+      this.sync();
+    });
+    this.size.observe(element);
     this.finders.add(this);
     this.setProps(props);
   }
@@ -81,13 +95,15 @@ class Viewfinder {
     this.document.removeEventListener('visibilitychange', this.sync);
     this.covers.disconnect();
     this.screen.disconnect();
+    this.size.disconnect();
+    this.press.abort();
     this.shown = false;
     this.sync();
     this.frame.remove();
   }
 
   visible() {
-    return this.shown && !this.document.hidden && !this.element.closest('[inert],[hidden]');
+    return this.shown && this.sized && !this.document.hidden && !this.element.closest('[inert],[hidden]');
   }
 
   // A camera's own zoom needs a second permission, and its steps differ between devices.
@@ -118,7 +134,7 @@ class Viewfinder {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw refuse('CameraUnavailable', 'This browser cannot open the camera.');
       }
-      await pressed(this.document, signal);
+      await pressed(this.document, this.press);
       if (signal.aborted) return;
       const stream = await navigator.mediaDevices.getUserMedia({ video: picture(this.facing) });
       const end = () => stream.getTracks().forEach((track) => track.stop());
@@ -148,6 +164,7 @@ class Viewfinder {
   async photo() {
     // A press on the shutter asks again after a refusal.
     this.refused = null;
+    this.press.abort();
     this.sync();
     // Another camera can replace the one that is starting.
     for (let ready; ready !== this.ready; ) await (ready = this.ready);

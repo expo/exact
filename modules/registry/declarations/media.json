@@ -278,7 +278,7 @@
       "grants": [],
       "linkUnit": "exact_pkg_media_playback",
       "targetRefusals": {
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder only in a web app. On iOS and macOS, `exact module install camera` adds a view that shows the camera."
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder only in a web app. On iOS, macOS and Android, `exact module install camera` adds a view that shows the camera."
       }
     },
     "video": {
@@ -298,7 +298,7 @@
       ],
       "linkUnit": "exact_pkg_media_video",
       "targetRefusals": {
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder only in a web app. On iOS and macOS, `exact module install camera` adds a view that shows the camera.",
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder only in a web app. On iOS, macOS and Android, `exact module install camera` adds a view that shows the camera.",
         "web": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app."
       },
       "usageDescriptions": [
@@ -318,9 +318,9 @@
       ],
       "linkUnit": "exact_pkg_media_viewfinder",
       "targetRefusals": {
-        "android": "Use Viewfinder only in a web app. On Android, startVideoRecording records without a picture on screen.",
-        "ios": "Use Viewfinder only in a web app. On iOS and macOS, `exact module install camera` adds a view that shows the camera.",
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder only in a web app. On iOS and macOS, `exact module install camera` adds a view that shows the camera."
+        "android": "Use Viewfinder only in a web app. On iOS, macOS and Android, `exact module install camera` adds a view that shows the camera.",
+        "ios": "Use Viewfinder only in a web app. On iOS, macOS and Android, `exact module install camera` adds a view that shows the camera.",
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder only in a web app. On iOS, macOS and Android, `exact module install camera` adds a view that shows the camera."
       },
       "usageDescriptions": [
         "NSCameraUsageDescription"

@@ -21,6 +21,7 @@ component App:
   state near = 1
   state why = ""
   state hits = 0
+  state flat = false
   mutation shot as shape string
   action show:
     open = !open
@@ -28,6 +29,8 @@ component App:
     front = !front
   action fit:
     whole = !whole
+  action flatten:
+    flat = !flat
   action closer:
     near = near + 1
   action failed(reason: string):
@@ -39,17 +42,19 @@ component App:
   view:
     column:
       if open:
-        box position="relative" width=320 height=320:
+        box position="relative" width=320 height=(flat ? 0 : 320):
           camera-view facingMode=(front ? "user" : "environment") object-fit=(whole ? "contain" : "cover") zoom=near error=failed width="100%" height="100%" aria-label="Camera" testId="finder"
           button \`Over \${hits}\` press=hit position="absolute" top=100 left=100 width=100 height=100
       button "Show" press=show
       button "Turn" press=turn
       button "Fit" press=fit
       button "Closer" press=closer
+      button "Flatten" press=flatten
       button "Take photo" press=snap
       text why testId="why"
       text (shot ?? "") testId="shot"
       text (failure(shot)?.code ?? "") testId="code"
+      text (failure(shot)?.message ?? "") testId="message"
       box height=2000
 `;
 const opening = `use Viewfinder as camera-view, takePhoto from "@exact/media"
@@ -98,11 +103,24 @@ component App:
       button "Take photo" press=snap
       text (shot ?? "") testId="shot"
 `;
+const timed = `use Viewfinder as camera-view, takePhoto from "@exact/media"
+
+component App:
+  mutation shot as shape string
+  action snap:
+    send shot = takePhoto()
+  task countdown mount:
+    after(300ms, snap)
+  view:
+    column:
+      camera-view width=320 height=320
+      text (shot ?? "") testId="shot"
+`;
 
 let work, site, server;
 beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), 'exact-finder-'));
-  for (const [name, text] of Object.entries({app: source, opening, still})) publish(name, text);
+  for (const [name, text] of Object.entries({app: source, opening, timed, still})) publish(name, text);
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
@@ -133,7 +151,8 @@ const scripts = name => [...new Bun.Glob('exact-pkg/media/*/*.mjs').scanSync(joi
 
 /**
  * The camera is a picture of 1280 by 720 pixels in four columns: red, green, blue and white.
- * `answer` holds each question open, and `state` is what the browser says about the permission.
+ * `answer` holds each question open. `state` is what the browser says about the permission, and
+ * `unknown` is a browser that cannot say.
  */
 function camera(settings) {
   const camera = globalThis.camera = {asks: [], tracks: [], faces: ['environment', 'user'], ...settings};
@@ -150,6 +169,7 @@ function camera(settings) {
   if (camera.state) {
     navigator.permissions.query = async () => {
       camera.queried = true;
+      if (camera.state === 'unknown') throw new TypeError('camera');
       return {state: camera.state};
     };
     // A script of the test counts as a press in the browser's own record.
@@ -171,15 +191,20 @@ function camera(settings) {
   };
 }
 
-async function open(engine, name = 'app', settings = {}) {
+async function open(engine, name = 'app', settings = {}, origin) {
   site = join(work, name + '-site');
   const browser = await suiteBrowser(engine);
   const page = await browser.newPage({viewport: {width: 700, height: 800}});
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(camera, settings);
-  await page.goto(server.url.href);
+  if (origin) {
+    await page.route(origin + '/**', async route => {
+      const {pathname} = new URL(route.request().url());
+      await route.fulfill({response: await route.fetch({url: server.url.origin + pathname})});
+    });
+  } else await page.addInitScript(camera, settings);
+  await page.goto(origin ?? server.url.href);
   const live = count => page.waitForFunction(
     n => camera.tracks.filter(track => track.readyState === 'live').length === n, count, {timeout: 1000});
   const press = name => page.getByRole('button', {name, exact: true}).click();
@@ -266,6 +291,10 @@ test.each(engines)('%s: the camera stops within a second wherever nobody sees th
       await move(move === hide ? false : 0);
       await live(1);
     }
+    await press('Flatten');
+    await live(0);
+    await press('Flatten');
+    await live(1);
     await press('Show');
     await live(0);
     // A stream that arrives after the view left is stopped.
@@ -276,7 +305,7 @@ test.each(engines)('%s: the camera stops within a second wherever nobody sees th
     const count = await page.evaluate(() => { camera.answer(); return camera.tracks.length; });
     await page.waitForFunction(n => camera.tracks.length > n, count);
     await live(0);
-    expect(await asks()).toHaveLength(4);
+    expect(await asks()).toHaveLength(5);
   } finally { await close(); }
 }, 60000);
 
@@ -324,6 +353,38 @@ test.each(engines)('%s: a page that opens with the view asks at the first press,
   try {
     await allowed.live(1);
   } finally { await allowed.close(); }
+}, 60000);
+
+test.each(engines)('%s: a browser that cannot tell the permission waits for a press, and a click without a pointer is one', async engine => {
+  const {page, live, asks, close} = await open(engine, 'opening', {state: 'unknown'});
+  try {
+    await page.waitForFunction(() => camera.queried);
+    // The view would ask in the promise jobs that follow the answer.
+    await page.evaluate(() => new Promise(done => setTimeout(done)));
+    expect(await asks()).toEqual([]);
+    await page.evaluate(() => document.body.click());
+    await live(1);
+  } finally { await close(); }
+}, 60000);
+
+test.each(engines)('%s: a photo that a timer takes does not wait for a press', async engine => {
+  const {page, asks, close} = await open(engine, 'timed', {state: 'prompt'});
+  try {
+    await page.waitForFunction(() => document.querySelector('[data-testid=shot]').textContent);
+    expect(await asks()).toEqual(['user']);
+  } finally { await close(); }
+}, 60000);
+
+test.each(engines)('%s: a page without HTTPS says so in the view and in the photo', async engine => {
+  const {page, press, close} = await open(engine, 'app', {}, 'http://finder.test');
+  try {
+    const says = id => page.waitForFunction(
+      id => document.querySelector(`[data-testid=${id}]`).textContent.includes('Open this page over HTTPS'), id);
+    await press('Show');
+    await says('why');
+    await press('Take photo');
+    await says('message');
+  } finally { await close(); }
 }, 60000);
 
 test('takePhoto without the view opens a camera of its own and links nothing of the view', async () => {
