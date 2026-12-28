@@ -482,6 +482,23 @@ pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError>
     }.into())
 }
 
+pub(crate) fn image_fade_refusal(target: &str, span: Span) -> Option<CompileError> {
+    if matches!(target, "web" | "android" | "linux") {
+        return None;
+    }
+    let fade = match target {
+        "ios" | "macos" => {
+            " To fade the picture in, give it a `transition` and set its `opacity` from its `load`."
+        }
+        _ => "",
+    };
+    Some(contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` does not show a stand-in for an `image` or fade its picture in yet. Remove `placeholder` and `fadeDuration` from this entry, and put a smaller `image` under this one.{fade} The web and Android do both, and Linux shows the stand-in."),
+    }.into())
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",

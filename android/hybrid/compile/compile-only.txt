@@ -57,6 +57,7 @@ HitSlopStubKt.class
 HoverLookStubKt.class
 ImageBlurStubKt.class
 ImageEventsStubKt.class
+ImageFadeStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
 InterestStubKt.class

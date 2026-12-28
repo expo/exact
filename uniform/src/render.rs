@@ -353,6 +353,8 @@ const EMPTY: Frame = Frame {
 
 /// The most bytes of a frame that are kept for the next.
 const SPARE: usize = 8 << 20;
+/// About as many bytes as a frame writes after its pictures.
+const REST: usize = 1 << 16;
 
 fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
     let offset = frame.bytes.len() as u32;
@@ -1118,8 +1120,9 @@ impl Renderer {
             .filter_map(|(key, (index, new))| Some((*index, key.size, new.take()?)))
             .collect();
         new.sort_unstable_by_key(|(index, ..)| *index);
-        let bytes = new.iter().map(|(_, _, pixels)| pixels.len()).sum();
-        frame.bytes.reserve_exact(bytes);
+        let bytes: usize = new.iter().map(|(_, _, pixels)| pixels.len()).sum();
+        // What the rest of the frame writes fits too, so that the pictures are not copied again.
+        frame.bytes.reserve_exact(bytes + REST);
         for (index, [width, height], pixels) in new {
             self.create_texture(frame, index, [width, height], Format::Rgba8Unorm, WRITTEN);
             let bytes = append(frame, &pixels);

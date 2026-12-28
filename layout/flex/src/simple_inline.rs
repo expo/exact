@@ -487,7 +487,18 @@ fn solve_simple_flex_items(
                         min_content_main = content_minimum(sz[1], size[1], max[1], edges[1]);
                         it.set_needs_auto_min(false);
                     }
-                    (sz[a] - edges[a]).max(ZERO)
+                    if a == 1
+                        && cs.flex_basis.is_zero_px()
+                        && it.prebuilt_proof == HeightProof::Unproved
+                    {
+                        // From a basis of zero the height is definite, unlike its content's, and can
+                        // change the width of an image or the rows of a grid.
+                        cold_path();
+                        it.set_basis_definite(true);
+                        ZERO
+                    } else {
+                        (sz[a] - edges[a]).max(ZERO)
+                    }
                 }
             }
         } else if let Some(src) = leaf_src {

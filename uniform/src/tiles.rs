@@ -20,7 +20,8 @@ const AHEAD: i32 = 2;
 const BEHIND: i32 = 1;
 /// Tiles away from what shows are kept too, and those of a page that is gone, the ones shown last:
 /// as many screens' worth, or this many pixels where that is more. A scroll or a page back to one
-/// draws nothing, and makes none of its pictures again.
+/// draws nothing, and makes none of its pictures again. Where the system cannot take their memory,
+/// one screen's worth is kept.
 const SPARE: i64 = 4;
 const SPARE_PIXELS: i64 = 12 << 20;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
@@ -75,6 +76,9 @@ pub enum Shows {
 /// A host's textures. A host that never lets the system take their memory can give a function in
 /// place of this, which does what [`Self::target`] does.
 pub trait Memory {
+    /// Whether the system can take the memory of a texture that no layer shows.
+    const TAKEN: bool = true;
+
     /// A texture of a size in device pixels to draw into, of the renderer's format.
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView>;
 
@@ -89,6 +93,8 @@ pub trait Memory {
 }
 
 impl<F: FnMut([u32; 2]) -> Handle<TextureView>> Memory for F {
+    const TAKEN: bool = false;
+
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView> {
         self(size)
     }
@@ -729,14 +735,19 @@ impl Tiles {
             round,
             tiles: vec![],
         };
-        if is_empty(floats(clip)) || is_empty(plane.bounds) {
+        let mut bounds = plane.bounds;
+        if plane.scroller.is_none() {
+            // What is off the screen stays there.
+            bounds = shown(bounds, window[0], floats(clip));
+        }
+        if is_empty(floats(clip)) || is_empty(bounds) {
             return layer;
         }
         let bounds = [
-            plane.bounds[0].floor() as i32,
-            plane.bounds[1].floor() as i32,
-            plane.bounds[2].ceil() as i32,
-            plane.bounds[3].ceil() as i32,
+            bounds[0].floor() as i32,
+            bounds[1].floor() as i32,
+            bounds[2].ceil() as i32,
+            bounds[3].ceil() as i32,
         ];
         let moved = self.moved.entry(plane.key).or_insert(Moved {
             offset,
@@ -825,7 +836,7 @@ impl Tiles {
 
     /// Lets go of the tiles that are not near what shows, but for the spare ones, which it sets
     /// aside.
-    fn evict(&mut self, cells: &[Cell], memory: &mut impl Memory) {
+    fn evict<M: Memory>(&mut self, cells: &[Cell], memory: &mut M) {
         let near: HashSet<_> = cells
             .iter()
             .filter(|cell| cell.near)
@@ -844,7 +855,10 @@ impl Tiles {
         }
         let screen = i64::from(self.size.width) * i64::from(self.size.height);
         // The second is for tiles whose place shows something else.
-        let mut room = [(SPARE * screen).max(SPARE_PIXELS), screen];
+        let mut room = match M::TAKEN {
+            true => [(SPARE * screen).max(SPARE_PIXELS), screen],
+            false => [screen, 0],
+        };
         let mut away = vec![];
         for (key, kept) in &mut self.kept {
             if near.contains(key) {
