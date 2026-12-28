@@ -383,16 +383,19 @@ final class MotionHost: NSObject {
         bgLayer: ghost, basis: basis, restingBg: savedBg, isDark: isDark, isExit: true,
         exitDelayDelegate: delegate)
       let progress: Double
+      let before: Bool
       switch outcome {
       case .delayedZeroActive where spec.fillsBefore:
+        before = spec.initialProgress == 0
         progress = spec.initialProgress
       case .completedImmediately where spec.fillsAfter:
         Self.pruneGhostKeys(ghost, before: idx, keyPaths: Self.animatedKeyPaths(of: spec))
+        before = spec.finalBefore
         progress = Self.finalDirectedProgress(spec)
       default:
         continue
       }
-      initialExitPose.merge(sampleSpec(spec, atProgress: progress, basis: basis))
+      initialExitPose.merge(sampleSpec(spec, atProgress: progress, before: before, basis: basis))
     }
     if !initialExitPose.isEmpty {
       if let op = initialExitPose.opacity {
@@ -716,20 +719,24 @@ final class MotionHost: NSObject {
     var pose = MotionPose()
     for (idx, spec) in state.enterSpecs.enumerated() where !spec.stops.isEmpty {
       let progress: Double
+      let before: Bool
       if spec.paused {
         guard let paused = Self.directedProgress(spec, atLocalTime: state.pausedTimes[idx] ?? 0)
         else { continue }
+        before = spec.beforeFlag(at: state.pausedTimes[idx] ?? 0)
         progress = paused
       } else if completed(spec, at: idx, in: state) {
         guard spec.fillsAfter else { continue }
+        before = spec.finalBefore
         progress = Self.finalDirectedProgress(spec)
       } else if !state.reducedMotion && state.pendingDelayedSpecs.contains(idx) && spec.fillsBefore
       {
+        before = spec.initialProgress == 0
         progress = spec.initialProgress
       } else {
         continue
       }
-      pose.merge(sampleSpec(spec, atProgress: progress, basis: basis))
+      pose.merge(sampleSpec(spec, atProgress: progress, before: before, basis: basis))
     }
     if state.superseded.contains(.opacity) { pose.opacity = nil }
     if state.superseded.contains(.translate) { pose.translate = nil }
@@ -1203,14 +1210,19 @@ final class MotionHost: NSObject {
     if let progress {
       for spec in specs {
         let directed: Double?
+        let before: Bool
         if state.reducedMotion && !byFinger {
+          before = spec.finalBefore
           directed = spec.fillsAfter ? Self.finalDirectedProgress(spec) : nil
         } else {
           let end = max(0, Double(spec.delayMs) / 1000 + spec.activeDuration)
           let time = spec.infinite ? max(0, Double(spec.delayMs) / 1000) : progress * end
+          before = spec.beforeFlag(at: time)
           directed = Self.directedProgress(spec, atLocalTime: time)
         }
-        if let directed { pose.merge(sampleSpec(spec, atProgress: directed, basis: basis)) }
+        if let directed {
+          pose.merge(sampleSpec(spec, atProgress: directed, before: before, basis: basis))
+        }
       }
     }
     animStates[id]?.committedPose = pose

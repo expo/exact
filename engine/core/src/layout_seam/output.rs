@@ -22,9 +22,17 @@ pub struct LayoutOutput {
     /// nothing and still change which of two overlapping items is on top.
     #[cfg(exact_item_order)]
     pub(super) order: i32,
+    /// `position: fixed`, outside the layout wire format. A box that takes or loses it can
+    /// stay where it is and still be drawn by another box.
+    #[cfg(exact_fixed_boxes)]
+    pub fixed: bool,
     /// The box's mode, outside the layout wire format: its paint can read it.
     #[cfg(exact_theme_modes)]
     pub mode: u8,
+    /// The box's text size category, outside the layout wire format. A native control draws
+    /// with it, and a change of it can leave the frame as it is.
+    #[cfg(exact_text_limit)]
+    text_limit: u8,
     /// Bit 0 is direction and bit 1 is relative positioning. The remaining bits
     /// distinguish successive changes to a dial's paint outside the wire format.
     #[cfg(exact_packed_flow)]
@@ -124,6 +132,13 @@ const _: () =
     assert!(core::mem::size_of::<LayoutOutput>() <= if cfg!(exact_item_order) { 96 } else { 88 });
 
 impl LayoutOutput {
+    /// The largest text size category in force on the box, or zero.
+    pub fn text_limit(&self) -> u16 {
+        #[cfg(exact_text_limit)]
+        return self.text_limit.into();
+        #[cfg(not(exact_text_limit))]
+        0
+    }
     #[inline]
     pub fn direction(&self) -> Direction {
         #[cfg(not(exact_packed_flow))]
@@ -277,8 +292,12 @@ impl LayoutRow {
                 2 | 4 => 0,
                 _ => style.order(),
             },
+            #[cfg(exact_fixed_boxes)]
+            fixed: style.position == 4,
             #[cfg(exact_theme_modes)]
             mode: style.mode,
+            #[cfg(exact_text_limit)]
+            text_limit: style.text_limit() as u8,
             #[cfg(exact_packed_flow)]
             flow: {
                 let flow = style.direction as u8 | (u8::from(style.relative) << 1);
@@ -334,7 +353,7 @@ impl LayoutRow {
         };
         let e = Extended {
             paint_body: if self.reads_body {
-                seam.body.points().to_bits()
+                seam.body.limited(style.text_limit()).points().to_bits()
             } else {
                 0
             },

@@ -30,6 +30,7 @@ mod ledger;
 #[path = "../tests/fixtures/links.rs"]
 mod link_fixture;
 mod native_views;
+pub mod queries;
 pub use native_views::inspect;
 #[path = "../../hybrid/compile/plan.rs"]
 mod plan;
@@ -38,6 +39,8 @@ pub use plan::{
     reads_viewport_scheme, uses_ime,
 };
 mod verify;
+mod widgets;
+pub use widgets::{has_widgets, stage_widgets, Staged};
 mod world_table;
 
 use exact_toolchain_api::android_sdk::TARGET_SDK;

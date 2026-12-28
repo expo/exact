@@ -223,9 +223,10 @@ fn scroll_drag_listeners_match_each_native_host() {
         )
         .0
     };
-    for host in ["android", "ios"] {
+    for host in ["android", "ios", "macos"] {
         for source in [
             &list,
+            &list.replace(" scrolldragend=drag", ""),
             &app("scroll"),
             &list.replace(" scrolldragstart=drag", ""),
         ] {
@@ -233,8 +234,6 @@ fn scroll_drag_listeners_match_each_native_host() {
             assert!(report.findings.is_empty(), "{host}: {:?}", report.findings);
         }
     }
-    let mac = check("macos", &list.replace(" scrolldragend=drag", ""));
-    assert!(mac.findings.is_empty(), "{:?}", mac.findings);
     let column = check("android", &app("column"));
     for event in ["scrolldragstart", "scrolldragend"] {
         assert!(
@@ -247,16 +246,13 @@ fn scroll_drag_listeners_match_each_native_host() {
         "handlers.event.scrolldragstart",
         "handlers.event.scrolldragend",
     );
-    assert!(finding(&check("macos", &list), start).is_none());
-    for (host, keys) in [("macos", &[end][..]), ("linux", &[start, end])] {
-        let out = check(host, &list);
-        for key in keys {
-            let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-            assert!(
-                hint.contains("`scrollend`") && hint.contains("Android"),
-                "{hint}"
-            );
-        }
+    let out = check("linux", &list);
+    for key in [start, end] {
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(
+            hint.contains("`scrollend`") && hint.contains("Android"),
+            "{hint}"
+        );
     }
     let web = check("web", &list);
     let text = format!("{:?}", web.findings);

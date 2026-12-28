@@ -302,6 +302,7 @@ pub(super) struct DevState {
     list_error: Option<String>,
     offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,
+    regions: BTreeMap<Mount, Rc<[exact_core_plan::ReservedRegion]>>,
     /// What this test ignores and a layout step cannot measure around.
     unlaid: Rc<[unlaid::Unlaid]>,
     #[cfg(debug_assertions)]
@@ -332,6 +333,7 @@ impl DevState {
             list_error: None,
             offline_images: None,
             sizes: None,
+            regions: BTreeMap::new(),
             unlaid: Rc::default(),
             #[cfg(debug_assertions)]
             visits: Default::default(),
@@ -536,6 +538,9 @@ impl CoreEngine {
     pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         use exact_plan_analysis::viewport::{Hover, Pointer, Preferences};
         let mut sample = self.viewport_sample();
+        if let Some(target) = name.strip_prefix("reserved-regions.") {
+            return self.test_reserved_regions(target, value);
+        }
         let mut media = Preferences::from_bits(sample.preferences);
         let before = media.bits();
         match (name, value) {
@@ -944,6 +949,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
             Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
             Event::Pick { node, wire: None } => (*node, EventKind::Cancel),
+            Event::Pick {
+                node,
+                wire: Some(wire),
+            } if wire.is_empty() => (*node, EventKind::Error),
             Event::Text { node, .. } | Event::Paste { node, .. } | Event::Pick { node, .. } => {
                 (*node, EventKind::Input)
             }
@@ -968,7 +977,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Paste { .. } if session.handler(id, EventKind::Paste).is_some() => {
                 EventKind::Paste
             }
-            Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
+            Event::Paste { .. } | Event::Pick { .. } if kind == EventKind::Input => {
                 self.edit_kind(id).unwrap_or(kind)
             }
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),

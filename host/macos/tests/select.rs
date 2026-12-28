@@ -1073,6 +1073,10 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
         "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.firstDayOfWeek}`\n",
     )
     .unwrap();
+    let hours = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text clock.formatLocale\n",
+    )
+    .unwrap();
     let config = MacosAppConfig::defaults_for("locale");
     for release in [false, true] {
         for (plan, expected) in [
@@ -1081,6 +1085,7 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
             (&localized, true),
             (&formatted, true),
             (&weekly, true),
+            (&hours, true),
         ] {
             let (selected, args) =
                 exact_macos::build::preview_recipe_args(plan, &config, release).unwrap();

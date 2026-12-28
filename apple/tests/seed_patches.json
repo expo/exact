@@ -2547,8 +2547,8 @@
         "keeps-first-spoken"
       ],
       "infrastructure": false,
-      "find": "      Self.clear(element)\n",
-      "replace": "      if !host.seeded(\"keeps-first-spoken\") { Self.clear(element) }\n"
+      "find": "      Self.clear(mark.element, automatic: !host.accessCustom.contains(id))\n",
+      "replace": "      if !host.seeded(\"keeps-first-spoken\") { Self.clear(mark.element, automatic: !host.accessCustom.contains(id)) }\n"
     },
     {
       "file": "CompositionEnd.swift",

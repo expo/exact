@@ -34,12 +34,14 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "appearance",
     "backdrop",
     "calendar",
+    "canonical",
     "confirmation",
     "excerpt",
     "fold",
     "keyboard",
     "page",
     "panes",
+    "pointer",
     "press",
     "reader",
     "reveal",
@@ -299,8 +301,8 @@ fn swift_preprocessor_flags_do_not_grow() {
     }
     // Twelve choose what the canonical renderer draws in place of the applier's views.
     assert!(
-        total_directives <= 539,
-        "apple/swift has {total_directives} #if/#elseif directives, ceiling 539; use generated Links.swift hooks instead of new #if matrices"
+        total_directives <= 536,
+        "apple/swift has {total_directives} #if/#elseif directives, ceiling 536; use generated Links.swift hooks instead of new #if matrices"
     );
     assert!(
         all_flags.len() <= 54,
@@ -680,9 +682,12 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let glass = include_str!("../glass/GlassHost.swift");
     let button = include_str!("../swift/Button.swift");
     let button_cfg = include_str!("../glass/ButtonConfiguration.swift");
-    assert!(style.contains("clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)"));
+    assert!(
+        style.contains("clipMaterialCornersHook(self, id, r > 0 ? boxEdgeFace(view).layer : nil)")
+    );
     assert!(glass.contains("func resetRecycledMaterialView(_ id: UInt32, _ view: UIView)"));
-    assert!(glass.contains("retire(id, restoringTo: view, on: self, removingNode: false)"));
+    assert!(glass
+        .contains("retire(id, restoringTo: boxEdgeContent(view), on: self, removingNode: false)"));
     assert!(!glass.contains("SceneButton"));
     assert!(
         button.contains("applyButtonFaceOverrides(&config, on: button, face: face, isRtl: isRtl)")

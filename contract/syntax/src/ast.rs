@@ -841,6 +841,18 @@ impl Action {
                     Stmt::Call {
                         action, body, span, ..
                     } => walk(body, call.or(Some((action, *span))), out),
+                    Stmt::Command { name, args, span } if name == crate::inline::forget::FORGET => {
+                        // Written out, the assignment before it is the effect.
+                        if let [Expr::Ident(target, _)] = args.as_slice() {
+                            out.push(Effect {
+                                target,
+                                span: *span,
+                                send: false,
+                                keyed: false,
+                                call,
+                            });
+                        }
+                    }
                     Stmt::Command { .. }
                     | Stmt::Refresh { .. }
                     | Stmt::More { .. }

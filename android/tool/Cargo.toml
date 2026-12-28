@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", features = ["build"] }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-contacts = { path = "../../modules/packages/contacts" }
 exact-pkg-device = { path = "../../modules/packages/device" }
@@ -15,6 +16,7 @@ exact-pkg-local-network = { path = "../../modules/packages/local-network" }
 exact-pkg-location = { path = "../../modules/packages/location" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
+exact-pkg-photos = { path = "../../modules/packages/photos" }
 exact-toolchain-api = { path = "../../toolchain/api" }
 exact-surface-build = { path = "../../toolchain/surfaces" }
 exact-core-eval = { path = "../../engine/core-eval" }

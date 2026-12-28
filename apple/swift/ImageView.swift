@@ -29,10 +29,8 @@ final class SceneImageView: UIImageView {
     didSet { refreshBitmap() }
   }
   #if CANONICAL
-    /// The renderer resamples the whole picture, which `fit: none` in a large box keeps.
-    private static let whole: (fit: UInt32, box: CGSize) = (
-      4, CGSize(width: 1 << 16, height: 1 << 16)
-    )
+    /// The renderer resamples the whole picture, whatever its fit is.
+    private static let wholeFit: UInt32 = 4
     /// What the renderer draws in place of this view, by the name that the scene gives it.
     var canonicalPicture: (source: String, image: CGImage)? {
       guard kind != 2, authoredTint == nil, let image = displayedImage,
@@ -93,6 +91,8 @@ final class SceneImageView: UIImageView {
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
   var loadedKind: UInt32 { kind }
+  var symbolSource: String { source }
+  var symbolFace: UIImageView { backdrop?.1 ?? self }
   private var symbolFont: UIFont?
   private var pixels = CGSize.zero, natural = CGSize.zero
   var nearbySpec: (url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat)? {
@@ -100,7 +100,7 @@ final class SceneImageView: UIImageView {
       url.scheme == "https" || url.scheme == "http", url.host != nil
     else { return nil }
     #if CANONICAL
-      let fit = Self.whole.fit
+      let fit = Self.wholeFit
     #endif
     return (url, pixels, fit, window?.screen.scale ?? UIScreen.main.scale)
   }
@@ -347,7 +347,7 @@ final class SceneImageView: UIImageView {
     if deferLoad { return }
     let scale = window?.screen.scale ?? UIScreen.main.scale
     #if CANONICAL
-      let (fit, size) = (Self.whole.fit, Self.whole.box)
+      let (fit, size) = (Self.wholeFit, ImagePixels.whole)
     #else
       let size = CGSize(
         width: max(1, ceil((points.width > 0 ? points.width : 512) * scale)),

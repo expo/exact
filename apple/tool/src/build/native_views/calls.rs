@@ -1,6 +1,7 @@
 //! Typed trampolines live in the provider target with its internal provider class.
 use exact_module_schema::{codegen, FieldDecl, ModuleSchema, StreamContract, TypeRef};
 use std::fmt::Write;
+use std::path::Path;
 
 pub const WORKER: &str = "\
 bool exact_mac_calls_transfer(void *, void *);\n\
@@ -17,6 +18,33 @@ const uint8_t *exact_app_modules_issuer(void *, uint64_t, size_t *);\n\
 bool exact_app_modules_publish(void *, uint64_t, const uint8_t *, size_t, bool *);\n\
 bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n\
 void exact_app_modules_elements(void *, const uint8_t *, size_t, void *, void (*)(void *, uint32_t));\n";
+
+/// Each selected media feature extends the same module instance.
+pub(super) fn provider_type(schema: &ModuleSchema, module: &str, out: &mut String) -> String {
+    use exact_module_schema::local::media;
+    let mut provider = codegen::swift_provider(module);
+    if schema.package_id != media::PACKAGE_ID {
+        return provider;
+    }
+    if schema
+        .streams
+        .iter()
+        .any(|stream| stream.name == media::LEVEL)
+    {
+        provider.insert_str(0, "Metered");
+    }
+    if schema.slice(media::CAMERA).is_some() {
+        let records = schema.slice(media::AUDIO).is_some() || schema.slice(media::VIDEO).is_some();
+        let base = if records {
+            provider.as_str()
+        } else {
+            "ExactModule"
+        };
+        writeln!(out, "typealias PhotoBase = {base}").unwrap();
+        return "PhotoProvider".into();
+    }
+    provider
+}
 
 fn record(schema: &ModuleSchema, fields: &[FieldDecl], depth: usize) -> Option<String> {
     let layout = fields
@@ -238,6 +266,65 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
     {
         out.push_str(include_str!("../../../../native-views/LatestSamples.swift"));
     }
+}
+
+/// The compiler's errors with their notes, by path in the app. `text` itself when it has none.
+pub(super) fn swift_errors(text: String, lock: &Path) -> String {
+    let app = lock.ancestors().nth(2).unwrap_or(lock);
+    // The compiler drops the current directory from a path, and SwiftPM resolves links.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let real = app.canonicalize().unwrap_or(app.into());
+    let roots = [app, app.strip_prefix(cwd).unwrap_or(app), &real];
+    let mut errors = Vec::new();
+    for line in text.lines() {
+        // An indented or numbered line belongs to the excerpt below an error.
+        let excerpt = line.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit());
+        // Swift Build writes `error: path:1:8 message`.
+        let bare = line.strip_prefix("error: ").unwrap_or(line);
+        let place = roots
+            .iter()
+            .find_map(|root| bare.strip_prefix(&format!("{}/", root.display())));
+        let found = line.contains(": error: ") || line.contains(": note: ");
+        let shown = place.unwrap_or(line);
+        if (found || (place.is_some() && bare != line)) && !excerpt && !errors.contains(&shown) {
+            errors.push(shown);
+        }
+    }
+    if errors.is_empty() {
+        return text;
+    }
+    errors.join("\n")
+}
+
+/// An error in the generated calls comes from a method that the module's class lacks. Move it to
+/// that class, with the declaration that the calls need.
+pub(super) fn at_class(error: String, provider: &super::local::Provider) -> String {
+    let class = provider.sources.iter().find_map(|path| {
+        let text = std::fs::read_to_string(path).ok()?;
+        let is_class = |line: &str| line.contains("class ") && line.contains(": ExactModule");
+        let at = text.lines().position(is_class)?;
+        Some(format!("{}:{}:1", path.display(), at + 1))
+    });
+    let generated = format!("{}Bindings.swift:", provider.module);
+    let moved = |line: &str| {
+        let (place, message) = line.split_once(&generated)?.1.split_once(": error: ")?;
+        let at = place.split(':').next()?.parse::<usize>().ok()?;
+        let call = provider.bindings.lines().nth(at.checked_sub(1)?)?;
+        let wanted = (call.trim().strip_prefix("let call: (CallContext, "))
+            .and_then(|call| call.split_once(") async throws -> "))
+            .and_then(|(args, rest)| Some((args, rest.split_once(" = provider.")?)))
+            .map(|(args, (result, method))| {
+                let name = method.split('(').next().unwrap_or(method);
+                format!(". Declare `func {name}(context: CallContext, args: {args}) async throws -> {result}`")
+            });
+        let class = class.as_ref()?;
+        Some(format!(
+            "{class}: error: {message}{}",
+            wanted.unwrap_or_default()
+        ))
+    };
+    let lines = error.lines().map(|line| moved(line).unwrap_or(line.into()));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 #[derive(Debug)]

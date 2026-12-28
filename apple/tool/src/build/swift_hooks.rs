@@ -438,6 +438,7 @@ pub(super) struct SwiftHooks {
     pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
+    pub symbol_replace: bool,
     pub reader: Option<super::reader::Reader>,
     pub video: bool,
     pub playback: crate::admit::Playback,
@@ -486,12 +487,15 @@ pub(super) struct SwiftHooks {
     pub custom_fonts: bool,
     pub font_lines: bool,
     pub face_options: bool,
+    /// A subtree stops the reader's text size from growing.
+    pub text_size_limit: bool,
     pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
     pub hover: bool,
     pub pointer_events: bool,
+    pub pointer_samples: bool,
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
@@ -592,6 +596,7 @@ pub(super) struct SwiftHooks {
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
+    pub page_detents: Vec<(u32, Vec<String>)>,
     pub selected_stop: bool,
     pub route_grabber: bool,
     pub sheet_options: Vec<(exact_plan::RouteSheetOptionsRow, Option<String>)>,
@@ -824,9 +829,25 @@ struct HistoryPop {
             !self.scroll_touch && !self.hrefs => ["typealias SceneControlBase = UIControl\n"];
             !self.scroll_touch && self.button => ["typealias SceneButtonBase = UIButton\n"];
             !self.row_recycle => ["typealias RowRecyclePlan = Void\ntypealias RecycledViews = Void\n"];
+            !self.text_size_limit => ["@inline(__always) func limitedBody(_: SessionView, _: UInt32, _ body: UIFont) -> UIFont { body }\n\
+                 @inline(__always) func withTextSizeLimits<T>(_ nodes: T, _: Revision) -> T { nodes }\n"];
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
+        out.when(
+            self.pointer_events && !self.pointer_samples,
+            r#"
+@MainActor struct PointerSamples {
+  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
+    touch.location(in: view)
+  }
+  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
+  @inline(__always) var full: Bool { false }
+  @inline(__always) func append(_: CGPoint, _: UITouch) {}
+  @inline(__always) func take() -> String { "" }
+}
+"#,
+        );
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
         out.push_str("extension SessionView {\n");
         let field = [
@@ -847,7 +868,9 @@ struct HistoryPop {
             (true, false) => "buttonFace(id)",
             _ => "",
         };
-        let face = format!("{field} {button}");
+        // A control draws with the limit that this sets on its view.
+        let limit = swift(self.text_size_limit, "limitTextSize(id); ", "");
+        let face = format!("{limit}{field} {button}");
         out.method("@inline(__always) ", "controlFace(_ id: UInt32)", &face);
         if !self.text_styles {
             // NSString compares UTF-16 code units literally and keeps the UTF-8 iterator out of Hello.

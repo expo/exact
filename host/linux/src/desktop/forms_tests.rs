@@ -583,7 +583,7 @@ fn a_slider_without_a_height_fits_its_thumb_beside_a_collection() {
         let options = Options::collection(&app.id, true, envelope.plan(), false);
         let store = root.path().join("data");
         window(shown.name, options, move |font, channels| {
-            origin::run(
+            origin::run::<false>(
                 store,
                 app,
                 envelope,
@@ -591,7 +591,7 @@ fn a_slider_without_a_height_fits_its_thumb_beside_a_collection() {
                 font,
                 channels,
                 false,
-                #[cfg(any(feature = "script", feature = "notifications"))]
+                #[cfg(any(feature = "script", feature = "providers"))]
                 None,
             )
         })

@@ -94,7 +94,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !present {
             self.view.scene.refused();
             #[cfg(exact_native)]
-            if self.view.sites.submit || (self.receiver.captured && self.view.sites.native_views) {
+            if self.view.sites.submit || self.receiver.captured {
                 self.receiver.refused.push(shown.revision);
             }
             #[cfg(all(exact_native, not(exact_core_no_std)))]
@@ -733,13 +733,16 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
             }
             let row = reader.get(id).ok_or("missing stacking row")?;
             let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
-            let inputs = Self::stacking_inputs(core, &row, kind, site);
+            let inputs = self.stacking_inputs(core, &row, kind, site);
             if stacking::can_change(&self.plan, site) {
                 fresh.push((id, inputs));
             }
             order.visit(inputs);
         }
-        let compared = order.publish::<{ exact_core::style_ir::ITEM_ORDER }>(&mut next.tables);
+        let compared = order
+            .publish::<{ exact_core::style_ir::ITEM_ORDER }, { crate::stacking::FIXED }>(
+                &mut next.tables,
+            );
         core.table_work().count(|c| c.entries_compared += compared);
         self.update_stacking_inputs(next, removed.unwrap_or_default(), fresh);
         Ok(())

@@ -109,6 +109,7 @@ extension SessionView {
     }
   }
   func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
+    if boxEdges(snapshot, n.node) != 0 { return .view }
     if pointerView(snapshot, n.node) { return .view }
     if contextView(self, n) || keySurfaceView(self, n) || sharesElement(self, n) { return .view }
     #if APPEARANCE && HOVER
@@ -126,7 +127,7 @@ extension SessionView {
   }
   func update(
     _ id: UInt32, skipAccess: Bool = false, hold: (UIView) -> Bool = { _ in false },
-    onBlurSwap: () -> Void = {}
+    onViewSwap: () -> Void = {}
   ) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     if let editor = views[id], nativeSearchField(editor) {
@@ -182,11 +183,8 @@ extension SessionView {
       #endif
       type = foregroundTextType(self, id, type)
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
-        // Blur can switch label classes. Empty text can do so even at a fixed blur radius. So can
-        // the first pill of a text that hears a press.
-        if replacesBlurLabel(self, held, type) || replacesAtomLabel(self, held, type) {
-          onBlurSwap()
-        }
+        // A side row can change the view class without changing the node or its frame.
+        onViewSwap()
         remove(id)
       }
       #if APPEARANCE
@@ -223,6 +221,7 @@ extension SessionView {
         if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
         (views[id], view.tag) = (view, Int(id))
       }
+      applyBoxEdges(view, boxEdges(snapshot, id))
       applyViewMargins(self, view, id)
       updateHover(view, n)
       bindSpringLink(self, view, n)
@@ -304,14 +303,14 @@ extension SessionView {
             x: frame.origin.x + CGFloat(node.x), y: frame.origin.y + CGFloat(node.y))
         }
         #if NAVIGATION
-          parent = resultParent(self, UInt32(at))
+          parent = arrangedParent(self, UInt32(at)) ?? resultParent(self, UInt32(at))
           if parent == nil { entryPlacement(UInt32(at)) }
           if parent == nil { besidePage(UInt32(at)) }
         #endif
       }
       at = snapshot.parent(at)
     }
-    let resolved = parent.map { materialMountTargetHook(self, $0) } ?? self
+    let resolved = parent.map { boxEdgeContent(materialMountTargetHook(self, $0)) } ?? self
     var drawn = snapshot.pixelRect(frame, in: anchor)
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
@@ -487,6 +486,9 @@ private func retireHatch(_: some UIView, _: UIView) {}
 private func frameNewNativeView(_: some UIView, _: UIView, _: CGRect) -> Bool { false }
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
+private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
+private func applyBoxEdges(_: some UIView, _: UInt32) {}
+private func boxEdgeContent(_ view: some UIView) -> UIView { view }
 private func mountTabBarAccessoryHook(_: some UIView, _: UInt32, _: UIView, _: CGRect, _: Bool)
   -> Bool
 { false }
@@ -530,9 +532,6 @@ private func foregroundTextType(_: some UIView, _: UInt32, _ type: UIView.Type) 
 private func applyForegroundBlur(_: some UIView, _: UInt32) {}
 private func retireTextSelection(_: some UIView, _: UIView) {}
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
-private func replacesBlurLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
-@inline(__always)
-private func replacesAtomLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits

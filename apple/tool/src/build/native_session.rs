@@ -353,7 +353,9 @@ impl Host {
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
+        hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
+        hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
         hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
@@ -373,15 +375,17 @@ impl Host {
                     (hooks.captured_shown, "CAPTURED_SHOWN"),
                 ]))
                 .collect(),
-            required_cfgs: hooks
-                .apple_backdrop
-                .then_some("exact_apple_backdrop")
-                .into_iter()
-                .chain(
-                    exact_core_plan::presentation::conditional_pan(plan)
-                        .then_some("exact_layout_pan"),
-                )
-                .collect(),
+            required_cfgs: [
+                (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.text_size_limit, "exact_text_size_limit"),
+                (
+                    exact_core_plan::presentation::conditional_pan(plan),
+                    "exact_layout_pan",
+                ),
+            ]
+            .into_iter()
+            .filter_map(|(selected, cfg)| selected.then_some(cfg))
+            .collect(),
             gesture_header: link_or(hooks.gestures, GESTURE_BRIDGE_C_HEADER, ""),
         };
         for (selected, flag) in [
@@ -410,6 +414,8 @@ impl Host {
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+        files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
@@ -420,6 +426,9 @@ impl Host {
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
+        if hooks.text_size_limit {
+            super::text_size_limit::emit(false, header, swift);
+        }
 
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);
