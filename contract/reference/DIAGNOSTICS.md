@@ -6995,6 +6995,7 @@ An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a 
 
 ```text
 `decoration …`'s `…` takes a literal value
+`decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
 `…` cannot draw the `…` of `decoration …` in a field. Remove …, or target web.
 `…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
@@ -10082,6 +10083,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 
 ```text
 Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
+List the icon `…` in `alternate_icons` of app.json, or pass the name of a listed icon.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
@@ -10168,7 +10170,7 @@ Place a Viewfinder from @exact/media to call takePhoto on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
-Remove alternate_icons for … or build for iOS.
+Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
@@ -11121,6 +11123,10 @@ On `…` a native … does not say what pressed it. Omit `…` here or use an or
 ```text
 This target does not read event_streams. Remove the declaration and read a separate source that answers once.
 ```
+
+### `focus-visible`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `focus-within-target`
 

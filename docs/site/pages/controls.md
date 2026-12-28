@@ -77,7 +77,7 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add one" and "Reset" use the host's buttons, and "Add five" is a plain box.
 
-`destructive=true` marks a button that deletes or discards. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
+`destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
@@ -86,6 +86,15 @@ The web accepts `buttonStyle` and ignores it: every style is the browser's plain
 On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is filled with the nearest `accent-color`, or else with the `AccentColor` of the app's Forma design, or else with the system's accent. So are `filled`, `prominent-glass` and `prominent-clear-glass`. AppKit draws a dark label on a light accent and a white one on the others, and leaves the accent out in a window that is not the key window. A disabled `filled` or `bordered-prominent` button is the system's grey. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
+
+Use `button "Known" buttonStyle="bordered" -exact-corner-style="capsule" press=mark` for a capsule with native press and focus feedback. A plain or borderless button has no bezel to reshape.
+
+| `-exact-corner-style` on a bordered or prominent button | iOS | macOS 26 or later | Earlier macOS |
+| --- | --- | --- | --- |
+| Omitted or `dynamic` | System corners | Automatic | System push bezel |
+| `small`, `medium`, `large` | Named size | Rounded rectangle | System push bezel |
+| `capsule` | Capsule | Capsule | System push bezel |
+| `circle` with one symbol | Circle | Circle | Circle |
 
 On iOS and macOS, `-exact-corner-style="circle"` gives a native button with a single symbol a natural size that is as wide as it is high:
 

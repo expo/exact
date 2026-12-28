@@ -60,6 +60,7 @@ fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
 pub(crate) fn control_args(
     node_kind: Option<Kind>,
     value: &str,
+    plan: &exact_plan::Plan,
     properties: impl FnOnce() -> Option<Properties>,
 ) -> Result<(Value, Value), Verdict> {
     Ok(match node_kind {
@@ -80,7 +81,8 @@ pub(crate) fn control_args(
         ))]
         Some(Kind::File) => {
             // The open picker holds the count. The input can turn single before the files arrive.
-            let files = picked_files(value, true).ok_or(Verdict::CommitRefused)?;
+            let files = picked_files(value, true, exact_core_plan::relative_paths(plan))
+                .ok_or(Verdict::CommitRefused)?;
             (files, control_event(&Value::str(""), false))
         }
         #[cfg(any(not(exact_core_product), exact_multiple_dates))]
@@ -138,32 +140,53 @@ pub(crate) fn control_args(
 ))]
 pub(crate) const COPY_FAILED: &str = "copy-failed";
 
+/// A desktop host turned a folder away for its number of files.
+#[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+pub const TOO_MANY_FILES: &str = "too-many-files";
+
+/// The failure that a host reports in place of files, whose list has a NUL.
+#[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+pub(crate) fn import_failure(wire: &str) -> Option<&'static str> {
+    match wire {
+        "" => Some(COPY_FAILED),
+        TOO_MANY_FILES => Some(TOO_MANY_FILES),
+        _ => None,
+    }
+}
+
 // Import URLs stay on the device. Each selected file contributes four UTF-8
 // fields. A filename can include newlines but never a NUL. Picked fields
-// follow contract/types/src/selection.rs, including absent media metrics.
+// follow contract/types/src/selection.rs, including absent media metrics. The name of a file from
+// a chosen folder is its path from that folder, and `relative` says whether the record keeps it.
 #[cfg(any(
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
     all(exact_native, any(exact_paste, exact_mac_file_drops))
 ))]
-pub(crate) fn picked_files(wire: &str, multiple: bool) -> Option<Value> {
+pub(crate) fn picked_files(wire: &str, multiple: bool, relative: bool) -> Option<Value> {
+    // A folder with nothing that the input takes.
+    if relative && wire == "\0" {
+        return Some(Value::list(Vec::new()));
+    }
     let mut fields = wire.split('\0');
     let mut files = Vec::new();
     while let Some(path) = fields.next() {
-        let name = fields.next()?;
+        let whole = fields.next()?;
+        let folder = whole.contains('/');
+        let name = whole.rsplit('/').next()?;
         let mime = fields.next()?;
         let size = fields.next()?.parse::<u64>().ok()?;
         if !picked_path(path)
             || name.is_empty()
-            || name.contains('/')
+            || folder && (!relative || !plain_segments(whole))
             || mime.is_empty()
             || size > (1 << 53) - 1
             || (!multiple && !files.is_empty())
         {
             return None;
         }
-        files.push(Value::record(vec![
+        let mut record = vec![
             Value::str(path),
             Value::str(name),
             Value::str(mime),
@@ -171,7 +194,11 @@ pub(crate) fn picked_files(wire: &str, multiple: bool) -> Option<Value> {
             Value::Option(None),
             Value::Option(None),
             Value::Option(None),
-        ]));
+        ];
+        if relative {
+            record.push(Value::str(if folder { whole } else { "" }));
+        }
+        files.push(Value::record(record));
     }
     Some(Value::list(files))
 }
@@ -184,31 +211,46 @@ pub(crate) fn picked_files(wire: &str, multiple: bool) -> Option<Value> {
 ))]
 fn picked_path(path: &str) -> bool {
     path.strip_prefix("app:/tmp/picked/")
-        .is_some_and(|tail| !tail.split('/').any(|part| matches!(part, "" | "." | "..")))
+        .is_some_and(plain_segments)
+}
+
+#[cfg(any(
+    not(exact_core_product),
+    exact_file_input,
+    feature = "form-controls",
+    all(exact_native, any(exact_paste, exact_mac_file_drops))
+))]
+fn plain_segments(path: &str) -> bool {
+    !path.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
 /// Picked fields are nonempty. An empty path ends the list before HTML and text,
 /// either of which may contain NULs.
 #[cfg(any(test, all(exact_native, exact_paste)))]
-fn paste_parts(wire: &str) -> Option<(Value, &str)> {
+fn paste_parts(wire: &str, relative: bool) -> Option<(Value, &str)> {
     if let Some(text) = wire.strip_prefix('\0') {
         return Some((Value::list(vec![]), text));
     }
     let (files, text) = wire.split_once("\0\0")?;
-    Some((picked_files(files, true)?, text))
+    Some((picked_files(files, true, relative)?, text))
 }
 
 #[cfg(any(test, all(exact_native, exact_paste, not(exact_paste_html))))]
-pub(super) fn clipboard_event(wire: &str) -> Option<Value> {
-    let (files, text) = paste_parts(wire)?;
+pub(super) fn clipboard_event(wire: &str, relative: bool) -> Option<Value> {
+    let (files, text) = paste_parts(wire, relative)?;
     Some(Value::record(vec![Value::str(text), files]))
 }
 
 /// The host sends `bytes` of HTML before the text. A plan whose handlers do not read it has no
 /// field for it.
 #[cfg(any(test, all(exact_native, exact_paste_html)))]
-pub(super) fn clipboard_html_event(wire: &str, bytes: u64, field: bool) -> Option<Value> {
-    let (files, body) = paste_parts(wire)?;
+pub(super) fn clipboard_html_event(
+    wire: &str,
+    bytes: u64,
+    field: bool,
+    relative: bool,
+) -> Option<Value> {
+    let (files, body) = paste_parts(wire, relative)?;
     let (html, text) = body.split_at_checked(usize::try_from(bytes).ok()?)?;
     let mut fields = vec![Value::str(text), files];
     if field {
@@ -786,7 +828,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return self.deliver_action_args(id, EventKind::Error, &reason, writes);
         }
         let multiple = props.flag(PropId::Multiple as u16) == Some(true);
-        let Some(files) = picked_files(wire, multiple) else {
+        let multiple = multiple || props.flag(PropId::Webkitdirectory as u16) == Some(true);
+        let relative = exact_core_plan::relative_paths(&self.plan);
+        let Some(files) = picked_files(wire, multiple, relative) else {
             return AppRefused;
         };
         let events = self.control_events(id, true);
@@ -944,11 +988,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let report = match wire.as_deref() {
                     None => Some((EventKind::Cancel, None)),
-                    Some("") => {
-                        let reason = Value::str(COPY_FAILED);
-                        Some((EventKind::Error, Some(reason)))
-                    }
-                    Some(_) => None,
+                    Some(wire) => import_failure(wire)
+                        .map(|reason| (EventKind::Error, Some(Value::str(reason)))),
                 };
                 if let Some((kind, reason)) = report {
                     if self.session.as_ref().unwrap().handler(id, kind).is_none() {
@@ -1134,7 +1175,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Some(Verdict::Dropped);
         };
         let props = session.reader().get(id)?.properties;
-        let parse = |text| control_args(Some(kind), text, || Some(props.clone()));
+        let parse = |text| control_args(Some(kind), text, &self.plan, || Some(props.clone()));
         let mut option = None;
         let (args, takes) = match kind {
             Kind::Checkbox | Kind::Switch => (
@@ -1218,16 +1259,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 #[test]
 fn file_picker_rejects_incomplete_or_unexpected_selections() {
     let file = "app:/tmp/picked/key/0\0fruit.png\0image/png\x0012";
-    assert!(picked_files(file, false).is_some());
+    assert!(picked_files(file, false, false).is_some());
     for wire in [
         "",
         "tmp\0a\0b",
         "app:/tmp/picked/../0\0n\0m\x000",
         "file:///tmp/a\0n\0m\x000",
     ] {
-        assert!(picked_files(wire, true).is_none());
+        assert!(picked_files(wire, true, true).is_none());
     }
-    assert!(picked_files(&format!("{file}\0{file}"), false).is_none());
+    assert!(picked_files(&format!("{file}\0{file}"), false, false).is_none());
 }
 
 #[test]
@@ -1237,10 +1278,10 @@ fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
     let b = "app:/tmp/picked/key/1/c.png\0c.png\0image/png\x002";
     let files = format!("{a}\0{b}");
     assert_eq!(
-        clipboard_event(&format!("{files}\0\0one\0two")),
+        clipboard_event(&format!("{files}\0\0one\0two"), false),
         Some(Value::record(vec![
             Value::str("one\0two"),
-            picked_files(&files, true).unwrap()
+            picked_files(&files, true, false).unwrap()
         ]))
     );
     for refused in [
@@ -1251,17 +1292,21 @@ fn a_paste_carries_its_text_and_only_the_files_the_host_copied() {
         "app:/tmp/picked/../a\0",
         "/etc/passwd\0",
     ] {
-        assert_eq!(clipboard_event(refused), None, "{refused}");
-        assert_eq!(clipboard_html_event(refused, 0, true), None, "{refused}");
+        assert_eq!(clipboard_event(refused, false), None, "{refused}");
+        assert_eq!(
+            clipboard_html_event(refused, 0, true, false),
+            None,
+            "{refused}"
+        );
     }
     let html = |wire: &str, bytes, field| {
-        clipboard_html_event(wire, bytes, field).map(|event| match event {
+        clipboard_html_event(wire, bytes, field, false).map(|event| match event {
             Value::Record(fields) => fields.to_vec(),
             other => panic!("{other:?}"),
         })
     };
     let wire = format!("{a}\0\0<b>日本</b>日本");
-    let (text, files) = (Value::str("日本"), picked_files(a, true).unwrap());
+    let (text, files) = (Value::str("日本"), picked_files(a, true, false).unwrap());
     let fragment = Value::some(Value::str("<b>日本</b>"));
     assert_eq!(
         html(&wire, 13, true),

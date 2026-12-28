@@ -406,6 +406,9 @@ pub(crate) struct LayoutRow {
     /// Flips when the scroll spacing of a snap port or area changes.
     #[cfg(exact_native)]
     respaced: bool,
+    /// Moves on with each change of [`ComputedStyle::line_inks`].
+    #[cfg(exact_decoration_ink)]
+    line_inks: u8,
     /// Zero until a step changes the box's paint, then 1 and 2 by turns.
     #[cfg(exact_dials)]
     dial: u8,
@@ -451,7 +454,7 @@ const _: () = {
     let extended = if crate::style_ir::TEXT_LANGUAGE {
         132
     } else {
-        120
+        120 + if cfg!(exact_decoration_ink) { 4 } else { 0 }
     };
     assert!(core::mem::size_of::<Extended>() <= extended);
 };
@@ -883,6 +886,8 @@ impl LayoutSeam {
             reads_body: false,
             #[cfg(exact_native)]
             respaced: false,
+            #[cfg(exact_decoration_ink)]
+            line_inks: 0,
             #[cfg(exact_dials)]
             dial: 0,
             kind,
@@ -1142,6 +1147,8 @@ impl LayoutSeam {
             };
             #[cfg(exact_native)]
             let respaced = new.snap_respaced(&row.style.get());
+            #[cfg(exact_decoration_ink)]
+            let inked = new.line_inks() != row.style.get().line_inks();
             let (changes, was, relayout) = {
                 let old = row.style.get();
                 if new == &*old {
@@ -1176,6 +1183,10 @@ impl LayoutSeam {
             #[cfg(exact_native)]
             {
                 row.respaced ^= respaced;
+            }
+            #[cfg(exact_decoration_ink)]
+            {
+                row.line_inks = row.line_inks.wrapping_add(inked.into());
             }
             #[cfg(exact_dials)]
             self.sync_dial(id, j)?;

@@ -366,17 +366,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some([x, y, w, h, cw, ch])
     }
 
-    /// Content that overflows on one side only cannot move along the other.
-    pub(super) fn scrolls_across(
-        style: &exact_core::style_ir::ComputedStyle,
-        port: &exact_core::layout_seam::ScrollPort,
-    ) -> bool {
-        match (port.horizontal_maximum > 0., port.maximum > 0.) {
-            (across, down) if across != down => across,
-            _ => style.horizontal_scroll(),
-        }
-    }
-
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
         session: &Session<DATA, SELECT>,

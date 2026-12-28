@@ -1113,6 +1113,28 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         @MainActor "macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool)" =>
             "face.applyAccent(accent, disabled: disabled)";
     }
+    let role = button_face && selected.archive_plan.destructive_button;
+    swift_sources!(swift; role => [include_str!("../swift/ButtonRole.swift")]
+        else "typealias MacRoleCell = MacTitleCell\n");
+    if role || button_face && selected.button_shape {
+        swift.push_str(
+            r#"func macButtonDrawsDisabled(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return false }
+  return row.flags & 128 != 0 || (row.corner_style != 0 && row.corner_style != 6)
+}
+
+@MainActor func macButtonEnable(_ face: MacButtonFace, _ disabled: Bool, _ dimBox: inout Bool) {
+  guard face.faceSpec.bezel != .accent else { return }
+  let enabled = !disabled || !face.cell.isBordered
+  if !enabled { dimBox = false }
+  if face.cell.isEnabled != enabled {
+    face.cell.isEnabled = enabled
+    face.invalidateDisplay()
+  }
+}
+"#,
+        );
+    }
     let tint = button_face && selected.button_tint;
     swift_sources!(swift; tint => [include_str!("../swift/ButtonTint.swift")]
         else "@inline(__always) func tintMacButton(_: MacButtonFace, _: Snapshot, _: UInt32) {}\n");
@@ -1132,8 +1154,10 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 typealias MacTitleCell = NSButtonCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }
 "#);
+    swift_sources!(swift; button_face && selected.button_shape => [include_str!("../swift/ButtonShape.swift")]
+        else "typealias MacShapedCell = MacRoleCell\n");
     swift_sources!(swift; button_face && selected.shrinking_titles => [include_str!("../swift/ButtonFit.swift")]
-        else r#"@inline(__always) func newMacButtonCell() -> NSButtonCell { MacTitleCell(textCell: "") }
+        else r#"@inline(__always) func newMacButtonCell() -> NSButtonCell { MacShapedCell(textCell: "") }
 @inline(__always) func shrinkMacTitle(_: MacButtonFace, _: Snapshot, _: UInt32) {}
 "#);
     if selected.material && selected.native_hints {

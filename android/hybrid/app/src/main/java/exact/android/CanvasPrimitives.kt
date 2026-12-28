@@ -384,7 +384,9 @@ internal class CanvasPrimitives(
             val topY = padTop + (availH - size - spacing - textHeight) / 2f
             if (label.isNotEmpty()) {
                 val y = if (placement == 3) topY + size + spacing else topY
-                canvas.drawText(label, alignedX(textWidth), y - paint.ascent(), paint)
+                val x = alignedX(textWidth)
+                val baseline = y - paint.ascent()
+                canvas.drawInkedLine(face, x, baseline, textWidth, paint) { canvas.drawText(label, x, baseline, paint) }
             }
             if (symbol != null) {
                 val y = if (placement == 3) topY else topY + textHeight + spacing
@@ -407,7 +409,8 @@ internal class CanvasPrimitives(
             val midY = padTop + availH / 2f
             if (label.isNotEmpty()) {
                 val x = if (leading) left + size + spacing else left
-                canvas.drawText(label, x, midY - (paint.ascent() + paint.descent()) / 2f, paint)
+                val baseline = midY - (paint.ascent() + paint.descent()) / 2f
+                canvas.drawInkedLine(face, x, baseline, textWidth, paint) { canvas.drawText(label, x, baseline, paint) }
             }
             if (symbol != null) {
                 val x = if (leading) left else left + textWidth + spacing
@@ -734,8 +737,12 @@ internal class CanvasPrimitives(
         if (node.singleLineState < 2) {
             val drawPaint = measurer.drawPaintFor(node, color)
             if (fitsLine(node, drawPaint, wPx)) {
+                val left = lineLeft(node, wPx)
+                val baseline = leading(node, drawPaint) - drawPaint.ascent()
                 scene.drawInk(node, canvas, drawPaint, density) {
-                    canvas.drawText(node.text, lineLeft(node, wPx), leading(node, drawPaint) - drawPaint.ascent(), drawPaint)
+                    canvas.drawInkedLine(node, left, baseline, node.singleLineWidthPx, drawPaint) {
+                        canvas.drawText(node.text, left, baseline, drawPaint)
+                    }
                 }
                 return
             }
@@ -744,7 +751,7 @@ internal class CanvasPrimitives(
         val shiftPx = textLeading(node, layout)
         val save = if (shiftPx != 0f) canvas.save() else -1
         if (save >= 0) canvas.translate(0f, shiftPx)
-        scene.drawInk(node, canvas, layout.paint, density) { layout.draw(canvas) }
+        scene.drawInk(node, canvas, layout.paint, density) { layout.drawInked(canvas) }
         if (save >= 0) canvas.restoreToCount(save)
     }
 
@@ -796,7 +803,8 @@ internal class CanvasPrimitives(
             else -> Layout.Alignment.ALIGN_NORMAL
         }
         val source = content()
-        val text = if (source is String) node.layoutText(source) else source
+        val plain = if (source is String) node.layoutText(source) else source
+        val text = node.inked(plain)
         if (INLINE_CONTROLS) drawPaint.density = density
         // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
         val lineWidth = if (node.cutsLine) {
@@ -804,9 +812,9 @@ internal class CanvasPrimitives(
             maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
         } else if (node.singleLineState == 3) maxOf(widthInt, ceil(node.singleLineWidthPx).toInt()) else widthInt
         val line = lineOf(node.lineHeight)
-        val grows = FONT_LINES && line == 0f && text is String && drawPaint.tallGlyphs(text, 0, text.length) != null
+        val grows = FONT_LINES && line == 0f && plain is String && drawPaint.tallGlyphs(plain, 0, plain.length) != null
         val layout = measurer.layout(
-            text, drawPaint, lineWidth, if (text is String && !grows) drawnLine(node, drawPaint) else line, node.maxLines, align, node.ellipsize,
+            text, drawPaint, lineWidth, if (plain is String && !grows) drawnLine(node, drawPaint) else line, node.maxLines, align, node.ellipsize,
             if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END, lineRoom(node.lineHeight),
         )
         node.cachedLayout = layout
