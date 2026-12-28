@@ -219,7 +219,7 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
 /*startup{*/function routeOpen(){const start=current();routeScope=start.scope||scopeKey+Math.random();/*}else{*//*}startup*/try{
   /*continuation{*/const captured=start===regionState.depart?.record;
   if(captured)start.router={...start.router};
-  /*}else{*//*}continuation*/const d=routeURL(/*continuation{*/regionState.entry||location.pathname+location.search/*}else{*/routeAddress()/*}continuation*/,true),router=start.router;
+  /*}else{*//*}continuation*/const d=routeURL(/*continuation{*/regionState.entry||location.pathname+location.search/*}else{*/routeAddress().replace(/^([^?]+)\/(?=\?|$)/,'$1')/*}continuation*/,true),router=start.router;
   /*development{*/routeEntry={status:d.row.notfound?404:200,url:d.url};/*}else{*//*}development*/
   const I=Number.isSafeInteger,Q=new Set();
   if(/*continuation{*/(captured?router.stack.at(-1)[2]===d.url:/*}else{*//*}continuation*//*route.valid*//*continuation{*/)/*}else{*//*}continuation*//*auth-fence{*/&&typeof start.authGen==='string'&&start.authGen===routeAuthGen/*}else{*//*}auth-fence*/)nav=/*tabs{*/routeShape(router)/*}else{*/router/*}tabs*/;
@@ -228,7 +228,7 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
     for(const entry of navigation.entries()){
       const state=entry.index===at?start:entry.getState();
       /*fixed-root{*/const next=state?.router?.next;if(state?.scope===routeScope&&next>nav.next)nav.next=next;
-      /*}else{*/if(state?.scope===routeScope&&state.router?.next>nav.next){nav.next=state.router.next;}/*}fixed-root*/
+      /*}else{*/if(state?.scope===routeScope&&state.router?.next>nav.next)nav.next=state.router.next;/*}fixed-root*/
     }
   }
   /*}else{*//*}redo*/if(!nav.stack.length)nav=routeMove('open',nav,d.url,d);/*stack-hash{*/routeReadHash();/*}else{*//*}stack-hash*/
