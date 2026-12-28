@@ -114,6 +114,21 @@ extension ExactMacAppDelegate {
     send(.leftMouseDown, 0)
     send(.leftMouseDragged, 36)
     check(32)
+    // A new resting place must not restart the hint under a stationary pointer.
+    let good = view("good").layer!
+    let key = "exact.keyframe.0.opacity"
+    guard let held = good.animation(forKey: key) else { fail("missing held hint") }
+    for x: Float in [16, 0] {
+      guard host.performAccessiblePress(id("move")!) else { fail("missing move") }
+      until("the new resting place") {
+        let row: ExactSceneGesture? = host.snapshot?.row(id("card")!, .gesture)
+        return row?.tx == x
+      }
+      check(32)
+      guard good.animation(forKey: key) === held else {
+        fail("replaced the held hint at 32 points")
+      }
+    }
     guard host.performAccessiblePress(id("disable")!) else { fail("missing disable") }
     until("the swipe to be removed") {
       host.snapshot?.row(id("card")!, .gesture) as ExactSceneGesture? == nil

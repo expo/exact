@@ -149,6 +149,8 @@
   }
 
   override func revalidate(_ host: SessionView) {
+    // The distance is relative to this revision’s translation only after the cards settle.
+    defer { refreshMacSwipes(host) }
     super.revalidate(host)
     guard !cards.isEmpty, let scene = host.snapshot else { return }
     var moved = false

@@ -620,6 +620,7 @@ struct MacDragTimelines {
 "#);
     }
     swift_sources!(swift; selected.swipes && !selected.drag_timelines => [
+        "@inline(__always) func refreshMacSwipes(_: SessionView) {}\n",
         "@inline(__always) func followMacSwipe(_: SessionView, _: UInt32, _: CGFloat) {}\n"
     ]);
     swift_sources!(swift; selected.fades => [
