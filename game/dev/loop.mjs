@@ -786,8 +786,11 @@ window.addEventListener('load', async () => {
     url: `http://127.0.0.1:${server.port}`,
     port: server.port,
     pageInputs: { descriptor, pageFiles: resources, htmlFile, keyMap, defaultArgs },
-    setPage(next, digest) {
+    checkPage(next) {
       if (presentation) presentationSource(next.get(presentation)?.toString('utf8') ?? '');
+    },
+    setPage(next, digest) {
+      this.checkPage(next);
       page = next;
       pageDigest = digest;
     },
@@ -870,7 +873,8 @@ export function createWebBuildLoop({
       const { digest, snapshotMs, page, pageDigest } = snapshot;
       sourceChanged = snapshot.sourceChanged;
       starting = false;
-      if (page && !published) webServer.setPage(page, pageDigest);
+      if (page && published) webServer.checkPage(page);
+      else if (page) webServer.setPage(page, pageDigest);
       if (digest === published?.digest) {
         if (manual) output.log(`game dev: gen ${published.result.gen} unchanged`);
         webServer.broadcast('retry');
