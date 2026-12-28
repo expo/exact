@@ -91,10 +91,12 @@ class GlyphTextRenderer {
                     var to = from + 1
                     while (to < count && run.ink(to, inks, defaultArgb) == color) to++
                     paint.color = color
-                    canvas.drawGlyphs(run.glyphIds, from, pos, from * 2, to - from, font, paint)
-                    if (run.decorations != 0 && run.advances.size == count) {
-                        val baseline = (line.originY + line.baseline) * density
-                        drawDecorations(canvas, run, from, to, baseline, fontSizePx, density, color)
+                    scene.drawInk(node, canvas, paint, density) {
+                        canvas.drawGlyphs(run.glyphIds, from, pos, from * 2, to - from, font, paint)
+                        if (run.decorations != 0 && run.advances.size == count) {
+                            val baseline = (line.originY + line.baseline) * density
+                            drawDecorations(canvas, run, from, to, baseline, fontSizePx, density)
+                        }
                     }
                     from = to
                 }
@@ -112,7 +114,7 @@ class GlyphTextRenderer {
 
     private fun drawDecorations(
         canvas: Canvas, run: ExglWire.GlyphRun, from: Int, to: Int,
-        baseline: Float, fontSizePx: Float, density: Float, color: Int,
+        baseline: Float, fontSizePx: Float, density: Float,
     ) {
         var minX = Float.POSITIVE_INFINITY
         var maxX = Float.NEGATIVE_INFINITY
@@ -124,14 +126,13 @@ class GlyphTextRenderer {
         }
         if (maxX <= minX) return
         val thickness = max(1f, round(fontSizePx / 16f))
-        decoPaint.color = color
         if ((run.decorations and ExglWire.DECO_UNDERLINE) != 0) {
             val uy = baseline + max(1.8f * density, fontSizePx * 0.12f)
-            canvas.drawRect(minX, uy, maxX, uy + thickness, decoPaint)
+            canvas.drawRect(minX, uy, maxX, uy + thickness, paint)
         }
         if ((run.decorations and ExglWire.DECO_LINE_THROUGH) != 0) {
             val sy = baseline - fontSizePx * 0.30f
-            canvas.drawRect(minX, sy, maxX, sy + thickness, decoPaint)
+            canvas.drawRect(minX, sy, maxX, sy + thickness, paint)
         }
     }
 

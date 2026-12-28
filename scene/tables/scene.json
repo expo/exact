@@ -5548,6 +5548,19 @@
         ["node", "u32"],
         ["category", "u32", [1, 12], "The largest text size category that a control the platform draws follows, an index in `textStyleBodies`."]
       ]
+    },
+    {
+      "name": "BoxEdges",
+      "rows": "box_edges",
+      "feature": "box_edges",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["extend", "u32", [1, 15], "LLP 1263.001 D2. The same physical bands as ImageStyle.extend."]
+      ],
+      "raises": {"uikit": "View", "appkit": "View", "painted": "Nothing", "android": "Nothing"}
     }
   ],
   "uikit_styles": {

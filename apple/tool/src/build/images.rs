@@ -2,7 +2,7 @@ use super::*;
 pub use contract::uses_image_data;
 use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
-use exact_schema::{PropId, StyleId};
+use exact_schema::StyleId;
 
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
@@ -38,7 +38,38 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
     selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
 }
 
-pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
+pub fn emit_edges(
+    boxes: bool,
+    images: bool,
+    companion: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if boxes || images {
+        *swift += include_str!("../../../image-pipeline/EdgeBands.swift");
+    }
+    if images {
+        *swift += include_str!("../../../image-pipeline/ImageEdges.swift");
+    }
+    if !boxes {
+        return;
+    }
+    let prefix = if companion { "exact_images_" } else { "exact_" };
+    *header += &format!("uint32_t {prefix}snapshot_box_edges(const void *, uint32_t);\n");
+    if companion {
+        *swift += "let exact_snapshot_box_edges = exact_images_snapshot_box_edges\n";
+    }
+    *swift += r#"
+func boxEdges(_ scene: Snapshot, _ id: UInt32) -> UInt32 {
+  if #available(iOS 26, tvOS 26, visionOS 26, macOS 26, *) {
+    return exact_snapshot_box_edges(scene.raw, id)
+  }
+  return 0
+}
+
+"#;
+    *swift += include_str!("../../../image-pipeline/BoxEdges.swift");
+}
 
 pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
     use StyleId::*;
@@ -48,7 +79,7 @@ pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
-    selection::native_property(plan, &[PropId::SafeAreaExtend])
+    selection::image_edges(plan)
 }
 
 pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
@@ -61,6 +92,34 @@ pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
 }
 
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_images(
+        &self,
+        config: &CoreArchivePlan,
+        admission: bool,
+        account_images: bool,
+        header: &mut String,
+        registry: &mut String,
+    ) -> Result<()> {
+        if account_images {
+            *header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
+            *registry += core_product::CORE_IMAGE_SHIMS;
+            *registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
+        }
+        if self.image_companion {
+            let (image_header, image_swift) = image_api(admission, config.modal_panels)?;
+            *header += &image_header;
+            *registry += &image_swift;
+        }
+        emit_edges(
+            config.box_edges,
+            self.image_edges,
+            self.image_companion,
+            header,
+            registry,
+        );
+        Ok(())
+    }
+
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         self.image_data = self.images && (reloadable || uses_image_data(plan));
         self.image_cache_only =

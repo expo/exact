@@ -59,7 +59,7 @@ fn linux_and_windows_refuse_compositionstart() {
 }
 
 #[test]
-fn pointercancel_on_a_range_and_linux_limits() {
+fn pointer_events_on_a_range_and_the_box_around_it() {
     let app = |handles: &str, around: &str| {
         format!(
             r#"component App:
@@ -77,7 +77,7 @@ fn pointercancel_on_a_range_and_linux_limits() {
 "#
         )
     };
-    let press = "pointerdown=begin pointerup=begin pointercancel=begin";
+    let press = "pointerdown=begin pointermove=begin pointerup=begin pointercancel=begin";
     let check = |host: &str, source: &str| {
         let (report, _) = run(
             &format!("exact check {host}"),
@@ -92,13 +92,11 @@ fn pointercancel_on_a_range_and_linux_limits() {
         (report.exit_code == 0, format!("{:?}", report.findings))
     };
     for host in ["web", "linux", "macos", "ios", "android", "windows"] {
-        let (admitted, text) = check(host, &app(press, "gap=0"));
-        assert!(admitted, "{host} {text}");
+        for source in [app(press, "gap=0"), app("", press)] {
+            let (admitted, text) = check(host, &source);
+            assert!(admitted, "{host} {text}");
+        }
     }
-    let (admitted, text) = check("linux", &app("", press));
-    assert!(!admitted && text.contains("only on an `input`"), "{text}");
-    let (admitted, text) = check("linux", &app("pointermove=begin", "gap=0"));
-    assert!(!admitted && text.contains("pointermove"), "{text}");
 }
 
 #[test]

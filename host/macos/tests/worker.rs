@@ -766,7 +766,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
     assert!(edit.worker_engine && edit.host_commands && !edit.dialogs);
     let (header, links) = emit_links(&edit);
     assert!(header.contains("exact_worker_field_settled"));
-    assert!(links.contains("func finishSelectPicks() {}"));
+    assert!(links.contains("func finishSelectPicks(refused: Bool = false) {}"));
     assert!(links.contains("exact_worker_take_window_updates(session, shown, buffer)"));
     assert!(links.contains("host.windowUpdates.drain(host, session, &ack)"));
     assert!(!links.contains("exact_worker_set_presented_dialogs"));
@@ -817,7 +817,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
             assert_eq!(source.contains(symbol), select, "{control}: {symbol}");
         }
         assert_eq!(
-            links.contains("func finishSelectPicks() {}"),
+            links.contains("func finishSelectPicks(refused: Bool = false) {}"),
             !select,
             "{control}"
         );

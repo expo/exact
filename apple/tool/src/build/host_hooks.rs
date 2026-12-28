@@ -302,7 +302,6 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../../image-pipeline/SymbolPaint.swift")
             ];
-            self.image_edges => [crate::build::images::IMAGE_EDGES];
         }
         self.image_events.emit(out);
         out.when(self.later_rows, LATER_ROWS_HOOK);

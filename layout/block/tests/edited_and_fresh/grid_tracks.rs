@@ -724,3 +724,39 @@ fn rows_as_high_as_their_content_follow_edits() {
         }
     }
 }
+
+/// A grid at the start of a column is as wide as a square in its minimum height makes it, so its
+/// width follows a change of that height, of the room and of what is beside it.
+#[test]
+fn a_grid_follows_its_minimum_height_with_its_width() {
+    let mut page = column();
+    page.align_items = AlignItems::FlexStart;
+    let low = |height| {
+        let mut s = style(Display::Grid);
+        s.min_size[1] = height;
+        s
+    };
+    let mut square = style(Display::Block);
+    square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let around = |width| {
+        let mut s = page.clone();
+        s.size[0] = px(width);
+        s
+    };
+    let root = node(
+        page.clone(),
+        vec![
+            node(low(px(250.)), vec![node(square, vec![])]),
+            text(style(Display::Block), 5),
+        ],
+    );
+    let edits = [
+        Edit::Style(1, low(px(100.))),
+        Edit::Style(0, around(80.)),
+        Edit::Text(3, 9),
+        Edit::Style(1, low(LengthValue::Auto)),
+        Edit::Style(1, low(px(60.))),
+        Edit::Style(0, around(300.)),
+    ];
+    assert_fresh(root, &edits);
+}

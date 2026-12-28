@@ -685,7 +685,35 @@ impl crate::job::JobState {
             return Some(mark.serial);
         }
         let &serial = self.txn.isolated.get(&node)?;
-        (self.arena.with(layout, |f| f.key.1) == tree.epoch(node)).then_some(serial)
+        let made = self.arena.with(layout, |f| f.key.1) == tree.epoch(node);
+        #[cfg(debug_assertions)]
+        if made {
+            self.assert_below(node, layout, serial);
+        }
+        made.then_some(serial)
+    }
+
+    /// Each child recorded for `run` was asked what its layout in `layout` answers. It may have
+    /// answered that twice.
+    #[cfg(debug_assertions)]
+    fn assert_below(&self, node: NodeKey, layout: FragmentId, run: u64) {
+        let children: Vec<_> = self.arena.with(layout, |f| {
+            f.children.iter().map(|child| child.fragment).collect()
+        });
+        let answer = |id| self.arena.with_space(id, |f, space| (f.size, *space));
+        for id in children {
+            let child = self.arena.with(id, |f| f.node);
+            let Some(obs) = self.caches.observation(&child) else {
+                continue;
+            };
+            assert!(
+                obs.parent() != Some(node)
+                    || obs.parent_run != run
+                    || obs.missed != Missed::Nothing
+                    || obs.layouts().any(|asked| answer(asked) == answer(id)),
+                "{node:?} takes a run that asked {child:?} for another layout"
+            );
+        }
     }
     /// The serial a layout run of `node` for `caller` shares with the runs whose layouts
     /// `caller` still holds: the records of the children then cover them all.
@@ -1035,6 +1063,10 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
             ) => Some((id, ck == CacheKind::Layout)),
             _ => None,
         };
+        // A run of the box has asked its children again.
+        if layout.is_some() && node_run.is_some() && !self.state.txn.isolated.is_empty() {
+            self.state.txn.isolated.remove(&node);
+        }
         // The run that made the layout, where it is known.
         let made = layout
             .and_then(|(id, _)| node_run.or_else(|| self.state.saved_by(self.tree, node, id)));

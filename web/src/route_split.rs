@@ -686,11 +686,22 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 layout.widths.push(split.width);
             }
         }
+        // The last page before the first modal still owns the split geometry.
+        let modal = has_route_modal(plan) || has_presentation(plan);
+        let base = pick(modal, ",[data-route-base]");
+        let page = if modal {
+            ":is([data-route-base],[data-route-top=true]:not([data-route-base]~*))"
+        } else {
+            "[data-route-top=true]"
+        };
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
-            cover(&format!("[data-route-top=false]:not([data-route-list]{sheet_ex})"))
+[data-route-top=false]:not([data-route-list]{base}{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
+            cover(&format!("[data-route-top=false]:not([data-route-list]{base}{sheet_ex})"))
         );
+        if modal {
+            style.push_str("[data-route-base]{visibility:visible!important}");
+        }
         let resizable = has_resizable(plan);
         for min_w in by_min.keys() {
             let list = format!(
@@ -749,9 +760,9 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
             for w in widths {
                 let selector = format!("[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"]");
                 let list = format!("{selector}[data-route-top=false]");
-                let top = format!("{selector}[data-route-top=true]");
+                let top = format!("{selector}{page}");
                 let list_empty = format!("{top}:has(~[data-route-split-empty])");
-                let detail = format!("{list}~[data-route-top=true]:not([data-route-modal])");
+                let detail = format!("{list}~{page}:not([data-route-modal])");
                 let empty = format!("{top}~[data-route-split-empty]");
                 // Outranks `detail`: a list beside its empty pane is no detail of a list before it.
                 let list_empty = if has_empty {
@@ -774,7 +785,7 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
                     "[data-route-list=\"{cw}\"][data-route-min=\"{min_w}\"][data-route-col=\"1\"]"
                 );
                 let c_sel = format!("{child}[data-route-top=false]");
-                let c_top = format!("{child}[data-route-top=true]");
+                let c_top = format!("{child}{page}");
                 let sum = pw.saturating_add(cw);
                 let (width, offset) = if crowded {
                     // Leave the detail a point, as the runtime does.
@@ -788,7 +799,7 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
                 };
                 style.push_str(&format!(
                         "{p_sel}~{c_sel},{p_sel}~{c_top}:has(~[data-route-split-empty]){{inset-inline-start:var(--exact-col-offset,{pw}px)!important;inline-size:var(--exact-col-width,{width})!important;visibility:visible;pointer-events:auto}}\
-{p_sel}~{c_sel}~[data-route-top=true]:not([data-route-modal]),{p_sel}~{c_top}~[data-route-split-empty]{{inset-inline-start:var(--exact-detail-offset,{offset})!important}}"
+{p_sel}~{c_sel}~{page}:not([data-route-modal]),{p_sel}~{c_top}~[data-route-split-empty]{{inset-inline-start:var(--exact-detail-offset,{offset})!important}}"
                     ));
             }
             style.push('}');
@@ -798,10 +809,10 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
             let hide_rail = pick(resizable, "[data-route-split-rail]{display:none!important}");
             style.push_str(&format!(
                 "@media (horizontal-viewport-segments:2){{\
-[data-route-list][data-route-top=false],[data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{{container}position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
-[data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),[data-route-list][data-route-top=true]~[data-route-split-empty]{{{container}display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
-:dir(rtl) [data-route-list][data-route-top=false],:dir(rtl) [data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
-:dir(rtl) [data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),:dir(rtl) [data-route-list][data-route-top=true]~[data-route-split-empty]{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-list][data-route-top=false],[data-route-list]{page}:has(~[data-route-split-empty]){{{container}position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-list][data-route-top=false]~{page}:not([data-route-modal]),[data-route-list]{page}~[data-route-split-empty]{{{container}display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
+:dir(rtl) [data-route-list][data-route-top=false],:dir(rtl) [data-route-list]{page}:has(~[data-route-split-empty]){{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
+:dir(rtl) [data-route-list][data-route-top=false]~{page}:not([data-route-modal]),:dir(rtl) [data-route-list]{page}~[data-route-split-empty]{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
 [data-route-col=\"0\"][data-route-split-fold-hide]{{visibility:hidden!important;pointer-events:none!important}}{hide_rail}}}"
             ));
         }
@@ -1164,6 +1175,7 @@ pub(crate) fn runtime_for(
                     .view_nodes()
                     .any(|(_, node)| crate::active::events::form(plan, &node)),
         ),
+        ("split-overlay", has_modal),
         ("split-tabs", super::tab_contexts(plan)),
         // `Number` reads `0x10`, `0o10` and `0b10`. Rust, and so the engine, does not.
         ("split-width", asks || bound(plan)),

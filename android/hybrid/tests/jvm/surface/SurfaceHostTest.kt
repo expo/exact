@@ -457,6 +457,30 @@ class SurfaceHostTest {
         }
     }
 
+    fun mouseHoverFollowsTheTopCanvasWithoutTakingKeys() {
+        shows(row(4, "log", ""), row(5, "terminal", ""))
+        val (log, terminal) = ExactAppSurface.opened.map { it.events }
+        fun hover(action: Int, x: Float) = page.dispatchGenericMotionEvent(android.view.MotionEvent(action, 0 to x))
+        check(touch(0, 8 to 40f) && touch(1, 8 to 40f))
+        log.clear()
+        page.topId = 5
+        check(hover(9, 40f))
+        check(hover(7, 60f))
+        check(host.dispatchKeyEvent(android.view.KeyEvent(0, 29)))
+        page.topId = 4
+        check(hover(7, 40f))
+        expect(listOf("9/0 10.0,25.0", "7/0 20.0,25.0", "10/0 20.0,25.0"), terminal)
+        page.topId = 7
+        check(!hover(7, 70f))
+        check(!hover(10, 80f))
+        expect(listOf("key 0 29", "7/0 10.0,25.0", "10/0 10.0,25.0"), log)
+        log.clear()
+        page.topId = 4
+        check(hover(7, 40f))
+        hover(10, 90f)
+        expect(listOf("7/0 10.0,25.0", "10/0 10.0,25.0"), log)
+    }
+
     fun aTouchAndItsKeysReachOnePane() {
         shows(row(4, "log", ""), row(5, "terminal", ""))
         val (log, terminal) = ExactAppSurface.opened.map { it.events }
@@ -486,6 +510,7 @@ fun main() {
     SurfaceHostTest().theCanvasKeepsContactsUntilThePageTakesThem()
     SurfaceHostTest().whatTakesTheTouchCancelsItOnce()
     SurfaceHostTest().aHeldKeyIsReleasedOnce()
+    SurfaceHostTest().mouseHoverFollowsTheTopCanvasWithoutTakingKeys()
     SurfaceHostTest().aTouchAndItsKeysReachOnePane()
     SurfaceHostTest().onlyTheVisibleMountAnnouncesChangedText()
     SurfaceHostTest().aCachedParentNeverReplaysTheTexture()

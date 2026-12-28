@@ -21,7 +21,7 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 12] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 13] = [
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
         (|p| p.mac_key_groups = true, "exact_mac_key_groups"),
@@ -32,6 +32,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.select_control = true, "exact_select_control"),
         (|p| p.slider_limits = true, "exact_slider_limits"),
         (|p| p.suggestions = true, "exact_suggestions"),
+        (|p| p.box_edges = true, "exact_box_edges"),
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
@@ -108,6 +109,7 @@ fn origin_archive_matches_the_swift_readers() {
             root_settings: false,
             system_spacing: false,
             text_language: false,
+            box_edges: false,
             text_size_limit: false,
             conditional_pan: false,
             slider_limits: false,
@@ -115,10 +117,11 @@ fn origin_archive_matches_the_swift_readers() {
         };
         let native = press_detail || context_events || access_focus || apple_backdrop;
         let catalogue = if native { "rust-native" } else { "rust" };
-        let mut command = |list_selection, images, modes, dials| {
+        let mut command = |list_selection, images, box_edges, modes, dials| {
             selected.code.theme_modes = modes;
             selected.code.dials = dials;
             selected.list_selection = list_selection;
+            selected.box_edges = box_edges;
             hooks.images = images;
             let (_, args) = origin_product::command(
                 out.path(),
@@ -131,7 +134,7 @@ fn origin_archive_matches_the_swift_readers() {
         };
         let paths =
             [(false, false), (true, false), (false, true), (true, true)].map(|(modes, dials)| {
-                let args = command(false, false, modes, dials);
+                let args = command(false, false, false, modes, dials);
                 args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone()
             });
         assert_eq!(
@@ -142,11 +145,16 @@ fn origin_archive_matches_the_swift_readers() {
             4,
             "{paths:?}"
         );
-        let args = command(false, false, false, false);
-        assert_eq!(args, command(false, true, false, false));
+        let args = command(false, false, false, false, false);
+        assert_eq!(args, command(false, true, false, false, false));
+        let extended = command(false, false, true, false, false);
+        for flag in ["exact_box_edges", "-box-edges"] {
+            assert!(!args.iter().any(|arg| arg.contains(flag)));
+            assert!(extended.iter().any(|arg| arg.contains(flag)));
+        }
         if native {
             let mut directory = |images| {
-                let args = command(true, images, false, false);
+                let args = command(true, images, false, false, false);
                 assert_eq!(
                     args.iter().any(|arg| arg.contains("exact_canvas_images")),
                     images
