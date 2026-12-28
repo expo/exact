@@ -139,6 +139,15 @@ struct PickerValue: Equatable {
         timeZone: calendar.timeZone))
   }
 
+  /// UIKit can abort while preparing October 1582, even for a later visible month.
+  /// Apply the locale first so it cannot restore a four-day minimum for the first week.
+  var dayGrid: Calendar {
+    var grid = calendar
+    if (grid.locale?.identifier ?? "").isEmpty { grid.locale = .current }
+    grid.minimumDaysInFirstWeek = 1
+    return grid
+  }
+
   /// Include the entire upper day. Without limits the date syntax allows years 1 through 9999.
   var availableDays: DateInterval? {
     guard !emptyRange,
