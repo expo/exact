@@ -1327,3 +1327,7 @@ fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[path = "delivery/kinds.rs"]
+mod kinds;
