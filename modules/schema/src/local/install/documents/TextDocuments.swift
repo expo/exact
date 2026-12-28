@@ -28,10 +28,9 @@ import os
 final class DocumentsModule: ExactModule {
   private var chosen: [String: URL] = [:]
 
-  func openDocuments(context call: CallContext, args: LocalDocuments_OpenDocumentsArgs)
-    async throws -> [ChosenDocument]
-  {
-    let types = try args.types.map { name -> UTType in
+  static func contentTypes(_ names: [String]) throws -> [UTType] {
+    guard !names.isEmpty else { return [.data] }
+    return try names.map { name -> UTType in
       switch name {
       case "*/*": return .data
       case "text/*": return .text
@@ -49,6 +48,12 @@ final class DocumentsModule: ExactModule {
         return type
       }
     }
+  }
+
+  func openDocuments(context call: CallContext, args: LocalDocuments_OpenDocumentsArgs)
+    async throws -> [ChosenDocument]
+  {
+    let types = try Self.contentTypes(args.types)
     let start = args.startIn.flatMap { chosen[$0] }?.deletingLastPathComponent()
     let urls: [URL] = try await context.present(call) { owner, reply in
       #if os(macOS)
@@ -62,7 +67,7 @@ final class DocumentsModule: ExactModule {
         return { panel.cancel(nil) }
       #else
         let picker = UIDocumentPickerViewController(
-          forOpeningContentTypes: types.isEmpty ? [.data] : types, asCopy: false)
+          forOpeningContentTypes: types, asCopy: false)
         picker.directoryURL = start
         picker.allowsMultipleSelection = args.multiple
         let choice = Choice(reply)

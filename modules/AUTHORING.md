@@ -1671,6 +1671,10 @@ UTF-8 and accept up to 16 MiB. A save writes through the original file
 and can leave a partial write if interrupted. The other calls below,
 including folder operations and keeping access across launches, require Android.
 
+While `modules/documents/apple/TextDocuments.swift` is present, the Apple
+adapter exposes only those three calls. To supply the whole interface,
+replace that file with your own implementation under a different name.
+
 The [editor example](schema/src/local/install/documents/editor.contract)
 opens a text file, saves it in place, works in a folder and shows the kept
 documents at the next launch.

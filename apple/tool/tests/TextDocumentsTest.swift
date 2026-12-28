@@ -77,6 +77,15 @@ private final class Presenter: NSObject, NSFilePresenter {
     }
     let other = try? await DocumentsModule().readText(context: call, args: .init(id: id))
     precondition(other == nil)
+    let types = try DocumentsModule.contentTypes([])
+    precondition(types == [.data])
+    let custom = try DocumentsModule.contentTypes([".xyz", "text/x-custom"])
+    precondition(custom.count == 2 && custom.allSatisfy { $0.conforms(to: .data) })
+    do {
+      _ = try await module.openDocuments(
+        context: call, args: .init(startIn: nil, types: ["."], multiple: false))
+      preconditionFailure("Accepted an empty extension")
+    } catch ModuleCallError.invalidArgument(field: "types", detail: _) {}
     let cancelled = try await module.openDocuments(
       context: call, args: .init(startIn: id, types: ["text/*"], multiple: false))
     precondition(cancelled.isEmpty)
@@ -91,6 +100,15 @@ private final class Presenter: NSObject, NSFilePresenter {
     let refused = try? await module.writeText(context: call, args: edit)
     try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     precondition(denied == nil && refused == nil)
+    let limit = 16 << 20
+    try Data(repeating: 65, count: limit).write(to: url)
+    let full = try await module.readText(context: call, args: .init(id: id))
+    precondition(full.utf8.count == limit)
+    try Data(repeating: 65, count: limit + 1).write(to: url)
+    do {
+      _ = try await module.readText(context: call, args: .init(id: id))
+      preconditionFailure("Read more than 16 MiB")
+    } catch CocoaError.fileReadTooLarge {}
     try Data([0xff]).write(to: url)
     let invalid = try? await module.readText(context: call, args: .init(id: id))
     precondition(invalid == nil)

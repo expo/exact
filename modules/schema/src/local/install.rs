@@ -348,7 +348,7 @@ pub fn group_files(manifest: &serde_json::Value) -> Result<Vec<(String, String)>
 const TEXT_DOCUMENTS: &str = "apple/TextDocuments.swift";
 const TEXT_CALLS: [&str; 3] = ["openDocuments", "readText", "writeText"];
 
-/// A module with its own Swift implementation can serve the whole interface.
+/// Keeping apple/TextDocuments.swift selects the three text calls, even after local edits.
 fn text_only(schema: &crate::ModuleSchema, target: crate::Target) -> bool {
     schema.package_id == "local/documents"
         && schema.slices[0]
