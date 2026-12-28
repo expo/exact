@@ -190,6 +190,8 @@ A `buttonStyle` with a `background-color` is refused on every host (`lower-butto
 
 ## Text fields
 
+On standalone iOS, [add the system Clear button](access-hatches.md) to a plain field with `input bind=reading hatch="clear-reading"`.
+
 An `input` or `textarea` uses the host's default appearance until you give it a background, a border or a corner radius. The web, macOS, Android, Linux and Windows draw a box or a fill. iOS draws nothing around the text, like a new [`UITextField`](https://developer.apple.com/documentation/uikit/uitextfield/borderstyle-swift.property), so an empty field needs a `placeholder` or something that shows where it is.
 
 ```contract
