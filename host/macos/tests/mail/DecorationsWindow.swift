@@ -90,10 +90,10 @@ extension ExactMacAppDelegate {
       if reason != "blur" { check(!painted(shared, 3), "paint after \(reason)") }
       check(window.makeFirstResponder(plain), "plain focus")
       check(plain.activeEditor === shared && !painted(shared, 3), "shared paint after \(reason)")
-      check(
+      until("cell after \(reason)") {
         line.attributedStringValue.attribute(.foregroundColor, at: 3, effectiveRange: nil)
-          as? NSColor
-          == ink, "cell after \(reason)")
+          as? NSColor == ink
+      }
       line.isEnabled = true
     }
     if !failures.isEmpty { fatalError(failures.joined(separator: "\n")) }

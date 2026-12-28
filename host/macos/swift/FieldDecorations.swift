@@ -3,6 +3,14 @@ import AppKit
 @MainActor func paintMacLine(
   _ field: some MacSingleLine, owner: SessionView? = nil, clear: Bool = false
 ) {
+  if field.leavingFocus && !clear {
+    // AppKit still owns the cell until controlTextDidEndEditing returns.
+    DispatchQueue.main.async { [weak field] in
+      guard let field, field.currentEditor() == nil else { return }
+      paintMacField(field, nil)
+    }
+    return
+  }
   paintMacField(field, field.activeEditor, owner: owner, clear: clear)
 }
 
