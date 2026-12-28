@@ -68,6 +68,8 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
+        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
         ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` without insets to follow the animated view, or give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
@@ -681,17 +683,14 @@ pub fn unplaced_tabs(
 
 /// The parts of an authored menu that UIKit cannot display.
 pub fn menu_warnings(plan: &Plan) -> Vec<(AdmissionSite, String)> {
-    let text = "An iOS menu names a row by its text and does not read the `alt` or `aria-label` of the row's image. Write `alt=\"\"` on the image, or put the whole name in an `aria-label` on the row.";
     popovers::unread_menu_bindings(plan, inactive_site)
         .into_iter()
         .map(|(node, binding)| {
             let value = plan.binding(binding);
             let warning = if value.is_prop(PropId::PositionAnchor) {
                 "On iOS only a page button can open a menu at its `position-anchor`. Open this menu with `popovertarget` on a page button or omit `position-anchor`."
-            } else if value.is_style(exact_schema::StyleId::PositionArea) {
-                "UIKit chooses the side of a menu. Omit `position-area` or use a popover without `role=\"menu\"` to request a side on iOS."
             } else {
-                text
+                "UIKit chooses the side of a menu. Omit `position-area` or use a popover without `role=\"menu\"` to request a side on iOS."
             };
             (NodeBinding(node, binding), warning.to_owned())
         })

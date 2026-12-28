@@ -1067,6 +1067,11 @@
             "type": "boolean",
             "default": false
           },
+          "press": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The app source that a button of the activity runs on iOS. It takes the id of the activity, and the name and the value of the button."
+          },
           "android": {
             "type": "object",
             "additionalProperties": false,

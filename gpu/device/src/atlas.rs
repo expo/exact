@@ -40,8 +40,19 @@ pub enum AtlasUpdate<'a> {
     },
 }
 
-/// A snapshot of a sparse atlas. Replace it only after the backend finishes
-/// mapping and initializing the added tiles.
+/// Outcome of attempting a queue-ordered residency change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtlasEnqueue {
+    /// Subsequent work on this queue observes the new mappings and cleared tiles.
+    Queued,
+    /// The requested set already matches the last accepted set, possibly still in flight.
+    Unchanged,
+    /// No changes were submitted. Poll for progress and retry.
+    Busy,
+}
+
+/// The working set visible to subsequent commands. Publish after the mapping
+/// and initialization are ordered on the queue. Discard it on device loss.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AtlasResidency {
     size: Size,

@@ -457,7 +457,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
-        background::emit_hooks(out, &self.background_tasks, self.background_calls);
+        background::emit_hooks(
+            out,
+            &self.background_tasks,
+            &self.activity_presses,
+            self.background_calls,
+        );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");
             out.suite_hook("configureAcceptanceWindow(_ window: UIWindow)", crate::build::selected([
