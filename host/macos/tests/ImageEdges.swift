@@ -729,6 +729,42 @@ extension MacImageLoader {
     expectNoNetwork()
   }
 
+  @MainActor func checkDiskBudget() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    let old = dir.appendingPathComponent("old.exic")
+    func seed(_ size: Int64) throws {
+      try Data().write(to: old)
+      let handle = try FileHandle(forWritingTo: old)
+      try handle.truncate(atOffset: UInt64(size))
+      try handle.close()
+      try fm.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: old.path)
+    }
+    let bytes = Data(repeating: 1, count: 1 << 20)
+    diskQueue.sync { cacheDir = dir }
+    // Leave room for just one write without allocating a full cache.
+    try seed(diskLimitBytes - Int64(bytes.count))
+    let first = dir.appendingPathComponent("first.exic")
+    let second = dir.appendingPathComponent("second.exic")
+    persist(bytes, to: first)
+    diskQueue.sync { precondition(fm.fileExists(atPath: old.path)) }
+    persist(bytes, to: second)
+    diskQueue.sync {
+      precondition(!fm.fileExists(atPath: old.path), "disk budget exceeded")
+      precondition((try? Data(contentsOf: first)) == bytes)
+      precondition((try? Data(contentsOf: second)) == bytes)
+    }
+
+    // Another window fills the cache. Replacements must eventually see its writes.
+    try seed(diskLimitBytes)
+    for _ in 0..<15 { persist(bytes, to: first) }
+    diskQueue.sync { precondition(fm.fileExists(atPath: old.path)) }
+    persist(bytes, to: first)
+    diskQueue.sync { precondition(!fm.fileExists(atPath: old.path)) }
+  }
+
   @MainActor func checkFreshDiskHit() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -902,6 +938,7 @@ MainActor.assumeIsolated {
   MacImageLoader.checkDecodedTrim()
   MacImageLoader.checkCancelledStart()
   MacImageLoader().checkRemoteSVG()
+  try! MacImageLoader().checkDiskBudget()
   try! MacImageLoader().checkFreshDiskHit()
   try! MacImageLoader.checkAppFiles()
   MacImageLoader.checkRasterChanges()
