@@ -551,7 +551,7 @@ impl Native {
         let canvas =
             cfg!(any(feature = "canvas-trial", feature = "surfaces")) && c.kind == Kind::Canvas;
         (self.kind != Kind::Text
-            || self.widget.is::<inline::Paragraph>() == inline::parts(c).is_some())
+            || self.widget.is::<inline::Paragraph>() == inline::needs_paragraph(c))
             && self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
@@ -720,7 +720,7 @@ impl Native {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
                 content::keep_measured(&text);
-                if inline::parts(c).is_some() {
+                if inline::needs_paragraph(c) {
                     inline::Paragraph::new(text, motion.clone()).upcast()
                 } else {
                     text.upcast()
@@ -811,7 +811,13 @@ impl Native {
                 Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
                 _ => None,
             };
-            contacts::attach(&widget, target, c.meta.pointer, slider, contacts);
+            contacts::attach(&widget, target, c.meta.pointer, slider, contacts.clone());
+        }
+        #[cfg(feature = "commands")]
+        if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
+            if c.meta.hears_selection {
+                paragraph.report_selection(target, contacts);
+            }
         }
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
@@ -1198,7 +1204,10 @@ impl Native {
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
-                        .get_or_insert_with(|| markdown::Editor::new(field))
+                        .get_or_insert_with(|| {
+                            let tell = c.meta.has_select.then(|| edit.tell_formats());
+                            markdown::Editor::new(field, tell)
+                        })
                         .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
                     replace_text(field, &c.title);

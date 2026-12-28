@@ -160,13 +160,6 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 }
 
-pub(crate) fn side<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R) {
-    insert(sides, row, String::new())
-}
-pub(crate) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R, text: String) {
-    R::of_mut(sides).insert(row.key(), (row, text));
-}
-
 impl<const SELECT: u32> Sites<SELECT> {
     pub(crate) fn stacking_inputs(
         &self,
