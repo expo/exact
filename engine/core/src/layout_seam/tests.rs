@@ -651,7 +651,7 @@ fn rendered(s: &CoreSession, p: SlotId) -> Vec<SlotId> {
     (0..order.len()).map(|i| order.get(i).unwrap()).collect()
 }
 
-#[path = "branches.rs"]
+#[path = "branches_tests.rs"]
 mod branches;
 use branches::declared_branches;
 

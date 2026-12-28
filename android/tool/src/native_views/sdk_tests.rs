@@ -433,7 +433,7 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
     );
 }
 
-#[path = "library_resources.rs"]
+#[path = "library_resources_tests.rs"]
 mod library_resources;
 
 #[test]

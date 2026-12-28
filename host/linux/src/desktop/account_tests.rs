@@ -979,7 +979,7 @@ fn each_page_of_an_account_reads_what_the_window_reports() {
     });
 }
 
-#[path = "collection.rs"]
+#[path = "collection_tests.rs"]
 mod collection;
 
 #[cfg(feature = "commands")]

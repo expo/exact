@@ -996,7 +996,7 @@ fn adopts(script: &str) -> Vec<&'static str> {
     linked.copied().collect()
 }
 
-#[path = "input_writes.rs"]
+#[path = "input_writes_tests.rs"]
 mod input_writes;
 
 /// A routed release runs a lone `input=` handler as a press. Its action still takes the value

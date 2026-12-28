@@ -732,7 +732,7 @@ fn worker_refreshes_the_zone_on_its_own_queue() {
     }
 }
 
-#[path = "timer_wake.rs"]
+#[path = "timer_wake_tests.rs"]
 mod timer_wake;
 
 #[path = "worker_text_tests.rs"]

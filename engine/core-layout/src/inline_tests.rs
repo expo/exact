@@ -939,7 +939,7 @@ fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
     assert_eq!(marker.gid, '…' as u16);
 }
 
-#[path = "tier2_runs.rs"]
+#[path = "tier2_runs_tests.rs"]
 mod tier2_runs;
 
 #[test]

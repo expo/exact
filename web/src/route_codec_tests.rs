@@ -237,7 +237,7 @@ if (routeAdmit(page) !== page) throw Error('admit');
     }
 }
 
-#[path = "session_verbs.rs"]
+#[path = "session_verbs_tests.rs"]
 mod session_verbs;
 
 #[test]

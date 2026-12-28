@@ -1225,7 +1225,7 @@ component Entry(note: string):
     }
 }
 
-#[path = "window_rows.rs"]
+#[path = "window_rows_tests.rs"]
 mod window_rows;
 
 #[path = "sibling_tests/key_selection_tests.rs"]

@@ -729,7 +729,7 @@ fn mac_full_speed_return_keeps_the_fast_window_across_a_quiet_turn() {
 }
 
 #[cfg(exact_host_appkit)]
-#[path = "mac_return.rs"]
+#[path = "mac_return_tests.rs"]
 mod mac_return;
 
 const INVALID: &str = "invalid tabIndex value; unset";
