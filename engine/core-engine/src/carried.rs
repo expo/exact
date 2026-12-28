@@ -876,6 +876,25 @@ pub(super) fn markdown_pieces(text: &str, transform: u8) -> Vec<exact_markdown::
     pieces
 }
 
+/// The size, weight, family and slant of a piece in a text that has these.
+#[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
+pub(super) fn piece_face(
+    piece: &exact_markdown::Piece,
+    (size, weight, family, slant): (f32, u16, u16, u8),
+) -> (f32, u16, u16, u8) {
+    (
+        // Match the minimum point size in resolveMacFont.
+        (size * piece.scale).max(1.0),
+        if piece.weight == 0 {
+            weight
+        } else {
+            piece.weight
+        },
+        if piece.mono { 6 } else { family },
+        if piece.italic { 1 } else { slant },
+    )
+}
+
 /// Applies `text-transform` to the words that a reader shows. The source keeps its references,
 /// its syntax and its addresses.
 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
@@ -941,8 +960,11 @@ pub(super) fn publish_markdown_links(
     }
 }
 
-#[cfg(all(exact_native, not(any(exact_core_no_std, exact_no_markdown))))]
-fn web_link(href: &str) -> bool {
+#[cfg(all(
+    any(exact_native, feature = "markdown-pieces"),
+    not(any(exact_core_no_std, exact_no_markdown))
+))]
+pub(super) fn web_link(href: &str) -> bool {
     let Some((scheme, rest)) = href.split_once("://") else {
         return false;
     };

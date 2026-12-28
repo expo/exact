@@ -424,6 +424,37 @@ impl MarkdownText {
     pub fn pieces(&self) -> Vec<exact_markdown::Piece> {
         carried::markdown_pieces(&self.source, self.transform)
     }
+
+    /// The runs in a text of this face, as [`measure_points`](crate::viewport) measures them.
+    pub fn runs(&self, face: ParagraphFacts) -> impl Iterator<Item = MarkdownRun> {
+        self.pieces().into_iter().map(move |piece| {
+            let (size, weight, family, slant) =
+                carried::piece_face(&piece, (face.size, face.weight, face.family, 0));
+            MarkdownRun {
+                face: ParagraphFacts {
+                    size,
+                    weight,
+                    family,
+                    ..face
+                },
+                italic: slant != 0,
+                strike: piece.strike,
+                link: Some(piece.href).filter(|href| carried::web_link(href)),
+                text: piece.text,
+            }
+        })
+    }
+}
+
+/// A run of a Markdown text for a host with platform fonts.
+#[cfg(feature = "markdown-pieces")]
+pub struct MarkdownRun {
+    pub text: String,
+    pub face: ParagraphFacts,
+    pub italic: bool,
+    pub strike: bool,
+    /// The HTTP or HTTPS address that the run opens.
+    pub link: Option<String>,
 }
 
 /// Only Windows paints native button captions from the companion (LLP 1258.003).

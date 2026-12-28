@@ -285,3 +285,55 @@ fn seeded_the_window_reports_no_place_for_a_selection_without_words() {
         use_reader,
     );
 }
+
+#[cfg(all(feature = "commands", feature = "context-menus"))]
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_markdown_paragraph_keeps_its_lines_and_its_links_take_the_focus() {
+    const GUIDE: &str = r##"component Reader:
+  state body = "# Heading\n\nA **bold** word and [a link](https://example.test/?a&b).\n\n- One\n- Two"
+  action plain:
+    body = "No *link* < here"
+  action linked:
+    body = "[Another](https://example.test/2) one"
+  view:
+    column width=300 height=300:
+      text body markup="markdown" user-select="text"
+      button "Plain" press=plain
+      button "Linked" press=linked
+      text "nothing yet"
+"##;
+    const SHOWN: &str = "Heading\n\nA bold word and a link.\n\n• One\n• Two";
+    let use_reader = async {
+        let reader = Reader::opened().await;
+        let guide = reader.label(SHOWN);
+        guide.select_region(0, -1);
+        guide.emit_by_name::<()>("copy-clipboard", &[]);
+        let copied = guide.clipboard().read_text_future().await;
+        assert_eq!(copied.unwrap().as_deref(), Some(SHOWN));
+        guide.select_region(0, 0);
+        let focus = || {
+            assert!(guide.child_focus(gtk4::DirectionType::TabForward));
+            guide.current_uri().map(String::from)
+        };
+        // The text takes the focus first, and then its link.
+        assert_eq!(focus(), None);
+        assert_eq!(focus().as_deref(), Some("https://example.test/?a&b"));
+        assert!(!guide.child_focus(gtk4::DirectionType::TabForward));
+
+        reader.press("Plain");
+        reader.shows("No link < here").await;
+        assert_eq!(guide.text(), "No link < here");
+        assert_eq!(guide.current_uri(), None);
+        assert!(!guide.can_focus());
+        reader.press("Linked");
+        reader.shows("Another one").await;
+        assert!(guide.can_focus());
+        reader.0.close();
+    };
+    in_window(
+        "worker::tests::text_selection::seeded_a_markdown_paragraph_keeps_its_lines_and_its_links_take_the_focus",
+        contract::compile(GUIDE).unwrap(),
+        use_reader,
+    );
+}

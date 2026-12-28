@@ -498,7 +498,7 @@ pub(super) fn project<const MOTION: bool>(
                         inline::spoken(scene, &text, &parts.spaces)
                     };
                 }
-                if !parts.is_empty() || !parts.line_inks.is_empty() {
+                if !parts.is_empty() || !parts.line_inks.is_empty() || !parts.links.is_empty() {
                     for part in &mut parts.spaces {
                         if part.space.height > 0. {
                             part.graphic = drawings.remove(&part.node);
