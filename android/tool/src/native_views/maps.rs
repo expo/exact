@@ -25,9 +25,9 @@ const PROJECT: [(&str, &str); 4] = files![
     "maplibre/": "build.gradle", "settings.gradle", "gradle.lockfile", "gradle/verification-metadata.xml"
 ];
 /// What the library may add to an app's manifest.
-const REVIEWED: [(&str, &str); 1] = files!["maplibre/": "AndroidManifest.xml"];
+pub(super) const REVIEWED: [(&str, &str); 1] = files!["maplibre/": "AndroidManifest.xml"];
 /// The renderer, by Maven coordinate and entry.
-const NATIVE: (&str, &str) = (
+pub(super) const NATIVE: (&str, &str) = (
     "org.maplibre.gl:android-sdk-opengl:13.6.1",
     "jni/arm64-v8a/libmaplibre.so",
 );

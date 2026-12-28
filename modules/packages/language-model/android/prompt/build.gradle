@@ -1,9 +1,21 @@
+// Resolve the model and any other selected SDKs together so they share Guava and AndroidX.
+// Run Gradle with --write-locks --write-verification-metadata sha256 dependencies
+// --configuration runtimeClasspath for each of -Ppartner=model, maps, push and both.
+// Keep gradle.lockfile for model and save the others as maps.lockfile, push.lockfile and both.lockfile.
 plugins {
     id 'base'
     id 'jvm-ecosystem'
 }
 
 dependencyLocking { lockAllConfigurations() }
+
+abstract class AcceptJvm implements AttributeCompatibilityRule<String> {
+    void execute(CompatibilityCheckDetails<String> details) {
+        if (details.producerValue == 'jvm') details.compatible()
+    }
+}
+def platform = Attribute.of('org.jetbrains.kotlin.platform.type', String)
+dependencies.attributesSchema.attribute(platform) { compatibilityRules.add(AcceptJvm) }
 
 configurations {
     runtimeClasspath {
@@ -13,12 +25,13 @@ configurations {
             attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
             attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
                 objects.named(TargetJvmEnvironment, TargetJvmEnvironment.ANDROID))
-            attribute(Attribute.of('org.jetbrains.kotlin.platform.type', String), 'jvm')
+            attribute(platform, 'androidJvm')
         }
         // The compiler supplies the standard library.
         exclude group: 'org.jetbrains.kotlin'
         // The prompt client uses no compatibility activities.
         exclude group: 'androidx.appcompat'
+        exclude group: 'androidx.profileinstaller'
     }
 }
 
@@ -27,6 +40,14 @@ dependencies {
         runtimeClasspath 'com.google.android.gms:play-services-base:18.9.0'
         runtimeClasspath 'com.google.guava:guava:33.5.0-android'
         runtimeClasspath 'androidx.concurrent:concurrent-futures:1.1.0'
+    }
+    if (findProperty('partner') in ['maps', 'both']) {
+        runtimeClasspath('org.maplibre.gl:android-sdk-opengl:13.6.1') {
+            exclude group: 'androidx.fragment'
+        }
+    }
+    if (findProperty('partner') in ['push', 'both']) {
+        runtimeClasspath 'com.google.firebase:firebase-messaging:26.0.1'
     }
     runtimeClasspath 'com.google.mlkit:genai-prompt:1.0.0'
     runtimeClasspath 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'

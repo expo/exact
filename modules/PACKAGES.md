@@ -1289,8 +1289,8 @@ component App:
 
 `promptStreaming` is a foreground stream. Each `generating` sample replaces
 the previous text. Only `complete` means the answer is finished. The model
-may have become `unavailable` since the check. A generation error ends the
-stream with `failed`, and leaving the foreground ends it with `aborted`.
+may have become `unavailable` since the check. A generation error or an empty
+answer ends the stream with `failed`. Leaving the foreground ends it with `aborted`.
 Stop closes the resource's `when` condition and cancels the request.
 On a routed page, include the page's visibility in that condition too.
 

@@ -1117,30 +1117,8 @@ fn passkeys_signal_through_generated_calls() {
     run_generated_calls("passkeys", "details", "exact.android.DetailsTestKt");
 }
 
-#[test]
-#[ignore = "requires the Android SDK, Kotlin and Gradle"]
-fn language_model_links_offline_and_retires_the_client() {
-    if ran_with_kotlin("native_views_tests::language_model_links_offline_and_retires_the_client") {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../modules/packages/language-model/tests");
-    let app = fixtures.join("chat");
-    let staged = dir.path().join("chat");
-    let plan = android_plan(&app);
-    crate::native_views::stage_or_check(&plan, &app, Some(&staged), None, true).unwrap();
-    let manifest = std::fs::read_to_string(staged.join("AndroidManifest.xml")).unwrap();
-    assert!(manifest.contains("com.google.android.apps.aicore.service.BIND_SERVICE"));
-    assert!(manifest.contains("com.google.android.aicore"));
-    assert!(!manifest.contains("android.permission.INTERNET"));
-    assert!(!manifest.contains("android.permission.ACCESS_NETWORK_STATE"));
-    run_staged(
-        &staged,
-        "exact.android.ModelTestKt",
-        &[fixtures.join("android"), activity_types(dir.path())],
-    );
-}
+#[path = "native_views/language_model_tests.rs"]
+mod language_model;
 
 /// `ran_apart` for a test whose app also links libraries against the host's Kotlin.
 fn ran_with_kotlin(test: &str) -> bool {

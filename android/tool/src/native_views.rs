@@ -945,8 +945,11 @@ pub(crate) fn stage_or_check(
             calls.push_str(&format!("        \"{id}\" -> {pkg}.{INVOKE}\n"));
         }
     }
-    if pushes {
-        // After the app's modules, so that none of them uses what only this package approves.
+    // Link after the app's modules so none can use a standard package's approvals.
+    let model = language_model::provider(plan).is_some();
+    if model {
+        language_model::link(&mut libraries, plan, dir, min_sdk)?;
+    } else if pushes {
         push::link(&mut libraries, plan, dir, min_sdk)?;
     }
     if let Some((project, manifest)) = push::credential_manager(plan) {
@@ -966,13 +969,10 @@ pub(crate) fn stage_or_check(
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
     }
-    if language_model::provider(plan).is_some() {
-        language_model::link(&mut libraries, dir, min_sdk)?;
-    }
     if scanner::used(plan) {
         scanner::link(&mut libraries, dir, min_sdk)?;
     }
-    if maps::used(plan) {
+    if !model && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
     if let Some(car) = &car {

@@ -5,7 +5,7 @@
   <!-- The prompt client binds AICore locally. Its telemetry libraries need no network access. -->
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:selector="com.google.android.datatransport.runtime" tools:node="remove"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:selector="com.google.android.datatransport.backend.cct" tools:node="remove"/>
-  <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
+  <uses-permission android:name="android.permission.INTERNET" tools:selector="com.google.android.datatransport.backend.cct" tools:node="remove"/>
   <application android:appComponentFactory="androidx.core.app.CoreComponentFactory">
     <provider android:name="com.google.mlkit.common.internal.MlKitInitProvider"
         android:authorities="${applicationId}.mlkitinitprovider" android:exported="false" android:initOrder="99"/>
@@ -16,8 +16,8 @@
     </service>
     <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:selector="com.google.android.datatransport.runtime" tools:node="remove"/>
     <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:selector="com.google.android.datatransport.backend.cct" tools:node="remove"/>
-    <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:node="remove"/>
-    <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:node="remove"/>
+    <service android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService" tools:selector="com.google.android.datatransport.runtime" tools:node="remove"/>
+    <receiver android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver" tools:selector="com.google.android.datatransport.runtime" tools:node="remove"/>
     <activity android:name="com.google.android.gms.common.api.GoogleApiActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="false"/>
     <meta-data android:name="com.google.android.gms.version" android:value="@integer/google_play_services_version"/>
   </application>

@@ -83,7 +83,13 @@ impl Approvals {
     pub(super) fn adopt(&mut self, package: Self) -> Vec<String> {
         let dropped: BTreeSet<_> = self.removals.keys().map(|(key, _)| key.clone()).collect();
         for (key, matches) in package.removals {
-            if !self.allowed.contains_key(&key.0) && !dropped.contains(&key.0) {
+            // A scoped marker drops only that archive's permission request. The app keeps its own.
+            let keep = match self.allowed.get(&key.0) {
+                None => false,
+                Some(AndroidPermission { .. }) => key.1.is_none(),
+                Some(_) => true,
+            };
+            if !keep && !dropped.contains(&key.0) {
                 self.removals.insert(key, matches);
             }
         }

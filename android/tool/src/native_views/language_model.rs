@@ -1,9 +1,10 @@
 //! The on-device prompt client and its locked ML Kit libraries (LLP 1133.016).
-use super::{libraries::Libraries, Result};
+use super::{libraries::Libraries, maps, push, Result};
 use exact_module_schema::{
     local::{self, language_model},
     ModuleSchema, Target,
 };
+use exact_pkg_notifications as notifications;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 
@@ -18,9 +19,25 @@ macro_rules! files {
         )))),*]
     };
 }
-const PROJECT: [(&str, &str); 4] = files![
-    "prompt/": "build.gradle", "settings.gradle", "gradle.lockfile", "gradle/verification-metadata.xml"
-];
+// Gradle resolves a single copy of Guava, AndroidX and the transport runtime for the app.
+fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str); 5] {
+    let (options, lock) = match (maps::used(plan), push::used(plan)) {
+        (false, false) => ("partner=model", files!["prompt/": "gradle.lockfile"]),
+        (true, false) => ("partner=maps", files!["prompt/": "maps.lockfile"]),
+        (false, true) => ("partner=push", files!["prompt/": "push.lockfile"]),
+        (true, true) => ("partner=both", files!["prompt/": "both.lockfile"]),
+    };
+    let [build, settings, checksums] = files![
+        "prompt/": "build.gradle", "settings.gradle", "gradle/verification-metadata.xml"
+    ];
+    [
+        build,
+        settings,
+        checksums,
+        ("gradle.properties", options),
+        ("gradle.lockfile", lock[0].1),
+    ]
+}
 const MANIFEST: &str = files!["prompt/": "AndroidManifest.xml"][0].1;
 const SOURCES: [(&str, &str); 3] = files!["": "Model.kt", "Availability.kt", "Prompt.kt"];
 
@@ -54,7 +71,7 @@ pub(super) fn record(
 ) -> Result<(ModuleSchema, BTreeMap<String, String>)> {
     let schema = language_model::linked(plan, id)?;
     let mut hash = Sha256::new();
-    for text in PROJECT
+    for text in project(plan)
         .map(|(_, text)| text)
         .into_iter()
         .chain([MANIFEST])
@@ -68,8 +85,24 @@ pub(super) fn record(
     ))
 }
 
-pub(super) fn link(libraries: &mut Libraries, dir: &Path, min_sdk: u32) -> Result<()> {
+pub(super) fn link(
+    libraries: &mut Libraries,
+    plan: &exact_plan::Plan,
+    dir: &Path,
+    min_sdk: u32,
+) -> Result<()> {
+    let mut packages = Vec::new();
+    if push::used(plan) {
+        packages.push((
+            notifications::ANDROID_PUSH_MANIFEST,
+            Some(notifications::ANDROID_PUSH_NATIVE),
+        ));
+    }
+    if maps::used(plan) {
+        packages.push((maps::REVIEWED[0].1, Some(maps::NATIVE)));
+    }
+    packages.push((MANIFEST, None));
     libraries
-        .link_package(ID, &PROJECT, MANIFEST, None, dir, min_sdk)
+        .link_packages(ID, &project(plan), &packages, dir, min_sdk)
         .map_err(|e| format!("The language model links ML Kit with Gradle. {e}"))
 }

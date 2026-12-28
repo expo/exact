@@ -631,6 +631,18 @@ impl Libraries {
         out: &Path,
         min_sdk: u32,
     ) -> Result<()> {
+        self.link_packages(id, files, &[(reviewed, native)], out, min_sdk)
+    }
+
+    /// Standard packages that resolve a shared dependency together keep their own approvals.
+    pub(super) fn link_packages(
+        &mut self,
+        id: &str,
+        files: &[(&str, &str)],
+        packages: &[(&str, Option<(&str, &str)>)],
+        out: &Path,
+        min_sdk: u32,
+    ) -> Result<()> {
         let project = tempfile::tempdir_in(out).map_err(|e| e.to_string())?;
         let sdk = project.path().join("SDK");
         std::fs::create_dir_all(sdk.join("gradle")).map_err(|e| e.to_string())?;
@@ -639,18 +651,21 @@ impl Libraries {
             super::write(&sdk, name, text)?;
             inputs.push(sdk.join(name));
         }
-        let mut approvals = Approvals::default();
         let mut allowed = Requests::new();
-        manifest(
-            (APP.into(), reviewed.into(), None),
-            0,
-            &mut allowed,
-            &mut self.refusals,
-            &mut approvals,
-        );
-        let keys = self.approvals.adopt(approvals);
-        if let Some(entry) = native {
-            self.natives.allow(entry);
+        let mut keys = Vec::new();
+        for &(reviewed, native) in packages {
+            let mut approvals = Approvals::default();
+            manifest(
+                (APP.into(), reviewed.into(), None),
+                0,
+                &mut allowed,
+                &mut self.refusals,
+                &mut approvals,
+            );
+            keys.extend(self.approvals.adopt(approvals));
+            if let Some(entry) = native {
+                self.natives.allow(entry);
+            }
         }
         for (name, source) in self.link(id, project.path(), &inputs, Some(out), min_sdk)? {
             if !allowed.iter().any(|(known, _)| *known == name) {
