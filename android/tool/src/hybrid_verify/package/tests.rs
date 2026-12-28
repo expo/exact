@@ -1101,4 +1101,11 @@ fn relink_writes_the_arabic_layout_flag() {
     )
     .unwrap();
     rtl_tree(&tree).unwrap();
+    let tools = ApkTools {
+        sdk: &sdk,
+        workspace: None,
+        apk: &app.join("unsigned.apk"),
+        scratch: tempfile::tempdir().unwrap(),
+    };
+    manifest::check_languages(&plan, &tree, true, &tools).unwrap();
 }

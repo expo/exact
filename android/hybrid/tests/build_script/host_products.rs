@@ -14,7 +14,7 @@ mkdir -p target/android android/hybrid/compile "$stage" "$nv_stage" jdk/bin jdk/
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
 touch jdk/bin/java jdk/bin/javac jdk/lib/modules
 set -- android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh \
-    android/hybrid/sounds.sh
+    android/hybrid/rust-queries.sh android/hybrid/sounds.sh android/hybrid/widgets.sh android/hybrid/offline.sh
 omissions=android/hybrid/compile/compile-only.txt
 touch "$@" "$omissions"
 chmod +x jdk/bin/java jdk/bin/javac
@@ -36,7 +36,7 @@ miss() {{
 miss cold
 host_product classes save
 mkdir -p "$stage/dex" android/hybrid/app
-touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro
+touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro android/hybrid/app/proguard-widgets.pro
 printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save

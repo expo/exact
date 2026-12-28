@@ -184,6 +184,7 @@ final class SessionView: UIView {
 }
 
 @MainActor func materialMountTargetHook(_ host: SessionView, _ view: UIView) -> UIView { host.glass ?? view }
+@MainActor func boxEdgeContent(_ view: UIView) -> UIView { view.subviews.first { $0.tag == 77 } ?? view }
 
 extension SessionView {
   func buttonSymbolEntry(_ scene: Snapshot, _ ids: inout [UInt32]) -> (UInt32, String, ExactSceneImageStyle?)? {
@@ -335,9 +336,13 @@ extension SessionView {
     bindButtonMenu(host, bare, scene.node(10))
     check(covers(bare).isEmpty && covers(glass).first === cover, "the pull-down did not move into the glass")
     check(buttonMenuElements(host, bare).count == 1, "a bare button lost its choices")
+    host.glass = nil
+    glass.tag = 77
+    bare.addSubview(cover)
+    bindButtonMenu(host, bare, scene.node(10))
+    check(covers(bare).isEmpty && covers(glass).first === cover, "the pull-down is not in the extension")
     bindButtonMenu(host, bare, nil)
     check(covers(glass).isEmpty && menuHit(bare, bare) === bare, "a reused bare button kept its pull-down")
-    host.glass = nil
     bare.removeFromSuperview()
   }
 

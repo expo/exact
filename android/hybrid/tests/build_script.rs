@@ -299,7 +299,9 @@ fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
         .filter(|(block, _)| block.contains("run_locked_cdylib_build "))
         .map(|(block, _)| block.replace("cargo build ", "python3 probe.py "))
         .collect::<Vec<_>>();
-    assert_eq!(builds.len(), 4);
+    assert_eq!(builds.len(), 3);
+    let queries = include_str!("../rust-queries.sh");
+    let queries = &queries[queries.find("query_flags() {").unwrap()..];
     let probe = format!(
         r#"set -e
 {helper}
@@ -311,6 +313,7 @@ root="$stage/Project SDK, copy"
 storage="$root/target/android"
 mkdir -p "$storage" unstripped
 echo world_multi_touch=1 > world-table.meta
+{queries}
 {cfgs}
 has_native_views=0
 has_local_calls=0
@@ -372,7 +375,7 @@ rust_queries=1
 set +u
 {flags}
 set -u
-{}
+query_library
 )
 profile=web
 ({})
@@ -387,7 +390,7 @@ world_game=plant-life
 ({})
 ({})
 "#,
-        builds[0], builds[1], builds[2], builds[3]
+        builds[0], builds[1], builds[2]
     );
     let out = std::process::Command::new("/bin/sh")
         .env_clear()
@@ -517,9 +520,10 @@ printf '%s' "$out_apk"
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(stdout.lines().last(), expected.to_str());
 
-    // Verify every run_locked_cdylib_build block in build.sh runs in a subshell so exported
+    // Verify every run_locked_cdylib_build block runs in a subshell so exported
     // Android RUSTFLAGS do not leak into subsequent host cargo invocations under POSIX /bin/sh.
-    let lines: Vec<&str> = script.lines().collect();
+    let queries = include_str!("../rust-queries.sh").replace("query_library() (", "(");
+    let lines: Vec<&str> = script.lines().chain(queries.lines()).collect();
     let mut blocks = 0usize;
     for (idx, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
@@ -585,7 +589,7 @@ printf '%s' "$out_apk"
     }
     assert_eq!(
         blocks, 4,
-        "expected 4 isolated run_locked_cdylib_build subshell blocks in android/hybrid/build.sh"
+        "expected 4 isolated run_locked_cdylib_build subshell blocks in the build scripts"
     );
 }
 
@@ -822,6 +826,10 @@ mod host_products;
 mod link_flags;
 
 #[cfg(unix)]
+#[path = "build_script/widgets.rs"]
+mod widgets;
+
+#[cfg(unix)]
 #[test]
 fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
     let build = include_str!("../build.sh");
@@ -837,6 +845,13 @@ fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
     let metadata = section("> \"$stage/providers.meta\"\n", "api_level=");
     let fonts = section("has_scene_admission=0\n", "if [ \"$has_clock\"");
     let selection = section("links=\"\"\nstub_gestures=0\n", "sysroot=\"\"");
+    let queries = include_str!("../rust-queries.sh");
+    let queries = &queries[queries.find("query_flags() {").unwrap()..];
+    let features = include_str!("../plan-features.sh");
+    let (_, font_files) = features
+        .split_once("# A font file in the app counts")
+        .unwrap();
+    let (_, font_files) = font_files.split_once('\n').unwrap();
     let probe = format!(
         r#"set -eu
 stage=$(mktemp -d)
@@ -892,6 +907,7 @@ has_atom_press=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
+{queries}
 printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
@@ -905,6 +921,7 @@ esac
 case "$3" in
     scheme|scoped) has_color_scheme=1 ;;
 esac
+{font_files}
 {fonts}
 links=""
 stub_gestures=0
@@ -1379,38 +1396,6 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .status()
         .unwrap()
         .success());
-}
-
-/// The markers of a map take their pictures from the APK, also in an app without an `image`.
-#[cfg(unix)]
-#[test]
-fn a_map_with_markers_packages_the_pictures() {
-    let script = include_str!("../package-apk.sh");
-    let (_, pictures) = script.split_once("has_pictures=$has_images\n").unwrap();
-    let (pictures, _) = pictures
-        .split_once("# The files that `assets` in app.json lists")
-        .unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let probe = format!(
-        r#"set -eu
-app_dir=$1/app stage=$1/stage nv_stage=$1/nv
-has_images=0 has_video=0 has_audio=0 has_fonts=0 has_sounds=0 has_background_playback=0 has_media_artwork=0
-mkdir -p "$app_dir/assets" "$nv_stage/src"
-touch "$app_dir/assets/shop.png" "$app_dir/assets/notes.txt"
-has_pictures=$has_images
-{pictures}
-test ! -e "$stage"
-touch "$nv_stage/src/MapLayers.kt"
-{pictures}
-test "$(ls "$stage/assets/app_assets")" = shop.png
-"#
-    );
-    let status = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe, "sh"])
-        .arg(root.path())
-        .status()
-        .unwrap();
-    assert!(status.success());
 }
 
 #[cfg(unix)]

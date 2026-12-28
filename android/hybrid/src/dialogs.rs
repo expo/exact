@@ -922,7 +922,10 @@ impl crate::Session {
         }
         if self.dialogs.dialog_commands_enabled {
             let ids = self.dialogs.open_ids();
-            exact_engine_api::DialogCommands::set_presented_dialogs(&mut self.engine, &ids);
+            exact_engine_api::DialogCommands::set_presented_dialogs(
+                crate::core_engine::core(&mut self.engine),
+                &ids,
+            );
         }
     }
 
@@ -1058,7 +1061,7 @@ impl crate::Session {
         };
         let identity = self.shown_identity;
         if exact_engine_api::ShownInputs::post_shown(
-            &mut self.engine,
+            crate::core_engine::core(&mut self.engine),
             identity,
             target.revision,
             target.generation,

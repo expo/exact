@@ -8,7 +8,13 @@ fn sends(target: &str, record: &str, field: &str) -> bool {
     if field == "samples" {
         return target == "ios";
     }
-    target == "macos" || matches!(target, "ios" | "android" | "linux") && record != "PointerEvent"
+    match target {
+        "macos" => true,
+        // GTK does not measure a contact.
+        "linux" => record != "PointerEvent" || !matches!(field, "target" | "width" | "height"),
+        "ios" | "android" => record != "PointerEvent",
+        _ => false,
+    }
 }
 
 fn remedy(record: &str, field: &str) -> &'static str {
@@ -42,6 +48,7 @@ pub(super) fn refusals(
         if !sends(target, record, field) {
             let hosts = match record {
                 "PointerEvent" if field == "samples" => "web or iOS",
+                "PointerEvent" if sends("linux", record, field) => "web, macOS or Linux",
                 "PointerEvent" => "web or macOS",
                 _ => "web, macOS, iOS, Android or Linux",
             };

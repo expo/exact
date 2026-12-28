@@ -13,6 +13,8 @@ CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
 ChildOrderStubKt.class
+ChosenHoursStubKt.class
+CollectionStubKt.class
 CompositionStubKt.class
 ContextPressStubKt.class
 DeliveryStubKt.class
@@ -132,6 +134,7 @@ VideoPictureStubKt.class
 VideoPosterStubKt.class
 VirtualHitTestStubKt.class
 WheelScrollStubKt.class
+WidgetValuesStubKt.class
 WindowSchemeStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class

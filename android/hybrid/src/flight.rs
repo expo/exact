@@ -235,7 +235,10 @@ impl Session {
         if !theme_only {
             #[cfg(all(exact_native, exact_dialogs))]
             if self.dialogs.dialog_commands_enabled {
-                match exact_engine_api::DialogCommands::acknowledge_dialogs(&mut self.engine, ack) {
+                match exact_engine_api::DialogCommands::acknowledge_dialogs(
+                    crate::core_engine::core(&mut self.engine),
+                    ack,
+                ) {
                     Ok(cmds) => dialog_commands = cmds,
                     Err(_) => return false,
                 }
@@ -313,6 +316,12 @@ impl Session {
     /// [`Session::refuse_delta`].
     pub fn take_delta(&mut self) -> Option<&[u8]> {
         if self.flight.is_in_flight() {
+            return None;
+        }
+        // The writer wakes the owner when the first window of records is ready.
+        // Later writes can show their changes before the store answers.
+        #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+        if self.next_flight_seq == 0 && self.engine.awaiting_records() {
             return None;
         }
         // Deliver the accepted scene's commands with its dialog stack before

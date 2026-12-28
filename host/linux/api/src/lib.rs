@@ -209,7 +209,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use PropId::*;
     let mut motion = false;
     let commands = presenter::commands(plan);
-    let mut collection_commands = commands.editor;
+    let mut collection_commands = commands.editor || exact_core_plan::pointer_events(plan);
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
@@ -256,8 +256,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, unsupported, DataWindow, MotionWindow,
-    CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY,
-    TRAY_REPAIR, VIDEO_REFUSAL,
+    CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR,
+    TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -458,7 +458,7 @@ fn pages_and_dismisses(clauses: &[exact_motion::gesture::GestureClause]) -> bool
             Program(TransformPair(pair)) if pair.scroll == BlockScroll => 2,
             Recognizer {
                 spec: Pinch { .. },
-                scroll: BlockScroll,
+                scroll: BlockScroll | DirectionalLock,
             } => 3,
             Recognizer {
                 spec: Tap {
@@ -632,9 +632,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         #[cfg(feature = "transfers")]
         {
             if !presenter.transfers() {
-                return Err("Linux transfers need a window without gestures, transitions, animations or transforms. An app with app.ts can have them only if app.ts uses `exact:http`".into());
+                return Err(transfers::refusal(p).into());
             }
-            transfers::validate(p)?;
         }
     }
     #[cfg(feature = "drawing-activities")]
@@ -664,7 +663,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     let collection = presenter.collection();
     #[cfg(feature = "providers")]
-    let collection = if let Some(row) = providers::ReminderLinks::for_app(app, p) {
+    let collection = if let Some(row) = providers::WindowServices::for_app(app, p) {
         row.check(p, app.images.remote())?;
         row.features.contains(&"origin")
     } else {
@@ -686,6 +685,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if !presenter.status_items() {
             return Err(presenter::STATUS_REFUSAL.into());
         }
+    }
+    let sends = presenter.sends_pointers() || collection && cfg!(feature = "commands");
+    if exact_core_plan::pointer_events(p) && !sends {
+        return Err(presenter::POINTER_REFUSAL.into());
     }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
@@ -750,6 +753,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(p, &missing));
     }
+    #[cfg(feature = "transfers")]
+    if presenter.transfers() {
+        transfers::validate(p)?;
+    }
     frames::check_moves(p)?;
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -772,6 +779,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut documents = 0;
     let sheets = sheet_transitions(p)?;
     let mut grips = std::collections::BTreeSet::new();
+    let mut held = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let mut gestured = std::collections::BTreeSet::new();
     let mut panes = std::collections::BTreeSet::new();
@@ -784,6 +792,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     for (site, n) in p.nodes.iter().enumerate() {
         let kind = NodeType::from_wire(n.node_type).ok_or("unknown node kind")?;
         let mut control = None;
+        if presenter::hears_pointer(p, &n) {
+            held.extend(n.bindings.iter().map(|id| id.0));
+        }
         let prop_value = |id: PropId| {
             n.bindings
                 .iter()
@@ -1058,7 +1069,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 if style == Transition && sheets.contains(&(index as u32)) {
                     continue;
                 }
-                if style == TouchAction && grips.contains(&(index as u32)) {
+                let held = held.contains(&(index as u32));
+                if style == TouchAction && (held || grips.contains(&(index as u32))) {
                     let value = exact_core_plan::literal_value(p, &b);
                     if value != Some(exact_plan::Value::str("none"))
                         && value
@@ -1066,7 +1078,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                                 exact_schema::TouchAction::None as u8 as f64,
                             ))
                     {
-                        return Err("Linux drag handles need touch-action none".into());
+                        return Err(match held {
+                            true => "On an element with pointer events, Linux reads only `touch-action=\"none\"`. Remove any other value.",
+                            false => "Linux drag handles need touch-action none",
+                        }
+                        .into());
                     }
                     continue;
                 }

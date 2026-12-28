@@ -2,6 +2,9 @@ use super::*;
 use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
 
+#[cfg(all(feature = "clipboard", feature = "clipboard-rich"))]
+#[path = "origin_tests/clipboard.rs"]
+pub(in crate::desktop) mod clipboard;
 #[path = "origin_tests/intersect.rs"]
 mod intersect;
 #[path = "origin_tests/menus.rs"]
@@ -129,7 +132,7 @@ fn module(root: &std::path::Path, source: &str) -> Vec<u8> {
 }
 
 /// What the program of `app` gives to [`run`].
-#[cfg(any(feature = "script", feature = "notifications"))]
+#[cfg(any(feature = "script", feature = "providers"))]
 fn connected(_app: &mut api::App, _plan: &exact_plan::Plan) -> Option<script::Connect> {
     #[cfg(feature = "script-http")]
     if _app.provider(_plan).app_http() {
@@ -150,11 +153,31 @@ fn launch(
     Pages,
     std::thread::JoinHandle<Result<(), String>>,
 ) {
-    #[cfg_attr(
-        not(any(feature = "script", feature = "notifications")),
-        allow(unused_mut)
-    )]
+    #[cfg_attr(not(any(feature = "script", feature = "providers")), allow(unused_mut))]
     let (mut app, envelope) = compiled(root, source);
+    #[cfg(any(feature = "script", feature = "providers"))]
+    let calls = connected(&mut app, envelope.plan());
+    start(
+        root,
+        app,
+        envelope,
+        entry,
+        #[cfg(any(feature = "script", feature = "providers"))]
+        calls,
+    )
+}
+
+fn start(
+    root: &std::path::Path,
+    app: api::App,
+    envelope: exact_plan::collection::CollectionPlan,
+    entry: LaunchUrl,
+    #[cfg(any(feature = "script", feature = "providers"))] calls: Option<script::Connect>,
+) -> (
+    Sender<Action>,
+    Pages,
+    std::thread::JoinHandle<Result<(), String>>,
+) {
     entry.check(envelope.plan()).unwrap();
     #[cfg(feature = "commands")]
     let commands = app.provider(envelope.plan()) != api::Provider::Origin;
@@ -166,8 +189,6 @@ fn launch(
     let input = channels.input.clone();
     let store = root.join("data");
     let drawings = vector::decode(&app).unwrap();
-    #[cfg(any(feature = "script", feature = "notifications"))]
-    let calls = connected(&mut app, envelope.plan());
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
@@ -184,7 +205,7 @@ fn launch(
             font,
             channels,
             false,
-            #[cfg(any(feature = "script", feature = "notifications"))]
+            #[cfg(any(feature = "script", feature = "providers"))]
             calls,
         )
     });
@@ -618,11 +639,16 @@ fn seeded_collection_range_ends_a_press_that_disables_it() {
                 generation: level.generation + 1,
                 ..level
             };
+            let left = Target {
+                visit: level.visit - 1,
+                ..level
+            };
             // The slider hears one press: it is disabled when the second starts.
             for (t, edge) in [
                 (level, ContactEdge::Down),
                 (level, ContactEdge::Down),
                 (replaced, ContactEdge::Cancel),
+                (left, ContactEdge::Cancel),
                 (level, ContactEdge::Cancel),
             ] {
                 let at = MouseRelease {
@@ -636,12 +662,61 @@ fn seeded_collection_range_ends_a_press_that_disables_it() {
                     at,
                     pointer: PointerType::Touch,
                     pressure: 0.,
+                    moved: [0.; 2],
                 };
                 input.send(Action::Contact(t, Box::new(contact))).unwrap();
             }
         },
     );
     assert_eq!(saved, ["Begin", "End touch 0"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_elements_hear_the_pointer() {
+    use exact_engine_api::{Contact, ContactEdge, MouseRelease, PointerType};
+    let saved = saved_by_controls(
+        r#"  state way = 0
+  action begin:
+    write notes.add(Note(title="Talk", updatedAt=1))
+  action slide(e: PointerEvent):
+    way = way + e.movementX
+  action finish(e: PointerEvent):
+    write notes.add(Note(title=`Way ${way}`, updatedAt=1))"#,
+        r#"button "Talk" pointerdown=begin
+        box testId="grip" pointermove=slide pointerup=finish:
+          text "Grip""#,
+        |list, input| {
+            let talk = target(list, "Talk").unwrap();
+            let mut controls = list.controls.iter();
+            let grip = controls.find(|c| c.meta.test_id.as_deref() == Some("grip"));
+            let grip = grip.unwrap().target;
+            for (t, edge, way) in [
+                (talk, ContactEdge::Down, 0.),
+                (talk, ContactEdge::Up, 0.),
+                (grip, ContactEdge::Down, 0.),
+                (grip, ContactEdge::Move, 3.),
+                (grip, ContactEdge::Move, 4.),
+                (grip, ContactEdge::Up, 0.),
+            ] {
+                let at = MouseRelease {
+                    client: [8., 8.],
+                    border: Some([4., 4.]),
+                    modifiers: 0,
+                    detail: 1,
+                };
+                let contact = Contact {
+                    edge,
+                    at,
+                    pointer: PointerType::Mouse,
+                    pressure: 0.5,
+                    moved: [way, 0.],
+                };
+                input.send(Action::Contact(t, Box::new(contact))).unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, ["Talk", "Way 7"]);
 }
 
 #[cfg(feature = "commands")]

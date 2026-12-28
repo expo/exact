@@ -7,6 +7,7 @@ mod events;
 mod literals;
 mod resources;
 mod selected;
+mod unlinked;
 
 pub(super) const PAGE: usize = u16::MAX as usize + 1;
 
@@ -18,7 +19,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     links: Links,
     mut site: impl FnMut(AdmissionSite, &str),
 ) -> Result<Admission, String> {
-    use alloc::collections::{BTreeMap, BTreeSet};
+    use alloc::collections::BTreeMap;
     use exact_core::style_ir::StylePropId as P;
     use exact_core::vm::KeyTable;
     use exact_plan::{BindingsId, Code, EventKind as E, NodesId};
@@ -596,18 +597,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     if links.layout.is_none() && needs_layout(p) {
         a.count_str("layout.container-unlinked", 1, true);
     }
-    if let Some(product) = links.product.filter(|g| !g.flex || !g.grid) {
-        let (flex, grid) = if !styled {
-            (false, !product.grid && computed::has_table(p))
-        } else if SELECT & links.property_mask & LISTS != 0 {
-            computed::solvers::<SELECT>(p)
-        } else {
-            computed::declared_solvers::<SELECT>(p)
-        };
-        let flex = flex || (styled && !product.flex && links.sheet_headers(p, host).is_some());
-        a.count_str(UnlinkedFlex.key(), usize::from(flex && !product.flex), true);
-        a.count_str(UnlinkedGrid.key(), usize::from(grid && !product.grid), true);
-    }
+    unlinked::solvers::<SELECT>(p, links, host, &mut a);
     let mut boxes = Vec::with_capacity(p.nodes.len());
     let children = selected::child_counts(p);
     let mut paragraphs = None;
@@ -879,15 +869,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.dragend-event")
                 }
-                #[cfg(not(exact_core_no_std))]
-                E::Pointerdown | E::Pointerup | E::Pointercancel
-                    if host == AdmissionHost::Gtk && !sites::range_input(p, &n) =>
+                // GTK sends the pointer to a button and not to what the button shows.
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
+                    if host == AdmissionHost::Gtk && runs::in_button(&opt_outs.mounts, &n) =>
                 {
                     Some("handlers.pointer-target")
                 }
                 #[cfg(not(exact_core_no_std))]
                 E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
-                    if matches!(host, AndroidCanvas | UIKit)
+                    if matches!(host, AndroidCanvas | UIKit | AdmissionHost::Gtk)
                         && (matches!(name, Some("TextInput" | "NativeView" | "WebView"))
                             || name == Some("Text") && runs::in_text(&opt_outs.mounts, &n)) =>
                 {
@@ -1271,7 +1262,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             // A container declaration needs inherited invalidation on all its symbol descendants.
             if name != Some("Image")
-                && (b.is_style(StyleId::SymbolRendering) || b.is_style(StyleId::SymbolPalette))
+                && matches!(
+                    b.style_id(),
+                    Some(StyleId::SymbolRendering | StyleId::SymbolPalette | StyleId::SymbolEffect)
+                )
             {
                 mark(location, &format!("value.{bname}"), true);
             }
@@ -1479,22 +1473,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     }
     // Count unproved bindings and panels even when host controls supply the style rows.
     a.count_str("style-binding.computed", refused_layout, false);
-    // Mount selects windows from SELECT even when a controls host masks them.
-    if const { SELECT & WINDOWS != 0 && SELECT & COMPONENTS != 0 } && !p.component_slots.is_empty()
-    {
-        let mut filled = BTreeSet::new();
-        let windows = lists::window_arms(p, &links, &mut filled);
-        for slot in &p.component_slots {
-            if let Some(list) = slot
-                .arm
-                .and_then(|a| windows.get(a.0 as usize).copied().flatten())
-                .filter(|_| filled.contains(&slot.def))
-            {
-                site(AdmissionSite::Node(list), "list.window-slot");
-                a.count_str("list.window-slot", 1, false);
-            }
-        }
-    }
+    unlinked::window_slots::<SELECT>(p, links, &mut a, &mut site);
     // Only unproved children count as missing. The generator also needs the proved uses.
     a.count_str(POSITIONED_VIEWPORT_GEOMETRY, zero_minima, true);
     if let Some((proof, _, bases)) = offsets {
@@ -1513,19 +1492,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     if words {
         native_tables::check_dialog_bindings(p, sheet_host, &mut a, &mut site);
     }
-    if (SELECT & STATEFUL == 0 || links.product.is_some())
-        && needs_session(p, &a.used, links.opcodes)
-    {
-        if SELECT & STATEFUL == 0 {
-            a.count_str("evaluator.unlinked", 1, false);
-        } else if let Some(admits) = links.body.admits.filter(|_| a.missing.is_empty()) {
-            for (offset, len, count) in code_counts.iter_pairs() {
-                if len != 0 && !admits(&code_at(Code { offset, len })) {
-                    a.count_str("evaluator.body-unlinked", count, false);
-                }
-            }
-        }
-    }
+    unlinked::evaluator::<SELECT>(p, links, &code_counts, code_at, &mut a);
     let mut admission = state::delivered::admitted::<SELECT>(p, &links, a);
     if regions::LIVE_OPTIONS {
         regions::check_options(&opt_outs.mounts, target, &mut admission, &mut site);
