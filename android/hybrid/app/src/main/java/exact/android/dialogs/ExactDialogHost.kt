@@ -927,10 +927,11 @@ internal class ExactDialogHost(
         }
         val detentState = if (spec.kind == 1) SheetDetentState() else null
         var recordRef: PresentedDialog? = null
-        // Layout and inset changes update these heights before the next drag sample.
+        // Layout and inset changes update this height before the next drag sample.
+        val availableHeight = { recordRef?.lastAvailH ?: 1 }
         val stops = {
             val r = recordRef
-            detentState?.resolveStopsPx(r?.let(::contentHeightDp) ?: 0f, r?.lastAvailH ?: 1, density, r?.reach ?: 0)
+            detentState?.resolveStopsPx(r?.let(::contentHeightDp) ?: 0f, availableHeight(), density, r?.reach ?: 0)
                 ?: IntArray(0)
         }
         val card = SheetCardLayout(
@@ -946,7 +947,11 @@ internal class ExactDialogHost(
             },
             isBlockedByPredictiveBack = { recordRef?.predictiveBack?.blocksInteraction == true },
             resolveStopsPx = stops,
-            availableHeightPx = { maxOf(recordRef?.lastAvailH ?: 1, stops().lastOrNull() ?: 1) },
+            availableHeightPx = if (FULL_SIZE_SHEETS) {
+                { maxOf(availableHeight(), stops().lastOrNull() ?: 1) }
+            } else {
+                availableHeight
+            },
             onApplyHeightPx = { hPx -> recordRef?.let { applySheetCardHeight(it, hPx) } },
             onDragDismiss = {
                 val r = recordRef
@@ -1284,12 +1289,15 @@ internal class ExactDialogHost(
                 record.lastGround = ground
             }
             val narrow = record.lastCardW < record.lastAvailW
-            // The sheet has the icons once it is behind more than half of the status bar and hides more than it shows.
-            val top = if (node.bgColor ushr 24 in 128..254) node.bgColor or Color.BLACK else surfaceBg
-            val under = if (!narrow && overlap * 2 > record.reach) scene.gradients.topColor(node.id, top) else Color.TRANSPARENT
-            val lightStatus = if (under == Color.TRANSPARENT) darkMode else needsLightIcons(Color.luminance(under))
-            // The canvas would take the panel's scheme, also where the page is behind the icons.
-            record.sheetCanvas?.let { scene.suitStatus(it, lightStatus.takeIf { fullSize }) }
+            var lightStatus = darkMode
+            if (FULL_SIZE_SHEETS) {
+                // The sheet has the icons once it is behind more than half of the status bar and hides more than it shows.
+                val top = if (node.bgColor ushr 24 in 128..254) node.bgColor or Color.BLACK else surfaceBg
+                val under = if (!narrow && overlap * 2 > record.reach) scene.gradients.topColor(node.id, top) else Color.TRANSPARENT
+                if (under != Color.TRANSPARENT) lightStatus = needsLightIcons(Color.luminance(under))
+                // The canvas would take the panel's scheme, also where the page is behind the icons.
+                record.sheetCanvas?.let { scene.suitStatus(it, lightStatus.takeIf { fullSize }) }
+            }
             val bars = sheetBars(
                 record.barInsets, card.paddingBottom, record.surfaceLuminance,
                 narrow, darkMode, backdrop.isAttachedToWindow, record.lastBars, lightStatus,

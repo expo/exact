@@ -25,6 +25,7 @@ pub(crate) struct RouteSheet {
     /// Whether the first page shows the grabber (1), hides it (2) or leaves it to the window (0).
     grabber: u8,
     /// Whether the first page lets the sheet reach the top of the screen.
+    #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
     full_size: bool,
     /// The height that the first page asks for, counted from one as the route lists them, and a
     /// number that changes to ask again. Zero asks for none.
@@ -83,6 +84,7 @@ fn sheets(plan: &exact_plan::Plan, snapshot: &Snapshot) -> (Vec<RouteSheet>, Opt
                 generation: 0,
                 stops: stops.unwrap_or_default(),
                 grabber: chrome.map_or(0, |c| c.sheet_grabber as u8 & 3),
+                #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
                 full_size: chrome.is_some_and(|c| c.sheet_grabber & 4 != 0),
                 asked: chrome.map_or([0; 2], |c| [c.selected_detent, c.detent_request]),
             });
@@ -187,7 +189,7 @@ impl DialogHostState {
                 root: sheet.root,
                 #[cfg(any(exact_route_sheets, not(exact_core_product)))]
                 asked: sheet.asked,
-                #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+                #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
                 full_size: sheet.full_size,
                 title: String::new(),
                 detents: sheet.stops.clone(),

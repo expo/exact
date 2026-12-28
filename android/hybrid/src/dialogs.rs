@@ -138,7 +138,7 @@ pub struct DialogTailRow {
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
     pub asked: [u32; 2],
     /// Whether a stop as tall as the window reaches the top of the screen.
-    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
     pub full_size: bool,
     pub title: String,
     pub detents: String,
@@ -602,7 +602,7 @@ fn build_dialog_tail(
             root: 0,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             asked: [0; 2],
-            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
             full_size: false,
             title,
             detents,
@@ -688,7 +688,7 @@ pub(crate) fn encode_dialog_tail(
         // sheet that reaches the top of the screen.
         let scheme = row.panel_dark.map_or(0, |dark| 1 + u8::from(dark));
         let panel = row.grabber | (scheme << 2);
-        #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+        #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
         let panel = panel | (u8::from(row.full_size) << 4);
         buf.push(panel);
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
@@ -781,7 +781,7 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
                 0 => [0; 2],
                 _ => [row.u32().ok()?, row.u32().ok()?],
             },
-            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
             full_size: panel & 16 != 0,
             #[cfg(exact_popover_anchor)]
             place: match presentation {

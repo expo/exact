@@ -125,7 +125,7 @@ internal fun WindowManager.LayoutParams.configureSheet(apiLevel: Int) {
 }
 
 /** Lay the window out behind a camera cutout, or beside it as Android does by default. */
-internal fun Window.fillCutout(fill: Boolean) {
+internal fun Window.fillCutout(fill: Boolean) = keepBarIcons {
     attributes = attributes.apply {
         layoutInDisplayCutoutMode = when {
             !fill -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
@@ -742,17 +742,17 @@ internal class SheetCardLayout(
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        if (FULL_SIZE_SHEETS && overlap > 0 && overlapArgb != Color.TRANSPARENT) {
+            canvas.save()
+            canvas.clipRect(0, 0, width, overlap)
+            canvas.drawColor(overlapArgb)
+            canvas.restore()
+        }
         val page = gradientPage
         if (EXACT_GRADIENTS_ENABLED && page != null) {
             canvas.save()
             canvas.translate(content.left.toFloat(), content.top.toFloat())
             gradients?.drawBeyond(canvas, page, density, content.top, height - content.top)
-            canvas.restore()
-        }
-        if (FULL_SIZE_SHEETS && overlap > 0 && overlapArgb != Color.TRANSPARENT) {
-            canvas.save()
-            canvas.clipRect(0, 0, width, overlap)
-            canvas.drawColor(overlapArgb)
             canvas.restore()
         }
         super.dispatchDraw(canvas)

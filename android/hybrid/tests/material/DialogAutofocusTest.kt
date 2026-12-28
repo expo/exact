@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.DialogInterface
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Insets
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -17,6 +18,8 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimationControlListener
 import android.view.WindowInsetsAnimationController
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
 import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
 import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -73,11 +76,10 @@ class KeyboardWindow : ShadowViewRootImpl() {
     companion object {
         var insets: WindowInsets? = null
 
-        fun show(keyboard: Int, cutout: Int = 0) = WindowInsets.Builder().apply {
-            if (cutout > 0) {
-                val camera = Rect(150, 0, 170, cutout)
-                setDisplayCutout(DisplayCutout(Insets.of(0, cutout, 0, 0), null, camera, null, null))
-                if (Build.VERSION.SDK_INT >= 30) setInsets(WindowInsets.Type.displayCutout(), Insets.of(0, cutout, 0, 0))
+        fun show(keyboard: Int, cutout: Insets = Insets.NONE) = WindowInsets.Builder().apply {
+            if (cutout != Insets.NONE) {
+                setDisplayCutout(DisplayCutout(cutout, null, Rect(150, 0, 170, cutout.top), null, null))
+                if (Build.VERSION.SDK_INT >= 30) setInsets(WindowInsets.Type.displayCutout(), cutout)
             }
             if (Build.VERSION.SDK_INT < 30) {
                 @Suppress("DEPRECATION")
@@ -631,12 +633,49 @@ class DialogAutofocusTest {
         fun mode() = dialogs.topWindow()!!.attributes.layoutInDisplayCutoutMode
         openEdge(fullSize = false)
         assertEquals(LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT, mode())
-        openEdge(fullSize = true, insets = KeyboardWindow.show(0, cutout = 40))
+        openEdge(fullSize = true, insets = KeyboardWindow.show(0, Insets.of(0, 40, 0, 0)), grabber = GRABBER_VISIBLE)
         val fill = if (Build.VERSION.SDK_INT < 30) LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES else LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         assertEquals(fill, mode())
+        val card = dialogs.presented.getValue(10).sheetCard!!
         assertEquals("a cutout taller than the status bar", listOf(0, 40, 0f, 0f, false, false), edge())
+        assertEquals("the handle starts below the cutout", 40, card.getChildAt(1).top)
+        val width = card.width
+        for (side in listOf(Insets.of(40, 0, 0, 0), Insets.of(0, 0, 40, 0))) {
+            openEdge(fullSize = true, insets = KeyboardWindow.show(0, side))
+            edge()
+            assertEquals("beside $side", listOf(side.left, width - side.right), listOf(card.left, card.right))
+        }
         openEdge(fullSize = false)
         assertEquals("the page takes the attribute back", LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT, mode())
+    }
+
+    /** An opaque gradient hides the translucent colour under it. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @Config(shadows = [KeyboardWindow::class]) fun aGradientGoesOnOverThePagesColour() {
+        val tail = ByteBuffer.allocate(50).putInt(0x45584752).put(0).putInt(0).putInt(1).putInt(10)
+        for (value in listOf(0f, 0f, 0f, 1f)) tail.putFloat(value)
+        tail.put(2).putFloat(0f).putInt(Color.WHITE).putFloat(1f).putInt(Color.WHITE).rewind()
+        scene.gradients.applyTail(tail, scene, whole = false)
+        scene.nodes.getValue(10).run {
+            this.width = 320f
+            height = 400f
+        }
+        openEdge(fullSize = true, width = 320f, color = 0xCC000000)
+        val card = dialogs.presented.getValue(10).sheetCard!!
+        edge()
+        val picture = Bitmap.createBitmap(card.width, card.height, Bitmap.Config.ARGB_8888)
+        card.draw(Canvas(picture))
+        assertEquals("behind the status bar", Color.WHITE, picture.getPixel(160, 12))
+    }
+
+    /** Android 11 forgets the icons of a window whose attributes change. */
+    @Test @Config(sdk = [30], shadows = [KeyboardWindow::class]) fun theCutoutKeepsTheIconsOnAndroid11() {
+        fun icons() = dialogs.topWindow()!!.insetsController!!.systemBarsAppearance
+        val dark = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
+        openEdge(fullSize = true)
+        dialogs.topWindow()!!.insetsController!!.setSystemBarsAppearance(dark, dark)
+        dialogs.topWindow()!!.fillCutout(false)
+        assertEquals(dark, icons())
     }
 
     @Test @Config(shadows = [KeyboardWindow::class]) fun aFullSizeSheetMovesByItsTop() {
