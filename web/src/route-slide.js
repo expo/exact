@@ -26,6 +26,7 @@ slideMotion.addEventListener('change',()=>{
   if(slideMotion.matches){
     slideAnimation?.skipTransition();
     /*shared{*/if(slideUpdate)sharedDrop();
+    else sharedShow?.();
     /*}else{*//*}shared*/slideUpdate?.();
   }
 });

@@ -192,6 +192,34 @@ export function sharedElements(build, visit, cli) {
       expect(await marks()).toBe(0);
       expect(await painted(page, RED)).toEqual(whole(small));
 
+      // Reduced motion shows the new page before the browser gives up the second capture.
+      await page.evaluate(() => {
+        const start = document.startViewTransition;
+        document.startViewTransition = update => {
+          const first = start(update);
+          document.startViewTransition = update => {
+            document.startViewTransition = start;
+            first.skipTransition();
+            // As in a browser, the update of a skipped transition runs in a later task.
+            const {promise: finished, resolve} = Promise.withResolvers();
+            return {types: new Set(), ready: Promise.resolve(), finished,
+              skipTransition: () => setTimeout(() => { update(); resolve(); })};
+          };
+          return first;
+        };
+        window.shown = new Promise(resolve => matchMedia('(prefers-reduced-motion: reduce)')
+          .addEventListener('change', () => resolve(!document.querySelector('[data-exact-held]')), {once: true}));
+        document.querySelector('[aria-label="Open 2"]').click();
+      });
+      await page.locator('[data-exact-held]').waitFor({state: 'attached'});
+      await page.emulateMedia({reducedMotion: 'reduce'});
+      expect(await page.evaluate(() => shown)).toBe(true);
+      expect(await marks()).toBe(0);
+      expect(await painted(page, RED)).toEqual(whole(large));
+      await press(page, 'Close');
+      await page.getByTestId('large').waitFor({state: 'detached'});
+      await page.emulateMedia({reducedMotion: 'no-preference'});
+
       // A browser can fail either capture.
       for (const last of [0, 1]) {
         await page.evaluate(last => {
