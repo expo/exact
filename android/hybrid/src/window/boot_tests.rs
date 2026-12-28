@@ -554,9 +554,8 @@ fn a_recreated_window_has_its_restored_values_with_or_without_routes() {
             )
             .unwrap()
         };
-        let selection = |session: &Session| {
-            session.engine().slot_by_name("selection").cloned().unwrap()
-        };
+        let selection =
+            |session: &Session| session.engine().slot_by_name("selection").cloned().unwrap();
         let mut first = boot(None);
         assert_eq!(selection(&first), Value::str(""));
         press(&mut first, 0);
