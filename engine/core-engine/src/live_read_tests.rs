@@ -1129,11 +1129,10 @@ fn kept_room() -> String {
 
 #[test]
 fn a_held_answer_says_whether_the_stored_one_may_stay() {
-    // With the tag that was asked with, the first answer still holds. With another one and
-    // `no-store`, the same rows are not to be stored.
-    for (tag, body, image) in [
-        ("\"1\"", r#"{"kind":"Unchanged"}"#, None),
-        ("\"2\"", r#"{"title":"one"}"#, Some(vec![])),
+    for (cache, tag, body, image) in [
+        ("no-cache", "\"1\"", r#"{"kind":"Unchanged"}"#, None),
+        // The rows are on screen already, and may not be stored any more.
+        ("no-store", "\"2\"", r#"{"title":"one"}"#, Some(vec![])),
     ] {
         let (mut app, held) = App::holding(&kept_room());
         assert!(!app.engine.take_kept().unwrap().is_empty());
@@ -1141,12 +1140,12 @@ fn a_held_answer_says_whether_the_stored_one_may_stay() {
             status: 200,
             headers: vec![
                 ("ETag".into(), tag.into()),
-                ("Cache-Control".into(), "no-store".into()),
+                ("Cache-Control".into(), cache.into()),
             ],
             body: body.into(),
         };
         app.deliver(&held, reply);
-        assert_eq!(app.engine.take_kept(), image, "{tag}");
+        assert_eq!(app.engine.take_kept(), image, "{cache}");
     }
 }
 

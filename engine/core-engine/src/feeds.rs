@@ -15,11 +15,6 @@ pub(super) struct Reading {
     changed: bool,
 }
 
-pub(super) fn tag(headers: &[(String, String)]) -> Option<&str> {
-    let tag = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("etag"));
-    tag.map(|t| t.1.trim_start_matches("W/"))
-}
-
 /// RFC 9110 15.5.9 and 15.6, and RFC 6585 4: the statuses a later request may not meet.
 fn passing(reply: &Reply) -> bool {
     match reply {
@@ -48,7 +43,10 @@ impl Reading {
                 status: 200..=299,
                 headers,
                 body,
-            } => Some((&body[..], tag(headers))),
+            } => {
+                let tag = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("etag"));
+                Some((&body[..], tag.map(|t| t.1.trim_start_matches("W/"))))
+            }
             _ => None,
         };
         // RFC 9110 13.1.2: what a met `If-None-Match` gives a GET, and any other method.

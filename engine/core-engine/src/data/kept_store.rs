@@ -20,22 +20,16 @@ pub(super) fn hear<const DATA: bool, const SELECT: u32>(
     else {
         return;
     };
-    // The tag can say that the answer on screen still holds.
-    #[cfg(exact_live_reads)]
-    let holds = {
-        let answer = Some((&[][..], super::feeds::tag(headers)));
-        session.hearing(target, answer, false) == Some(exact_core_plan::Hearing::Unchanged)
-    };
-    #[cfg(not(exact_live_reads))]
-    let holds = false;
-    let withdrawn = (200..=299).contains(status) && kept::forbids_keep(headers) && !holds;
+    if !kept::kept_declared(plan, i) {
+        return;
+    }
     let refused = matches!(status, 401 | 403);
     let account = matches!(store, Some(s) if s.image.account_key.is_some());
-    if refused && !account && kept::kept_declared(plan, i) {
+    if refused && !account {
         // A refused request can close the `when` of another, which then never hears for itself
         // that the person is out. The answers of an account end with the account.
         (0..plan.resources.len()).for_each(|i| scrub(plan, store, session, i));
-    } else if refused || withdrawn {
+    } else if refused || (200..=299).contains(status) && kept::forbids_keep(headers) {
         scrub(plan, store, session, i);
     }
 }
