@@ -44,6 +44,7 @@ pub(crate) fn prop_syntax(name: &str, prop: PropId) -> PropSyntax {
         PropId::NavigationHistory => PropSyntax::Words(&["back forward", "back", "forward", "none"], "`navigationHistory` takes \"back forward\" (the default: Back and Forward, wherever the router has somewhere to go), \"back\", \"forward\" or \"none\", the ways through history the navigation root offers now"),
         // LLP 1115 D6, LLP 1252 D3.
         PropId::ReturnPresses => PropSyntax::Words(&["descendants", "none", "default"], "`-exact-return-presses` takes \"descendants\" or \"none\" on a container, or \"default\" on one alert or header button"),
+        PropId::BarAxis => PropSyntax::Words(&["automatic", "horizontal-only", "vertical-preferred"], "`-exact-bar-axis` takes automatic, horizontal-only or vertical-preferred"),
         PropId::ButtonRole => PropSyntax::Words(&["close", "cancel", "confirm"], "`-exact-button-role` takes \"close\", \"cancel\" or \"confirm\""),
         PropId::AppRegion => PropSyntax::Words(&["drag", "no-drag"], "`app-region` takes \"drag\" or \"no-drag\""),
         PropId::Severity => PropSyntax::Words(&["critical"], "`-exact-severity` takes \"critical\""),

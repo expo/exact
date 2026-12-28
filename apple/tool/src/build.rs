@@ -1252,6 +1252,7 @@ fn build_at(
             || hooks.context_events && selection::tab_menu_actions(&plan);
         hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
         own.config.header_default = hooks.header_default;
+        own.config.bar_axis = hooks.bar_axis;
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();

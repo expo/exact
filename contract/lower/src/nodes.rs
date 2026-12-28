@@ -568,6 +568,18 @@ impl Lowerer<'_> {
         };
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
+        if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {
+            if let Some(sites) = &mut self.sites {
+                sites.bar_axis.get_or_insert(axis.span);
+            }
+            if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: "Use `-exact-bar-axis` on a button in an iOS header or bottom toolbar. Remove it elsewhere.".into(),
+                    span: axis.span,
+                });
+            }
+        }
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;

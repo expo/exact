@@ -1,0 +1,16 @@
+routes nav:
+  home "/"
+component App:
+  state reset = false
+  action play:
+    reset = !reset
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Review"
+            button "12 of 40" press=play -exact-bar-axis="horizontal-only"
+          button (reset ? "Restore" : "Reset") press=play
+          row role="toolbar" toolbarPlacement="bottom":
+            button "Play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")
