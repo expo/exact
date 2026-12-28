@@ -282,7 +282,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .map(|s| s.try_string())
                     .transpose()
             };
-            let value = if matches!(kind, exact_scene::Kind::Field | exact_scene::Kind::Date) {
+            let value = if matches!(kind, Kind::Field | Kind::Date | Kind::Range) {
                 text(PropId::List)
             } else {
                 match row.properties.string(StringProperty::SemanticTag) {
@@ -685,7 +685,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         // UIKit can publish a text button without linking the native side tables.
         let text_action = cfg!(exact_native)
             || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);
-        let activation = if text_action && kind == Kind::Text && site.press {
+        // Without native_flags a pressed layout box still needs a UIKit control.
+        let box_action = cfg!(all(target_os = "ios", not(exact_native)))
+            && SELECT & exact_core_plan::CARRIED != 0
+            && kind == Kind::Box;
+        let activation = if (text_action && kind == Kind::Text || box_action) && site.press {
             exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
         } else {
             0

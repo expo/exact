@@ -517,7 +517,10 @@ pub(super) fn select_opt_in_hosts(
     let fields = suggests(exact_core_plan::SuggestionKind::Text);
     sources.swift(hooks.date_picker.multiple, "calendar/MultipleDates");
     hooks.date_suggestions = suggests(exact_core_plan::SuggestionKind::Date);
-    hooks.suggestions = fields || hooks.date_suggestions;
+    hooks.slider_marks = hooks.slider && suggests(exact_core_plan::SuggestionKind::Range);
+    hooks.suggestions = fields || hooks.date_suggestions || hooks.slider_marks;
+    sources.swift(hooks.slider_marks, "scene/SliderMarks");
+    sources.swift(hooks.slider_marks, "controls/SliderTicks");
     sources.swift(fields, "search/FieldSuggestions");
     sources.swift(hooks.date_suggestions, "calendar/DateSuggestions");
     sources.swift(hooks.suggestions, "scene/Suggestions");
