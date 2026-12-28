@@ -141,3 +141,44 @@ fn an_android_build_refuses_a_collection_that_the_host_cannot_keep() {
         assert!(!app.0.join("app.plan").exists() && !app.0.join("app.collection").exists());
     }
 }
+
+#[test]
+fn a_view_or_root_event_alone_selects_a_module() {
+    let view = App::new("android-collection-view");
+    view.write(
+        "app.json",
+        r#"{"app":{"id":"com.example.notes","name":"Notes"},"packages":["local/meter"]}"#,
+    );
+    view.write(
+        "modules/meter/module.contract",
+        "module:\n  view meter-view:\n    prop label: string\n",
+    );
+    view.write(
+        "modules/meter/android/Meter.kt",
+        "package exact.local.meter\n",
+    );
+    let event = App::new("android-collection-event");
+    event.write(
+        "app.json",
+        r#"{"app":{"id":"com.example.notes","name":"Notes"},"packages":{"instrument":{}}}"#,
+    );
+    event.write(
+        "node_modules/instrument/package.json",
+        r#"{"name":"instrument","version":"1.0.0","exports":"./exact.json"}"#,
+    );
+    event.write("node_modules/instrument/exact.json", r#"{"kind":"interface","name":"instrument","names":[{"event":"shutter","on":"root","raised":"emit","hold":1}]}"#);
+    for (app, import, node) in [
+        (
+            view,
+            "meter-view from \"local/meter\"",
+            "column:\n      meter-view label=\"Meter\" height=60",
+        ),
+        (event, "shutter from \"instrument\"", "column shutter=add:"),
+    ] {
+        let source = format!("use {import}\n{}", NOTES.replace("column:", node));
+        app.write("app.contract", &source);
+        let why = build(&app, "android").expect(import);
+        assert!(why.contains("Remove the module"), "{why}");
+        assert!(why.contains(r#""line":6"#), "{why}");
+    }
+}

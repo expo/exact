@@ -163,7 +163,7 @@ pub fn check_android_collection(app: &CollectionPlan, map: &SourceMap) -> Result
         "a collection beside `app.ts`. Move its logic into Contract"
     } else if !plan.fetches.is_empty() {
         "a collection beside a source that sends requests. Remove the source"
-    } else if !plan.modules.is_empty() {
+    } else if !plan.modules.is_empty() || !plan.views.is_empty() || !plan.module_events.is_empty() {
         "a collection beside a module. Remove the module"
     } else if map.compiled_app_root().join("delivery.json").exists() {
         "a collection in an app with signed updates. Remove delivery.json"
