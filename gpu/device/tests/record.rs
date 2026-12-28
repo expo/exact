@@ -1,5 +1,10 @@
 #![cfg(not(target_arch = "wasm32"))]
 use exact_gpu_device::*;
+use std::{
+    collections::HashSet,
+    sync::{Condvar, Mutex},
+    time::Duration,
+};
 
 fn compute(pass: &u32, commands: &mut Vec<Command>) {
     commands.push(Command::BeginComputePass(ComputePassDesc {
@@ -33,4 +38,54 @@ fn parallel_passes_preserve_serial_order_and_reject_cross_worker_state() {
         .unwrap_err();
         assert_eq!(error.command_index, 4);
     }
+}
+
+#[test]
+fn three_workers_record_at_once_and_mixed_passes_keep_the_input_order() {
+    let render = || {
+        Command::BeginRenderPass(PassDesc {
+            colors: vec![],
+            depth: None,
+            reads: vec![],
+            pass: 7,
+        })
+    };
+    let begin = |pass| {
+        Command::BeginComputePass(ComputePassDesc {
+            reads: vec![],
+            writes: vec![],
+            pass,
+        })
+    };
+    let recording = (Mutex::new(HashSet::new()), Condvar::new());
+    let frame = record_passes(&[8, 7, 2], 3.try_into().unwrap(), |&pass, commands| {
+        // Each callback waits for the other two, so passes recorded one by one never all arrive.
+        let (threads, arrived) = &recording;
+        let mut threads = threads.lock().unwrap();
+        threads.insert(std::thread::current().id());
+        arrived.notify_all();
+        let (threads, _) = arrived
+            .wait_timeout_while(threads, Duration::from_secs(10), |all| all.len() < 3)
+            .unwrap();
+        let workers = threads.len();
+        drop(threads);
+        assert_eq!(workers, 3, "the passes were not recorded at once");
+        if pass == 7 {
+            commands.extend([render(), Command::EndRenderPass]);
+        } else {
+            commands.extend([begin(pass), Command::EndComputePass]);
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        frame.commands,
+        [
+            begin(8),
+            Command::EndComputePass,
+            render(),
+            Command::EndRenderPass,
+            begin(2),
+            Command::EndComputePass,
+        ]
+    );
 }

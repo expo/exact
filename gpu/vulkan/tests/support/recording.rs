@@ -1,7 +1,8 @@
-//! Texture memory reuse, prepared replay, 64-bit image atomics, compressed region copies,
+//! Texture memory reuse, prepared replay, 64-bit atomics, compressed region copies,
 //! specialization constants and the shading rate, read back from a driver.
 use super::{
-    assert_clean, baked_constants, baked_positions, baked_reduction, baked_texels, native,
+    assert_clean, baked_buffer_reduction, baked_constants, baked_positions, baked_reduction,
+    baked_texels, native,
 };
 use crate::{resources::Object, tests::clear, *};
 use exact_gpu_device::Command::*;
@@ -240,6 +241,61 @@ fn image_atomics_keep_the_greatest_key_across_passes() {
     // Depth 7 wins with the lowest ID, 0.
     assert_eq!(found[&1], (7u64 << 32).to_le_bytes());
     assert_clean(device, "64-bit image atomics");
+}
+
+#[test]
+#[ignore = "requires a Vulkan driver"]
+fn buffer_atomics_keep_the_greatest_key_across_passes() {
+    let mut device = native(Capabilities::default());
+    if !device.visibility_reduction().supports_buffer_atomic64() {
+        eprintln!("NOT RUN: the driver has no 64-bit buffer atomics");
+        return;
+    }
+    let (_, shader) = baked_buffer_reduction();
+    let mut frame = Frame {
+        bytes: vec![],
+        commands: vec![
+            CreateBakedShaderModule(h(0), shader.reflection.key, Capabilities::default()),
+            CreateBuffer(
+                h(0),
+                BufferDesc {
+                    size: 16,
+                    usage: BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+                },
+            ),
+        ],
+    };
+    device.register(vec![shader]).unwrap();
+    dispatch(
+        &mut frame,
+        0,
+        b"reduce",
+        vec![(
+            BindingKind::StorageReadWrite,
+            BindingResource::Buffer(h(0), 0, 16),
+        )],
+        ComputePassDesc {
+            reads: vec![],
+            writes: vec![],
+            pass: 1,
+        },
+        2,
+    );
+    frame.commands.push(ReadBuffer {
+        buffer: h(0),
+        offset: 0,
+        size: 16,
+        into: 1,
+    });
+    let found = submit(&mut device, 1, &frame);
+    // Invocations 56 to 63 share depth 7. The first of each parity has the greatest ID.
+    assert_eq!(
+        found[&1],
+        [(7u64 << 32) | 7, (7 << 32) | 6]
+            .map(u64::to_le_bytes)
+            .concat()
+    );
+    assert_clean(device, "64-bit buffer atomics");
 }
 
 #[test]

@@ -231,6 +231,14 @@ fn reduce(@builtin(local_invocation_index) i: u32) {
     textureAtomicMax(keys, vec2i(0), (u64(i) << 32u) | u64(7u - i));
 }
 "#;
+    let buffer_reduction_wgsl = r#"
+@group(0) @binding(0) var<storage, read_write> keys: array<atomic<u64>, 2>;
+
+@compute @workgroup_size(64)
+fn reduce(@builtin(local_invocation_index) i: u32) {
+    atomicMax(&keys[i & 1u], (u64(i >> 3u) << 32u) | u64(63u - i));
+}
+"#;
     let texels_wgsl = r#"
 @group(0) @binding(0) var<storage, read_write> data: array<u32, 64>;
 @group(0) @binding(1) var blocks: texture_2d<f32>;
@@ -320,6 +328,7 @@ fn fs(v: Vertex) -> @location(0) vec4<f32> { return v.color; }
     for (name, wgsl, layouts, mode) in [
         ("baked_compute", compute_wgsl, &[][..], Baked),
         ("baked_reduction", reduction_wgsl, &[], Baked),
+        ("baked_buffer_reduction", buffer_reduction_wgsl, &[], Baked),
         ("baked_texels", texels_wgsl, &[], Baked),
         ("baked_constants", constants_wgsl, &[], Native),
         ("baked_heap", heap_wgsl, &[], Baked),
