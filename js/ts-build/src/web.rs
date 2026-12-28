@@ -244,9 +244,14 @@ pub fn bundle_app_sources(
         format!("export {{ {exports} }} from './app.ts'"),
     )?;
     let mut bundler = Command::new(tools.bundler());
-    if snapshot.work.storage || snapshot.work.http {
+    if snapshot.work.storage || snapshot.work.runtime_http {
         if app_id.is_empty() {
-            return Err(bundle_error("Set app.id before using import.meta.storage"));
+            let feature = if snapshot.work.storage {
+                "import.meta.storage"
+            } else {
+                "exact:http"
+            };
+            return Err(bundle_error(format!("Set app.id before using {feature}")));
         }
         let database = serde_json::json!(format!("exact:app-files:{app_id}")).to_string();
         let for_login = |source: &str| {
@@ -262,7 +267,7 @@ pub fn bundle_app_sources(
         if snapshot.work.storage {
             bundler.arg("--inject:./__exact_storage.mjs");
         }
-        if snapshot.work.http {
+        if snapshot.work.runtime_http {
             let source = for_login(include_str!("web-http.mjs")).replace(
                 "__EXACT_UPLOAD_GRANTS__",
                 &upload_grants(&stage)?.to_string(),
@@ -355,4 +360,37 @@ fn emit(
         files.insert(name.to_owned(), bytes);
     }
     Ok(files)
+}
+
+#[test]
+fn web_upload_grants_preserve_non_default_ports() {
+    let stage = tempfile::tempdir().unwrap();
+    let source = "export const grants = `net.fetch self
+net.fetch http://example.org:80
+net.fetch https://api.example.org
+net.fetch https://api.example.org:8443`";
+    fs::write(stage.path().join("app.ts"), source).unwrap();
+    let grants = upload_grants(stage.path()).unwrap();
+    assert_eq!(
+        grants["origins"],
+        serde_json::json!([
+            "self",
+            "http://example.org",
+            "https://api.example.org",
+            "https://api.example.org:8443"
+        ])
+    );
+}
+
+#[test]
+fn web_uploads_exclude_the_native_reader() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "import { fetch } from 'exact:fetch'",
+    )
+    .unwrap();
+    let snapshot = snapshot::stage(app.path(), "app.ts", None, None, None).unwrap();
+    assert!(snapshot.work.reader);
+    assert!(!snapshot.work.runtime_http);
 }

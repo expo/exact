@@ -9,7 +9,7 @@ function checkOrigin(url) {
   }
 }
 
-export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, exactBodyTo}) {
+export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, exactBodyTo} = {}) {
   const target = new URL(url, location.href);
   checkOrigin(target);
   method = method.toUpperCase();
@@ -22,6 +22,9 @@ export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, 
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
       throw new TypeError(`exactBodyFrom: ${name} must be a whole number of bytes`);
     }
+  }
+  if (end !== undefined && end < start) {
+    throw new RangeError(`exactBodyFrom: start ${start} is after end ${end}`);
   }
   if (typeof path !== 'string' || !prefixes.some(prefix => path === prefix || path.startsWith(prefix + '/'))) {
     throw new TypeError('Grant fs.read for the exactBodyFrom path');
@@ -39,6 +42,7 @@ export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, 
     method, headers: fields, body: blob.slice(start, stop), credentials: 'omit',
     /*login*/signal: __exactLogin.signal,/*login*/
   });
+  /*login*/__exactLogin.signal.throwIfAborted();/*login*/
   checkOrigin(new URL(response.url));
   return response;
 }

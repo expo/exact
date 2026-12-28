@@ -57,7 +57,9 @@ function file(path) {
 
 async function readFile(path) {
   const value = await storedFile(path);
-  return value instanceof Blob ? value.arrayBuffer() : value;
+  const bytes = value instanceof Blob ? await value.arrayBuffer() : value;
+  /*login*/__exactLogin.signal.throwIfAborted();/*login*/
+  return bytes;
 }
 
 async function storedFile(path) {
