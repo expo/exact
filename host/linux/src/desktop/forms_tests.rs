@@ -789,6 +789,9 @@ const IMPORT: &str = r#"component App:
   state log = ""
   state there = true
   state marks = 0
+  state waits = false
+  task later when waits:
+    after(20, choose)
   action choose:
     showPicker("docs")
   action receive(files: Picked[]):
@@ -804,6 +807,8 @@ const IMPORT: &str = r#"component App:
     showPicker("shown")
   action choices:
     showPicker("kind")
+  action wait:
+    waits = true
   action mark:
     marks = marks + 1
   view:
@@ -814,6 +819,7 @@ const IMPORT: &str = r#"component App:
       button "Attach" press=attach
       button "Kinds" press=choices
       button "Mark" press=mark
+      button "Later" press=wait
       if there:
         input id="docs" type="file" accept=".txt" multiple change=receive cancel=stopped display="none" aria-label="Import document"
       input id="shown" type="file" cancel=stopped aria-label="Shown document"
@@ -922,6 +928,15 @@ async fn use_hidden_file_input() {
     press("Kinds");
     hand.shows("Rice").await;
     hand.key("Escape").await;
+
+    // A timer opens the dialog for the press that started it.
+    press("Later");
+    opened("Import document")
+        .await
+        .response(ResponseType::Cancel);
+    hand.shows("Heard one.txt cancel cancel cancel cancel")
+        .await;
+    closed().await;
 
     // The window closes with the dialog open.
     press("Import");
