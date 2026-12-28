@@ -12,7 +12,7 @@ import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
 import { checkContent, commandsFrom } from '../dev/content.mjs';
 import { presentationSource, presentationWorker } from '../dev/presentation.mjs';
-import { assetName, declaredAsset, servedFile, localName, pageHeaders, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
+import { assetName, declaredAsset, servedFile, localName, pageFile, pageHeaders, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
 
 assertBunVersion();
 const { rolldown } = await import('./bundler-pin.mjs');
@@ -599,6 +599,7 @@ async function buildPage(argv, game, place) {
   if (!development) await resolveOptimizer(); // Before anything is compiled: a delivery with no pinned optimizer is refused here.
   if (game.own) game = { ...game, dir: dirname(place.manifest) };
   const cwd = game.own ? game.dir : undefined, run = commandsFrom(cwd);
+  const pagePath = (name, field) => { const file = pageFile(game.dir, name, field !== 'html'); assert(file, `Missing page file ${name} in the game's directory. Check ${field} in page.mjs`); return join(game.dir, file); };
   const stable = await run(['rustc', '--version'], native);
   assert(!stable.includes('nightly'), `native commands run on ${stable}; fix: pin a stable compiler in rust-toolchain.toml`);
   toolchain.version = toolchain.nightly ? await run(['rustc', '--version'], base).catch(() => assert.fail(`toolchain ${toolchain.name} is not installed; fix: rustup toolchain install ${toolchain.name} --profile minimal --component rust-src --component llvm-tools`)) : stable;
@@ -694,7 +695,7 @@ async function buildPage(argv, game, place) {
   baseSources['./ring/shared/replies.mjs'] = await readSource('gpu/web/shared/replies.mjs');
   const omitted = Object.entries(schemaValues?.publications ?? {}).filter(([, shape]) => publication(shape).plain === null).map(([name]) => name);
   baseSources['./worker.mjs'] = baseSources['./worker.mjs'].replace('OMITTED_PUBLICATIONS', JSON.stringify(omitted));
-  if (game.presentation) baseSources['./presentation.mjs'] = presentationSource(await readSource(join(game.dir, game.presentation)));
+  if (game.presentation) baseSources['./presentation.mjs'] = presentationSource(await readSource(pagePath(game.presentation, 'presentation')));
   if (frameRate) baseSources['./frames.mjs'] = marked(await readSource('game/dev/frames.mjs'), development);
   if (game.embed) baseSources['./embed.mjs'] = embed;
   for (const [name, enabled] of Object.entries({ plain: game.embed, store: game.store, assets: game.assets, 'os-text': game.osText })) if (enabled) baseSources[`./${name}.mjs`] = await readSource(`game/web/${name}.mjs`);
@@ -705,7 +706,7 @@ async function buildPage(argv, game, place) {
   baseSources['./ring/command-reader.mjs'] = baseSources['./ring/command-reader.mjs'].replaceAll('EXACT_GPU_MIPS', String(mips)).replaceAll('EXACT_GPU_COMPUTE', String(compute));
   const { soundSeed } = await import('./tests/inject.mjs'), soundFiles = ['sound.mjs', 'sound-worker.mjs', 'worklet.mjs'], gated = heard || seed === 'sound-eager';
   if (gated) for (const name of soundFiles) baseSources[`./${name}`] = soundSeed(name, await readSource(`game/web/${name}`), seed);
-  const html = startEarly(await readFile(game.html ? join(game.dir, game.html) : 'game/web/index.html', 'utf8'));
+  const html = startEarly(await readFile(game.html ? pagePath(posix.normalize(game.html), 'html') : 'game/web/index.html', 'utf8'));
   const checkModule = game.check?.module && `./${basename(game.check.module)}`;
   if (checkModule) baseSources[checkModule] = await readSource(join(game.dir, game.check.module));
   baseSources['./host.mjs'] = baseSources['./host.mjs'].replace('/* BRIDGE_IMPORTS */', bridge ? bridgeImports(shapes) : '');
@@ -737,7 +738,7 @@ async function buildPage(argv, game, place) {
     const file = declaredAsset(dist, name);
     assert(file, `${name} is not a relative asset path; fix: list a file inside the page directory`);
     assert(!files.includes(name) && !written.has(file), `${name} replaces a build output; fix: choose another asset path`);
-    await copyFile(join(game.dir, name), join(dist, name)); files.push(name);
+    await copyFile(pagePath(name, 'files'), join(dist, name)); files.push(name);
   }
   if (game.embed) { await writeFile(`${dist}/embed.html`, await readFile(join(game.dir, game.embed.html), 'utf8')); files.push('embed.html'); }
   let prodSources = baseSources, prodHtml = html, sourceModules;

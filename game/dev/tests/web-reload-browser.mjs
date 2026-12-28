@@ -677,14 +677,15 @@ try {
         import { open } from './host.mjs';
         window.moves = [];
         window.heard = [];
-        window.game = open(document.querySelector('canvas'), {
+        window.options = {
           onMessage(name, value) { window.heard.push([name, value.amount]); },
           onPublish(name, value) {
             if (window.retire) return window.retire();
             if (name === 'count') window.moves.push(value.moves);
           },
           onError(message) { window.problem = message; },
-        });
+        };
+        window.game = open(document.querySelector('canvas'), window.options);
       </script>`,
   }));
   await hud.goto(server.url + '/');
@@ -854,6 +855,18 @@ try {
     ...info, gen: 22, wasmUrl: '/gen/22/fixture.wasm', schemaUrl: '/gen/22/bare.mjs',
   }), info);
   assert.match(bare.error ?? '', /exports no messages for onMessage; fix: call .*export_bridge!/);
+  // A page that takes only publications needs the bridge too, and no message exports.
+  const onlyPublishes = schemaUrl => hud.evaluate(async info => {
+    const { onMessage } = window.options;
+    delete window.options.onMessage;
+    const result = await window.__exactReload.applyGeneration(info);
+    window.options.onMessage = onMessage;
+    return result;
+  }, { ...info, gen: 22, wasmUrl: '/gen/22/fixture.wasm', schemaUrl });
+  const orphan = await onlyPublishes('/gen/22/bare.mjs');
+  assert.match(orphan.error ?? '', /exports no publications for onPublish; fix: call .*export_bridge!/);
+  assert((await onlyPublishes(info.schemaUrl)).ok);
+  assert((await hud.evaluate(() => window.__exactReload.back())).ok);
   await move();
   // An event from the first tick must wait for a page that has not asked to read yet.
   await hud.evaluate(() => {

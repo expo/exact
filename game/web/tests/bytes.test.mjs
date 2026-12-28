@@ -1314,6 +1314,32 @@ describe('delivery JavaScript bundling and minification', () => {
     }
   }, 120_000);
 
+  test('a build takes page files from a linked directory of the game and refuses one that leads outside it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'game-page-links-'));
+    const build = async (name, link) => {
+      const dir = join(root, name);
+      for (const folder of [join(dir, 'built'), join(root, 'outside')]) {
+        await mkdir(folder, { recursive: true });
+        await copyFile('game/web/fixture/index.html', join(folder, 'index.html'));
+        await writeFile(join(folder, 'app.js'), 'window.app = 1;');
+      }
+      await symlink(link, join(dir, 'public'), 'dir');
+      await copyFile('game/web/fixture/Cargo.toml', join(dir, 'Cargo.toml'));
+      const page = await readFile('game/web/fixture/page.mjs', 'utf8');
+      await writeFile(join(dir, 'page.mjs'), page.replace("html: 'index.html'", "html: 'built/index.html', files: ['public/app.js']"));
+      return runBuild(['--game', dir, '--development'], false, join(dir, 'dist'));
+    };
+    try {
+      const [inside, outside] = await Promise.all([build('inside', 'built'), build('outside-link', '../outside')]);
+      assert.equal(inside.code, 0, inside.err);
+      assert.equal(await readFile(join(inside.dir, 'public/app.js'), 'utf8'), 'window.app = 1;');
+      assert.notEqual(outside.code, 0);
+      assert.match(outside.err, /Missing page file public\/app\.js in the game's directory/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   test('development build ships unbundled source modules and honors --no-timestamps', async () => {
     assert.throws(() => assertUnbundledDev(['fixture.wasm', 'index.html', 'host.mjs', 'worker.mjs'], ['host.mjs', 'ring/ring.mjs']), /must stay unbundled; missing: ring\/ring\.mjs/);
     const dev = await runBuild(['--game', 'drift', '--development']);

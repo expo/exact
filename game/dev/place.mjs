@@ -2,7 +2,7 @@
 // Members share their workspace's builds and records (LLP 1183.009 O4).
 import { standaloneCargo } from './line.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
 import path, { isAbsolute, join, resolve } from 'node:path';
 
 // The root itself has the empty name. Only paths outside it return null.
@@ -22,6 +22,20 @@ export function servedFile(root, pathname, paths = path) {
 
 // The name of a declared page file in both the preview and the delivery. HTML resolves ./ the same way.
 export const assetName = name => typeof name === 'string' ? name.replace(/^(\.\/)+/, '') : name;
+
+/** The path in the game of a file that a page declares, or null if the game holds no such file. The
+ * preview and the delivery both read the file found here. A directory on the way may be a link inside
+ * the game. `exact` asks for the spelling on the disk even where the volume ignores case: a name in
+ * `files` is also a URL. */
+export function pageFile(root, name, exact) {
+  const declared = join(root, name), info = lstatSync(declared, { throwIfNoEntry: false });
+  if (!info) return null;
+  if (!info.isFile()) throw Error(`${name} must be an ordinary file`);
+  const file = localName(realpathSync.native(root), realpathSync.native(declared));
+  let at = root;
+  const spelled = part => { const found = readdirSync(at).includes(part); at = join(at, part); return found; };
+  return file && (!exact || name.split('/').every(spelled)) ? file.replaceAll(path.sep, '/') : null;
+}
 
 export const pageHeaders = file => ({ 'Content-Type': file.type.split(';', 1)[0] });
 
