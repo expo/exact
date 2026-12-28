@@ -1247,6 +1247,7 @@ fn a_plan_or_its_replacement_selects_the_layout_readers_it_declares() {
         (r#"align-self="unsafe center""#, Some(SAFE_ALIGNMENT)),
         (r#"justify-items="safe flex-end""#, Some(SAFE_ALIGNMENT)),
         (r#"justify-items="SAFE CENTER""#, Some(SAFE_ALIGNMENT)),
+        (r#"justify-items="s\\61 fe center""#, Some(SAFE_ALIGNMENT)),
         (
             r#"justify-content=(tall ? "safe center" : "center")"#,
             Some(SAFE_ALIGNMENT),

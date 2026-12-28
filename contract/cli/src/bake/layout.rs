@@ -401,6 +401,17 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         leaf_sizing,
         ..Default::default()
     };
+    if matches!(
+        s.align_self,
+        AlignSelf::UnsafeStart
+            | AlignSelf::UnsafeCenter
+            | AlignSelf::UnsafeEnd
+            | AlignSelf::UnsafeFlexStart
+            | AlignSelf::UnsafeFlexEnd
+    ) {
+        // Between two insets a positioned box is safe unless this says otherwise.
+        out.grid_item.align_self = el::GridAlignment::Unsafe(out.align_self);
+    }
     if node.node_type == NodeType::Text
         && s.writing_mode == exact_kernel_style::WritingMode::VerticalRl
     {

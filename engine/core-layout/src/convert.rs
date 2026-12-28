@@ -339,11 +339,12 @@ impl CoreLayoutDriver {
                 Align::Stretch => AlignItems::Stretch,
                 Align::FlexStart => AlignItems::FlexStart,
                 Align::FlexEnd => AlignItems::FlexEnd,
-                Align::Baseline => AlignItems::Baseline,
-                Align::SafeCenter => AlignItems::SafeCenter,
-                Align::SafeEnd => AlignItems::SafeEnd,
-                Align::SafeFlexStart => AlignItems::SafeFlexStart,
-                Align::SafeFlexEnd => AlignItems::SafeFlexEnd,
+                Align::SafeCenter if SAFE_ALIGNMENT => AlignItems::SafeCenter,
+                Align::SafeEnd if SAFE_ALIGNMENT => AlignItems::SafeEnd,
+                Align::SafeFlexStart if SAFE_ALIGNMENT => AlignItems::SafeFlexStart,
+                Align::SafeFlexEnd if SAFE_ALIGNMENT => AlignItems::SafeFlexEnd,
+                // A product without the link reads no `safe` value.
+                _ => AlignItems::Baseline,
             },
             align_self: self_alignment(style.align_self)?.0,
             order: style.order(),
@@ -560,7 +561,7 @@ const UNSAFE: u16 = 2;
 
 /// Splits an alignment keyword into its position and `SAFE`, `UNSAFE` or 0.
 fn split_overflow(code: u16) -> (u16, u16) {
-    if exact_layout::SAFE_ALIGNMENT {
+    if SAFE_ALIGNMENT {
         (code & 15, code >> 4)
     } else {
         (code, 0)

@@ -170,37 +170,32 @@ fn keyword(s: &str, words: &[&str]) -> Option<V> {
         .map(|i| V::Keyword(i as u16))
 }
 
-/// What `safe` and `unsafe` add to an alignment keyword.
-const SAFE: u16 = 16;
-const UNSAFE: u16 = 32;
-
-/// An alignment without `safe` or `unsafe`, and what the word adds.
-fn split_overflow(s: &str) -> (&str, u16) {
-    if !cfg!(exact_safe_alignment) {
-        return (s, 0);
+/// An alignment position after `safe` or `unsafe`. The words add 16 and 32 to a keyword.
+fn overflow_position(property: P, s: &str) -> Option<V> {
+    let (word, position) = s.split_once(' ')?;
+    let safe = match word {
+        "safe" => true,
+        "unsafe" => false,
+        _ => return None,
+    };
+    if !matches!(
+        position,
+        "start" | "center" | "end" | "flex-start" | "flex-end"
+    ) {
+        return None;
     }
-    if let Some(s) = s.strip_prefix("safe ") {
-        (s, SAFE)
-    } else if let Some(s) = s.strip_prefix("unsafe ") {
-        (s, UNSAFE)
-    } else {
-        (s, 0)
-    }
-}
-
-/// `words[s]`, or one of its positions, `first` to `last`, after `safe` or `unsafe`.
-#[inline(always)]
-fn aligned(s: &str, [first, last]: [u16; 2], words: &[&str]) -> Option<V> {
-    if !cfg!(exact_safe_alignment) {
-        return keyword(s, words);
-    }
-    let (s, overflow) = split_overflow(s);
-    match keyword(s, words)? {
-        V::Keyword(i) if overflow == 0 || (first..=last).contains(&i) => {
-            Some(V::Keyword(i + overflow))
-        }
-        _ => None,
-    }
+    Some(match value_in(property, Literal::Str(position), None)? {
+        V::Keyword(i) => V::Keyword(i + if safe { 16 } else { 32 }),
+        V::Align(align) if safe => V::Align(match align {
+            Align::Center => Align::SafeCenter,
+            Align::End => Align::SafeEnd,
+            Align::FlexStart => Align::SafeFlexStart,
+            Align::FlexEnd => Align::SafeFlexEnd,
+            align => align,
+        }),
+        // Items of a flex container or a grid overflow unless they are `safe`.
+        align => align,
+    })
 }
 
 /// A literal's value where every link is held: what reads a plan to generate a
@@ -362,9 +357,12 @@ pub fn value_in(
             "rtl" => Direction::Rtl,
             _ => return None,
         })),
-        (P::JUSTIFY | P::ALIGN_CONTENT, Literal::Str(s)) => aligned(
+        (
+            P::JUSTIFY | P::ALIGN_CONTENT | P::ALIGN | P::ALIGN_SELF | P::JUSTIFY_ITEMS,
+            Literal::Str(s),
+        ) if cfg!(exact_safe_alignment) && s.contains(' ') => overflow_position(property, s),
+        (P::JUSTIFY | P::ALIGN_CONTENT, Literal::Str(s)) => keyword(
             s,
-            [1, 5],
             &[
                 "normal",
                 "start",
@@ -378,50 +376,35 @@ pub fn value_in(
                 "stretch",
             ],
         ),
-        (P::ALIGN_SELF | P::JUSTIFY_ITEMS, Literal::Str(s)) => aligned(
-            s,
-            [2, 6],
-            &[
-                "auto",
-                "normal",
-                "start",
-                "end",
-                "center",
-                "flex-start",
-                "flex-end",
-                "stretch",
-                "baseline",
-            ],
-        )
-        .filter(|_| property == P::ALIGN_SELF || s != "auto"),
+        (P::ALIGN_SELF | P::JUSTIFY_ITEMS, Literal::Str(s)) => [
+            "auto",
+            "normal",
+            "start",
+            "end",
+            "center",
+            "flex-start",
+            "flex-end",
+            "stretch",
+            "baseline",
+        ]
+        .iter()
+        .position(|&v| v == s)
+        .filter(|&i| property == P::ALIGN_SELF || i != 0)
+        .map(|v| V::Keyword(v as u16)),
         (P::OVERFLOW_X | P::OVERFLOW_Y, Literal::Str(s)) => {
             keyword(s, &["visible", "hidden", "scroll", "auto", "clip"])
         }
         (P::WRAP, Literal::Str(s)) => keyword(s, &["nowrap", "wrap", "wrap-reverse"]),
-        (P::ALIGN, Literal::Str(s)) => {
-            let (s, overflow) = split_overflow(s);
-            let align = match s {
-                "start" => Align::Start,
-                "flex-start" => Align::FlexStart,
-                "end" => Align::End,
-                "flex-end" => Align::FlexEnd,
-                "center" => Align::Center,
-                "normal" | "stretch" => Align::Stretch,
-                "baseline" => Align::Baseline,
-                _ => return None,
-            };
-            let align = match (overflow, align) {
-                (0, align) => align,
-                (_, Align::Stretch | Align::Baseline) => return None,
-                (SAFE, Align::Center) => Align::SafeCenter,
-                (SAFE, Align::End) => Align::SafeEnd,
-                (SAFE, Align::FlexStart) => Align::SafeFlexStart,
-                (SAFE, Align::FlexEnd) => Align::SafeFlexEnd,
-                // Items of a flex container or a grid overflow unless they are `safe`.
-                (_, align) => align,
-            };
-            Some(V::Align(align))
-        }
+        (P::ALIGN, Literal::Str(s)) => Some(V::Align(match s {
+            "start" => Align::Start,
+            "flex-start" => Align::FlexStart,
+            "end" => Align::End,
+            "flex-end" => Align::FlexEnd,
+            "center" => Align::Center,
+            "normal" | "stretch" => Align::Stretch,
+            "baseline" => Align::Baseline,
+            _ => return None,
+        })),
         (P::WHITE_SPACE, Literal::Str(s)) => {
             keyword(s, &["normal", "pre-wrap", "nowrap", "pre-line", "pre"])
         }

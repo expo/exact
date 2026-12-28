@@ -77,7 +77,8 @@ pub fn uses_fixed(p: &Plan) -> bool {
     p.bindings.iter().any(|b| fixed_position(p, &b))
 }
 
-/// Whether an alignment can be `safe` or `unsafe`. `justify-items` is CSS text in any case.
+/// Whether an alignment can be `safe` or `unsafe`. `justify-items` is CSS text: any case, and a
+/// backslash can spell a letter.
 pub fn uses_safe_alignment(p: &Plan) -> bool {
     use crate::vocab::StyleId::*;
     const ALIGNMENTS: [crate::vocab::StyleId; 5] = [
@@ -89,7 +90,9 @@ pub fn uses_safe_alignment(p: &Plan) -> bool {
     ];
     p.bindings.iter().any(|b| {
         ALIGNMENTS.into_iter().any(|id| b.is_style(id))
-            && may_supply(p, &b, |s| s.to_ascii_lowercase().contains("safe"))
+            && may_supply(p, &b, |s| {
+                s.contains('\\') || s.to_ascii_lowercase().contains("safe")
+            })
     })
 }
 

@@ -455,20 +455,25 @@ impl StylePropId {
             Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
             Self::DISPLAY => matches!(v, Display(_)),
             Self::FLEX_DIRECTION => matches!(v, FlexDirection(_)),
-            Self::JUSTIFY | Self::ALIGN_CONTENT => {
-                matches!(v, Keyword(0..=9))
-                    || cfg!(exact_safe_alignment) && matches!(v, Keyword(17..=21 | 33..=37))
+            // `safe` and `unsafe` positions.
+            Self::JUSTIFY | Self::ALIGN_CONTENT
+                if cfg!(exact_safe_alignment) && matches!(v, Keyword(17..=21 | 33..=37)) =>
+            {
+                true
             }
+            Self::ALIGN_SELF | Self::JUSTIFY_ITEMS
+                if cfg!(exact_safe_alignment) && matches!(v, Keyword(18..=22 | 34..=38)) =>
+            {
+                true
+            }
+            Self::JUSTIFY | Self::ALIGN_CONTENT => matches!(v, Keyword(0..=9)),
             p if p.border_width_side().is_some() => {
                 matches!(v, Hairline)
                     || matches!(v, Factor(bits) | OverlayWidth(bits) | Rem(bits) if f32::from_bits(bits).is_finite() && f32::from_bits(bits)>=0.)
             }
             p if p.border_style_side().is_some() => matches!(v, Keyword(0..=5)),
-            Self::ALIGN_SELF | Self::JUSTIFY_ITEMS => {
-                matches!(v, Keyword(1..=8))
-                    || self == Self::ALIGN_SELF && v == Keyword(0)
-                    || cfg!(exact_safe_alignment) && matches!(v, Keyword(18..=22 | 34..=38))
-            }
+            Self::ALIGN_SELF => matches!(v, Keyword(0..=8)),
+            Self::JUSTIFY_ITEMS => matches!(v, Keyword(1..=8)),
             Self::OVERFLOW_X | Self::OVERFLOW_Y => matches!(v, Keyword(0..=4)),
             Self::WRAP => matches!(v, Keyword(0..=2)),
             Self::ALIGN => matches!(v, Align(_)),
