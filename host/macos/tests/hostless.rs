@@ -1298,12 +1298,13 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
         .any(|a| a == "profile.release.debug=\"line-tables-only\""));
     assert!(!args_dev.iter().any(|a| a.contains("profile.release.debug")));
 
-    let command = |call: &str| build_rs.find(call).expect(call);
-    let dsym_idx = command(r#"run_tool!("dsymutil", &stage_exec"#);
-    let strip_idx = command(r#"run_tool!("strip", "-S", "-x", &stage_exec"#);
+    let symbols_rs = include_str!("../src/symbols.rs");
+    let command = |call: &str| symbols_rs.find(call).expect(call);
+    let dsym_idx = command(r#"run_tool!("dsymutil", executable"#);
+    let strip_idx = command(r#"run_tool!("strip", "-S", "-x", executable"#);
     assert!(dsym_idx < strip_idx, "dsymutil must precede strip");
     for index in [dsym_idx, strip_idx] {
-        assert!(build_rs[index..].split_once(';').unwrap().0.ends_with(")?"));
+        assert!(symbols_rs[index..].split_once(';').unwrap().0.ends_with(")?"));
     }
     assert!(package_rs.contains("$crate::package::checked("));
     assert!(package_rs.contains(r#"concat!("/usr/bin/", $name)"#));
