@@ -179,7 +179,10 @@ final class AppearanceChecks {
 
   func next() {
     guard let host = host else { return }
-    if host.snapshot == nil || host.acknowledgement != nil {
+    let cover = CommandLine.arguments.contains("--glyph-cover")
+    if host.snapshot == nil || host.acknowledgement != nil
+      || (cover && host.snapshot?.header.revision == paintRevision)
+    {
       ticks += 1
       if ticks > 100 {
         check(false, "did not settle")
@@ -190,6 +193,41 @@ final class AppearanceChecks {
       return
     }
     ticks = 0
+    if cover, let snapshot = host.snapshot {
+      let steps: [(String?, Int?)] = [
+        ("Cover", 0), ("Hide", nil), ("Show", nil), ("Cover", 1), (nil, 2),
+      ]
+      let (action, count) = steps[stage]
+      if let count {
+        guard
+          let (id, label) = host.views.first(where: {
+            snapshot.text($0.key) == "Tapped \(count) times"
+          }), type(of: label) == host.tier2TextViewType(id),
+          let control = button("Cover"), let window = host.window
+        else {
+          check(false, "missing cover or glyph text for count \(count)")
+          return finish()
+        }
+        let siblings = label.superview?.subviews ?? []
+        check(
+          siblings.filter { $0 === control || $0 === label } == [label, control],
+          "cover must paint above glyph text")
+        let rect = label.convert(label.bounds, to: window)
+        let target = window.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil)
+        check(target === control, "expected cover, hit \(String(describing: target))")
+        if target !== control { return finish() }
+      }
+      guard let action else { return finish() }
+      guard let control = button(action) else {
+        check(false, "missing \(action)")
+        return finish()
+      }
+      paintRevision = snapshot.header.revision
+      stage += 1
+      control.sendActions(for: .touchUpInside)
+      DispatchQueue.main.async { self.next() }
+      return
+    }
     if CommandLine.arguments.contains("--reader") {
       readSelection(host)
       return

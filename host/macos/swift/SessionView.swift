@@ -65,7 +65,7 @@ final class SessionView: SessionViewBase {
   var wakeStorage, imageLoaderStorage, vectorStoreStorage, fontRegistryStorage: AnyObject?
   var originStartupStorage, toolbarHostStorage, controlServerStorage: AnyObject?
   var menuHostStorage, dialogHostStorage, dragDropHostStorage: AnyObject?
-  var workspaceStorage, boxShadowHostStorage, canonicalStorage: AnyObject?
+  var workspaceStorage, boxShadowHostStorage: AnyObject?
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
   let fileDrops = MacFileDrops()
@@ -138,7 +138,7 @@ final class SessionView: SessionViewBase {
   init(
     planData: Data, startURL: String, frame: NSRect,
     appHandle: UnsafeMutableRawPointer? = nil, sessionId: UInt64 = 1,
-    isPrimary: Bool = true, rooted: Bool = true
+    isPrimary: Bool = true, rooted: Bool = false
   ) {
     self.planData = planData
     self.startURL = startURL
@@ -241,6 +241,7 @@ final class SessionView: SessionViewBase {
 
   /// Returns the event for AppKit to dispatch, or nil if the page has taken it.
   func monitorInput(_ event: NSEvent) -> NSEvent? {
+    if monitorMacScrollDrag(self, event) { return event }
     if event.type == .keyUp {
       heldKeys.release(event, self)
       return event
@@ -977,7 +978,7 @@ final class SessionView: SessionViewBase {
         content.layer?.backgroundColor = (own ?? .windowBackgroundColor).cgColor
       }
     }
-    let still = stillMacCanonical(self)
+    let still = stillMacCanonical(self, content)
     cacheMacDisplay(self, content, area, picture)
     for (layer, contents) in still { layer.contents = contents }
     if bare { content.layer?.backgroundColor = nil }
@@ -988,7 +989,8 @@ final class SessionView: SessionViewBase {
   /// Whether the picture holds the pixels of every Metal world. With `complete`, a visible world
   /// without a frame at its size throws and leaves the file alone.
   func captureSnapshotPNG(to url: URL, complete: Bool = false) throws -> Bool {
-    let content = routeSheets.front?.contentView ?? self
+    let front = macInputWindow(self)
+    let content = (front === window ? frontAppDialog(self) : front?.contentView) ?? self
     content.layoutSubtreeIfNeeded()
     guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
       throw CocoaError(.fileWriteUnknown)
@@ -1345,9 +1347,17 @@ final class SessionView: SessionViewBase {
             miss("Write key:<characters> or key:<characters>:<key code>.")
             continue
           }
+          var took = false
           _ = timed {
-            _ = dispatchMacKeyEvent(event)
+            took = dispatchMacKeyEvent(event)
             return true
+          }
+          let editor = macInputWindow(self)?.firstResponder as? NSTextView
+          if !took, editor?.isEditable == true {
+            miss(
+              "A field has the focus and the app took no key. A key step types nothing: write type:<testId>:<text>, submit:<testId> or tab."
+            )
+            continue
           }
         case "tab":
           let (owner, back) = (macInputWindow(self), parts.last == "back")

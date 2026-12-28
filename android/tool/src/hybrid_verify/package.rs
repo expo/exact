@@ -318,7 +318,8 @@ fn link(
         let named = r#"<application android:icon="@mipmap/exact_app_icon""#;
         xml = xml.replacen("<application", named, 1);
     }
-    let resources = icon || manifest.television();
+    crate::activity::stage_languages(plan, &dir.join("icon"), &mut xml)?;
+    let resources = icon || manifest.television() || plan.locales.len() > 1;
     if resources {
         let mut compile = sdk.command(&sdk.aapt2);
         compile.current_dir(dir).args(["compile", "--dir", "icon"]);
@@ -356,7 +357,11 @@ fn check_plan(bytes: &[u8], plan: &Plan, installed: bool) -> Result<()> {
         let item = item?;
         match item.name {
             HYBRID_PLAN if stored.is_none() && item.method == 0 => stored = Some(item.data),
-            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION | HYBRID_LAUNCH_EXLS => {}
+            "AndroidManifest.xml"
+            | "resources.arsc"
+            | crate::activity::LOCALES
+            | HYBRID_ADMISSION
+            | HYBRID_LAUNCH_EXLS => {}
             name if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) => {}
             name => return Err(format!("Cannot relink Android host entry {name}")),
         }

@@ -164,11 +164,26 @@ fn seeded_every_format_can_hold_a_whole_display() {
     let photo = image::RgbImage::from_pixel(w, h, image::Rgb([0x20, 0x40, 0x60]));
     photo.save(data.join("photo.jpg")).unwrap();
     photo.save(data.join("photo.webp")).unwrap();
+    let small = image::RgbImage::from_pixel(64, 48, image::Rgb([0x20, 0x40, 0x60]));
+    small.save(data.join("small.jpg")).unwrap();
+    // A camera appends its own records.
+    for (from, name) in [("photo.jpg", "DSC_0001.JPG"), ("small.jpg", "DSC_0002.JPG")] {
+        let mut taken = fs::read(data.join(from)).unwrap();
+        taken.extend(b"a camera's own records");
+        write(&data, name, &taken);
+    }
     // The system can keep the person's folders on another drive, behind a link.
     let link = all.path().join("profile");
     join(&link, &data);
     for folder in [&data, &link] {
-        for name in ["display.png", "most.png", "photo.jpg", "photo.webp"] {
+        for name in [
+            "display.png",
+            "most.png",
+            "photo.jpg",
+            "photo.webp",
+            "DSC_0001.JPG",
+            "DSC_0002.JPG",
+        ] {
             said(folder, name, "1 loaded, 0 failed");
         }
     }
@@ -263,7 +278,9 @@ fn seeded_a_window_decodes_one_photo_at_a_time() {
     let images: String = ["app:/data/red.heic".into()]
         .into_iter()
         .chain((0..4).map(|n| format!("{web}/{n}")))
-        .map(|address: String| format!("      image \"{address}\" width=9 height=9 load=loaded\n"))
+        .map(|address: String| {
+            format!("      image \"{address}\" alt=\"\" width=9 height=9 load=loaded\n")
+        })
         .collect();
     let source = page("").replace("      if there:\n", &format!("{images}      if there:\n"));
     let mut page = open_with(&source, data.path(), SIZE, Some(slow));
@@ -382,7 +399,7 @@ fn seeded_only_an_app_with_modules_can_name_its_own_picture() {
         let refusals = Art::collect(app.path(), &plan).err().unwrap_or_default();
         refusals.into_iter().map(|r| r.message).collect::<String>()
     };
-    let shows = |source: &str| format!("  view:\n    image \"{source}\"\n");
+    let shows = |source: &str| format!("  view:\n    image \"{source}\" alt=\"\"\n");
     let uses = "use unit from \"local/meter\"\n\n";
     let calls = "  resource label = unit(count=1) as shape string else empty()\n";
     let own = shows("app:/data/a.png");

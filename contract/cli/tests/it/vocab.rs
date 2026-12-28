@@ -1101,7 +1101,7 @@ fn transform_vocab_names_the_functions_and_the_individual_properties() {
             "at most 8 2D functions",
             "`skewX`",
             "translate=\"0px 25px\"",
-            "The web alone draws",
+            "The web and Linux alone draw",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }
@@ -1394,5 +1394,19 @@ fn an_image_stands_among_the_runs_of_a_paragraph_or_of_an_element_in_it() {
             compile(attributes, inside).is_err(),
             "{attributes} {inside}"
         );
+    }
+}
+
+#[test]
+fn gesture_edges_describe_the_ios_literal() {
+    let name = "-exact-defer-system-gestures";
+    let text = stdout(&vocab(&[name]));
+    let doc: Value = serde_json::from_str(&stdout(&vocab(&[name, "--json"]))).unwrap();
+    let attr = &doc["attribute"];
+    assert_eq!(attr["type"], "string literal");
+    assert!(attr["note"].as_str().unwrap().contains("iOS only"));
+    for word in ["top", "left", "bottom", "right", "none"] {
+        assert!(attr["accepts"].as_str().unwrap().contains(word));
+        assert!(text.contains(word), "{text}");
     }
 }

@@ -674,6 +674,9 @@ final class SessionView: UIView {
     flushHatchAppearanceRefresh(self)
     moveIntersections(self, nil)
     _ = resize(frame)
+    #if CANONICAL
+      CanonicalPages.of(self)?.show()
+    #endif
   }
   func resize(_ frame: CGRect) -> Bool {
     let changed = frame != self.frame
@@ -813,6 +816,9 @@ final class SessionView: UIView {
   func dispose() {
     guard beginHatchDispose(self) else { return }
     disposeSuggestions(self)
+    #if CANONICAL
+      CanonicalPages.close(self)
+    #endif
     closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()
@@ -934,8 +940,8 @@ final class SessionView: UIView {
     }
     let body = bodyFont ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
     bodyFont = body
-    let size = snapshot?.font(id) ?? Float(body.pointSize)
-    let base = bodyTextFont(self, body, size)
+    let limited = limitedBody(self, id, body)
+    let base = bodyTextFont(self, limited, snapshot?.font(id) ?? Float(limited.pointSize))
     return resolveFontFamilyHook(self, id, styledFont(id, base))
   }
   func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {

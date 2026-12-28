@@ -11,23 +11,6 @@ use std::{
 };
 use swift_hooks::swift;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Options {
-    pub simulator: bool,
-    pub development: bool,
-    pub reference: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Product {
-    pub bundle: PathBuf,
-    pub executable: PathBuf,
-    pub identifier: String,
-    pub executable_bytes: u64,
-    pub bundle_bytes: u64,
-    pub ledger: BTreeMap<String, u64>,
-}
-
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
@@ -35,6 +18,7 @@ pub fn prebuild(simulator: bool) -> Result<()> {
 pub(crate) use catalogue::prepare as prepare_catalogue;
 pub use catalogue::{prepare_host as prebuild_host, HostInputs};
 pub use exact_apple_stamp::plist::xml_escape;
+pub use exact_module_schema::codegen::pascal_slug;
 pub use session_archive::prebuild_ibex_carrier;
 #[cfg(test)]
 mod tier2_plan_check;
@@ -117,6 +101,9 @@ pub use app_bytecode::admit_kept;
 
 pub mod actor;
 
+mod drag_files;
+pub use drag_files::emit_drag_files;
+pub use exact_apple_stamp::drag_files::{drag_reads, stage_drag_reads};
 mod http_links;
 pub use http_links::{
     app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
@@ -129,11 +116,12 @@ mod page;
 mod products;
 pub mod range_frames;
 pub mod text_language;
+mod text_size_limit;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
     build, build_app, build_app_from, build_image_field_probe, build_resident, build_resident_from,
-    compile_app, compile_app_from, product_directory,
+    compile_app, compile_app_from, product_directory, Options, Product,
 };
 mod paths;
 use paths::{cargo_home, list_fixtures, source_paths, SwiftFiles};
@@ -431,6 +419,7 @@ fn build_at(
             &own,
         )?;
         hooks.images = images;
+        stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
@@ -444,6 +433,8 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
+        sources.swift(own.config.canonical, "canonical/UIKitPages");
+        sources.swift(own.config.canonical, "canonical/Pages");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -457,7 +448,8 @@ fn build_at(
         let mut owner = swift_hooks::owner_policy(&plan);
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
-        owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
+        owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
+        owner.scroll_drag_start |= owner.scroll_drag_end;
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
         hooks.viewport =
             is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;
@@ -524,6 +516,7 @@ fn build_at(
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         own.config.text_language = enabled(exact_core_plan::text_language);
+        own.config.text_size_limit = enabled(exact_core_plan::text_size_limit);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         let textarea = hooks.select_fields(
             &mut own.config,
@@ -584,7 +577,8 @@ fn build_at(
             hooks.button || hooks.input_controls(),
             "swift/BoxlessControl",
         );
-        hooks.press_detail = reloadable || plan.reads_mouse_record();
+        hooks.select_event_fields(&plan, reloadable);
+        own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
@@ -624,6 +618,7 @@ fn build_at(
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
+            || own.config.canonical
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
@@ -661,6 +656,8 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         let navigation = router || dynamic_core;
+        let late_bar = navigation && (reloadable || selection::late_bar(&plan));
+        sources.swift(late_bar, "system-bars/FirstBar");
         sources.swift(
             hooks.native_tab_bar && selection::tab_fade(&plan, navigation, reloadable),
             "tabs/TabFade",
@@ -679,7 +676,8 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json = delivery::record_ios_needs(delivery_json, &plan, app_dir, &manifest)?;
+        delivery_json =
+            delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
@@ -788,7 +786,13 @@ fn build_at(
             &mut registry,
         )?;
         let moves = reloadable || crate::selection::block_moves(&plan);
-        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
+        swift_hooks::link_markdown(
+            markdown,
+            hooks.field_atoms,
+            moves,
+            &mut sources,
+            &mut header,
+        );
         sources.swift(
             textarea && (markdown || hooks.selection_actions),
             "selection/EditMenu",
@@ -916,6 +920,9 @@ fn build_at(
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
+        if hooks.text_size_limit {
+            text_size_limit::emit(companion, &mut header, &mut registry);
+        }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
@@ -1006,7 +1013,7 @@ fn build_at(
             registry += &image_swift;
         }
         sources.swift(
-            images || media || app_upload || app_download,
+            images || media || app_upload || app_download || hooks.drag_files,
             "image-pipeline/ExactAppFiles",
         );
         if images {
@@ -1277,7 +1284,16 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
-        own.link_streams(prefix, &mut header, &mut registry, &mut sources);
+        own.link_streams(
+            if account {
+                "exact_account_view_"
+            } else {
+                prefix
+            },
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         own.link_sounds(
             prefix,
             &plan,
@@ -1439,6 +1455,12 @@ fn build_at(
             selected_inputs,
             app_worlds: &app_worlds,
             world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
+            canonical: own.canonical_archive(
+                &out,
+                options,
+                (&catalogue, target, piece),
+                &minimum_os,
+            )?,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

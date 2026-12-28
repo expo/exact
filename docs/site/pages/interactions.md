@@ -208,16 +208,58 @@ component Card:
       text `${good} good, ${again} again`
 ```
 
-A controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+By default a controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+
+On iOS and macOS, put key handlers on the button itself to hear a hold. The controller sends its name to the handlers and skips `press`. A tap still uses `press`.
+
+```contract
+component App:
+  state hint = false
+  action show(key: string):
+    hint = true
+  action hide(key: string):
+    hint = false
+  action toggle:
+    hint = !hint
+  view:
+    column:
+      button "明日" aria-keyshortcuts="GamepadRightShoulder" keydown=show keyup=hide press=toggle
+      if hint:
+        text "あした"
+```
+
+Opening a sheet keeps the release with the original button. Disconnecting the controller or leaving the app releases the hold once. Removing the button discards its release.
 
 - The face buttons are `GamepadA`, `GamepadB`, `GamepadX` and `GamepadY`, named as on an Xbox controller. The others are `GamepadDPadUp`, `GamepadDPadDown`, `GamepadDPadLeft`, `GamepadDPadRight`, `GamepadLeftShoulder`, `GamepadRightShoulder`, `GamepadLeftTrigger`, `GamepadRightTrigger`, `GamepadLeftThumbstick`, `GamepadRightThumbstick`, `GamepadMenu` and `GamepadView`. The thumbstick names mean a click on the stick.
 - A name takes no modifier. If the value is computed, write each name in full in the source.
 - On iOS and macOS, a small controller without sticks or triggers works with the buttons that it has. A controller in its keyboard mode sends keys, so name those keys.
-- On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser reports a controller after its first press on the page, and only a controller with the standard layout works.
+- On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser may hide a controller until someone uses it on the page. Only a controller with the standard layout works. Release a button held when the controller appears before pressing it again.
 - On Linux, no shortcut works while a dialog is open, so a controller cannot press a button in the dialog. The face buttons of Sony and Nintendo controllers go by their place, so `GamepadA` is the lowest one. The app reads the controller from `/dev/input`, which a sandbox can close to it.
 - A world in a `canvas` hears the controller as well.
 - `exact check` refuses these names for Android, Windows and terminal apps when they stand in the attribute itself. A computed value does nothing there. Put the button in a file [for one platform](contract.md#use-another-file-on-one-platform).
-- `formatShortcut` gives `""` for a controller button. An app cannot read the sticks or learn that a controller was connected.
+- `formatShortcut` gives `""` for a controller button. The shortcuts do not read stick movement.
+
+To show hints on standalone iOS, iPadOS, macOS and the web, run `exact module install gamepad` in the app directory. Read `gamepadShortcuts()` in the root component. It lists each available name once, up to 16 names. A hint stays visible until the last controller with that button disconnects. Connecting and disconnecting never press a button.
+
+```contract
+use gamepadShortcuts from "local/gamepad"
+
+component App:
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
+  derive pads = shortcuts.slice(0, 16)
+  state grade = ""
+  action good:
+    grade = "Good"
+  action easy:
+    grade = "Easy"
+  view:
+    column:
+      button (pads.includes("GamepadA") ? "A · Good" : "Good") aria-keyshortcuts="3 GamepadA" press=good
+      button (pads.includes("GamepadB") ? "B · Easy" : "Easy") aria-keyshortcuts="4 GamepadB" press=easy
+      text grade
+```
+
+On Apple devices the list includes controllers connected before launch. On the web it includes only the controllers the browser reports. On Linux the shortcuts work without the hints. Leave the module out of that build.
 
 ### Type into a canvas
 
@@ -246,7 +288,7 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
-- Windows refuses `canvas`, and Linux refuses `tabindex`, so a canvas cannot take the focus for a `keydown` action there. Use an `input` for typing. On Linux, a canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
+- On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. Linux refuses `tabindex`. Use an `input` for typing. On Linux, a canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
@@ -260,6 +302,18 @@ A canvas does not show text while a person composes it, as in Japanese or Chines
 A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id")` action, and closes with `command="close"` or the `close("id")` action. Its `close` event calls an action, and `closedby="any"` lets a click outside or Escape close it. An action can close a dialog and also leave the screen that holds it. Every host draws a dialog.
 
 An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
+
+A `background-color` on the `dialog` itself replaces the sheet with a box of your own. A browser centers that box, and an iPhone places it at the top left of the page. To center it on both, give it a place and a size:
+
+```contract
+component Menu:
+  view:
+    column:
+      button "Open" commandfor="menu" command="show-modal"
+      dialog id="menu" aria-label="Menu" position="absolute" inset=0 margin="auto" width="20rem" height="fit-content" background-color="-exact-secondary-background" border-radius=16 padding=20:
+        text "Choose a view"
+        button "Close" commandfor="menu" command="close"
+```
 
 A `dialog role="alertdialog"` is the platform's alert, such as iOS's. Its `aria-label` is the question, a `text` the message, each action a `button` with a `press` that also closes it, and one Cancel button that only closes it:
 
@@ -642,9 +696,11 @@ Select 本 and right-click it. **Save sentence** saves `"first"`. On macOS, a ri
 
 An element with a `contextmenu` action can lie inside another one. Only the action closest to the pointer runs, and the closest `contextPopover` names the menu. A paragraph can therefore say which sentence it is while a row around it holds the menu.
 
-Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent. Selectable text without a `contextmenu` action and a `contextPopover` of its own keeps the system text menu on macOS, even inside a row that has them.
+Without a bound menu, macOS runs the `contextmenu` action of the text itself and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
 
-On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. The text menu does not open, even without a bound menu. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app that uses Rust queries, live activities or a game cannot use either.
+On macOS, selectable text without a `contextmenu` action of its own runs the closest one around it, such as that of its row. Selectable text without a `contextPopover` of its own opens the closest menu named around it. When the action comes from an element around the text, the system text menu stays closed, even without a bound menu or `preventDefault()`. When neither the text nor anything around it has an action or a bound menu, the system text menu opens.
+
+On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app with live activities, signed updates, server regions or a game cannot use `contextmenu` or `contextPopover`. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
@@ -824,6 +880,20 @@ component Chapters:
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
+### Center a short answer and keep the first line in reach
+
+Put the answer and its explanation in a single `column`. With just one child, `justify-content="space-around"` splits any spare height equally above and below it.
+
+```contract
+component App:
+  view:
+    scroll display="flex" flex-direction="column" height=300 justify-content="space-around":
+      column flex-shrink=0:
+        text "A short answer" font="-exact-body"
+```
+
+`flex-shrink=0` keeps the column at its full height. If the explanation or a [larger font](styles.md#font-sizes) makes the column taller than the card, it starts at the top and you can scroll to the last line. The answer centers again as soon as it fits. Plain `center` can put the first line above the scrollable area.
+
 ### Keep the last row and scroll indicator above a bottom bar on iOS
 
 Let the rows scroll behind the bar. Measure the bar with [`exactGeometry`](geometry.md) and bind both bottom insets to its height. The content inset lets the last row scroll clear of the bar. The indicator inset shortens the track by the same amount.
@@ -863,7 +933,7 @@ To have UIKit draw the effect for this custom bar in a standalone iOS app, add `
 
 ### Hold new rows while a finger drags a list
 
-On Android, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag, or after the momentum that follows:
+On Android and in standalone iOS apps, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag or after the momentum that follows.
 
 ```contract
 component Photos:
@@ -896,18 +966,22 @@ component Photos:
           text photo height=200
 ```
 
-- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. Without `settling`, the list is already at rest.
-- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` say where the list will stop.
+- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. When `settling` is `false`, you can publish immediately. If you moved the list and held it still before lifting, `scrollend` can run immediately after `scrolldragend`.
+- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` give the projected stop. A second drag can interrupt that motion and has its own start and end.
 - A drag that the system cancels has no velocity, and `settling` is `false`.
 - A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
-- A wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
+- On Android and iOS a mouse wheel and a keyboard send neither event. On every host, `scrollIntoView`, a write to `scrollTop` and a change of layout send neither event.
 - If the list leaves the page during the drag, no `scrolldragend` runs.
 
-A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
+On macOS, a trackpad gesture, a mouse wheel or a scroll bar drag sends `scrolldragstart` before the first `scroll` on the view that moves. In a nested list, the outer view starts only when it takes the input and moves. A key counts when AppKit starts a live scroll. In a selectable list, Home, End, Page Up and Page Down also count when they move the list.
+
+On macOS, `scrolldragend` runs once on release or when a wheel without phases comes to rest. Both velocity fields are zero. During momentum, `e.settling` is true and `e.targetLeft` and `e.targetTop` give the position at release because the destination is unknown. For a snap without momentum, the target is the stop. Only a glide there sets `e.settling` to true. A list that jumps straight to the stop is already at rest.
+
+The web, Linux and Windows send neither drag event. On the web a wheel event alone cannot tell whether a view moved or when the reader released the wheel.
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On iOS and Android, `scrolldragstart` can, because only a finger sends it:
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over.
 
 ```contract
 component Transcript:
@@ -933,7 +1007,7 @@ component Transcript:
           text `Line ${n}` font-weight=(n == line ? 700 : 400)
 ```
 
-The web and macOS have no such event. There, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
+On the web, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
 
 ### How a reveal ended
 
@@ -1006,7 +1080,9 @@ component Days:
           text name
 ```
 
-`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
+`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. With `mandatory` on iOS, macOS and Android, a quick flick or trackpad swipe moves on to the next element even when it is short, and a strong one can pass several. A finger that stops before it lifts leaves the scroller at the nearest element. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`.
+
+On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
 
 ### Know which card a scroll rests on
 
@@ -1126,7 +1202,7 @@ component Slides:
 - "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
 - `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
 - An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
-- The web, macOS and iOS send `intersect`. `exact check` refuses it for Android, Linux and Windows, and for an iOS app with a `canvas` drawer, `surfaces` or `worlds`. For the rows of a list on Android, [read their keys](#know-which-rows-show). `exact test` accepts it and never runs its action.
+- The web, macOS, Linux and iOS send `intersect`. Linux does not count a `transform`: the element counts where the layout put it. `exact check` refuses `intersect` for Android and Windows, and for an iOS app with a `canvas` drawer, `surfaces` or `worlds`. For the rows of a list on Android, [read their keys](#know-which-rows-show). `exact test` accepts it and never runs its action.
 
 ### Pull to refresh
 
@@ -1300,7 +1376,7 @@ component Words:
 - Android does not count a `transform` on a row, on the list or on a box around it. The row counts where the layout put it.
 - Declare `visibleKeys` as `string[]`, or as `number[]` for a `for` with number keys. `exact check` compares the two if the `id` of the list is written in place. If the `id` is computed, keys of the other type are left out, and a development build on the web or Android logs a warning. Read other fields of `scroll` with a second resource.
 - `exact test` has no layout. `scroll` is `none` there.
-- `exact check` refuses `visibleKeys` for iOS, macOS, Linux and Windows. On iOS and macOS, put [`intersect`](#know-when-an-element-comes-into-view) on each row. On Linux, the `scroll` event reports the first row as `firstVisibleKey`.
+- `exact check` refuses `visibleKeys` for iOS, macOS, Linux and Windows. On iOS, macOS and Linux, put [`intersect`](#know-when-an-element-comes-into-view) on each row. On Linux, the `scroll` event also reports the first row as `firstVisibleKey`.
 
 ### Let people swipe a card to delete it
 
@@ -1448,7 +1524,7 @@ component App:
 
 In an app, a screen reader stops once on the row and reads the title and the current value, such as "Language, English". A link reads both as its name, and the chevron is silent. On the web the list keeps its HTML elements. A symbol can stand before the `dl` in a `link` or a `row`. A `dl` with several terms, or with a `display` of its own, keeps your layout.
 
-For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows in one keyed `for` loads only the rows near the screen. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
+For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows loads only the rows near the screen. The rows can come from several keyed `for`s, also inside an `if` or a component, with other content between them. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
 
 ```contract
 component App:
@@ -1527,7 +1603,7 @@ component App:
             Count(value=open)
 ```
 
-- `Count` works on the web and on Android. `exact check` refuses it on iOS, macOS, Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
+- `Count` works on the web, Android, iOS and macOS. `exact check` refuses it on Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
 - `Count` can stand in an `if` or a `match` whose other arm is empty or has a `Count` too.
 - Zero takes no space and is not spoken.
 - In a narrow list the title is cut with an ellipsis and the number keeps every digit.
@@ -1553,7 +1629,7 @@ component App:
       section:
         link href="/notes":
           text "Notes"
-          if page.platform == "web" || page.platform == "android":
+          if page.platform != "linux" && page.platform != "windows":
             Count(value=unread)
           else:
             if unread > 0:
@@ -1594,7 +1670,7 @@ Assigning a different item closes the first dialog and opens a fresh one, which 
 
 To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
 
-This works on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
+This works on the web, iOS, macOS, Android, Linux and Windows and in [terminal apps](platforms/terminal.md). On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets
 
@@ -1680,11 +1756,11 @@ While the editor is open, no line stands between it and its deck. The other line
 - With a `button`, an `input` or another control before the title, the line starts where the row's content does.
 - On the web, a row with a `position` of its own keeps its line at the start of the row's content. So does a row whose absolutely positioned child belongs to a box around the row.
 - On macOS, the line starts at the title in a `"plain"` list. In an `"inset-grouped"` or `"grouped"` list it has the same space at both ends, as in the system's own forms.
-- Android, Linux and Windows draw no lines between rows.
+- Android and Windows draw no lines between rows.
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Both Apple hosts require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
 
@@ -1695,13 +1771,15 @@ component App:
       text "Report.pdf"
 ```
 
-- On Linux, `files` takes paths below `app:/data/` in an app whose `app.ts` uses `exact:http`. Its `grants` need an `fs.read` line that covers them, such as `fs.read app:/data/mail`. Write each path exactly, without `..`, `%` or `\`. One drag carries at most 20 of these files and 512 MiB.
-- On iOS, macOS and Linux, `files` takes JPEG and PNG pictures below `assets/`.
-- `exact check` refuses any other path that it can read in the source, and `exact check android` refuses `files`.
-- The other app always gets a copy. The app's own file stays as it is.
-- If a file is missing on Linux when the drag starts, nothing is dragged. The log of the app names the path.
+- On macOS, iOS and Linux, `files` takes paths below `app:/data/`. Add a line such as `fs.read app:/data/mail` to the `grants` export of `app.ts`. On Linux the app must use `exact:http`.
+- On macOS and iOS you can also drag files below `app:/tmp/` without a grant. A `dropAccept="x-exact/file"` target in the same app can take copies from `app:/data/` and `app:/tmp/`.
+- Write each path exactly, without `..`, `%` or `\`. A computed path works too. One drag carries at most 20 app files. All files in the drag, including bundled pictures, share a 512 MiB limit.
+- All three hosts also take JPEG and PNG pictures below `assets/`. On macOS these go to other apps as file promises. A file target in the same Mac app cannot take a drag that includes one.
+- `exact check` refuses other paths it can read in the source. Android refuses `files`.
+- Give each app file its export name, including the extension. The recipient gets a copy. Omit `effectAllowed` or set it to `"copy"`.
+- If a file is missing or unreadable when the drag starts, nothing is dragged. The app logs the path.
 
-On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools).
+On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools). It can have an `app.ts`, but no collection, native modules, gestures, transitions, animations or transforms.
 
 On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 
@@ -1765,7 +1843,7 @@ On both Apple hosts, `dropAccept="files"` takes any regular file. To take pictur
 
 Text files such as `.txt`, `.csv`, `.json` and `.md` count too. Exact accepts a local file URL or a file representation. For text, the source must offer an attachment, allow opening in place or suggest a filename with an extension. A link or an inline selection of text or HTML does not count.
 
-Dropping two books calls `receive` once with both entries in `e.files`, in order. Pass each `path` to the [same Swift importer as the file picker](../../@main/modules/AUTHORING.md#read-a-picked-file-in-place). The shelf stays highlighted while files copy. A new drag ends the previous hover without cancelling the copy. If any file fails to copy or the target disappears, the app gets no drop and the copies are discarded. Without a Swift reader, the action can read the metadata and Exact deletes the copies after dispatch. With a reader, Exact removes any remaining copies when the session ends.
+Dropping two books calls `receive` once with both entries in `e.files`, in order. Pass each `path` to the [same Swift importer as the file picker](../../@main/modules/AUTHORING.md#read-a-picked-file-in-place). The shelf stays highlighted while files copy. A new drag ends the previous hover without cancelling the copy. If any file fails to copy or the target disappears, the app gets no drop and the copies are discarded. If the app calls no module that requires `fs.read` or `fs.write`, the action can read the metadata and Exact deletes the copies after dispatch. Otherwise Exact removes any remaining copies when the session ends.
 
 Linux does not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
@@ -1789,7 +1867,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. For an in-app drag on iOS, Android or Linux, name one type of your app.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On macOS, Android and Linux, name one type of your app for an in-app drag.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 
@@ -1916,7 +1994,7 @@ See [Motion and gestures](motion.md#gestures) for the gesture clauses, their def
 
 ### Start a pan at one side
 
-On the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
+On iOS, macOS, Android and the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
 
 ```contract
 component App:
@@ -1935,7 +2013,7 @@ component App:
 
 The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
 
-`exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
+Changing the band during a drag affects the next contact. On iOS, a swipe from the edge of a pushed page still gives the system Back gesture priority.
 
 ### Turn a pan off
 
@@ -2029,6 +2107,36 @@ To tell an interruption from a release, add `pointercancel` on the web, iOS, mac
 On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
 
 On iOS, a button, box or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
+
+For handwriting on the web and iOS, bind the four handlers on the drawing pad.
+
+```contract
+component App:
+  state contact = -1
+  state points: PointerSample[512] = []
+  state strokes = 0
+  action start(e: PointerEvent):
+    contact = e.pointerId
+    points = e.samples.slice(0, 512)
+  action move(e: PointerEvent):
+    if contact == e.pointerId:
+      points = points.concat(e.samples.slice(0, 512)).slice(0, 512)
+  action finish(e: PointerEvent):
+    if contact == e.pointerId:
+      strokes = strokes + 1
+      contact = -1
+  action discard:
+    points = []
+    contact = -1
+  view:
+    column gap=12:
+      view aria-label="Pad" width=280 height=240 touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+      text `${strokes} strokes, ${points.length} points in the last one`
+```
+
+Read `e.samples` in an action that takes `e: PointerEvent`. Each `PointerSample` gives `offsetX` and `offsetY` from the pad's inner border and `timeStamp` in milliseconds on the host's clock. A move gives all the measured points in order, including the latest one. Append the list once. A browser without coalesced events gives just the current point.
+
+Start a fresh list on `pointerdown` and keep the event's `pointerId` until that contact ends. A press and a normal lift each give one sample. For a path, keep the first point in each run of identical positions. The pen can pause at a corner or lift at its last position. Commit on lift and clear the unfinished path on cancellation. A cancellation gives an empty list, even when it goes to `pointerup` because the pad has no `pointercancel` handler. The [drawing pad](../../@main/apple/tool/tests/gestures/strokes/app.contract) shows a complete example.
 
 On Android, an element with one of the four events hears a finger, a pen or the main button of a mouse. It keeps the pointer until the end, also outside its bounds. `e.pointerType` is `"touch"`, `"pen"` or `"mouse"`, and `e.pressure` is 0.5 on a screen that can't measure it. `pointermove` comes only during a hold, when the point has changed. Android gathers the moves of a frame, so you usually get one for each frame, with its last point.
 

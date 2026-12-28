@@ -932,7 +932,8 @@ add('releaseDialogs clock throw after reconcileDialogs rolls back modal', 'popov
     document.body.append(pop);
     pop.showPopover();
     if (!pop.matches(':popover-open')) throw Error('Expected open auto popover');
-    // Force /*clock.release*/ (which runs AFTER commitView() and reconcileDialogs()) to throw.
+    // Move the deadline so the clock schedules a new timer after reconciling the dialogs.
+    globalThis.clockNow = 1;
     globalThis.refuseClock = true;
   });
   const verdict = await press(page, 'reveal');

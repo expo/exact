@@ -24,6 +24,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             next_turn: self.engine.next_turn_index(),
             now_ms: self.engine.read_engine().now_ms(),
             position,
+            platform: self.mode.platform().map(str::to_owned),
         }
     }
 
@@ -273,6 +274,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Pick { node, wire }) => Input::Pick {
                 target: label(*node),
                 cancel: wire.is_none(),
+                failed: wire.as_ref().is_some_and(String::is_empty),
             },
             Cause::Event(Event::Press { node } | Event::MousePress { node, .. }) => Input::Press {
                 target: label(*node),

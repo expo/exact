@@ -982,8 +982,8 @@ fn duo_reading_body_tracks_the_strip_without_centering_the_opposite_margin() {
     let app = include_str!("../../../apps/duo-lab/app.contract");
     let start = app.find("style ReadingBody:").unwrap();
     let end = start + app[start..].find("\nstyle ").unwrap();
-    let offsets =
-        &app[app.find("  derive gutter =").unwrap()..app.find("  action choose(").unwrap()];
+    let offsets = &app[app.find("  derive gutter =").unwrap()..];
+    let offsets = &offsets[..offsets.find("  action ").unwrap()];
     let plan = compile(&format!(
         r#"{}
 component App:
@@ -1294,6 +1294,8 @@ fn duo_fold_tab_keeps_the_selected_detail_through_close_and_reopen() {
 mod display_corner;
 #[path = "layout_env_1245/pairs.rs"]
 mod pairs;
+#[path = "layout_env_1245/text_limits.rs"]
+mod text_limits;
 #[path = "layout_env_1245/text_size.rs"]
 mod text_size;
 
@@ -1308,6 +1310,8 @@ mod window;
 
 #[path = "layout_env_1245/owners.rs"]
 mod owners;
+#[path = "layout_env_1245/scroll_padding.rs"]
+mod scroll_padding;
 
 #[path = "layout_env_1245/keyboard_geometry.rs"]
 mod keyboard_geometry;

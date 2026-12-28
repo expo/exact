@@ -222,6 +222,7 @@ pub(super) fn populate_all_sides_for_node(
             .hover_feedback
             .insert(key, (HoverFeedback { node, flags: 1, ..Default::default() }, String::new()));
         sides.sparse.scroll_zooms.insert(key, (ScrollZoom::new(node, 4.), String::new()));
+        sides.sparse.text_size_limits.insert(key, (TextSizeLimit::new(node, 7), String::new()));
         sides.sparse.runtime_vectors.insert(
             key,
             (
@@ -286,7 +287,7 @@ pub(super) fn populate_all_sides_for_node(
         sides
             .menu_commands
             .insert(key, (MenuCommand { node, ..Default::default() }, format!("command-{node}")));
-        sides.system_bars.insert(key, (SystemBars::new(node, 1, 0, 1), String::new()));
+        sides.system_bars.insert(key, (SystemBars::new(node, 1, 0, 1, 0), String::new()));
         sides.scroll_positions.insert(key, (ScrollPosition::new(node, 3, 8., 12.), String::new()));
         let length = sides.texts[&key].1.encode_utf16().count() as u32;
         let mut run = [0; MarkdownRun::LAYOUT_SIZE];

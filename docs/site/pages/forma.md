@@ -222,9 +222,13 @@ Only colours can follow the dial, through the hue and the chroma of `oklch()`:
 
 A token, together with its `pair`, can follow one such dial. A token that replaces a colour role, such as `AccentColor`, cannot follow one yet. `contract forma check` checks the contrast of each `pair` at every value of the dial.
 
-A run-time dial runs on the web, Linux, Android and Windows. `exact check` refuses it on iOS and macOS. A native app saves a kept value with the app's own data, and its first frame has the saved colours.
+A run-time dial works on the web, iOS, macOS, Linux, Android and Windows. A native app saves a kept value with the app's own data, and its first frame has the saved colours.
 
-On Android two places keep one colour, so `exact check android` refuses a token that follows the dial in a `decoration` or an `atom`. The `color` and `backgroundColor` of an `AtomFace` take no such token either: the pill keeps the colours of its declaration. The handles and the highlight of a text selection keep the system's colours.
+On Android, iOS and macOS, use fixed colours for an `atom` and for the `color` and `backgroundColor` of an `AtomFace`. On Android and iOS, a `decoration` also needs a fixed colour. macOS refuses `decorations` on a text field.
+
+Use fixed colours in iOS widgets and Live Activities. If an entry uses a colour token that follows a dial, `exact check ios` names the token.
+
+On Android, the handles and the highlight of a text selection keep the system's colours.
 
 ## Component parameters
 

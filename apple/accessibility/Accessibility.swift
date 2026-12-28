@@ -370,6 +370,9 @@ import UIKit
             setAutomationElements(
               element, role.control ? children() : [], modal: modal as? NSObject)
           }
+          if let boxes = taskElements(self, id) {
+            return [element] + boxes + (atomElements(self, id) ?? [])
+          }
           if let pills = atomElements(self, id) {
             return [element] + (role.hidesChildren ? [] : children()) + pills
           }
@@ -827,3 +830,5 @@ private final class ListedElement: UIAccessibilityElement {
     set { super.accessibilityFrame = newValue }
   }
 }
+
+@inline(__always) private func taskElements(_: some UIView, _: UInt32) -> [Any]? { nil }

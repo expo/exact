@@ -233,6 +233,9 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
     include_str!("navigation/StyleCornerClip.swift"),
     include_str!("../../swift/SnapAreas.swift"),
+    include_str!("../../swift/SnapRests.swift"),
+    include_str!("../../list-placement/AppliedPlacement.swift"),
+    include_str!("../../list-placement/ListPlacement.swift"),
 );
 
 #[test]
@@ -964,6 +967,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
+        "panes/SidebarCount",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();

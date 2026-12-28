@@ -126,7 +126,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : MotionOwner() {
+class SceneState : CanvasOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal var revealResults: RevealResults? = null
     internal val transforms = ExactTransforms()
@@ -819,6 +819,7 @@ class SceneState : MotionOwner() {
                 if (HOVER_LOOK) readHover(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (ACCESS_SETS) readAccessSet(node, buf)
+                if (INTEREST) node.readInterest(buf)
                 if (DESCRIPTIONS) readDescription(node, buf)
                 if (SHARED_ELEMENTS) shared.read(this, node, buf)
                 if (SHORTCUTS) readShortcuts(node, buf)

@@ -336,8 +336,17 @@ impl Modules {
                     } else if pkg == exact_module_schema::local::passkeys::PACKAGE_ID {
                         use exact_module_schema::local::passkeys;
                         let source = std::str::from_utf8(bytes).unwrap();
+                        let source =
+                            select_template(source, passkeys::SUPPORT, calls(passkeys::SUPPORTED));
                         let core = passkeys::CALLS.iter().any(|name| calls(name));
-                        let source = select_template(source, passkeys::CORE, core);
+                        let source = select_template(
+                            &source,
+                            "immediate",
+                            exact_module_schema::local::immediate_passkeys(plan),
+                        );
+                        let source = select_template(&source, passkeys::CORE, core);
+                        let source =
+                            select_template(&source, passkeys::DETAILS, calls(passkeys::SIGNAL));
                         select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
                             .into_bytes()
                     } else if pkg == CLIPBOARD {
@@ -394,12 +403,14 @@ impl Modules {
             });
 
         let shares_files = trusted && crate::outbound::shares_files(plan);
+        let saves_file = trusted && crate::commands::saves_file(plan);
 
         let account = crate::admission::auth::declared(plan);
         let mut account_sources = false;
         let mut account_named = false;
         let needs_app = if account {
             shares_files
+                || saves_file
                 || trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
         } else {
             manifest.get("modules").is_some()
@@ -429,10 +440,9 @@ impl Modules {
             }
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
-            if file_picker || shares_files || !names.is_empty() {
+            if file_picker || shares_files || saves_file || !names.is_empty() {
                 account_sources = account;
                 account_named = account;
-                let saves_file = crate::commands::reaches_command(plan, "saveFile");
                 let handlers: Vec<_> = [
                     (file_picker, "pickFiles"),
                     (saves_file, "saveFile"),
@@ -983,11 +993,23 @@ pub(crate) fn note_refreshes(plan: &Plan, runtime: String) -> String {
     runtime.replace(gates, &format!("moduleRefreshed=new Set(forced);{gates}"))
 }
 
+/// Where a page finds a published file. Every page of a `standalone` app with routes has the root.
+fn address(plan: &Plan, file: &str, standalone: bool) -> String {
+    let routed = standalone && !plan.routes.is_empty();
+    format!("{}{file}", if routed { "/" } else { "./" })
+}
+
+/// The address of the module that loads the others, in an app that has one.
+pub(crate) fn host_address(plan: &Plan) -> Option<String> {
+    let modules = &plan.facts.modules;
+    let used = modules.enabled() && !modules.host.is_empty();
+    used.then(|| address(plan, &modules.host, true))
+}
+
 fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let m = &plan.facts.modules;
-    let routed = !plan.routes.is_empty() && census.embed.is_none() && census.fragment.is_none();
-    let base = if routed { "/" } else { "./" };
-    let import = |file: &str| quote(&format!("{base}{file}"));
+    let standalone = census.embed.is_none() && census.fragment.is_none();
+    let import = |file: &str| quote(&address(plan, file, standalone));
     let bound = crate::resource::comma(m.loaders.iter().map(|(ext, path)| {
         if let Some(batches) = m.split.get(ext) {
             let batches = batches.iter().map(|files| {

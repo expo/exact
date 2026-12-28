@@ -92,6 +92,7 @@ pub(crate) fn extended(plan: &Plan) -> bool {
         })
         || plan.mutations.iter().any(|m| rich(plan, m.ty))
         || has_pointers(plan)
+        || plan.has_pictures()
 }
 fn holds_record(plan: &Plan, mut ty: TypesId) -> bool {
     for _ in 0..=64 {

@@ -102,7 +102,7 @@ open class ExactActivity : CaptureActivity() {
     private var reportedFullyDrawn: Boolean = false
     private lateinit var windowInsets: ExactWindowInsets
     internal var darkMode = false
-    private var activityResumed = false
+    @Volatile private var activityResumed = false
     private var touching = false
     private val clipboard = if (ExactClipboardWriter.selected) {
         ExactClipboardWriter(this, owner, { sessionHandle }, { appHandle })
@@ -147,7 +147,7 @@ open class ExactActivity : CaptureActivity() {
         if (EXACT_WALL_CLOCK) wallClock?.register()
         if (ORIENTATION_LOCK) bindOrientation { owner.scheduleDrain { drainOwner() } }
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
-        bootStartMs = SystemClock.uptimeMillis()
+        bootStartMs = SystemClock.elapsedRealtime()
 
         // Only a UI launch can start these workers. Neither needs window geometry.
         httpTransport = if (appHost != null) {
@@ -635,6 +635,7 @@ open class ExactActivity : CaptureActivity() {
         if (WEB_FRAMES) scene.frames?.pause(true)
         if (::videoHost.isInitialized) videoHost.onPause()
         if (EXACT_LOCAL_CALLS) localCalls?.pauseCalls()
+        if (WIDGET_VALUES) owner.execute { saveWidgetValues(this, sessionHandle) }
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onPauseNativeViewHost()
         worldHost.onPause()
         super.onPause()
@@ -1100,6 +1101,7 @@ open class ExactActivity : CaptureActivity() {
         }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
         deadlineWake.syncOnOwner(h)
+        if (WIDGET_VALUES && !activityResumed) saveWidgetValues(this, h)
         val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
         if (delta != null) {
             val headerBuf = ByteBuffer.wrap(delta).order(ByteOrder.LITTLE_ENDIAN)
@@ -1367,7 +1369,7 @@ open class ExactActivity : CaptureActivity() {
         }
     }
 
-    internal fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
+    internal fun nowMs(): Long = (SystemClock.elapsedRealtime() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
         splashExit.finish()

@@ -312,7 +312,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         data,
         live_times: links
             .selected_columns::<SELECT>()
-            .filter(|_| used.contains_key("prop.datetime") || used.contains_key("prop.start"))
+            .filter(|_| crate::needs_live_time(|key| used.contains_key(key)))
             .map(|columns| {
                 Box::new(crate::live_time::LiveTimes::new(
                     columns,
@@ -923,6 +923,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         reads,
                     });
                 }
+            }
+            #[cfg(exact_localized)]
+            if let Some((_, tag)) = locale.filter(|_| node.parent.is_none()) {
+                locale::root_style(turn, p, site, &node, tag)?;
             }
             if let Some((parent, cut, ..)) = &region {
                 if order[index] == *parent {

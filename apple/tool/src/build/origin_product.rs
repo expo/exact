@@ -8,6 +8,14 @@ const ARCHIVE: &str = "exact_apple_origin";
 pub(super) const START: &str = "_exact_apple_origin_start";
 
 impl OriginArchive {
+    pub(super) fn colour_suffix(self) -> String {
+        selected([
+            (self.code.theme_modes, "-theme-modes"),
+            (self.code.dials, "-dials"),
+        ])
+        .collect()
+    }
+
     pub(crate) fn with_updates(mut self, updates: bool) -> Self {
         self.code.paged |= updates;
         self.code.rereads |= updates;
@@ -72,20 +80,17 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     flags
 }
 
-/// Build the `exact-apple-origin` staticlib archive for a specific target triple (`aarch64-apple-darwin`
-/// on macOS) with the plan's selected scene catalogue (`vectors`, `images`, `native_hints`,
-/// `typography`, `scene_admission`) and return its path (`LLP 1252` Slice 2).
-pub fn build_target_origin_archive_with_options(
+pub(super) fn target_directory(
     out: &Path,
-    envelope: &[u8],
+    selected: OriginArchive,
     timer: bool,
     plan: &CoreArchivePlan,
-) -> Result<(PathBuf, String, String)> {
-    let selected = OriginArchive::for_envelope(envelope)?;
-    let mut flags = target_flags(plan);
+    flags: &[&str],
+) -> PathBuf {
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
+    directory.as_mut_os_string().push(selected.colour_suffix());
     if !flags.is_empty() || plan.debug_info {
         // Each set of choices has a folder of its own, so a change of plan rebuilds nothing else.
         let choices = [
@@ -100,6 +105,24 @@ pub fn build_target_origin_archive_with_options(
             .as_mut_os_string()
             .push(format!("-{}-{}", plan.catalogue, &set[..12]));
     }
+    directory
+        .as_mut_os_string()
+        .push(super::streams::archive_suffix(&plan.event_streams));
+    directory
+}
+
+/// Build the `exact-apple-origin` staticlib archive for a specific target triple (`aarch64-apple-darwin`
+/// on macOS) with the plan's selected scene catalogue (`vectors`, `images`, `native_hints`,
+/// `typography`, `scene_admission`) and return its path (`LLP 1252` Slice 2).
+pub fn build_target_origin_archive_with_options(
+    out: &Path,
+    envelope: &[u8],
+    timer: bool,
+    plan: &CoreArchivePlan,
+) -> Result<(PathBuf, String, String)> {
+    let selected = OriginArchive::for_envelope(envelope)?;
+    let mut flags = target_flags(plan);
+    let directory = target_directory(out, selected, timer, plan, &flags);
     let dir_str = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -122,6 +145,7 @@ pub fn build_target_origin_archive_with_options(
             ]));
         }
     }
+    super::streams::archive(&plan.event_streams, &mut args, &mut flags);
     if plan.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }
@@ -194,6 +218,7 @@ pub(super) fn account_archive<'a>(
         access_focus: hooks.access_focus,
         press_detail: hooks.press_detail,
         pointer_events: hooks.pointer_events,
+        pointer_samples: hooks.pointer_samples,
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
         popover_side: hooks.popover_side,
@@ -251,6 +276,7 @@ pub(super) fn command(
         probe,
         (selected.collection, hooks.clock),
     );
+    directory.as_mut_os_string().push(selected.colour_suffix());
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
     }
@@ -268,6 +294,9 @@ pub(super) fn command(
     }
     if hooks.pointer_events {
         directory.as_mut_os_string().push("-pointer");
+    }
+    if hooks.pointer_samples {
+        directory.as_mut_os_string().push("-samples");
     }
     if hooks.context_events {
         directory.as_mut_os_string().push("-context");
@@ -292,7 +321,7 @@ pub(super) fn command(
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
     }
-    if selected.conditional_pan {
+    if selected.conditional_pan || development {
         directory.as_mut_os_string().push("-conditional-pan");
     }
     if selected.slider_limits {
@@ -303,6 +332,9 @@ pub(super) fn command(
     }
     if selected.text_language {
         directory.as_mut_os_string().push("-language");
+    }
+    if selected.text_size_limit {
+        directory.as_mut_os_string().push("-text-size");
     }
     if selected.bundle_version {
         directory.as_mut_os_string().push("-version");
@@ -328,13 +360,15 @@ pub(super) fn command(
         (hooks.popover_anchor, "exact_popover_anchor"),
         (hooks.background_layers, "exact_background_layers"),
         (hooks.pointer_events, "exact_pointer_events"),
+        (hooks.pointer_samples, "exact_pointer_samples"),
         (hooks.context_events, "exact_context_events"),
         (hooks.button_hints, "exact_advisory"),
         (hooks.access_options, "exact_access_options"),
         (hooks.access_focus, "exact_access_focus"),
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
-        (selected.conditional_pan, "exact_layout_pan"),
+        (selected.text_size_limit, "exact_text_size_limit"),
+        (selected.conditional_pan || development, "exact_layout_pan"),
         (selected.slider_limits, "exact_slider_limits"),
         (selected.suggestions, "exact_suggestions"),
         (selected.bundle_version, "exact_bundle_version"),

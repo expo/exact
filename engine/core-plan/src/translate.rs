@@ -72,12 +72,9 @@ pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
         && fixed
 }
 
-#[cfg(not(exact_core_no_std))]
-impl Links {
-    pub(super) fn measures_fixed(&self, p: &Plan) -> bool {
-        self.native.is_some_and(|t| t.style_snapshot)
-            && p.bindings.iter().any(|b| fixed_position(p, &b))
-    }
+/// The registry writer inspects plans even when its own host cannot draw fixed boxes.
+pub fn uses_fixed(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| fixed_position(p, &b))
 }
 
 /// Only external destinations need the URL launcher.
@@ -221,6 +218,8 @@ fn binding_in<const SELECT: u32>(
                 | Declaration::Paint(_) => Binding::Paint,
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(_) => Binding::Paint,
+                #[cfg(not(exact_core_product))]
+                Declaration::TransformList(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
                 Declaration::Transition(_) => Binding::NoLayout,
                 Declaration::EmptyShadow | Declaration::EmptyAnim(_) | Declaration::Clear => {
@@ -410,7 +409,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
 ) -> Result<LaunchScene<'a>, String> {
     let mut indices = vec![0; p.nodes.len()];
     let mut launch = LaunchScene::new(space);
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(exact_fixed_boxes)]
     let fixed = SELECT & STYLE_MASK != 0 && links.measures_fixed(p);
     for (index, &id) in nodes.iter().enumerate() {
         let n = p.node(id);
@@ -434,7 +433,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
         if SELECT & crate::PROPERTY_WORDS != 0 {
             crate::tags::defaults::<false>(p, &n, &mut rules);
         }
-        #[cfg(not(exact_core_no_std))]
+        #[cfg(exact_fixed_boxes)]
         if fixed && crate::tags::contains_fixed(p, &n) {
             crate::tags::implied(
                 &mut rules,

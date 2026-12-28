@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const BROWSER: &str =
     "AbortController AbortSignal Array ArrayBuffer BigInt BigUint64Array Blob Boolean \
     BroadcastChannel CSS CustomEvent DOMException DataView Date Element Error ErrorEvent Event File \
-    Float32Array Float64Array FontFace Function HTMLDialogElement HTMLElement Headers Image \
-    Infinity InputEvent Int32Array IntersectionObserver Intl JSON Map Math MediaMetadata \
+    Float32Array Float64Array FontFace Function HTMLAnchorElement HTMLDialogElement HTMLElement \
+    Headers Image Infinity InputEvent Int32Array IntersectionObserver Intl JSON Map Math MediaMetadata \
     MessageChannel MessageEvent MouseEvent MutationObserver NaN Node Number Object \
     OffscreenCanvas Promise RangeError ReadableStream Reflect RegExp Request ResizeObserver \
     Response Set ShadowRoot String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams \
@@ -23,8 +23,7 @@ const BROWSER: &str =
 /// calls or a branch that its rows never take still names them. An expression of the app names none.
 const RUNTIME: &str =
     "attachEvent cacheEqual clockDelay complete deriveCache forced heightSpringConfig \
-    hostAdoptionAgrees hostStyleOwner mediaErrorCode regionLoaded regionModule scopeCovered send \
-    windowItemKey windowResolve";
+    hostAdoptionAgrees hostStyleOwner mediaErrorCode regionLoaded regionModule scopeCovered send";
 
 /// The inline scripts of a document that the browser runs, and whether each is a module.
 fn inline(html: &str) -> Vec<(&str, bool)> {
@@ -51,6 +50,7 @@ fn names(script: &str, module: bool) -> [BTreeSet<String>; 2] {
         oxc_span::SourceType::cjs()
     };
     let parsed = oxc_parser::Parser::new(&allocator, script, kind).parse();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let built = oxc_semantic::SemanticBuilder::new()
         .with_build_nodes(true)
         .build(&parsed.program);
@@ -239,6 +239,57 @@ fn bodies_declare_the_items_they_read() {
             let source = format!("{app}{BOARD}");
             let (_dir, built) = crate::tests::build_app(manifest, &source, development);
             assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        }
+    }
+}
+
+/// A list whose rows hold an element builds a row when the row comes into view.
+const LIST: &str = r#"component App:
+  state open = true
+  state rows: string[] = ["a", "b", "c", "d"]
+  action add:
+    rows = rows.concat([`${rows.length}`])
+  view:
+    column:
+      button press=add:
+        text "Add"
+      list listStyle="none" virtualized=true height=96 width=120:
+        for row in rows key=row:
+          view height=24:
+            ROW
+"#;
+
+#[test]
+fn seeded_a_list_helper_without_its_definition_is_refused() {
+    let manifest = r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"}}"#;
+    let row = LIST.replace("ROW", "text row");
+    let flat = LIST.replace(
+        "          view height=24:\n            ROW",
+        "          text row height=24",
+    );
+    let both = ["windowItemKey", "windowResolve"];
+    for (source, development, helpers) in [
+        (&row, true, &both[..]),
+        (&row, false, &both),
+        (&flat, true, &both[..1]),
+        (&flat, false, &both[..1]),
+    ] {
+        let (dir, built) = crate::tests::build_app(manifest, source, development);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let page = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        let read = |page: String| unbound(&[("index.html".to_owned(), page.into_bytes())].into());
+        assert_eq!(read(page.clone()), BTreeMap::new());
+        for helper in both {
+            let used = helpers.contains(&helper);
+            assert_eq!(
+                page.contains(helper),
+                used,
+                "{helper} {development} {source}"
+            );
+            if used {
+                let absent = page.replace(&format!("function {helper}("), "function absent(");
+                assert_eq!(read(absent).keys().collect::<Vec<_>>(), [helper]);
+            }
         }
     }
 }

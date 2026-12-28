@@ -387,3 +387,172 @@ fn a_growing_block_around_an_empty_column_is_laid_out_once() {
     };
     assert_laid_out_once(page, [300., 200.]);
 }
+
+/// Boxes in an item of a column as tall as its content, with sizes and places that follow a height
+/// once it is definite. A basis of `0px` gives the item a definite height, and one of `0%` stands
+/// for `content` there (CSS Flexbox 1 §7.2.3, §9.8). The numbers are Chromium's. Firefox has
+/// those of `0px` only for a ratio in a row itself, and those of `0%` for the others.
+#[test]
+fn an_item_of_a_basis_of_0px_gives_its_content_a_definite_height() {
+    let high = |height| node(sized(LengthValue::Auto, px(height)), vec![]);
+    let with = |edit: &dyn Fn(&mut BoxStyle)| {
+        let mut s = style(Display::Block);
+        edit(&mut s);
+        s
+    };
+    let wraps = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(FlexDirection::Column)
+    };
+    let raised = with(&|s| {
+        s.margin[0] = LengthValue::Auto;
+        s.margin[2] = px(-3.);
+    });
+    let edge = with(&|s| s.padding[2] = px(2.));
+    let boxes = [style(Display::Block), edge, raised.clone()].map(|s| node(s, vec![]));
+    let breaks = node(wraps, boxes.into());
+    let mut repeats = style(Display::Grid);
+    repeats.grid_container.auto_repeat[1] = Some(GridAutoRepeat {
+        at: 0,
+        tracks: vec![GridTrackSize::Length(px(20.))],
+        fit: false,
+    });
+    let repeats = node(repeats, [30., 10., 10., 10.].map(high).into());
+    let wide = with(&|s| {
+        s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        s.flex_shrink = 0.;
+    });
+    let beside_40 = |inside| {
+        let tall = node(sized(px(7.), px(40.)), vec![]);
+        node(flex(FlexDirection::Row), vec![inside, tall])
+    };
+    let row = node(
+        rigid(flex(FlexDirection::Row)),
+        vec![node(wide.clone(), vec![])],
+    );
+    let ratio = beside_40(node(wide.clone(), vec![]));
+    let deeper = beside_40(row);
+    // Each with the box that brings in the cause, and the box to look at: its x, y and width under
+    // `0px`, then under `0%`.
+    let cases = [
+        (breaks, 4, 3, [[150, 0, 150], [0, 0, 300]]),
+        (repeats, 1, 5, [[0, 50, 300], [0, 40, 300]]),
+        (ratio, 2, 3, [[80, 0, 7], [0, 0, 7]]),
+        (deeper, 3, 4, [[80, 0, 7], [0, 0, 7]]),
+    ];
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Column)
+    };
+    for (mut item, cause, at, expected) in cases {
+        for (basis, expected) in [px(0.), LengthValue::Percent(0.)].into_iter().zip(expected) {
+            for grow in [0., 1.] {
+                item.0.flex_basis = basis;
+                item.0.flex_grow = grow;
+                let tree = node(page(300.), vec![item.clone()]);
+                for how in [Lay::Fresh, Lay::FreshInSteps] {
+                    let first = turns(&ConstraintSpace::default(), &tree, &[], how).0;
+                    let (_, place, size, _) = &first[0][at];
+                    let found = [place.x, place.y, size.width];
+                    assert_eq!(
+                        found,
+                        expected.map(units),
+                        "box {at} at a basis of {basis:?}"
+                    );
+                }
+                let (mut with, mut without) = (wide.clone(), style(Display::Block));
+                match cause {
+                    1 => {
+                        with = item.0.clone();
+                        without = with.clone();
+                        without.grid_container = style(Display::Grid).grid_container;
+                    }
+                    4 => with = raised.clone(),
+                    _ => {}
+                }
+                let [with, without] = [with, without].map(|s| Edit::Style(cause, s));
+                let edits = [
+                    without.clone(),
+                    with.clone(),
+                    Edit::Style(0, page(290.)),
+                    without,
+                    Edit::Style(0, page(280.)),
+                    with,
+                ];
+                assert_fresh(tree, &edits);
+            }
+        }
+    }
+}
+
+/// `repeat(auto-fill)` and `repeat(auto-fit)` rows fill a definite height, and the boxes past them
+/// move down. A basis of `0px` makes the height of a column's item definite, one of `0%` does not,
+/// and a row always gives its height to the grid in it. The places are Chromium's; Firefox never
+/// repeats these rows.
+#[test]
+fn repeated_rows_fill_the_height_that_a_basis_of_0px_makes_definite() {
+    let around = |s: BoxStyle, inside: Node| node(s, vec![inside]);
+    let grid = |fit, width, basis| {
+        let mut s = rigid(style(Display::Grid));
+        (s.size[0], s.flex_basis) = (width, basis);
+        s.grid_container.auto_repeat[1] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::Length(px(20.))],
+            fit,
+        });
+        let kids = [30., 10., 10., 10.].map(|h| node(sized(LengthValue::Auto, px(h)), vec![]));
+        node(s, kids.into())
+    };
+    let bases = [px(0.), LengthValue::Percent(0.)];
+    let (fills, stays) = ([0, 20, 40, 50], [0, 20, 30, 40]);
+    // The box that is the item, if it is not the grid itself, and the places under each basis.
+    let cases = [
+        (None, [fills, stays]),
+        (Some(flex(FlexDirection::Column)), [fills, stays]),
+        (Some(flex(FlexDirection::Row)), [fills, fills]),
+        (Some(style(Display::Block)), [stays, stays]),
+    ];
+    let widths = [LengthValue::Auto, LengthValue::Percent(1.)];
+    for ((holder, expected), width, fit) in cases
+        .iter()
+        .flat_map(|case| widths.iter().map(move |width| (case, width)))
+        .flat_map(|(case, width)| [false, true].map(|fit| (case, width.clone(), fit)))
+    {
+        let item = |basis: LengthValue| match holder {
+            None => grid(fit, width.clone(), basis),
+            Some(s) => around(
+                BoxStyle {
+                    flex_basis: basis,
+                    ..s.clone()
+                },
+                grid(fit, width.clone(), LengthValue::Auto),
+            ),
+        };
+        let page = |basis: &LengthValue| {
+            let column = BoxStyle {
+                size: [px(300.), LengthValue::Auto],
+                ..flex(FlexDirection::Column)
+            };
+            around(column, item(basis.clone()))
+        };
+        let first = 2 + usize::from(holder.is_some());
+        for (basis, expected) in bases.iter().zip(expected) {
+            for how in [Lay::Fresh, Lay::FreshInSteps] {
+                let boxes = turns(&ConstraintSpace::default(), &page(basis), &[], how).0;
+                let found = [0, 1, 2, 3].map(|i| boxes[0][first + i].1.y);
+                assert_eq!(
+                    found,
+                    expected.map(units),
+                    "{holder:?} {width:?} {basis:?}, fit: {fit}"
+                );
+            }
+        }
+        let [to_px, to_percent] = bases.clone().map(|b| Edit::Style(1, item(b).0));
+        for (from, edits) in bases
+            .iter()
+            .zip([[to_percent.clone(), to_px.clone()], [to_px, to_percent]])
+        {
+            assert_fresh(page(from), &edits);
+        }
+    }
+}

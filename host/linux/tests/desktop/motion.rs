@@ -184,6 +184,181 @@ fn seeded_moved_box_takes_the_press_where_it_is_drawn() {
     stage.expect((1., [150., 40.], 200., 0x0000ffff));
 }
 
+const AWNING: &str = r##"keyframes sway:
+  0% transform="skewX(-3deg) scaleY(1.06)"
+  35% transform="skewX(2deg) scaleY(1)"
+  65% transform="skewX(-1deg) scaleY(1)"
+  100% transform="skewX(0deg) scaleY(1)"
+
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column width=400 height=300 padding=20:
+      button(testId="card", press=toggle, appearance="none", padding=0, width=200, height=200, background-color="#ff0000", transform-origin="50% 0", MOTION):
+        text "Awning"
+"##;
+
+impl Stage {
+    /// A box of 200 by 200 at (20, 20) is drawn with this matrix about the middle of its top.
+    #[track_caller]
+    fn sheared(&self, [a, b, c, d]: [f32; 4]) {
+        for (x, y) in [(0., 0.), (200., 0.), (0., 200.), (200., 200.)] {
+            let widget = self.widget();
+            let seen = widget.compute_point(&self.state.fixed, &Point::new(x, y));
+            let seen = seen.unwrap();
+            let (left, top) = (x - 100., y);
+            let want = [120. + a * left + c * top, 20. + b * left + d * top];
+            assert!(
+                (seen.x() - want[0]).abs() < 0.02 && (seen.y() - want[1]).abs() < 0.02,
+                "({x}, {y}) is at {seen:?}, not {want:?}"
+            );
+        }
+    }
+
+    /// Whether the page shows the awning's red at each place.
+    fn red<const N: usize>(&self, places: [(usize, usize); N]) -> [bool; N] {
+        self.pixels(places).map(|pixel| pixel == [0, 0, 255, 255])
+    }
+
+    /// The blue, green, red and alpha that the page shows at each place.
+    fn pixels<const N: usize>(&self, places: [(usize, usize); N]) -> [[u8; 4]; N] {
+        let page = self.state.fixed.upcast_ref::<Widget>();
+        let (wide, high) = (page.width(), page.height());
+        let snapshot = gtk4::Snapshot::new();
+        gtk4::WidgetPaintable::new(Some(page)).snapshot(&snapshot, wide.into(), high.into());
+        let renderer = gsk::CairoRenderer::new();
+        renderer.realize(None::<&gdk::Surface>).unwrap();
+        let area = gtk4::graphene::Rect::new(0., 0., wide as f32, high as f32);
+        let picture = renderer.render_texture(snapshot.to_node().unwrap(), Some(&area));
+        renderer.unrealize();
+        let row = wide as usize * 4;
+        let mut pixels = vec![0; row * high as usize];
+        picture.download(&mut pixels, row);
+        places.map(|(x, y)| pixels[y * row + x * 4..][..4].try_into().unwrap())
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_sheared_box_takes_the_press_where_it_is_drawn() {
+    let tan = |degrees: f32| degrees.to_radians().tan();
+    let still = |list: &str| AWNING.replace("MOTION", &format!("transform=\"{list}\""));
+    let stage = Stage::open(&still("skewX(-30deg) scaleY(1.06)"), "card", 0, true);
+    stage.sheared([1., 0., tan(-30.) * 1.06, 1.06]);
+    // Its foot is 122 px to the left.
+    assert!(stage.hits(30., 200.) && stage.hits(80., 228.));
+    assert!(!stage.hits(210., 200.));
+    // Its top right corner has stayed, and its lower right corner has left a gap.
+    assert_eq!(
+        stage.red([(216, 21), (210, 200), (222, 21)]),
+        [true, false, false]
+    );
+    assert_eq!(stage.red([(90, 228), (106, 228)]), [true, false]);
+    drop(stage);
+    // The list comes after the box's own turn.
+    let source = still("skewX(30deg)\", rotate=\"90deg");
+    let stage = Stage::open(&source, "card", 0, true);
+    stage.sheared([0., 1., -1., tan(30.)]);
+    drop(stage);
+    let stage = Stage::open(&still("matrix(0, 1, 2, 0, 0, 0)"), "card", 0, true);
+    stage.sheared([0., 1., 2., 0.]);
+    drop(stage);
+    // A matrix without an inverse draws nothing.
+    let stage = Stage::open(&still("skewX(45deg) scaleX(0)"), "card", 0, true);
+    assert!(!stage.widget().is_mapped() && !stage.hits(120., 100.));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_awning_sways_by_its_angles() {
+    let sway = |easing: &str| {
+        let motion = format!("animation=(open ? \"sway 1s {easing} both\" : \"none\")");
+        AWNING.replace("MOTION", &motion)
+    };
+    let mut stage = Stage::open(&sway("linear"), "card", 1, true);
+    stage.next();
+    stage.at(10.);
+    stage.sheared([1., 0., -0.055552, 1.06]);
+    // Halfway to the second stop: the tangents and not the angles would give -0.010316.
+    stage.at(10.175);
+    stage.sheared([1., 0., -0.008989, 1.03]);
+    // The lower corners, at 20 - 1.8 and 220 - 1.8.
+    let foot = [(17, 224), (19, 224), (216, 224), (219, 224)];
+    assert_eq!(stage.red(foot), [false, true, true, false]);
+    stage.at(11.);
+    stage.sheared([1., 0., 0., 1.]);
+    assert_eq!(stage.player.step(11.), None);
+    drop(stage);
+    // Chrome's own matrix a quarter of the way, from `transform-chrome.tsv`.
+    let mut stage = Stage::open(&sway("ease-out"), "card", 1, true);
+    stage.next();
+    stage.at(10.);
+    stage.at(10.25);
+    stage.sheared([1., 0., 0.024721, 1.00713]);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_changed_list_moves_by_its_angle_and_takes_the_press() {
+    // Without a value the box still has a place to come from and to go to.
+    for rest in ["\"none\"", "none"] {
+        let motion = format!(
+            "transform=(open ? \"skewX(-60deg)\" : {rest}), transition=\"transform 1s linear\""
+        );
+        let mut stage = Stage::open(&AWNING.replace("MOTION", &motion), "card", 2, true);
+        let half = [1., 0., -(30f32.to_radians().tan()), 1.];
+        stage.next();
+        stage.at(10.);
+        stage.sheared([1., 0., 0., 1.]);
+        stage.at(10.5);
+        stage.sheared(half);
+        assert!(stage.hits(30., 200.) && !stage.hits(210., 200.));
+        // Halfway back it takes half the time, from where it is on screen.
+        stage.next();
+        stage.wait();
+        stage.sheared(half);
+        stage.at(20.);
+        stage.at(20.25);
+        stage.sheared([1., 0., -(15f32.to_radians().tan()), 1.]);
+        stage.at(20.5);
+        stage.sheared([1., 0., 0., 1.]);
+        assert_eq!(stage.player.step(20.5), None);
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_list_is_at_its_end_at_once_with_animations_off() {
+    let settings = gtk4::Settings::default().unwrap();
+    let upright = [1., 0., 0., 1.];
+    let list =
+        "transform=(open ? \"skewX(-60deg)\" : \"none\"), transition=\"transform 1s linear\"";
+    let mut stage = Stage::open(&AWNING.replace("MOTION", list), "card", 1, true);
+    stage.next();
+    stage.at(10.);
+    stage.at(10.5);
+    settings.set_gtk_enable_animations(false);
+    stage.wait();
+    stage.sheared([1., 0., -(60f32.to_radians().tan()), 1.]);
+    assert_eq!(stage.player.step(10.5), None);
+    settings.set_gtk_enable_animations(true);
+    drop(stage);
+    let lean = AWNING.replace("skewX(0deg)", "skewX(45deg)");
+    for (count, end) in [("both", [1., 0., 1., 1.]), ("infinite both", upright)] {
+        let motion = format!("animation=\"sway 1s linear {count}\"");
+        let stage = Stage::open(&lean.replace("MOTION", &motion), "card", 0, true);
+        stage.at(10.);
+        stage.at(10.175);
+        stage.sheared([1., 0., -0.008989, 1.03]);
+        settings.set_gtk_enable_animations(false);
+        stage.wait();
+        stage.sheared(end);
+        settings.set_gtk_enable_animations(true);
+    }
+}
+
 const KEYFRAMES: &str = r##"keyframes turn:
   from rotate="0deg" scale=1 translate="0 0" opacity=0 background-color="#000000"
   to rotate="180deg" scale="1.5 0.5" translate="10px 50%" opacity=1 background-color="#ffffff"
@@ -297,6 +472,19 @@ component App:
       text "After" testId="after"
 "##;
 
+fn hidden_from_assistive_technology(widget: &Widget) -> bool {
+    use gtk4::ffi;
+    // GTK's variadic check takes a `gboolean` and returns an owned mismatch.
+    let mismatch: Option<glib::GString> = unsafe {
+        glib::translate::from_glib_full(ffi::gtk_test_accessible_check_state(
+            widget.upcast_ref::<gtk4::Accessible>().as_ptr(),
+            ffi::GTK_ACCESSIBLE_STATE_HIDDEN,
+            glib::ffi::GTRUE,
+        ))
+    };
+    mismatch.is_none()
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_gone_box_plays_its_exit_out_of_the_layout() {
@@ -307,6 +495,7 @@ fn seeded_gone_box_plays_its_exit_out_of_the_layout() {
     stage.at(5.);
     stage.expect(start);
     assert!(stage.hits(50., 60.) && card.grab_focus());
+    assert!(!hidden_from_assistive_technology(&card));
     stage.next();
     stage.wait();
     // The rest of the page has moved, and nothing reaches the box.
@@ -319,6 +508,7 @@ fn seeded_gone_box_plays_its_exit_out_of_the_layout() {
     assert_eq!(bounds.unwrap().y(), 40.);
     assert!(!stage.hits(50., 60.) && !card.grab_focus());
     assert!(gtk4::prelude::GtkWindowExt::focus(&stage.state.window).is_none());
+    assert!(hidden_from_assistive_technology(&card));
     // Its container has shrunk and does not cut it off.
     assert_eq!((parent.width(), parent.height()), (200, 0));
     assert_eq!(parent.overflow(), gtk4::Overflow::Visible);
@@ -598,6 +788,100 @@ fn seeded_arrow_keys_pass_over_a_tab_on_its_way_out() {
     assert!(first.is_focus());
 }
 
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_exit_is_cut_off_by_its_scroller_while_the_next_row_moves_up() {
+    let source = r##"keyframes leave:
+  from opacity=1 translate="0 0"
+  to opacity=0 translate="-200px 0"
+
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column width=400 height=300:
+      button "Toggle" testId="go" press=toggle height=40
+      scroll width=200 height=150 margin-left=100:
+        if shown:
+          view testId="card" width=200 height=100 background-color="#ff0000" -exact-exit-animation="leave 1000ms linear both"
+        button "Row" press=toggle width=200 height=40 appearance="none"
+"##;
+    let mut stage = Stage::open(source, "card", 1, true);
+    // Left of the scroller, its left half, and its right half.
+    let places = [(50, 110), (150, 110), (250, 110)];
+    let (none, red) = ([0; 4], [0, 0, 255, 255]);
+    assert_eq!(stage.pixels(places), [none, red, red]);
+    stage.next();
+    stage.at(10.);
+    assert_eq!(stage.pixels(places), [none, red, red]);
+    // The row has the box's place at once, and takes the press through the box.
+    let row = stage.state.fixed.pick(250., 50., PickFlags::DEFAULT);
+    let row = row.and_then(|w| w.ancestor(Button::static_type()));
+    let bounds = row.unwrap().compute_bounds(&stage.state.fixed).unwrap();
+    assert_eq!((bounds.x(), bounds.y()), (100., 40.));
+    stage.at(10.5);
+    let [outside, half, right] = stage.pixels(places);
+    assert_eq!((outside, right), (none, none));
+    assert!(
+        (126..=129).contains(&half[2]) && half[2] == half[3],
+        "{half:?}"
+    );
+    assert_eq!(stage.player.step(11.), None);
+    stage.wait();
+    assert_eq!(stage.pixels(places), [none; 3]);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_element_removed_ten_times_leaves_no_widget_behind() {
+    fn count(w: &Widget) -> usize {
+        let children = std::iter::successors(w.first_child(), Widget::next_sibling);
+        1 + children.map(|w| count(&w)).sum::<usize>()
+    }
+    let source = EXIT.replace("step == 0", "step % 2 == 0");
+    let source = source.replace("step < 2", "step < 99");
+    // Each exit is over before the element returns, or ten play at once.
+    for pause in [2., 0.01] {
+        let mut stage = Stage::open(&source, "card", 20, true);
+        let page = stage.state.fixed.clone().upcast::<Widget>();
+        let before = count(&page);
+        let mut now = 10.;
+        for _ in 0..10 {
+            for _ in 0..2 {
+                stage.next();
+                stage.player.step(now);
+                now += pause;
+            }
+        }
+        assert_eq!(count(&page) > before, pause < 1.);
+        assert_eq!(stage.player.step(now + 1.), None);
+        assert_eq!(count(&page), before);
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_exit_does_not_outlive_a_plain_box_around_it() {
+    // A plain box has no widget of its own. Both leave together.
+    let row = "          if step == 0:\n";
+    for around in ["column", "column role=\"listitem\""] {
+        let inside = format!("{row}           {around}:\n            text \"Beside\"\n");
+        let mut stage = Stage::open(&EXIT.replace(row, &inside), "card", 1, true);
+        stage.next();
+        assert!(stage.widget().root().is_none(), "{around}");
+    }
+    // The plain box leaves while the exit in it plays.
+    let source = EXIT.replace(" transition=\"opacity 1s\"", "");
+    let mut stage = Stage::open(&source, "card", 2, true);
+    stage.next();
+    stage.at(10.);
+    assert!(stage.widget().root().is_some());
+    stage.next();
+    assert!(stage.widget().root().is_none());
+    assert_eq!(stage.player.step(10.1), None);
+}
+
 fn until(stage: &Stage, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
@@ -648,6 +932,20 @@ fn seeded_player_ticks_only_while_a_box_moves_in_a_shown_window() {
     let stage = Stage::open(&source, "spinner", 0, false);
     until(&stage, || !stage.player.ticks());
     assert!(!stage.player.idle());
+    let list =
+        r#"transform=(open ? "skewX(40deg)" : "none"), transition="transform 600s steps(2)""#;
+    let keyframes = r#"animation="sway 600s steps(2) infinite""#;
+    for (motion, presses) in [(keyframes, 0), (list, 1)] {
+        let source = AWNING.replace("MOTION", motion);
+        let mut stage = Stage::open(&source, "card", presses, false);
+        if presses == 1 {
+            assert!(stage.player.idle());
+            stage.next();
+            assert!(stage.player.ticks());
+        }
+        until(&stage, || !stage.player.ticks());
+        assert!(!stage.player.idle(), "{motion}");
+    }
 }
 
 #[gtk4::test]

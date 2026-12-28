@@ -639,7 +639,7 @@ pub fn eval_ops<'a>(
             Some(LengthValue::Calc(intern_calc(if signed {
                 expr
             } else {
-                at_least_zero(expr)?
+                expr.at_least_zero()
             })))
         }
         MathOp::Viewport(axis, n) => clamp_px(vp_basis(axis, env.viewport) * n / 100.0, signed),
@@ -724,11 +724,6 @@ fn zero_percent(px: f32) -> CalcValue {
     .into()
 }
 
-fn at_least_zero(value: CalcValue) -> Option<CalcValue> {
-    let zero = CalcValue::Linear(CalcExpression::default());
-    CalcValue::compare(CalcFunction::Max, vec![zero, value]).ok()
-}
-
 // Evaluate all terms before narrowing a length or clamping a size.
 fn expression(
     ops: &[MathOp],
@@ -761,7 +756,7 @@ fn expression(
     } else if signed {
         calc
     } else {
-        at_least_zero(calc)?
+        calc.at_least_zero()
     };
     Some(LengthValue::Calc(intern_calc(val)))
 }
@@ -786,6 +781,9 @@ pub(super) struct BoxMath {
     lines: Option<LineHeight>,
     /// The font of the box being solved, when `lines` reads it.
     font: Option<FontSize>,
+    /// The text size category that limits the box being solved, or zero.
+    #[cfg(exact_text_limit)]
+    limit: u16,
     pub root: BodyFont,
     pub before: Option<BodyFont>,
     pub(super) nodes: BTreeSet<SlotId>,
@@ -845,6 +843,8 @@ pub fn with_math(
             resolve: resolver,
             lines: None,
             font: None,
+            #[cfg(exact_text_limit)]
+            limit: 0,
             root: BodyFont::default(),
             before: None,
             nodes,
@@ -914,6 +914,10 @@ impl CoreLayoutDriver {
         }
         let measurer = &self.measurer;
         let line = math.lines.zip(math.font);
+        #[cfg(exact_text_limit)]
+        let root = math.root.limited(math.limit);
+        #[cfg(not(exact_text_limit))]
+        let root = math.root;
         let line = line.map(|(height, font)| move || height(&measurer.borrow(), font));
         let input = MathEnv {
             input_px,
@@ -921,7 +925,7 @@ impl CoreLayoutDriver {
             pane: slot.and_then(|s| self.observations.as_ref()?.queries.get(&s)),
             rtl: self.math_slot.is_some_and(|(_, rtl)| rtl),
             document: &env,
-            root_font: math.root.points(),
+            root_font: root.points(),
             font: None,
             local,
             regional: reader.and_then(|r| r.regions.as_deref()),
@@ -1012,6 +1016,11 @@ impl CoreLayoutDriver {
         let present = self.math.is_some() && has_math(style);
         self.set_math_tracked(slot, present);
         let math = self.math.as_deref_mut().filter(|_| present);
+        #[cfg(exact_text_limit)]
+        let math = math.map(|math| {
+            math.limit = style.text_limit();
+            math
+        });
         if let Some(math) = math.filter(|m| m.lines.is_some()) {
             math.font = Some(font_size(LayoutKind::Text, style));
         }

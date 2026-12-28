@@ -640,7 +640,7 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         a11y_kt.contains("exposed(virtualViewId)?.takeIf { !it.isDisabled && !it.isPointerNone }")
     );
     assert!(build_sh.contains("Java_exact_android_HrefNative_*;"));
-    assert!(build_sh.contains("proguard-hrefs.pro"));
+    assert!(build_sh.contains("$has_hrefs:hrefs\" \""));
     assert!(canvas_kt.contains("scene.transforms.dx(child) + (cgt?.tx ?: 0f)"));
     assert!(hit_kt.contains("val offX = root.shownX + colX + scene.transforms.dx(root)"));
     assert!(video_kt.contains("+ scene.transforms.dx(child)"));
