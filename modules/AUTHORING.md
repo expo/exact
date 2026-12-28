@@ -6497,12 +6497,22 @@ Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
-For **Spotlight results** in a standalone iOS or macOS app, let one
-Swift provider map the selected item to a route. Add
-`requires app.spotlight` to its `module.contract` and include
-`"app.spotlight"` in the app's `grants`. Use the module in Contract as
-you would for indexing. On the module class, implement the following
-method for an app with routes `/` and `/article/:id`.
+For **Spotlight results** in a standalone iOS or macOS app without
+collections (and on iOS, without Canvas drawers in `data/`, `surfaces`
+or `worlds`), let one Swift provider map the selected item to a route.
+Add `requires app.spotlight` to its `module.contract` and include
+`"app.spotlight"` in the app's `grants`. Only one module in the app can
+require this grant.
+
+Other hosts refuse a module that requires `app.spotlight`. In an app
+that also runs there, call it under
+`if page.platform == "ios" || page.platform == "macos":` with `page`
+from [`exactPage()`](BUILTINS.md).
+
+Use the module in Contract, for example by calling an operation that
+indexes an article. On iOS and macOS, `exact check` refuses the grant
+if the app does not use the module. Then implement the following method
+on the module class, here for an app with routes `/` and `/article/:id`.
 
 ```swift
 static func spotlightRoute(for identifier: String) -> String {

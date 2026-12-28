@@ -2398,7 +2398,7 @@ The fields of each record, in order, with each field's Contract type.
 | `KeyboardGeometryEvent` | `height: number` |
 | `DragEvent` | `offsetX: number`, `offsetY: number`, `files: Picked[]` (on `drop` only), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `types: string[]`, `items: DragDataItem[]`, `dropEffect: string` (`"none"`, `"copy"` or `"move"`) |
 | `DragDataItem` | `index: number`, `type: string`, `data: string` |
-| `ReorderEvent` | `from: string`, `to: string` |
+| `ReorderEvent` | `from: string`, `to: string`, `dropEffect: string` (`"move"`, or `"copy"` on macOS when a person holds Option as they drop a [grip with `effectAllowed="copyMove"`](interactions.md#drag-and-drop)) |
 | `ListActionEvent` | `keys: string[]` |
 | `ClipboardEvent` | `text: string`, `files: Picked[]`, `html: string?` |
 | `ToggleEvent` | `oldState: string`, `newState: string` |
