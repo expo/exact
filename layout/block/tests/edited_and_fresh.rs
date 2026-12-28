@@ -60,6 +60,10 @@ mod shown_again;
 mod shown_items;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
+#[path = "edited_and_fresh/unloaded_images.rs"]
+mod unloaded_images;
+#[path = "edited_and_fresh/unread_texts.rs"]
+mod unread_texts;
 #[path = "edited_and_fresh/wrappers.rs"]
 mod wrappers;
 #[path = "edited_and_fresh/wrapping_columns.rs"]
@@ -177,7 +181,7 @@ enum Edit {
     AtOnce(Vec<Edit>),
 }
 
-type Boxes = Vec<(NodeKey, LayoutPoint, LayoutSize, LayoutRect)>;
+type Boxes = Vec<(NodeKey, LayoutPoint, LayoutSize, (LayoutRect, Baselines))>;
 
 fn boxes(
     job: &LayoutSession,
@@ -188,7 +192,7 @@ fn boxes(
 ) {
     let id = job.published_child(id);
     let children: Vec<_> = job.arena().with(id, |f| {
-        out.push((f.node, at, f.size, f.overflow));
+        out.push((f.node, at, f.size, (f.overflow, f.baselines)));
         placed.push((f.node, id));
         f.children.iter().copied().collect()
     });

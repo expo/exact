@@ -98,7 +98,8 @@ pub(crate) fn window_sources(
             return Err("duplicate Linux data source".into());
         }
         if matches!(name, "exactPage" | "exactViewport") {
-            if !provider.data_commands() && !plan.split_source(source.name) {
+            let window = provider.data_commands() || super::module_commands(app, plan);
+            if !window && !plan.split_source(source.name) {
                 return Err("Linux window facts require a window presenter".into());
             }
             ids.insert(id);
