@@ -112,8 +112,8 @@ pub use host_commands::FrameCommand;
 pub use host_commands::TicketTarget;
 #[cfg(not(exact_core_no_std))]
 pub use host_commands::{
-    EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
-    TextRange, TextReplacement,
+    scroll_delta, EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition,
+    ShareRequest, TextRange, TextReplacement, NO_DOCUMENT_SCROLLER,
 };
 #[cfg(exact_live_reads)]
 mod feeds;
@@ -1431,6 +1431,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
     fn next_limit(&mut self) -> Option<String> {
+        if core::mem::take(&mut self.log.no_page) {
+            return Some(NO_DOCUMENT_SCROLLER.into());
+        }
         let limits = self.log.refused.iter().filter_map(|(_, reason)| {
             let refusal::Reason::Action(action) = reason else {
                 return None;

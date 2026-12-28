@@ -984,6 +984,11 @@ impl Collecting {
         })
     }
 
+    /// Restore the installation's saved answers before the collection publishes its first rows.
+    pub fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
+        self.open_selected_with(url, |engine, url| engine.open_kept(url, kept))
+    }
+
     /// Open with account-keyed `keep` answers (`LLP 1172.009` step 3) without linking any auth crate.
     pub fn open_kept_for_account(
         &mut self,

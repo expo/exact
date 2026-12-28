@@ -82,6 +82,10 @@ exact-origin-state = { path = "../../engine/origin-state" }
 [target.'cfg(exact_app_download)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
 
+[target.'cfg(exact_activities)'.dependencies]
+exact-js-value = { path = "../../js/value" }
+serde_json = "1"
+
 [target.'cfg(exact_app_secrets)'.dependencies]
 exact-grants = { path = "../../grants" }
 
@@ -130,6 +134,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_image_sizes)',
   'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_activities)',
   'cfg(exact_app_secrets)',
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
@@ -213,6 +218,8 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
   'cfg(exact_reveal_results)',
+  'cfg(exact_scroll_metrics)',
+  'cfg(exact_page_scroll)',
   'cfg(exact_android_placement)',
   'cfg(exact_android_child_order)',
   'cfg(exact_no_gestures)',

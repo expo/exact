@@ -526,7 +526,7 @@ fn prepare_apple(engine: &mut Interim) {
 
 /// # Safety
 /// The caller exclusively owns this live standalone session for the turn.
-#[cfg(all(any(exact_wall_clock, all(test, unix)), not(exact_apple_canvas)))]
+#[cfg(any(exact_wall_clock, all(test, unix)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_refresh_wall_clock(raw: *mut core::ffi::c_void) -> bool {
     let session = &mut *raw.cast::<crate::Session>();

@@ -132,6 +132,12 @@ fun main() {
     finder.setProps(mapOf("src" to unused))
     check(reason() == "expired" && view.children.isEmpty())
 
+    CameraManager.ready = false
+    open("environment")
+    val opening = checkNotNull(CameraManager.last)
+    opening.callback.onError(opening, 1)
+    check(reason() == "failed" && opening.closed) { "An error before onOpened left the camera open" }
+    CameraManager.ready = true
     open("environment")
     val failed = checkNotNull(CameraManager.last)
     failed.callback.onError(failed, 1)

@@ -817,7 +817,9 @@ component App:
         }
         for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
             expected.remove(key);
-            let reads = apple || host == AdmissionHost::Gtk && key == "stdlib.rangeFrame";
+            let reads = apple
+                || host == AdmissionHost::Gtk
+                || host == AdmissionHost::AndroidCanvas && key == "stdlib.scrollMetrics";
             assert_eq!(lookup(key).is_some(), reads, "{key}");
             if reads {
                 expected.insert(key.into());
