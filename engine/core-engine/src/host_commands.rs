@@ -191,6 +191,8 @@ pub enum EditorCommand {
         ticket: u32,
     },
     Replace(Box<TextReplacement>),
+    /// A Markdown command and its argument.
+    Format(Box<[String; 2]>),
 }
 
 impl EditorCommand {
@@ -218,6 +220,7 @@ impl EditorCommand {
                 }
             }
             (TextMethod::RangeText, args) => Self::Replace(replacement(args)?),
+            (TextMethod::Format, args) => Self::Format(format_words(args)?),
             _ => return None,
         };
         Some((id.to_owned(), edit))
@@ -269,10 +272,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
             ))
         }
         ("setRangeText", args) => Some(ReplaceText(id, replacement(args)?)),
-        ("format", [command, argument @ ..]) => {
-            let words = [command.as_str()?, optional_word(argument, "")?];
-            Some(Format(id, Box::new(words.map(str::to_owned))))
-        }
+        ("format", args) => Some(Format(id, format_words(args)?)),
         #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
         ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
             Some(SeekMedia(id, second.to_bits()))
@@ -293,6 +293,12 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         }
         _ => None,
     }
+}
+
+fn format_words(args: &[Value]) -> Option<Box<[String; 2]>> {
+    let (command, argument) = args.split_first()?;
+    let words = [command.as_str()?, optional_word(argument, "")?];
+    Some(Box::new(words.map(str::to_owned)))
 }
 
 fn optional_word<'a>(args: &'a [Value], default: &'a str) -> Option<&'a str> {
@@ -453,12 +459,15 @@ fn reveal<const DATA: bool, const SELECT: u32>(
                 _ => return None,
             };
             let smooth = matches!(position, RevealPosition::Align { smooth: true, .. });
-            let block = block.as_str().unwrap_or("start");
+            let align = [
+                block.as_str().unwrap_or("start"),
+                inline.as_str().unwrap_or("nearest"),
+            ];
             let (row, offset) = session
                 .reveal_row(
                     name.as_str()?,
                     key,
-                    block,
+                    align,
                     outer,
                     offset.as_number(),
                     smooth,
@@ -818,13 +827,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             last = Some((slot, *position));
         }
-        if let (Some((slot, RevealPosition::Align { block, smooth, .. })), Some(session)) =
-            (last, self.session.as_mut())
+        if let (
+            Some((
+                slot,
+                RevealPosition::Align {
+                    block,
+                    inline,
+                    smooth,
+                },
+            )),
+            Some(session),
+        ) = (last, self.session.as_mut())
         {
-            let block = ["start", "center", "end", "nearest"][usize::from(block)];
+            let align = [block, inline]
+                .map(|edge| ["start", "center", "end", "nearest"][usize::from(edge)]);
             // If the list refuses the rows it needs there, the clip still moves and its report
             // asks for them again.
-            let _ = session.prepare_reveal(slot, block, smooth);
+            let _ = session.prepare_reveal(slot, align, smooth);
         }
     }
 

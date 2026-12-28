@@ -526,7 +526,9 @@ for option in \
     "$has_event_streams:--cfg exact_event_streams --cfg exact_packaged_streams" \
     "$has_socket_streams:--cfg exact_socket_streams" \
     "$has_page:--cfg exact_page" \
+    "$has_delivery_refusals:--cfg exact_update_refusals" \
     "$has_collection:--cfg exact_collection" \
+    "$has_frame_counts:--cfg exact_frame_counts" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
     "$has_resize:--cfg exact_geometry_observers" \
@@ -747,12 +749,14 @@ for option in \
     "$has_clipboard_png:png:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_delivery:delivery:Java_exact_android_ExactDelivery_bindRelease;" \
+    "$((has_delivery * has_delivery_refusals)):refusals:Java_exact_android_RefusalNative_*;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
+    "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
@@ -1213,6 +1217,7 @@ for f in "$host_dir"/*.kt; do
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \
         "$has_player_events:media/PlayerReports.kt" \
+        "$has_frame_counts:timing/FrameCounts.kt" \
         "$has_media_seek:media/MediaSeek.kt" \
         "$has_motion_transaction:motion/MotionTransaction.kt" \
         "$has_audio_level:audio/PlaybackLevel.kt" \
@@ -1349,7 +1354,7 @@ fi
 if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
 fi
-[ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt
+[ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt "$host_dir/delivery/refusals/$refusals_source"
 if [ "$has_local_calls" = 1 ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"
     if [ "$has_native_views" = 0 ]; then

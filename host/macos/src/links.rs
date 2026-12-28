@@ -346,6 +346,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
+    if selected.source_pictures {
+        exact_apple_tool::build::images::link_source_pictures(
+            &mut header,
+            &mut swift,
+            true,
+            selected.archive_plan.images,
+            selected.account.is_some(),
+        );
+    }
     emit_canonical_links(selected, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
@@ -461,7 +470,11 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                     "void *, uint64_t, uint32_t, ExactNavigationClearance *" => "let exact_session_navigation_clearance";
             }
         } else {
-            let suffix = optional(commands, "_dialogs");
+            let suffix = if commands {
+                "_dialogs"
+            } else {
+                optional(selected.back_guards, "_back_guards")
+            };
             let entry = format!("{prefix}{create}{suffix}");
             header.push_str(&format!(
                 "void *{entry}(const uint8_t *, size_t, uint64_t, float, float, float, {measure}, void *);\n"
@@ -1182,6 +1195,9 @@ const IMAGE_LOAD: &str = include_str!("../../../apple/swift/ImageLoad.swift");
 pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
     use sha2::Digest;
     hash.update(IMAGE_PIXELS);
+    hash.update(include_str!(
+        "../../../apple/image-pipeline/SourcePictures.swift"
+    ));
     hash.update(image_loader_swift(true, true));
     hash.update(IMAGE_LOAD);
 }
@@ -1227,9 +1243,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     }
     if selected.archive_plan.images {
         swift.push_str(IMAGE_PIXELS);
-        swift.push_str(&image_loader_swift(
+        swift.push_str(&exact_apple_tool::build::images::image_readers(
             selected.image_data,
             selected.image_cache_only,
+            selected.source_pictures,
         ));
         swift.push_str(include_str!("../swift/ImageReports.swift"));
 
@@ -1264,11 +1281,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         let (size_fn, result, convert) = if selected.worker_engine {
             ("exact_worker_image_sizes_try".to_owned(), "int32_t", "")
         } else {
-            let prefix = if selected.origin {
-                "exact_origin_view_"
-            } else {
-                selected.session_prefix()
-            };
+            let prefix = selected.view_prefix();
             (format!("{prefix}image_sizes"), "bool", " ? 1 : 0")
         };
         header.push_str(&format!(

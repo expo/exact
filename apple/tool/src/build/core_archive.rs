@@ -922,12 +922,19 @@ pub(super) fn host_again(last: Option<&str>, inputs: &str) -> Option<String> {
     };
     let (old, new) = (names(last), names(inputs));
     let changed: Vec<_> = old.symmetric_difference(&new).map(String::as_str).collect();
-    let why = match changed.is_empty() {
-        true => "the app's expressions changed".to_owned(),
-        false => format!("the app uses other features ({})", changed.join(", ")),
+    let (why, instead) = match changed.is_empty() {
+        true => (
+            "a release contains the app's expressions, and one of them, or a value in one, changed"
+                .to_owned(),
+            ". A build without --release compiles nothing after such an edit",
+        ),
+        false => (
+            format!("the app uses other features ({})", changed.join(", ")),
+            "",
+        ),
     };
     Some(format!(
-        "exact: compiling the macOS host again, because {why}. This can take a few minutes"
+        "exact: compiling the macOS host again, because {why}. This can take a few minutes{instead}"
     ))
 }
 

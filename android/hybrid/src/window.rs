@@ -18,6 +18,9 @@ pub(crate) mod settings;
 pub struct AndroidApp {
     #[cfg(any(test, exact_android_delivery))]
     pub(crate) release_sequence: u64,
+    /// Why the device last refused an update, and the refused sequence.
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) refused: Arc<std::sync::Mutex<(String, u64)>>,
     #[cfg(any(test, exact_root_settings))]
     pub(crate) settings: Option<Arc<dyn exact_core_plan::RootSettings>>,
     /// The rows of `event_streams`, which the APK carries.
@@ -35,6 +38,8 @@ impl AndroidApp {
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_android_delivery))]
             release_sequence: 0,
+            #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+            refused: Default::default(),
             #[cfg(any(test, exact_root_settings))]
             settings: None,
             #[cfg(exact_event_streams)]
@@ -42,6 +47,12 @@ impl AndroidApp {
             #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
             collection: Default::default(),
         })
+    }
+
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) fn refused(&self) -> std::sync::MutexGuard<'_, (String, u64)> {
+        let refused = self.refused.lock();
+        refused.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn auth_epoch(&self) -> u64 {
@@ -298,9 +309,6 @@ impl Session {
         Self::open_window(engine, viewport, insets, inputs, url, saved_nav)
     }
 
-    /// Run the tasks that the change makes due, drain the owner for changed subscriptions and
-    /// report any refusal. The host's timer stops before the page is hidden and starts after it
-    /// is shown, so a task left to that timer would miss a change or see two as none.
     #[cfg(any(exact_page, not(exact_core_product)))]
     pub fn set_window_visibility(
         &mut self,
@@ -308,14 +316,57 @@ impl Session {
         hidden: bool,
         loader_now_ms: u64,
     ) -> bool {
-        match self.engine.set_window_visibility(focused, hidden) {
+        let changed = self.engine.set_window_visibility(focused, hidden);
+        self.settle_window(changed, "window visibility", loader_now_ms)
+    }
+
+    /// The counter of this window, when the app reads `exactFrames()`.
+    #[cfg(any(exact_frame_counts, not(exact_core_product)))]
+    pub fn frame_counts(&mut self) -> Option<exact_core_plan::host_facts::FrameCounts> {
+        self.engine.frame_counts()
+    }
+
+    /// Give `exactFrames()` its current counts as the window leaves the screen or returns.
+    #[cfg(any(exact_frame_counts, not(exact_core_product)))]
+    pub fn refresh_frame_counts(&mut self, loader_now_ms: u64) -> bool {
+        let changed = self.engine.refresh_frame_counts();
+        self.settle_window(changed, "frame counts", loader_now_ms)
+    }
+
+    /// Run the tasks that the change makes due, drain the owner for changed subscriptions and
+    /// report any refusal. The host's timer stops before the page is hidden and starts after it
+    /// is shown, so a task left to that timer would miss a change or see two as none.
+    #[cfg(any(exact_page, exact_frame_counts, not(exact_core_product)))]
+    fn settle_window(
+        &mut self,
+        changed: Result<bool, exact_core_plan::ActionError>,
+        what: &str,
+        loader_now_ms: u64,
+    ) -> bool {
+        match changed {
             Ok(true) => {
                 self.pump_loader(loader_now_ms);
                 #[cfg(any(exact_clock, not(exact_core_product)))]
                 self.run_due(loader_now_ms);
             }
             Ok(false) => return false,
-            Err(error) => self.error = format!("window visibility refused: {error:?}"),
+            Err(error) => self.error = format!("{what} refused: {error:?}"),
+        }
+        true
+    }
+
+    /// Gives this window the last refusal of `app`. Returns whether the window must be drained.
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) fn show_refusal(&mut self, app: &AndroidApp, loader_now_ms: u64) -> bool {
+        let refused = app.refused().clone();
+        let shown = self.engine.try_update_host_facts(|facts| {
+            facts.delivery.refused = refused;
+            Ok(())
+        });
+        match shown {
+            Ok(true) => self.pump_loader(loader_now_ms),
+            Ok(false) => return false,
+            Err(error) => self.error = format!("refused update not shown: {error}"),
         }
         true
     }
