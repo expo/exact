@@ -22,6 +22,7 @@ const ARCHIVE: &str = "        button \"Archive\" id=\"archive\" press=act flex-
 fn only_a_page_with_a_swipe_brings_its_script() {
     let swipe = r#"scroll swipeContent="word" swipeTrailing=SwipeActions(ids=["archive"])"#;
     let html = crate::expr_tests::build(&row(&format!("{swipe} toggle=swiped"), ARCHIVE)).unwrap();
+    assert!(!html.contains("beforetoggle"));
     for part in [
         " data-exact-swipe=",
         "'scrollend'",
