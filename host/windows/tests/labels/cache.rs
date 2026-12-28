@@ -314,3 +314,71 @@ fn a_button_places_its_wrapped_title_and_updates_its_subtitle_once() {
     }
     assert!(title.height + metrics(&d, "9 days").height + 1. <= rect.h as f32);
 }
+
+#[test]
+fn locale_ranges_follow_the_run_after_collapsing_spaces() -> windows::core::Result<()> {
+    use super::*;
+    let measure = Measurer::new()?;
+    let face = Face::styled(&exact_scene::text::ResolvedStyle::initial());
+    let style = Style {
+        face,
+        space: WhiteSpace::Normal,
+        rtl: false,
+        break_words: false,
+        balance: false,
+        clamp: 0,
+        height: None,
+    };
+    for inner in ["ja", "en"] {
+        let mut runs = Runs::default();
+        for (text, tag) in [("Read  ", "en"), (" 骨", inner)] {
+            runs.push(text, style.space, face, None, Language::parse(tag));
+        }
+        assert_eq!(runs.plain(), inner == "en");
+        let (layout, _) = measure.layout(&runs, &style, (200., 80.))?;
+        for (pos, tag) in [(0, "en"), (5, inner)] {
+            let mut locale = [0; 85];
+            let mut range = DWRITE_TEXT_RANGE::default();
+            unsafe { layout.GetLocaleName(pos, &mut locale, Some(&mut range))? };
+            let end = locale.iter().position(|&c| c == 0).unwrap();
+            assert_eq!(String::from_utf16(&locale[..end]).unwrap(), tag);
+            if inner == "ja" {
+                assert_eq!(
+                    (range.startPosition, range.length),
+                    (pos, if pos == 0 { 5 } else { 1 })
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn removing_the_inner_language_restores_the_paragraph_language() {
+    let source = r#"component App:
+  state own = true
+  state seen = ""
+  action read:
+    seen = langOf("outer") + langOf("inner")
+    own = false
+  view:
+    column:
+      button "Read" width=100 height=40 press=read
+      text lang="en" id="outer":
+        text "Read "
+        if own:
+          text "骨" lang="ja" id="inner"
+        else:
+          text "骨" id="inner"
+      text seen
+"#;
+    let mut d = open(source, (200, 180), 96);
+    assert!(held(&d, "Read 骨").is_empty());
+    for seen in ["enja", "enen"] {
+        for input in [Down(10, 10), Up(10, 10), Expose] {
+            d.dispatch(input, |f, _| Ok(f)).unwrap();
+        }
+        assert_eq!(held(&d, seen).len(), 1);
+        assert_eq!(held(&d, "Read 骨").len(), 1);
+    }
+}

@@ -1398,3 +1398,9 @@ fn a_range_needs_a_field() {
         "{message}"
     );
 }
+
+#[test]
+fn windows_shapes_each_run_in_its_language() {
+    let plan = view("text lang=\"en\":\n        text \"Read \"\n        text \"骨\" lang=\"ja\"");
+    assert_eq!(refused(&plan), "");
+}

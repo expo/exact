@@ -64,7 +64,7 @@ impl Labels {
                     height: None,
                 };
                 let mut runs = Runs::default();
-                runs.push(text, style.space, style.face, None);
+                runs.push(text, style.space, style.face, None, language(view, node));
                 let size = (label.width as f32, 1e6);
                 *height = self.measure.layout(&runs, &style, size)?.1.height as i32;
             }

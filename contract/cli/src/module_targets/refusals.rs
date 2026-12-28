@@ -223,11 +223,14 @@ pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<Compile
 }
 
 pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileError> {
-    let follows = matches!(target, "web" | "ios" | "macos" | "linux" | "android");
+    let follows = matches!(
+        target,
+        "web" | "ios" | "macos" | "linux" | "android" | "windows"
+    );
     (!follows).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` cannot choose glyphs and line breaks by `lang`. Remove `lang` to use the system's language. The web, iOS, macOS, Linux and Android typeset a text in the language of the nearest `lang`."),
+        message: format!("`{target}` cannot choose glyphs and line breaks by `lang`. Remove `lang` to use the system's language. The web, iOS, macOS, Linux, Android and Windows typeset a text in the language of the nearest `lang`."),
     }.into())
 }
 

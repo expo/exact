@@ -305,6 +305,7 @@ files = [
     "windows/Win32_Storage_FileSystem",
 ]
 directwrite = [
+    "dep:exact-schema",
     "display/sized-buttons",
     "display/drawn-tiles",
     "dep:windows-numerics",

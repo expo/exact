@@ -25,6 +25,7 @@ use exact_scene::{
     text::{AxisOffer, Measurement, StyledPlatform, WhiteSpace},
     Kind, Metrics, Text, TextStyle,
 };
+use exact_schema::Language;
 #[cfg(feature = "forms")]
 use exact_windows_editor::Top;
 use std::{
@@ -277,7 +278,13 @@ const TILE_HEIGHT: i32 = 64;
 const TILES: i32 = 16;
 /// A page keeps more layouts than it shows while it scrolls.
 const LAYOUTS: usize = 512;
-type Shape = (Style, i32, i32, bool, u32, bool);
+fn language(view: &View<'_>, id: u32) -> Language {
+    view.snapshot
+        .row::<exact_scene::TextLanguage>(id)
+        .map_or_else(Language::default, |(_, tag)| Language::parse(tag))
+}
+
+type Shape = (Style, i32, i32, bool, u32, bool, Language);
 
 /// One label's layout, and the last frame that drew it.
 struct Laid {
@@ -287,7 +294,7 @@ struct Laid {
     frame: u64,
 }
 
-fn hash(text: &str, (style, w, h, single, alignment, ellipsis): &Shape) -> u64 {
+fn hash(text: &str, (style, w, h, single, alignment, ellipsis, lang): &Shape) -> u64 {
     let mut hasher = DefaultHasher::new();
     let face = &style.face;
     let real = [face.size, face.spacing, style.height.unwrap_or(-1.)].map(f32::to_bits);
@@ -305,7 +312,10 @@ fn hash(text: &str, (style, w, h, single, alignment, ellipsis): &Shape) -> u64 {
         face.tabular,
         face.decoration,
     );
-    (text, real, words, drawn, w, h, single, alignment, ellipsis).hash(&mut hasher);
+    (
+        text, real, words, drawn, w, h, single, alignment, ellipsis, lang,
+    )
+        .hash(&mut hasher);
     hasher.finish()
 }
 
@@ -471,7 +481,8 @@ impl Labels {
             snapshot.row::<TextStyle>(id).map_or(0, |s| s.0.alignment)
         };
         let ellipsis = meta.is_some_and(|m| m.text_overflow == 1) && !style.wraps();
-        let key = (style, rect.w, rect.h, !body, alignment, ellipsis);
+        let lang = language(view, label.face);
+        let key = (style, rect.w, rect.h, !body, alignment, ellipsis, lang);
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
@@ -498,7 +509,7 @@ impl Labels {
                 runs
             } else {
                 let mut runs = Runs::default();
-                runs.push(label.text, style.space, face, None);
+                runs.push(label.text, style.space, face, None, lang);
                 own = runs.finish(style.space);
                 &own
             };
@@ -974,7 +985,7 @@ fn heading(view: &View<'_>, id: u32, text: &str) -> (Runs, Style) {
         height: None,
     };
     let mut runs = Runs::default();
-    runs.push(text, style.space, style.face, None);
+    runs.push(text, style.space, style.face, None, language(view, id));
     (runs.finish(style.space), style)
 }
 
@@ -1061,7 +1072,13 @@ impl Native for Labels {
             height: None,
         };
         let mut runs = Runs::default();
-        runs.push(text, style.space, style.face, None);
+        runs.push(
+            text,
+            style.space,
+            style.face,
+            None,
+            language(view, button::first(view, button)),
+        );
         let runs = runs.finish(style.space);
         match self.measure.layout(&runs, &style, (1e6, 1e6)) {
             Ok((_, metrics)) => (metrics.width, metrics.height),

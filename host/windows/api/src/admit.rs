@@ -239,6 +239,7 @@ const PROPS: &[PropId] = {
         Id,
         TestId,
         SemanticTag,
+        Lang,
         Disabled,
         Inert,
         DisabledStyled,
