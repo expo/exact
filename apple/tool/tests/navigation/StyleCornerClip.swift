@@ -114,7 +114,16 @@ struct ExactSceneNode {
   var height: Float { Float(frame.height) }
 }
 enum SceneRole { case none, list }
+struct ExactInsetClip {
+  var top, right, bottom, left: Float
+  var percent: UInt32
+}
+func exact_snapshot_inset_clip(_ raw: Snapshot, _ id: UInt32) -> UnsafePointer<ExactInsetClip>? {
+  id == 2 ? raw.inset : nil
+}
 final class Snapshot {
+  var raw: Snapshot { self }
+  var inset: UnsafePointer<ExactInsetClip>?
   var snapAreas = SnapAreas()
   var header = (session: UInt64(1), generation: UInt32(1), revision: UInt64(1))
   var port = ExactSceneSnapPort()
@@ -626,15 +635,40 @@ struct StyleCornerClipMain {
         let actual = pixels(box.layer)
         let expected = curve == .continuous ? smooth : circle
         check(shoulder.allSatisfy { abs(Int(actual[$0]) - Int(expected[$0])) < 100 }, "shoulder")
-        let mask = box.layer.mask
+        let inset = box.bounds.insetBy(dx: 4, dy: 4)
+        let mask = box.layer.mask as? CAShapeLayer
+        check(mask?.path?.boundingBoxOfPath == inset, "scene clip rectangle")
         if curve == .continuous {
-          check(mask?.cornerCurve == curve && mask?.cornerRadius == 16, "inset curve")
-          check(mask?.frame == box.bounds.insetBy(dx: 4, dy: 4), "resized inset")
-        } else {
-          check(mask is CAShapeLayer, "circular repaint kept continuous mask")
+          let face = mask?.sublayers?.first
+          check(face?.cornerCurve == curve && face?.cornerRadius == 16, "inset curve")
+          check(face?.frame == inset, "resized inset")
         }
+        let leaf = ExactInsetClip(top: 0, right: 0, bottom: 0, left: 12, percent: 0)
+        withUnsafePointer(to: leaf) {
+          s.inset = $0
+          host.style(2)
+          check(
+            !leafClipContains(box, CGPoint(x: 10, y: 40))
+              && leafClipContains(box, CGPoint(x: width - 5, y: 40))
+              && !leafClipContains(box, CGPoint(x: width - 3, y: 40)),
+            "border and inset intersection")
+          s.inset = nil
+        }
+        host.style(2)
+        host.curve = curve == .continuous ? .circular : .continuous
+        host.shapeCorners(2)
+        let changed = pixels(box.layer)
+        let target = curve == .continuous ? circle : smooth
+        check(
+          shoulder.allSatisfy { abs(Int(changed[$0]) - Int(target[$0])) < 100 },
+          "shape-only update to \(host.curve)")
       }
     }
+    s.paints[2] = ExactScenePaint(
+      top: 4, right: 4, bottom: 4, left: 4, top_left_x: 4, top_left_y: 4)
+    host.style(2)
+    let square = box.layer.mask as? CAShapeLayer
+    check(square?.fillColor != nil && square?.sublayers?.first == nil, "square inner corner")
 
     // A link around an image also receives its clip before its frame.
     host.views[3] = childBtn

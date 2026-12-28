@@ -545,7 +545,7 @@ extension SessionView {
         #endif
       }
     }
-    var bounds = paintBounds(id, view)
+    let bounds = paintBounds(id, view)
     // A glass press can temporarily extend the clip past the native port.
     let rect = CGRect(
       x: CGFloat(r.x) - border, y: CGFloat(r.y) - border,
@@ -565,21 +565,25 @@ extension SessionView {
     let continuous =
       rounded && cornerCurveHook(self, id) == .continuous
       ? boundsClip(CGRect(origin: .zero, size: rect.size), inner, rect.size) : nil
-    // The native layer draws the continuous shoulder. Keep the local path
-    // for hit testing, which also reads shape masks on circular boxes.
-    mask.backgroundColor = continuous == nil ? nil : UIColor.black.cgColor
-    mask.fillColor = continuous == nil ? UIColor.black.cgColor : nil
-    mask.cornerRadius = continuous?.radius ?? 0
-    if let continuous {
-      bounds = rect.offsetBy(dx: bounds.minX, dy: bounds.minY)
-      mask.cornerCurve = .continuous
-      mask.maskedCorners = continuous.corners
-    }
+    // Keep the path in view coordinates for hit tests and clip-path intersections.
     mask.frame = bounds
-    let clip = continuous == nil ? rect : mask.bounds
     mask.path =
-      inner.map { roundedBoxPath(clip.minX, clip.minY, clip.width, clip.height, $0, inset: true) }
-      ?? CGPath(rect: clip, transform: nil)
+      inner.map { roundedBoxPath(rect.minX, rect.minY, rect.width, rect.height, $0, inset: true) }
+      ?? CGPath(rect: rect, transform: nil)
+    if let continuous, continuous.radius > 0 {
+      let face = mask.sublayers?.first ?? CALayer()
+      suppressLayerActions(face)
+      face.frame = rect
+      face.backgroundColor = UIColor.black.cgColor
+      face.cornerCurve = .continuous
+      face.cornerRadius = continuous.radius
+      face.maskedCorners = continuous.corners
+      mask.fillColor = nil
+      if face.superlayer == nil { mask.addSublayer(face) }
+    } else {
+      mask.sublayers?.first?.removeFromSuperlayer()
+      mask.fillColor = UIColor.black.cgColor
+    }
     if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
     if layer.mask !== mask { layer.mask = mask }
     scroll?.hasClipMask = true
@@ -710,7 +714,7 @@ extension SessionView {
         if layer.masksToBounds != clip { layer.masksToBounds = clip }
       }
       if layer.cornerRadius != radius { layer.cornerRadius = radius }
-      shapeCorners(id)
+      shapePaintCorners(id)
     }
     guard var p: ExactScenePaint = snapshot.row(id, .paint) else {
       clearAccent(self, id)
@@ -783,13 +787,23 @@ extension SessionView {
       }
     }
     paint(p, n.frame.size, on: layer, fill: fill, separator: separator, in: traits)
-    shapeCorners(id)
+    shapePaintCorners(id)
     clipPaintCorners(id, layer)
+  }
+
+  func shapeCorners(_ id: UInt32) {
+    shapePaintCorners(id)
+    guard let view = views[id], boxEdgeContent(view).layer.mask != nil,
+      let _: ExactSceneClipRect = snapshot?.row(id, .cliprect)
+    else { return }
+    prepareLeafClip(self, id)
+    clip(id, view)
+    applyLeafClip(self, id)
   }
 
   /// Sets the curve of the box's rounded layers: its paint, and the view that clips to it.
   /// A layer can come from a pool, and a new one starts with the continuous curve.
-  func shapeCorners(_ id: UInt32) {
+  private func shapePaintCorners(_ id: UInt32) {
     func shape(_ layer: CALayer?) {
       guard let layer, layer.cornerRadius > 0 else { return }
       let curve = cornerCurveHook(self, id)
