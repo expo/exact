@@ -607,6 +607,10 @@ fn spotlight_links_one_swift_mapper_only_in_the_app_that_requests_it() {
             .iter()
             .any(|p| p.starts_with(root().join("apple/spotlight"))));
     }
+    let errors = crate::admit::check_ios_plan(&plan, &dir, true, false).unwrap_err();
+    assert!(errors.iter().any(|e| e
+        .message
+        .contains("app.spotlight needs a standalone iOS app")));
     plan.router = None;
     let error = ios(&plan, &dir).unwrap_err();
     assert!(error.contains("Declare routes"), "{error}");

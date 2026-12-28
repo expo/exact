@@ -12,7 +12,7 @@ extension ExactMacAppDelegate {
       startIfNeeded(at: route)
     } else {
       openMacProtocol(self, route)
-      if let hidden = keptWindow.window { showMacWindow(hidden) }
+      if !macosHasMultiWindow { showPrimaryWindow() }
     }
     return true
   }

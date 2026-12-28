@@ -927,13 +927,14 @@ struct WindowHost {
     count > 1 || raw.hasPrefix("callback:") ? nil : raw
   }
   func connect(_ urls: [String] = [], _ activity: NSUserActivity? = nil,
+               other: NSUserActivity? = nil,
                saved: NSUserActivity? = NSUserActivity(activityType: "saved"),
                row: String? = nil,
                at expected: String = "exact3:///", restore: Bool = true,
                check: (ScreenController) -> Void = { _ in }) {
     let scene: Any = UIWindowScene()
     let session = Session(stateRestorationActivity: saved)
-    let options = Options(userActivities: [activity].compactMap { $0 },
+    let options = Options(userActivities: [activity, other].compactMap { $0 },
                           urlContexts: urls.map { Context(url: URL(string: $0)!) }, row: row)
     CONNECT
     precondition(controller.location == expected, "expected \(expected), got \(controller.location)")
@@ -1005,12 +1006,17 @@ struct WindowHost {
     connect([], selection(42))
     connect([], selection(""))
     precondition(selections.isEmpty)
-    connect([], selection(savedID), at: "/article/7", restore: false) { screen in
+    let invalid = selection("external")
+    invalid.webpageURL = URL(string: "https://example.org/bypass")
+    connect([], invalid)
+    activity.userInfo = ["exactUrl": "/window"]
+    connect([], activity, other: selection(savedID), at: "/article/7", restore: false) { screen in
+      precondition(!screen.rootedLaunch)
       let delegate = Scene(window: Window(rootViewController: screen))
       screen.sessions = [SessionView(window: nil, session: nil)]
       delegate.scene(UIWindowScene(), continue: selection("deleted"))
       delegate.scene(UIWindowScene(), continue: selection(savedID))
-      delegate.scene(UIWindowScene(), continue: selection("external"))
+      delegate.scene(UIWindowScene(), continue: invalid)
       precondition(screen.opened == ["/", "/article/7"])
     }
     connect { screen in
@@ -1018,52 +1024,17 @@ struct WindowHost {
       delegate.scene(UIWindowScene(), continue: selection(savedID))
       precondition(screen.location == "/article/7" && screen.restorationActivity == nil)
     }
-    precondition(selections == [savedID, "deleted", savedID, "external", savedID])
+    precondition(selections == ["external", savedID, "deleted", savedID, "external", savedID])
   }
 }
 MainActor.assumeIsolated { Scene().check() }
-import AppKit
-@MainActor final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
-  var started = false
-  var routes: [String] = []
-  struct Kept { var window: NSWindow? }
-  let keptWindow = Kept()
-  func startIfNeeded(at route: String) {
-    precondition(!started)
-    started = true
-    routes.append(route)
-  }
-}
-@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
-  precondition(app.started)
-  app.routes.append(route)
-}
-func showMacWindow(_ window: NSWindow) { fatalError() }
-MainActor.assumeIsolated {
-  selections.removeAll()
-  let app = ExactMacAppDelegate()
-  let receiver: NSApplicationDelegate = app
-  func send(_ type: String, _ id: Any) -> Bool {
-    let activity = NSUserActivity(activityType: type)
-    activity.userInfo = [CSSearchableItemActivityIdentifier: id]
-    return receiver.application!(NSApplication.shared, continue: activity) { _ in fatalError() }
-  }
-  precondition(!send("other", savedID))
-  precondition(!send(CSSearchableItemActionType, 17))
-  for id in [savedID, "deleted", savedID] {
-    precondition(send(CSSearchableItemActionType, id))
-  }
-  precondition(selections == [savedID, "deleted", savedID])
-  precondition(app.routes == ["/article/7", "/", "/article/7"])
-}
 precondition(!supportsWindowRestoration(UIViewController()))
 "#;
     let probe = probe
         .replace(
             "SPOTLIGHT",
             &format!(
-                "{}\n{}\n{}",
-                include_str!("../spotlight/MacSpotlight.swift"),
+                "{}\n{}",
                 include_str!("../spotlight/Spotlight.swift"),
                 include_str!("../spotlight/SceneSpotlight.swift")
             ),

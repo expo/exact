@@ -75,12 +75,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
-    let activity = options.userActivities.first
+    let activities = options.userActivities
+    let spotlight = spotlightActivity(activities)
+    let activity = spotlight == nil ? activities.first : nil
     guard let scene = scene as? UIWindowScene else { return }
     let controller = makeWindowScreen(scene)
     let url =
       options.urlContexts.first?.url.absoluteString ?? quickActionLocation(controller, options)
-      ?? reminderLocation(scene, options) ?? spotlightLaunch(activity)
+      ?? reminderLocation(scene, options) ?? spotlightLaunch(spotlight)
       ?? activity.flatMap(activityLocation)
     let restorable = supportsWindowRestoration(controller)
     let incoming: String?
@@ -245,8 +247,11 @@ private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat?
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
 @MainActor private func askForMicrophone(_: some UIViewController) {}
-@MainActor private func spotlightLaunch<T>(_: T) -> String? { nil }
-@MainActor private func continueSpotlight(_: some UIViewController, _: NSUserActivity) -> Bool {
+@inline(__always) private func spotlightActivity<T>(_: T) -> NSUserActivity? { nil }
+@inline(__always) private func spotlightLaunch<T>(_: T) -> String? { nil }
+@inline(__always) private func continueSpotlight(_: some UIViewController, _: NSUserActivity)
+  -> Bool
+{
   false
 }
 @MainActor private func reminderLocation<T>(_: some UIScene, _: T) -> String? { nil }

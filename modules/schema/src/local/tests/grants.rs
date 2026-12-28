@@ -857,6 +857,12 @@ fn spotlight_needs_an_apple_host_and_the_apps_approval() {
     let error = provider_release(&app, grant, &doc(&[])).unwrap_err();
     assert!(error.contains("Add app.spotlight"), "{error}");
     provider_release(&app, grant, &doc(&[grant])).unwrap();
+    app.file("modules/scanner/macos/Scanner.swift", "");
+    release_for(&app.0, Target::Macos, "map", &["local/scanner"]).unwrap();
+    for target in [Target::Ios, Target::Macos] {
+        let error = release(&app.0, &exact_plan::Plan::default(), target).unwrap_err();
+        assert!(error.contains("Remove app.spotlight"), "{error}");
+    }
     for target in Target::ALL {
         if !matches!(target, Target::Ios | Target::Macos) {
             let error = load(&app.0, "local/scanner", target).unwrap_err();

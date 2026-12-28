@@ -491,24 +491,31 @@ pub fn check_ios_background(
     manifest: &Value,
     selected: &BTreeSet<GrantSpec>,
 ) -> Result<(), String> {
-    location_keys(manifest)?;
-    let granted = |name| {
-        let grants = manifest["grants"].as_array();
-        grants.is_some_and(|grants| grants.iter().any(|grant| grant == name))
-    };
-    for (name, requested) in [
-        (RECORDING, granted(RECORDING)),
-        (LAUNCH, granted(LAUNCH)),
-        (SPOTLIGHT, granted(SPOTLIGHT)),
-        (CALLS, ios_calls_requested(manifest)?),
-        (PUSH, granted(PUSH)),
-    ] {
+    check_apple_grants(manifest, selected, Target::Ios)
+}
+
+pub(super) fn check_apple_grants(
+    manifest: &Value,
+    selected: &BTreeSet<GrantSpec>,
+    target: Target,
+) -> Result<(), String> {
+    let check = |name: &str, requested: bool| {
         if requested && !selected.contains(&GrantSpec::Capability { name: name.into() }) {
             return Err(format!(
                 "Remove {name} from app.json grants or select a provider that requires it."
             ));
         }
+        Ok(())
+    };
+    check(SPOTLIGHT, approves(manifest, SPOTLIGHT))?;
+    if target != Target::Ios {
+        return Ok(());
     }
+    location_keys(manifest)?;
+    for name in [RECORDING, LAUNCH, PUSH] {
+        check(name, approves(manifest, name))?;
+    }
+    check(CALLS, ios_calls_requested(manifest)?)?;
     check_background_modes(manifest)
 }
 

@@ -1,5 +1,9 @@
 import CoreSpotlight
 
+func spotlightActivity(_ activities: some Collection<NSUserActivity>) -> NSUserActivity? {
+  activities.first { $0.activityType == CSSearchableItemActionType }
+}
+
 @MainActor func spotlightLaunch(_ activity: NSUserActivity?) -> String? {
   guard let activity, !CommandLine.arguments.contains("--two") else { return nil }
   return spotlightLocation(activity)

@@ -191,8 +191,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// AppKit delivers an opening document or link and the drafts of a document type before it
-  /// finishes launching. Only an app that declares none of these can start sooner.
+  /// Wait for AppKit to deliver any opening document, link or Spotlight selection.
   func applicationWillFinishLaunching(_ notification: Notification) {
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
@@ -263,6 +262,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     macDeliveryRefused()
     fputs(reason, stderr)
     exit(EXIT_FAILURE)
+  }
+
+  @MainActor func showPrimaryWindow() {
+    if let window { showMacWindow(window) }
   }
 
   func releasePrimaryWindow(_ closed: NSWindow) {
