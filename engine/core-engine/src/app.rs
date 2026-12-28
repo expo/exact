@@ -49,6 +49,8 @@ struct AuthFence {
 }
 
 struct WindowRegistration {
+    #[cfg(exact_restoration_state)]
+    defaults: Option<Box<str>>,
     target_id: Option<String>,
     waker: Arc<WindowWaker>,
 }
@@ -156,6 +158,8 @@ impl ExactApp {
     ) -> Arc<WindowWaker> {
         let waker = WindowWaker::new(wake);
         let registration = WindowRegistration {
+            #[cfg(exact_restoration_state)]
+            defaults: None,
             target_id,
             waker: waker.clone(),
         };
@@ -686,6 +690,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
         self.share_root_settings(app.clone());
         self.window.app = Some(app);
+        #[cfg(exact_restoration_state)]
+        self.remember_window_defaults();
     }
 
     /// Drain commit-scoped outbound [`exact_engine_api::WindowIntent`]s (`LLP 1212.000` D3).
@@ -750,6 +756,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(app) = &self.window.app {
             let next = app.broadcast_fence(self.view.scene.session(), self.url.clone());
             self.window.seen_auth_epoch = next;
+            #[cfg(exact_restoration_state)]
+            self.reset_window_values();
         }
     }
 
@@ -808,6 +816,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         self.window.seen_auth_epoch = epoch;
+        #[cfg(exact_restoration_state)]
+        self.reset_window_values();
         self.discard_window_launches();
         if let Some(session) = &mut self.session {
             session.discard_launches();
@@ -868,8 +878,117 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         app.map_or(self.window.seen_auth_epoch, ExactApp::auth_epoch)
     }
 
+    #[cfg(exact_restoration_state)]
+    fn window_header(&self) -> Result<String, String> {
+        let seal = self
+            .session
+            .as_ref()
+            .ok_or("window is closed")?
+            .account_seal()
+            .unwrap_or("-");
+        Ok(format!(
+            "EXWS1 {} {} {} {seal}\n",
+            self.window.seen_auth_epoch,
+            NavSnapshot::route_table_digest(&self.plan),
+            exact_plan_observe::state_schema(&self.plan)?
+        ))
+    }
+
+    #[cfg(exact_restoration_state)]
+    fn window_values(&self) -> Option<String> {
+        let session = self.session.as_ref()?;
+        let mut text = String::new();
+        for row in &self.plan.restoration_state {
+            let slot = self.plan.slot(row.slot);
+            text.push_str(self.plan.str(slot.name));
+            text.push('=');
+            exact_plan_observe::encode(session.slot(row.slot)?, &mut text);
+            text.push('\n');
+        }
+        Some(text)
+    }
+
+    #[cfg(exact_restoration_state)]
+    fn read_window_values(
+        &self,
+        text: &str,
+    ) -> Option<Vec<(exact_plan::SlotsId, exact_plan::Value)>> {
+        let mut lines = text.split_terminator('\n');
+        let mut writes = Vec::new();
+        for row in &self.plan.restoration_state {
+            let slot = self.plan.slot(row.slot);
+            let value = lines
+                .next()?
+                .strip_prefix(self.plan.str(slot.name))?
+                .strip_prefix('=')?;
+            writes.push((
+                row.slot,
+                exact_plan_observe::decode(&self.plan, slot.ty, value.as_bytes())?,
+            ));
+        }
+        lines.next().is_none().then_some(writes)
+    }
+
+    #[cfg(exact_restoration_state)]
+    pub(super) fn remember_window_defaults(&self) {
+        if !self.plan.has_restoration_state() {
+            return;
+        }
+        let Some(app) = &self.window.app else { return };
+        let Some(values) = self.window_values() else {
+            return;
+        };
+        if let Some(reg) = app
+            .windows
+            .lock()
+            .unwrap()
+            .get_mut(&self.view.scene.session())
+        {
+            reg.defaults = Some(values.into_boxed_str());
+        }
+    }
+
+    #[cfg(exact_restoration_state)]
+    fn reset_window_values(&mut self) {
+        if !self.plan.has_restoration_state() {
+            return;
+        }
+        let defaults = self.window.app.as_ref().and_then(|app| {
+            app.windows
+                .lock()
+                .unwrap()
+                .get(&self.view.scene.session())?
+                .defaults
+                .clone()
+        });
+        if let Some(writes) = defaults.and_then(|text| self.read_window_values(&text)) {
+            self.settle_root_state(writes);
+        }
+    }
+
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).
     pub fn export_nav_snapshot(&self) -> Option<Vec<u8>> {
+        #[cfg(exact_restoration_state)]
+        if self.plan.has_restoration_state() {
+            if self.window.seen_auth_epoch != self.snapshot_epoch() {
+                return None;
+            }
+            let mut text = self.window_header().ok()?;
+            text.push_str(&self.window_values()?);
+            if text.len() > 16 * 1024 {
+                return None;
+            }
+            let mut bytes = text.into_bytes();
+            bytes.push(0);
+            if self.plan.router.is_some() {
+                bytes.extend(self.route_snapshot()?);
+            }
+            return Some(bytes);
+        }
+        self.route_snapshot()
+    }
+
+    fn route_snapshot(&self) -> Option<Vec<u8>> {
         let (routes, value) = ROUTES.then(|| self.session.as_ref()?.route())??;
         let router = routes.router(value)?;
         let snap = NavSnapshot {
@@ -881,15 +1000,57 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         snap.encode().ok()
     }
 
+    #[cfg(exact_restoration_state)]
+    fn apply_window_values(
+        &mut self,
+        writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
+    ) -> Result<(), String> {
+        match self.settle_root_state(writes) {
+            exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle => Ok(()),
+            verdict => Err(format!("window restore refused: {verdict:?}")),
+        }
+    }
+
     /// Restore a fenced [`NavSnapshot`], validating `(schema_version, plan_route_digest,
     /// auth_epoch)`, full `exact_route::validate_restored` invariants, and synchronous
     /// `route_guards` across ALL retained tabs (`LLP 1212.000` D4). Refuses corrupt or
     /// stale snapshots without mutating live session state.
     pub fn restore_nav_snapshot(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.sync_auth_fence();
+        #[cfg(exact_restoration_state)]
+        if self.plan.has_restoration_state() && self.url != "/" {
+            return Err("explicit launch destination takes precedence".into());
+        }
+        #[cfg(exact_restoration_state)]
+        let (bytes, mut writes) = if bytes.starts_with(b"EXWS1 ") {
+            if !self.plan.has_restoration_state() {
+                return Err("window state does not apply to this launch".into());
+            }
+            let mut parts = bytes.splitn(2, |b| *b == 0);
+            let text = parts.next().unwrap();
+            let nav = parts.next().ok_or("missing window record boundary")?;
+            if text.len() > 16 * 1024 {
+                return Err("window state exceeds 16 KiB".into());
+            }
+            let header = self.window_header()?;
+            let writes = std::str::from_utf8(text)
+                .ok()
+                .and_then(|s| s.strip_prefix(&header))
+                .and_then(|s| self.read_window_values(s))
+                .ok_or("invalid window state or stale schema or epoch")?;
+            if self.plan.router.is_none() {
+                if !nav.is_empty() {
+                    return Err("unexpected navigation".into());
+                }
+                return self.apply_window_values(writes);
+            }
+            (nav, writes)
+        } else {
+            (bytes, Vec::new())
+        };
         if !ROUTES {
             return Err("plan has no routes".into());
         }
-        self.sync_auth_fence();
         let snap = NavSnapshot::decode(bytes)?;
         if snap.schema_version != NAV_SNAPSHOT_SCHEMA {
             return Err(format!(
@@ -913,6 +1074,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return Err("nav snapshot rejected by route_guards".into());
             }
         };
+        #[cfg(exact_restoration_state)]
+        if !writes.is_empty() {
+            let (routes, _) = session.route().ok_or("missing router")?;
+            writes.push((self.plan.router.unwrap(), routes.value(&snap.router)));
+            return self.apply_window_values(writes);
+        }
         let verdict = self.apply_restored_router(snap.router, hold);
         if verdict != exact_engine_api::Verdict::Accepted {
             return Err(format!("failed to apply restored router: {verdict:?}"));

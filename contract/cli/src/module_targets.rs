@@ -312,6 +312,9 @@ fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
     })
 }
 
+pub(crate) const RESTORE_REMEDY: &str =
+    "`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.";
+
 fn check_target_with(
     plan: &Plan,
     target: &str,
@@ -319,6 +322,13 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if plan.has_restoration_state() && !matches!(target, "ios" | "macos") {
+        return Err(vec![name_error(
+            "lower-window-restore",
+            RESTORE_REMEDY.into(),
+            Span::default(),
+        )]);
+    }
     if let Some(error) =
         reminder_refusal(plan, target).or_else(|| crate::shader::target_refusal(plan, target))
     {

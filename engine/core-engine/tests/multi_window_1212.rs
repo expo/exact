@@ -1050,3 +1050,155 @@ component App:
         Some(4)
     );
 }
+
+const LIBRARY: &str = r#"
+routes nav:
+  home "/" Home
+  library "/library" Home
+  notfound Missing
+
+component App:
+  state selection = "" restore
+  state collapsed = false restore
+  state note: string? = none restore
+  state marks = [1, 2] restore
+  action first:
+    selection = "A"
+    collapsed = true
+    note = some("line\nend")
+    marks = [3]
+  action second:
+    selection = "B"
+  view:
+    main:
+      text(selection, testId="selection")
+      outlet
+
+component Home:
+  view:
+    text "Library"
+
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
+
+#[test]
+fn unnamed_windows_restore_independent_values() {
+    use exact_plan::Value;
+    let plan = contract::compile(LIBRARY).unwrap();
+    let app = ExactApp::new(Plan::decode(&plan.encode()).unwrap());
+    let open = |id, url: &str| {
+        let mut window = CoreEngine::new(app.plan(), id, host(600.)).unwrap();
+        window.attach_app(app.clone(), false, || {});
+        window.open(url).unwrap();
+        window
+    };
+    let check = |window: &CoreEngine, selection: &str, collapsed, url: &str| {
+        assert_eq!(window.url(), url);
+        assert_eq!(
+            window.slot_by_name("selection"),
+            Some(&Value::str(selection))
+        );
+        assert_eq!(
+            window.slot_by_name("collapsed"),
+            Some(&Value::Bool(collapsed))
+        );
+    };
+    let mut a = open(1, "/library");
+    a.act_by_name("first", &[]).unwrap();
+    let saved_a = a.export_nav_snapshot().unwrap();
+    let mut b = open(2, "/library");
+    b.act_by_name("second", &[]).unwrap();
+    let saved_b = b.export_nav_snapshot().unwrap();
+    drop((a, b));
+    let mut b = open(3, "/");
+    b.restore_nav_snapshot(&saved_b).unwrap();
+    check(&b, "B", false, "/library");
+    let mut a = open(4, "/");
+    a.restore_nav_snapshot(&saved_a).unwrap();
+    check(&a, "A", true, "/library");
+    assert_eq!(
+        a.slot_by_name("marks"),
+        Some(&Value::list(vec![Value::Number(3.)]))
+    );
+    assert_eq!(
+        a.slot_by_name("note"),
+        Some(&Value::some(Value::str("line\nend")))
+    );
+    take_and_ack(&mut a);
+    let node = find_node(&mut a, "selection");
+    assert!(
+        matches!(a.sync(Question::Text{node}).unwrap(),Answered::Texts(values) if values.join("")=="A")
+    );
+
+    let mut fresh = open(5, "/");
+    check(&fresh, "", false, "/");
+    let mut corrupted = saved_a.clone();
+    let at = corrupted.windows(3).position(|w| w == b"[3]").unwrap();
+    corrupted[at + 1] = b'x';
+    assert!(fresh.restore_nav_snapshot(&corrupted).is_err());
+    let mut schema = saved_a.clone();
+    let at = schema.iter().position(|b| *b == b'\n').unwrap();
+    schema[at - 1] ^= 1;
+    assert!(fresh.restore_nav_snapshot(&schema).is_err());
+    assert!(fresh
+        .restore_nav_snapshot(&saved_a[..saved_a.len() - 1])
+        .is_err());
+    let mut oversized = saved_a.clone();
+    let at = oversized.iter().position(|b| *b == 0).unwrap();
+    oversized.splice(at..at, std::iter::repeat_n(b' ', 16384));
+    assert!(fresh.restore_nav_snapshot(&oversized).is_err());
+    check(&fresh, "", false, "/");
+    let legacy = saved_a.splitn(2, |b| *b == 0).nth(1).unwrap();
+    fresh.restore_nav_snapshot(legacy).unwrap();
+    check(&fresh, "", false, "/library");
+    let mut explicit = open(6, "/library");
+    assert!(explicit.restore_nav_snapshot(&saved_a).is_err());
+    check(&explicit, "", false, "/library");
+    let slot = plan.restoration_state[0].slot;
+    fresh.settle_root_state(vec![(slot, Value::str(&"é".repeat(8192)))]);
+    assert!(fresh.export_nav_snapshot().is_none());
+    app.broadcast_fence(6, "/".into());
+    assert!(a.export_nav_snapshot().is_none());
+    assert!(a.restore_nav_snapshot(&saved_a).is_err());
+    check(&a, "", false, "/");
+    assert!(open(7, "/").restore_nav_snapshot(&saved_b).is_err());
+}
+
+#[test]
+fn restore_requires_a_root_value_and_one_storage_policy() {
+    let plan = contract::compile(LIBRARY).unwrap();
+    let path = std::path::Path::new("app.contract");
+    for target in ["macos", "ios"] {
+        contract::check_plan_target(&plan, target, None, path).unwrap();
+    }
+    for target in ["linux", "windows", "web", "android"] {
+        let errors = contract::check_plan_target(&plan, target, None, path).unwrap_err();
+        assert!(
+            errors[0].message.contains("`restore`")
+                && errors[0].message.contains("ordinary `state`")
+        );
+    }
+    let child = LIBRARY.replace(
+        "component Home:",
+        "component Home:\n  state local = 0 restore",
+    );
+    assert_eq!(
+        contract::compile(&child).err().unwrap().id,
+        "type-persist-child"
+    );
+    for declaration in [
+        "false persist restore",
+        "false restore persist",
+        "[[1]] restore",
+    ] {
+        let source = format!(
+            "component App:\n  state value = {declaration}\n  view:\n    text \"Library\"\n"
+        );
+        let err = contract::compile(&source).err().unwrap();
+        assert!(err.message.contains("restore"), "{err:?}");
+    }
+}

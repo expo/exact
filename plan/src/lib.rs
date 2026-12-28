@@ -551,6 +551,29 @@ impl Plan {
                 });
             }
         }
+        #[cfg(exact_restoration_state)]
+        for (i, row) in self.restoration_state.iter().enumerate() {
+            let slot = self.slot(row.slot);
+            let ty = self.type_(slot.ty);
+            let scalar = ty.elem.map_or(ty, |id| self.type_(id));
+            if slot.persist
+                || slot.late
+                || slot.owner.is_some()
+                || Some(row.slot) == self.router
+                || Some(row.slot) == self.locale
+                || !matches!(
+                    scalar.kind,
+                    TypeKind::String | TypeKind::Number | TypeKind::Bool
+                )
+                || (i > 0 && self.restoration_state[i - 1].slot.0 >= row.slot.0)
+            {
+                return Err(PlanError::BadReference {
+                    table: "restoration_state",
+                    row: i as u32,
+                    field: "slot",
+                });
+            }
+        }
         // A late slot is a root slot: an owned one is its instance's. A
         // persisted one is an authored root slot (LLP 1116 D5).
         for (i, slot) in self.slots.iter().enumerate() {
@@ -864,6 +887,14 @@ impl Plan {
             }
         }
         Ok(())
+    }
+
+    /// Whether this plan restores window-local values.
+    pub fn has_restoration_state(&self) -> bool {
+        #[cfg(exact_restoration_state)]
+        return !self.restoration_state.is_empty();
+        #[cfg(not(exact_restoration_state))]
+        false
     }
 
     /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): no part of it is `unit`.

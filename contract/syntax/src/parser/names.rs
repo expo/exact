@@ -174,7 +174,7 @@ impl Parser<'_> {
         let mut text = String::new();
         for t in &self.tokens[(self.pos + 1).min(self.tokens.len())..] {
             match &t.kind {
-                TokenKind::Ident(w) if w == "persist" => break,
+                TokenKind::Ident(w) if w == "persist" || w == "restore" => break,
                 TokenKind::Ident(w) => text.push_str(w),
                 TokenKind::Punct("=") => break,
                 TokenKind::Punct(",") => text.push_str(", "),
@@ -189,7 +189,15 @@ impl Parser<'_> {
     /// `persist` after a state's initializer (LLP 1116 D5): where it is
     /// written. A derive has nothing of its own to keep.
     pub(super) fn persist_word(&mut self, w: &str, name: &str) -> R<Option<Span>> {
-        if !self.at_ident("persist") {
+        if self.at_ident("restore") && w != "state" {
+            return self.err(
+                "syntax-persist-derive",
+                format!(
+                    "Only state can use `restore`. Mark the root state read by `{name}` instead."
+                ),
+            );
+        }
+        if !self.at_ident("persist") && !self.at_ident("restore") {
             return Ok(None);
         }
         if w != "state" {
@@ -201,7 +209,14 @@ impl Parser<'_> {
                 ),
             );
         }
-        Ok(Some(self.next().span))
+        let span = self.next().span;
+        if self.at_ident("persist") || self.at_ident("restore") {
+            return self.err(
+                "syntax-state-storage",
+                "Choose one modifier. Use `persist` for shared state or `restore` for this window.",
+            );
+        }
+        Ok(Some(span))
     }
 
     /// A name a binder introduces, or one that refers to a binder's name: any

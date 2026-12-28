@@ -397,6 +397,23 @@ fn compile_loaded_once(
     // Arms of different platforms can use different packages of one short name.
     let every_arm = cx.selected.is_some();
     crate::search_controls::check(&file, host)
+        .and_then(|()| {
+            if !matches!(host, None | Some("macos" | "ios")) {
+                if let Some(p) = file
+                    .components
+                    .iter()
+                    .flat_map(|c| &c.persist)
+                    .find(|p| p.restore)
+                {
+                    return Err(contract_lower::LowerError {
+                        id: "lower-window-restore",
+                        message: crate::module_targets::RESTORE_REMEDY.into(),
+                        span: p.span,
+                    });
+                }
+            }
+            Ok(())
+        })
         .and_then(|()| selection_actions(&file, host))
         .and_then(|()| sidebar_tabs(&file, host))
         .and_then(|()| multiple_selects(&file, host))

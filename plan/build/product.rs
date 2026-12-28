@@ -25,6 +25,7 @@ pub struct Selection {
     pub dials: bool,
     /// No archive has it: a prebuilt session serves Apple, which refuses these colours.
     pub surface_colors: bool,
+    pub restoration_state: bool,
 }
 
 impl Selection {
@@ -53,6 +54,7 @@ impl Selection {
             send_keys: links.contains(code_links::SEND_KEYS),
             dials: links.contains(code_links::DIALS),
             surface_colors: links.contains(code_links::SURFACE_COLORS),
+            restoration_state: links.contains(code_links::RESTORATION_STATE),
         }
     }
 }
@@ -109,6 +111,10 @@ pub fn selected(plan: &str) -> Selection {
         println!("cargo:rustc-cfg=exact_dials");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_surface_colors)");
+    println!("cargo:rustc-check-cfg=cfg(exact_restoration_state)");
+    if selection.restoration_state {
+        println!("cargo:rustc-cfg=exact_restoration_state");
+    }
     if selection.surface_colors {
         println!("cargo:rustc-cfg=exact_surface_colors");
     }
@@ -137,6 +143,7 @@ fn readers(plan: &str) -> Selection {
         send_keys: code.send_keys,
         dials: code.dials,
         surface_colors: false,
+        restoration_state: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -187,6 +194,7 @@ fn readers(plan: &str) -> Selection {
         };
         return Selection {
             surface_colors: general,
+            restoration_state: general,
             ..whole(code, general)
         };
     };

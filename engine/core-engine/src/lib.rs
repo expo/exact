@@ -1190,6 +1190,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_live_reads)]
         session.show_feeds(self.window_page().hidden, self.window_page().has_focus);
         self.session = Some(session);
+        #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+        self.remember_window_defaults();
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
             self.drag_owner = Some(drag::Owner::default());
