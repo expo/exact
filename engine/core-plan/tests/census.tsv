@@ -5,7 +5,7 @@ plan	apple-alerts	app	0	0
 plan	apple-alerts/inline-tip	app	0	0
 default	plan	apple-appearance	app	3	3	style.scroll_margin_left=1 style.scroll_padding_left=1 style.scroll_padding_right=1
 appkit	plan	apple-appearance	app	0	0
-plan	apple-fields	app	1	4	prop.keyboardContext=4
+plan	apple-fields	app	0	0
 plan	apple-gestures	app	0	0
 default	plan	apple-gestures/ink	app	1	1	handlers.event.pan=1
 appkit	plan	apple-gestures/ink	app	0	0
@@ -280,7 +280,7 @@ used	node.SvgRect	2
 used	node.Text	2998
 used	node.TextInput	108
 used	node.Video	2
-used	node.View	1712
+used	node.View	1713
 used	node.WebView	2
 used	nodes.arm	4865
 used	nodes.surface	12
@@ -335,17 +335,17 @@ used	opcode.Record	369
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	38473
+used	opcode.Return	38471
 used	opcode.Send	83
 used	opcode.Some	128
 used	opcode.StoreSlot	2248
-used	opcode.Str	28112
+used	opcode.Str	28110
 used	opcode.Sub	433
 used	opcode.Unit	925
 used	opcode.Unwrap	937
-used	pool.code	281975
+used	pool.code	281963
 used	pool.data	834
-used	pool.strings	14496
+used	pool.strings	14494
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25
@@ -400,7 +400,6 @@ used	prop.id	309
 used	prop.imageSource	65
 used	prop.inputMode	6
 used	prop.interactiveWidget	1
-used	prop.keyboardContext	4
 used	prop.keyboardDismissMode	1
 used	prop.listRows	14
 used	prop.listStyle	4
@@ -556,7 +555,7 @@ used	stdlib.toString	1531
 used	stdlib.toUpperCase	2
 used	stdlib.top	79
 used	stdlib.trim	49
-used	style-binding.implied	7211
+used	style-binding.implied	7213
 used	style.accent_color	1
 used	style.align_items	505
 used	style.align_self	44
@@ -591,10 +590,10 @@ used	style.corner_shape	12
 used	style.cx	7
 used	style.cy	7
 used	style.direction	2
-used	style.display	2419
+used	style.display	2420
 used	style.fill	36
 used	style.flex_basis	366
-used	style.flex_direction	1450
+used	style.flex_direction	1451
 used	style.flex_grow	398
 used	style.flex_shrink	492
 used	style.flex_wrap	36
@@ -676,7 +675,7 @@ used	table.actions	874
 used	table.activity_slots	16
 used	table.args	919
 used	table.arms	1855
-used	table.bindings	33042
+used	table.bindings	33040
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
@@ -696,7 +695,7 @@ used	table.modules	31
 used	table.mutation_failures	3
 used	table.mutation_refreshes	16
 used	table.mutations	48
-used	table.nodes	6301
+used	table.nodes	6302
 used	table.params	319
 used	table.query_params	5
 used	table.redirects	2
@@ -750,7 +749,6 @@ default	missing	handlers.event.pointerdown	2	2
 default	missing	handlers.event.pointerup	2	2
 native	missing	value.prop.href	2	2
 default	missing	command.fastSeek	1	6
-missing	prop.keyboardContext	1	4
 default	missing	handlers.event.durationchange	1	2
 default	missing	handlers.event.ended	1	2
 default	missing	handlers.event.ratechange	1	2

@@ -837,18 +837,20 @@ fn independent_passes_share_a_side_submission_and_join_before_reuse() {
         MetalMathMode::DefaultFast,
     )
     .unwrap();
-    for enabled in [false, true] {
+    for (passes, expected_passes) in [(&[][..], 0), (&[78], 1), (&[77, 78, 79, 80], 3)] {
+        let enabled = expected_passes > 0;
         let mut metal = MetalDevice::new(Capabilities::default()).unwrap();
-        if enabled {
-            metal.set_async_compute(Some(|_| true));
-        }
+        // Clearing the observer must leave independent metrics collection intact.
+        metal.set_completion_observer(|_, _| panic!("cleared observer ran"));
+        metal.clear_completion_observer();
+        metal.set_async_compute_passes(passes);
         metal.register_shaders(rec.metal_variants.clone()).unwrap();
         metal.measure_gpu_elapsed(true);
         let replies = replay_all(&mut metal, &rec.frames);
         let stats = metal.submission_metrics(SubmissionId(1)).unwrap();
         assert!(stats.gpu_elapsed_ns > 0);
         assert_eq!(stats.command_buffers, 1 + u32::from(enabled));
-        assert_eq!(stats.auxiliary_passes, if enabled { 3 } else { 0 });
+        assert_eq!(stats.auxiliary_passes, expected_passes);
         assert!(metal.submission_metrics(SubmissionId(2)).is_none());
         #[cfg(debug_assertions)]
         if !enabled {
@@ -1403,4 +1405,26 @@ fn precompiled_half_pipelines_are_scoped_to_the_registration() {
         .register_specialized(vec![variant], constants)
         .unwrap();
     assert!(device.precompile_compute(key, "main").unwrap());
+}
+
+#[test]
+fn primary_batch_stops_at_the_first_dependent_pass() {
+    let rec = rewrite_frames(
+        &[increment_frame(&[0, 1, 1, 0])],
+        exact_gpu_metal::target(),
+        MetalMathMode::DefaultFast,
+    )
+    .unwrap();
+    let mut metal = MetalDevice::new(Capabilities::default()).unwrap();
+    metal.set_async_compute_passes(&[77]);
+    metal.register_shaders(rec.metal_variants).unwrap();
+    let replies = replay_all(&mut metal, &rec.frames);
+    let expected = [2u32, 4, 6, 8]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    assert_eq!(buffer_readbacks(&replies), [(42, expected)]);
+    // Auxiliary pass, two independent passes together, dependent pass, readback.
+    #[cfg(debug_assertions)]
+    assert_eq!(metal.counters().encoders_opened, 4);
 }

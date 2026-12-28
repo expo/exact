@@ -1,4 +1,4 @@
-//! Single-level RGBA8 atlases. Tile coordinates are independent of pixel uploads.
+//! Single-level color and depth atlases. Tile coordinates are independent of pixel uploads.
 use crate::*;
 use std::collections::BTreeSet;
 
@@ -17,6 +17,27 @@ pub fn atlas_texture(size: Size) -> TextureDesc {
         samples: SampleCount::One,
         layers: 0,
     }
+}
+
+/// Single-sample depth attachment with shader reads and whole-image copies.
+pub fn depth_atlas_texture(size: Size) -> TextureDesc {
+    let color = atlas_texture(size);
+    TextureDesc {
+        format: Format::Depth32Float,
+        usage: color.usage | TextureUsage::RENDER_ATTACHMENT,
+        ..color
+    }
+}
+
+/// A complete working set or a change to the current one.
+#[derive(Clone, Copy, Debug)]
+pub enum AtlasUpdate<'a> {
+    Replace(&'a [AtlasTile]),
+    /// Removals precede additions. Tiles in both lists retain their contents.
+    Delta {
+        remove: &'a [AtlasTile],
+        add: &'a [AtlasTile],
+    },
 }
 
 /// A snapshot of a sparse atlas. Replace it only after the backend finishes
@@ -61,16 +82,49 @@ impl AtlasResidency {
         })
     }
 
+    /// Return no work for an unchanged set. Sorted snapshots and empty
+    /// deltas take this path without allocating a temporary set.
+    pub fn plan(&self, update: AtlasUpdate<'_>) -> Result<Option<Self>, String> {
+        let next = match update {
+            AtlasUpdate::Replace(tiles) => {
+                if self.resident.len() == tiles.len() && self.resident.iter().eq(tiles) {
+                    return Ok(None);
+                }
+                self.with_tiles(tiles)?
+            }
+            AtlasUpdate::Delta {
+                remove: [],
+                add: [],
+            } => return Ok(None),
+            AtlasUpdate::Delta { remove, add } => self.with_delta(remove, add)?,
+        };
+        Ok((next != *self).then_some(next))
+    }
+
     pub fn with_tiles(&self, tiles: &[AtlasTile]) -> Result<Self, String> {
-        let mut next = Self::new(self.size, self.tile, self.capacity)?;
+        Self::new(self.size, self.tile, self.capacity)?.insert_tiles(tiles)
+    }
+
+    /// Apply removals before additions. A tile in both lists stays resident
+    /// and keeps its contents. Duplicate coordinates are harmless.
+    pub fn with_delta(&self, remove: &[AtlasTile], add: &[AtlasTile]) -> Result<Self, String> {
+        let mut next = self.clone();
+        for &tile in remove {
+            self.region(tile).ok_or("tile outside atlas")?;
+            next.resident.remove(&tile);
+        }
+        next.insert_tiles(add)
+    }
+
+    fn insert_tiles(mut self, tiles: &[AtlasTile]) -> Result<Self, String> {
         for &tile in tiles {
             self.region(tile).ok_or("tile outside atlas")?;
-            next.resident.insert(tile);
-            if next.resident.len() > self.capacity {
+            self.resident.insert(tile);
+            if self.resident.len() > self.capacity {
                 return Err("atlas tile budget exceeded".into());
             }
         }
-        Ok(next)
+        Ok(self)
     }
 
     pub fn covers(&self, region: &Rect) -> bool {
@@ -124,6 +178,27 @@ fn atlas_edges_and_budget_are_transactional() {
             .with_tiles(&[AtlasTile { x: u32::MAX, y: 0 }])
             .is_err()
     );
+    assert_eq!(state.plan(AtlasUpdate::Replace(&[edge])).unwrap(), None);
+    assert_eq!(
+        state.plan(AtlasUpdate::Replace(&[edge, edge])).unwrap(),
+        None
+    );
+    assert_eq!(
+        state
+            .plan(AtlasUpdate::Delta {
+                remove: &[],
+                add: &[]
+            })
+            .unwrap(),
+        None
+    );
+    assert_eq!(state.with_delta(&[edge], &[edge]).unwrap(), state);
+    assert_eq!(
+        state.with_delta(&[edge], &[first, first]).unwrap(),
+        state.with_tiles(&[first]).unwrap()
+    );
+    assert!(state.with_delta(&[], &[first]).is_err());
+    assert!(state.with_delta(&[AtlasTile { x: 3, y: 0 }], &[]).is_err());
     assert_eq!(state.resident(), &BTreeSet::from([edge]));
     assert!(!state.with_tiles(&[first]).unwrap().covers(&pixel));
 }

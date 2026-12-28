@@ -3237,6 +3237,12 @@ decode serves only matching requests. The image test alternates between
 two spellings of the same filename and checks the displayed bitmap for
 both bundled paths and URLs.
 
+For a data URL longer than 1 KiB, key pending and decoded images by the
+SHA-256 digest of the full UTF-8 source, the rounded dimensions and the
+fit. Distinguish a digest from a path with the same spelling. A small
+thumbnail can then outlive a large source without keeping it in memory.
+The displayed view keeps the original URL for export.
+
 A hit for a bundled or remote image moves that size and fit to the most recently
 used end of the list. Evict from the opposite end until the next bitmap
 fits (LLP 1240.003 D2). Each hit and each eviction takes constant work

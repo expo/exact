@@ -650,7 +650,6 @@ impl<'a> Validator<'a> {
                 self.pass_extent = None;
                 self.pass_reads.clear();
             }
-            #[cfg(not(target_arch = "wasm32"))]
             CopyBlockRegion {
                 source,
                 offset,
@@ -675,14 +674,14 @@ impl<'a> Validator<'a> {
                 self.table
                     .buffer(source, BufferUsage::COPY_SRC, *offset, len)?;
             }
-            #[cfg(not(target_arch = "wasm32"))]
             CopyBlocks { source, target } => {
                 let d = self.table.texture(target)?;
                 let row = d.format.row_bytes(d.size.width);
                 require(
                     d.usage.contains(TextureUsage::COPY_DST)
                         && d.format.is_compressed()
-                        && d.layers == 1
+                        && d.shape() != TextureShape::Volume
+                        && d.array_layers() == 1
                         && d.samples == SampleCount::One
                         && row.is_multiple_of(256),
                     "invalid block copy; fix: copy to a COPY_DST compressed array of one layer whose rows are multiples of 256 bytes",

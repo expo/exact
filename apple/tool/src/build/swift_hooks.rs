@@ -404,6 +404,7 @@ pub(super) struct SwiftHooks {
     pub icon_rows: bool,
     /// `host.ios.infoPlist` gives that menu items of its own.
     pub icon_items: bool,
+    pub local_collection: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub accessibility_actions: bool,

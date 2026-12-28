@@ -3,6 +3,37 @@ use crate::profile::{Features, Path, Profile};
 use exact_gpu_device::{Capabilities, Capability};
 
 impl VulkanAdapter {
+    /// Whether a native four-view texture heap can use nonuniform indexing.
+    pub fn supports_texture_heap(&self) -> bool {
+        self.adapter.sampled_indexing
+    }
+
+    /// Whether compute shaders may write R8Unorm and Rg16Float images.
+    /// Image creation still checks the actual format and usage combination.
+    pub fn supports_extended_storage_formats(&self) -> bool {
+        self.adapter.extended_storage
+    }
+
+    /// Plan storage bindings before recording a frame. Recheck after recovery.
+    pub fn storage_limits(&self) -> crate::StorageLimits {
+        crate::StorageLimits::new(
+            &self.adapter.properties.limits,
+            self.adapter.max_buffer_size,
+        )
+    }
+
+    /// Select compatible compute kernels before shader registration.
+    pub fn atomic_capabilities(&self) -> crate::AtomicCapabilities {
+        self.adapter.visibility.into()
+    }
+
+    /// Sparse Depth32Float tile geometry, in pixels, before allocating an image.
+    /// The extent, page budget, opaque mip tail or metadata can still require
+    /// dense storage. The result of create_depth_atlas is authoritative.
+    pub fn depth_atlas_tile_size(&self) -> Option<exact_gpu_device::Size> {
+        self.adapter.sparse_depth
+    }
+
     pub fn visibility_reduction(&self) -> crate::VisibilityReduction {
         self.adapter.visibility
     }
@@ -29,6 +60,7 @@ pub(super) struct Adapter {
     pub rate_2x2: bool,
     pub visibility: crate::VisibilityReduction,
     pub sampled_indexing: bool,
+    pub sparse_depth: Option<exact_gpu_device::Size>,
     pub extended_storage: bool,
     pub max_buffer_size: u64,
     #[cfg(all(test, feature = "corpus"))]
@@ -261,6 +293,30 @@ impl Adapter {
                 rate_2x2: rate.pipeline_fragment_shading_rate != 0
                     && rate::supports_2x2(instance, physical),
                 visibility,
+                sparse_depth: if crate::sparse::supported(
+                    &features.core,
+                    &properties.sparse_properties,
+                    queue_families[family as usize].queue_flags,
+                ) {
+                    // The extent does not enter the format query. Use the same
+                    // copy, sampling and attachment flags as atlas creation.
+                    let desc = exact_gpu_device::depth_atlas_texture(exact_gpu_device::Size {
+                        width: 1,
+                        height: 1,
+                    });
+                    crate::sparse::tile_size(
+                        &driver.get_physical_device_sparse_image_format_properties(
+                            physical,
+                            crate::convert::format(desc.format),
+                            vk::ImageType::TYPE_2D,
+                            vk::SampleCountFlags::TYPE_1,
+                            crate::convert::texture_usage(&desc, false),
+                            vk::ImageTiling::OPTIMAL,
+                        ),
+                    )
+                } else {
+                    None
+                },
                 extended_storage: features.core.shader_storage_image_extended_formats != 0,
                 sampled_indexing: indexing.shader_sampled_image_array_non_uniform_indexing != 0
                     && features.core.shader_sampled_image_array_dynamic_indexing != 0,
@@ -332,12 +388,12 @@ impl Adapter {
             .program
             .filter(|_| mesh_pipeline::supported(instance, self));
         let indexed = program
-            .and_then(|p| p.storage)
+            .and_then(|p| p.program.storage)
             .and_then(|s| s.array)
             .is_some();
         let mut mesh = vk::PhysicalDeviceMeshShaderFeaturesEXT::default()
             .mesh_shader(true)
-            .task_shader(program.is_some_and(|p| p.task.is_some()));
+            .task_shader(program.is_some_and(|p| p.program.task.is_some()));
         if program.is_some() {
             extensions.push(ext::mesh_shader::NAME.as_ptr());
         }
@@ -369,6 +425,8 @@ impl Adapter {
             }
         }
         let features = vk::PhysicalDeviceFeatures::default()
+            .sparse_binding(self.sparse_depth.is_some())
+            .sparse_residency_image2_d(self.sparse_depth.is_some())
             .shader_int64(self.visibility.supports_buffer_atomic64())
             .robust_buffer_access(true)
             .shader_sampled_image_array_dynamic_indexing(self.sampled_indexing)

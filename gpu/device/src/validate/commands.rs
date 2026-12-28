@@ -143,10 +143,10 @@ impl<'a> Validator<'a> {
                         d.usage.contains(TextureUsage::TEXTURE_BINDING),
                         "texture binding usage; fix: declare TEXTURE_BINDING",
                     )?;
-                    if *kind == BindingKind::Texture3d {
+                    if matches!(kind, BindingKind::TextureArray | BindingKind::Texture3d) {
                         require(
                             !matches!(d.format, Format::R32Uint | Format::R32Float),
-                            "filtered volume binding; fix: use a filterable float format",
+                            "filtered array or volume binding; fix: use a filterable float format",
                         )?;
                     }
                     self.table.layer(
@@ -437,16 +437,13 @@ impl<'a> Validator<'a> {
     }
 
     pub(super) fn present(&self, target: &PresentTarget) -> Result<(), String> {
-        let h = match target {
-            PresentTarget::Surface { texture: h, .. } | PresentTarget::SharedTexture(h) => h,
-            PresentTarget::CompletedImage(i) => &i.texture,
-        };
-        let d = self.table.texture(h)?;
+        let d = self.table.texture(target.texture())?;
         require(
             !matches!(
                 d.format,
                 Format::Depth32Float | Format::R32Uint | Format::R32Float | Format::Rg16Float
             ) && !d.format.is_compressed()
+                && !d.format.is_atomic_image()
                 && d.samples == SampleCount::One
                 && d.layers == 0,
             "present format; fix: present a single sample uncompressed color texture that is no array",

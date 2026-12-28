@@ -16,3 +16,15 @@ fn visibility_reduction_falls_back_for_each_missing_feature() {
     assert_eq!(Path::select(false, true, true, features), Path::Dual32);
     assert_eq!(Path::select(true, false, true, features), Path::Dual32);
 }
+
+#[test]
+fn atomic_capabilities_track_the_enabled_device_paths() {
+    for (path, buffer, image) in [
+        (Path::Dual32, false, false),
+        (Path::Buffer64, true, false),
+        (Path::Image64, true, true),
+    ] {
+        let caps = visibility::AtomicCapabilities::from(path);
+        assert_eq!((caps.buffer_atomic64, caps.image_atomic64), (buffer, image));
+    }
+}

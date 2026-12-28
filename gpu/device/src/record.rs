@@ -11,17 +11,25 @@ pub fn record_passes<T: Sync>(
 ) -> Result<Frame, Refusal> {
     let mut slots = vec![Vec::new(); passes.len()];
     let chunk = passes.len().div_ceil(workers.get()).max(1);
-    std::thread::scope(|scope| {
-        for (inputs, outputs) in passes.chunks(chunk).zip(slots.chunks_mut(chunk)) {
-            let record = &record;
-            scope.spawn(move || {
-                for (input, out) in inputs.iter().zip(outputs) {
-                    record(input, out);
-                }
-            });
+    let run = |inputs: &[T], outputs: &mut [Vec<Command>]| {
+        for (input, out) in inputs.iter().zip(outputs) {
+            record(input, out);
         }
-    });
-    let mut commands = Vec::new();
+    };
+    if passes.len() <= chunk {
+        run(passes, &mut slots);
+    } else {
+        std::thread::scope(|scope| {
+            let mut batches = passes.chunks(chunk).zip(slots.chunks_mut(chunk));
+            let (first, out) = batches.next().unwrap();
+            let run = &run;
+            for (inputs, outputs) in batches {
+                scope.spawn(move || run(inputs, outputs));
+            }
+            run(first, out);
+        });
+    }
+    let mut commands = Vec::with_capacity(slots.iter().map(Vec::len).sum());
     for mut pass in slots {
         use Command::*;
         let valid = matches!(
