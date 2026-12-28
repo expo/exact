@@ -30,3 +30,9 @@ func zoomChanges(_ revision: Revision, _ scene: Snapshot, _ changed: Set<UInt32>
 "#
     );
 }
+
+pub const DOUBLE_TAP: &str = r#"func zoomDoubleTap(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  let transform: ExactSceneTransform? = scene.row(id, .transform)
+  return (transform?.touch_action ?? 0) & 32 == 0
+}
+"#;

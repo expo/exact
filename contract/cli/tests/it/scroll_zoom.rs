@@ -11,7 +11,7 @@ fn hosts_without_a_zoom_refuse_it_and_say_what_works() {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "web" | "android" | "ios") {
+        if matches!(host, "web" | "android" | "ios" | "macos") {
             built.unwrap();
             saved.unwrap();
             checked.unwrap();

@@ -788,7 +788,7 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias ZoomScrollBase = {scroll}");
             scroll = "ZoomScroll";
             if self.native_hints {
-                *out += "func zoomDoubleTap(_ scene: Snapshot, _ id: UInt32) -> Bool { ((scene.row(id, .transform) as ExactSceneTransform?)?.touch_action ?? 0) & 32 == 0 }\n";
+                *out += super::scroll_zoom::DOUBLE_TAP;
             }
             if self.images {
                 *out += "@MainActor func zoomSource(_ view: UIView) -> String? { (view as? SceneImageView)?.symbolSource }\n";

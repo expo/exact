@@ -493,13 +493,13 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {
-    if matches!(target, "web" | "android" | "ios") {
+    if matches!(target, "web" | "android" | "ios" | "macos") {
         return None;
     }
     Some(contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` does not zoom a `scroll` yet. Remove `-exact-max-zoom` from this entry. To show more detail, use a button to increase the photo’s `width` and `height`. The web, Android and iOS zoom it."),
+        message: format!("`{target}` does not zoom a `scroll` yet. Remove `-exact-max-zoom` from this entry. To show more detail, use a button to increase the photo’s `width` and `height`. The web, Android, iOS and macOS zoom it."),
     }.into())
 }
 
