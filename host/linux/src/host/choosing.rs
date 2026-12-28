@@ -44,16 +44,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let Some(all) = self.choices(node) else {
             return Ok(false);
         };
-        let at = all.selected.unwrap_or(0);
+        let at = all.selected;
         let mut open = all.options.iter().enumerate().filter(|(_, c)| c.enabled);
         let next = match key {
-            "ArrowDown" => open.find(|(i, _)| *i > at),
-            "ArrowUp" => open.rfind(|(i, _)| *i < at),
+            "ArrowDown" => open.find(|(i, _)| at.is_none_or(|n| *i > n)),
+            "ArrowUp" => open.rfind(|(i, _)| at.is_none_or(|n| *i < n)),
             "Home" => open.next(),
             "End" => open.next_back(),
             _ => return Ok(false),
         };
-        if let Some((_, choice)) = next.filter(|(i, _)| *i != at) {
+        if let Some((_, choice)) = next.filter(|(i, _)| Some(*i) != at) {
             self.choose(node, choice)?;
         }
         Ok(true)

@@ -16,6 +16,7 @@ pub struct ImageNodeRow {
     pub tint: Option<[u32; 2]>,
     pub tint_role: Option<u8>,
     pub symbol_rendering: u32,
+    pub symbol_value: u32,
     pub palette: Option<exact_core_plan::paint::Palette>,
     pub lazy: bool,
     pub observes_result: bool,
@@ -481,7 +482,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 None => (None, None),
             };
-            let (symbol_rendering, colors) = paint.map(|p| p.symbol(kind)).unwrap_or_default();
+            let (symbol_rendering, symbol_value, colors) =
+                paint.map(|p| p.symbol(kind)).unwrap_or_default();
             let observes_result = site.declaration != exact_core_plan::lists::VIEW && {
                 let image = self.plan.node(exact_plan::NodesId(site.declaration));
                 image
@@ -498,6 +500,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 tint,
                 tint_role,
                 symbol_rendering,
+                symbol_value,
                 palette: paint
                     .filter(|_| !colors.is_empty())
                     .and_then(|p| p.symbol_palette.clone()),

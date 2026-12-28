@@ -77,29 +77,10 @@ mod dialog_tests {
         deltas
     }
 
-    #[cfg(exact_android_canvas)]
-    #[test]
-    fn menu_invocations_open_only_on_an_opening_command() {
-        let bytes = compile_plan(
-            r#"component App
-  state mounted = false
-  action mount
-    mounted = true
-  view
-    column
-      button "Idle" commandfor="m" testId="idle"
-      button "Open" commandfor="m" command="show-popover" testId="open"
-      button "Toggle" commandfor="m" command="toggle-popover" testId="toggle"
-      column id="m" popover="auto" role="menu"
-        button "Done" commandfor="m" command="hide-popover" testId="hide"
-      button "Mount" commandfor="d" command="show-modal" press=mount testId="mount"
-      if mounted
-        dialog id="d"
-          text "First press"
-"#,
-        );
+    /// Presses each button in turn and compares the count of open windows after it.
+    fn check_open_windows(source: &str, presses: &[(&str, usize)]) {
         let mut session = Session::boot(
-            &bytes,
+            &compile_plan(source),
             1,
             viewport(),
             SafeAreaInsets::default(),
@@ -108,14 +89,8 @@ mod dialog_tests {
         .unwrap();
         let mut scene = Mirror::default();
         pump_all(&mut session, &mut scene);
-        for (time, name, count) in [
-            (1, "idle", 0),
-            (2, "open", 1),
-            (3, "hide", 0),
-            (4, "toggle", 1),
-            (5, "hide", 0),
-            (6, "mount", 1),
-        ] {
+        assert!(session.last_error().is_empty(), "{}", session.last_error());
+        for (time, &(name, count)) in (1..).zip(presses) {
             let node = scene.any_by_test_id(name)[0];
             assert!(session.press(scene.revision, node, scene.nodes[&node].generation, time));
             pump_all(&mut session, &mut scene);
@@ -125,6 +100,51 @@ mod dialog_tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn dialog_invocations_open_only_on_an_opening_command() {
+        check_open_windows(
+            r#"component App
+  state mounted = false
+  action mount
+    mounted = true
+  view
+    column
+      button "Idle" commandfor="d" testId="idle"
+      button "Open" commandfor="d" command="show-modal" testId="open"
+      dialog id="d"
+        button "Done" commandfor="d" command="close" testId="close"
+      button "Mount" commandfor="late" command="show-modal" press=mount testId="mount"
+      if mounted
+        dialog id="late"
+          text "First press"
+"#,
+            &[("idle", 0), ("open", 1), ("close", 0), ("mount", 1)],
+        );
+    }
+
+    #[cfg(exact_android_canvas)]
+    #[test]
+    fn menu_invocations_open_only_on_an_opening_command() {
+        check_open_windows(
+            r#"component App
+  view
+    column
+      button "Idle" commandfor="m" testId="idle"
+      button "Open" commandfor="m" command="show-popover" testId="open"
+      button "Toggle" commandfor="m" command="toggle-popover" testId="toggle"
+      column id="m" popover="auto" role="menu"
+        button "Done" commandfor="m" command="hide-popover" testId="hide"
+"#,
+            &[
+                ("idle", 0),
+                ("open", 1),
+                ("hide", 0),
+                ("toggle", 1),
+                ("hide", 0),
+            ],
+        );
     }
 
     #[cfg(exact_android_canvas)]

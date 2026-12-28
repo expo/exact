@@ -222,6 +222,8 @@ pub struct Sites {
     pub copy_image: Option<Span>,
     /// Literal file paths in share requests, keyed by action and command position.
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<Span>>,
+    /// The `preview=` of each share, keyed the same way.
+    pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
     pub drag_files: Vec<Span>,
     /// What the source says about the paths in them.

@@ -149,6 +149,14 @@ fn the_view_of_a_part_moves_and_fades_it() {
     let moved = |d: &&Drawing| d.unread == Some("a transform");
     let top = Some(whole.display.iter().find(moved).unwrap().node);
     let part = read_part(s, Part { top, apart: &[] }).unwrap();
+    let apart = [top.unwrap()];
+    let apart = Part {
+        top: None,
+        apart: &apart,
+    };
+    let around = read_part(s, apart).unwrap();
+    let stands = around.display.iter().find(|d| d.unread == Some(APART));
+    assert!(stands.unwrap().faded.is_none());
     assert_eq!(part.display.len(), 2);
     assert!(part
         .display

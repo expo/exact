@@ -1304,12 +1304,13 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
 `install NAME` providers
-Apple camera, contacts, reminders, scanner, speech, window-resize
+Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS scenes
 Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture
 Linux process
+Mac desktop-accessibility
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Android/web microphone

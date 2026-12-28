@@ -116,11 +116,6 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
 }
 
-private final class StubStore {
-  var sources: [UInt32: [UInt8]] = [:]
-  var sizeBatches: [[(UInt32, Float, Float, String)]] = []
-}
-
 func exact_images_snapshot_source(
   _ raw: UnsafeRawPointer?, _ id: UInt32, _ count: UnsafeMutablePointer<Int>?
 ) -> UnsafePointer<UInt8>? {
@@ -1135,6 +1130,7 @@ struct ImageLoadMain {
     }
     checkImageJump()
     checkRecycledSymbol()
+    checkVariableSymbol()
     checkAbandonedDownloads()
     print("IMAGE_LOAD_RUNTIME_PASSED")
     exit(0)
@@ -1227,6 +1223,8 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "variableSymbol",
+        "variableButtonSymbol",
         "updateAssetPriority",
         "loadCachedRemote",
         "ImageLoadHost",
@@ -1269,9 +1267,11 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         fs::write(
             &harness_path,
             format!(
-                "{}\n{}\n{}\nfinal class SceneButton: UIButton {{ var symbolImage: UIImage?; var symbolKey: AnyHashable?; var symbolTint: UIColor?; var symbolPainted = false; var symbolConfig: UIImage.SymbolConfiguration? }}\n{}",
+                "{}\n{}\n{}\n{}\n{}\nfinal class SceneButton: UIButton {{ var symbolImage: UIImage?; var symbolKey: AnyHashable?; var symbolTint: UIColor?; var symbolPainted = false; var symbolConfig: UIImage.SymbolConfiguration? }}\n{}",
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../image-pipeline/SymbolPaint.swift"),
+                include_str!("../../image-pipeline/SymbolValue.swift"),
+                include_str!("images/VariableSymbol.swift"),
                 include_str!("../../image-pipeline/ButtonSymbol.swift"),
                 IMAGE_LOAD_HARNESS_SWIFT
             ),
@@ -1296,27 +1296,23 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
                 disk_cache.to_str().unwrap(),
                 app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
-                root.join("apple/clipboard/MountedPicture.swift")
-                    .to_str()
-                    .unwrap(),
-                root.join("apple/swift/Share.swift").to_str().unwrap(),
-                root.join("apple/excerpt/Plain.swift").to_str().unwrap(),
-                root.join("apple/swift/ShareRequest.swift")
-                    .to_str()
-                    .unwrap(),
-                root.join("apple/image-pipeline/EdgeBands.swift")
-                    .to_str()
-                    .unwrap(),
-                root.join("apple/image-pipeline/BoxEdges.swift")
-                    .to_str()
-                    .unwrap(),
-                root.join("apple/image-pipeline/ImageEdges.swift")
-                    .to_str()
-                    .unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",
                 bin_path.to_str().unwrap(),
             ])
+            .args(
+                [
+                    "clipboard/MountedPicture.swift",
+                    "excerpt/Plain.swift",
+                    "image-pipeline/EdgeBands.swift",
+                    "image-pipeline/BoxEdges.swift",
+                    "image-pipeline/ImageEdges.swift",
+                    "share-preview/None.swift",
+                    "swift/Share.swift",
+                    "swift/ShareRequest.swift",
+                ]
+                .map(|file| root.join("apple").join(file)),
+            )
             .output()
             .expect("compile image load harness");
         assert!(

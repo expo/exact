@@ -197,6 +197,44 @@ fn an_ios_update_with_another_widget_is_refused_by_its_name() {
     }
 }
 
+/// The app holds these tables by the numbers of its own plan, and an update brings none.
+#[test]
+fn an_apple_update_with_another_numbered_table_is_refused() {
+    for (prefix, what) in [
+        (IOS_ROUTES, "route settings"),
+        (MAC_ROUTES, "route settings"),
+        (IOS_WORLDS, "canvas worlds"),
+        (MAC_WORLDS, "canvas worlds"),
+    ] {
+        let own = &["a"][..];
+        for (installed, listed, taken) in [
+            (own, own, true),
+            (&[], &[], true),
+            (own, &["b"], false),
+            (own, &[], false),
+            (&[], own, false),
+        ] {
+            let mut fixture = Fixture::new();
+            let host = prefix.starts_with(MAC_HOST).then_some(MAC_HOST);
+            let named = |rows: &[&str]| {
+                let rows = rows.iter().map(|row| format!("{prefix}{row}"));
+                rows.chain(host.map(str::to_owned)).collect::<Vec<_>>()
+            };
+            let mut manifest = plain(&fixture, &FEATURE_HOSTS[0]);
+            manifest.linked_capabilities.extend(named(listed));
+            let caps = &mut fixture.envelope.linked_capabilities;
+            caps.retain(|cap| !cap.starts_with("host."));
+            caps.extend(named(installed));
+            let signed = fixture.signed(2, &manifest);
+            let staged = fixture.open().stage_update(signed.input(), SCHEMA);
+            let error = staged.map(drop).err().map(|error| error.to_string());
+            assert_eq!(error.is_none(), taken, "{prefix} {listed:?}: {error:?}");
+            let reason = format!("{what}, which only a new binary can change");
+            assert!(error.is_none_or(|error| error.contains(&reason)));
+        }
+    }
+}
+
 /// The release of an earlier binary would give the new one's widgets values of another shape.
 #[test]
 fn a_new_binary_with_another_widget_starts_with_its_own_release() {

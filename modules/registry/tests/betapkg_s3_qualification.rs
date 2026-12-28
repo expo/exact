@@ -322,6 +322,8 @@ impl exact_pkg_sign_in::native::SignInEdge for QualSignInEdge {
             provider: exact_pkg_sign_in::SignInProvider::Apple,
             identity_token: "qual-apple-jwt".into(),
             authorization_code: Some("qual-apple-code".into()),
+            email: None,
+            full_name: None,
             user_id: "apple-user-001".into(),
             hashed_nonce: hashed_nonce.into(),
         })
@@ -344,6 +346,8 @@ impl exact_pkg_sign_in::native::SignInEdge for QualSignInEdge {
             provider: exact_pkg_sign_in::SignInProvider::Google,
             identity_token: "qual-google-jwt".into(),
             authorization_code: None,
+            email: None,
+            full_name: None,
             user_id: "google-user-001".into(),
             hashed_nonce: hashed_nonce.into(),
         })
@@ -1331,6 +1335,7 @@ fn swift6_slice3_adapters_typecheck_against_live_generated_protocols_with_warnin
         ])
         .arg(tmp.join("ExactModules.swiftmodule"))
         .arg(&runtime_swift)
+        .arg(runtime_swift.with_file_name("ExactAudioHold.swift"))
         .output()
         .unwrap();
     assert!(
