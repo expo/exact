@@ -2,6 +2,8 @@
 
 Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` runs it while you edit, and `exact build macos` writes an app bundle.
 
+A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours.
+
 ## Install the tools
 
 On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).

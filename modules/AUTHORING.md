@@ -156,6 +156,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
+| `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
@@ -190,6 +191,17 @@ call fails or the user declines.
 - The still stays in the view until retake or removal. Apple devices use
   photo capture. Android and the web hold a frame of the preview. No path
   or bytes leave the view, and there is no microphone or photo library request.
+- To save an edited copy, run `exact module install gallery`. Import
+  `use saveImage from "local/gallery"` and declare `mutation result as shape string`.
+  In the Save button’s action, write
+  `send result = saveImage(path="app:/data/edit.png")`. Pass a finished JPEG
+  or PNG up to 32 MiB under `app:/data/`. Keep the file unchanged until the
+  call returns. Each save creates a new photo. The system keeps the image
+  data and may rewrite the file header. Both providers check that the
+  image decodes at thumbnail size. This can miss damage elsewhere in the file.
+  The result is `"saved"` after publication, `"refused"` if the system denies
+  access or `"failed"` if the image cannot be read or written. The module
+  never asks to read the library.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.
@@ -2354,8 +2366,8 @@ private `<activity>` with a fully qualified class name, explicit
 and an activity’s `android:fitsSystemWindows`, which change nothing.
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
-[services of its own](#run-an-android-service-from-a-module) and the query
-for the `android.intent.action.TTS_SERVICE` intent.
+[services of its own](#run-an-android-service-from-a-module), private
+content providers and the query for the `android.intent.action.TTS_SERVICE` intent.
 
 For a provider, copy its authority, export and enablement settings,
 permissions, metadata and intent filters. Keep `${applicationId}` in
@@ -2375,6 +2387,24 @@ with `androidx.core.app.CoreComponentFactory`.
   </provider>
 </application>
 ```
+
+To share a file from private storage, a module can declare a
+[content provider](https://developer.android.com/guide/topics/providers/content-provider-creating)
+in its own Kotlin package. Give the class a public constructor with no
+arguments. For a module named `photos`, put the following element inside
+`<application>` in both `modules/photos/android/AndroidManifest.xml` and
+the app’s `android/AndroidManifest.xml`.
+
+```xml
+<provider android:name="exact.local.photos.PhotoProvider"
+          android:authorities="${applicationId}.photos"
+          android:exported="false"
+          android:grantUriPermissions="true"/>
+```
+
+Only a private provider can set `android:grantUriPermissions="true"`.
+To let the recipient read one file, attach its content URI to the intent
+and set [`FLAG_GRANT_READ_URI_PERMISSION`](https://developer.android.com/training/secure-file-sharing/share-file).
 
 A `<uses-library>` names a library that some devices have, such as
 `androidx.window.extensions` on foldables. Copy it with its `android:required`.
