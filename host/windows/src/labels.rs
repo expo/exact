@@ -23,7 +23,7 @@ use display::{
 use exact_scene::{
     flag,
     text::{AxisOffer, Measurement, StyledPlatform, WhiteSpace},
-    Kind, Metrics, Text, TextStyle,
+    Kind, Metrics, TextStyle,
 };
 use exact_schema::Language;
 #[cfg(feature = "forms")]
@@ -73,6 +73,12 @@ pub struct Style {
 }
 
 impl Style {
+    fn single(&self, text: &str, lang: Language) -> Runs {
+        let mut runs = Runs::default();
+        runs.push(text, self.space, self.face, None, lang);
+        runs.finish(self.space)
+    }
+
     fn wraps(&self) -> bool {
         !matches!(self.space, WhiteSpace::Pre | WhiteSpace::Nowrap)
     }
@@ -477,11 +483,7 @@ impl Labels {
             ..label.rect
         };
         let alignment = if label.button {
-            view.companion
-                .caption(label.id)
-                .alignment
-                .or(view.companion.caption(id).alignment)
-                .unwrap_or(2)
+            view.caption_alignment(label.id)
         } else if label.field(view) {
             // An input does not inherit an alignment, and its editor has none.
             0
@@ -516,9 +518,7 @@ impl Labels {
             let runs = if let Some(runs) = &nested {
                 runs
             } else {
-                let mut runs = Runs::default();
-                runs.push(label.text, style.space, face, None, lang);
-                own = runs.finish(style.space);
+                own = style.single(label.text, lang);
                 &own
             };
             let size = (rect.w as f32, rect.h as f32);
@@ -1070,26 +1070,9 @@ impl Native for Labels {
 
     #[cfg(feature = "artwork")]
     fn caption_size(&self, view: &View<'_>, button: u32, text: &str) -> (f32, f32) {
-        let style = Style {
-            face: Face::of(view, button::first(view, button)),
-            rtl: false,
-            space: WhiteSpace::Nowrap,
-            clamp: 0,
-            balance: false,
-            break_words: false,
-            height: None,
-        };
-        let mut runs = Runs::default();
-        runs.push(
-            text,
-            style.space,
-            style.face,
-            None,
-            language(view, button::first(view, button)),
-        );
-        let runs = runs.finish(style.space);
-        match self.measure.layout(&runs, &style, (1e6, 1e6)) {
-            Ok((_, metrics)) => (metrics.width, metrics.height),
+        let node = view.captions(button).next().map_or(button, |(id, _)| id);
+        match self.caption_metrics(view, node, text, WhiteSpace::Nowrap, 1e6) {
+            Ok(metrics) => (metrics.width, metrics.height),
             Err(e) => {
                 self.measure.failure.set(Some(e.code()));
                 (0., 0.)

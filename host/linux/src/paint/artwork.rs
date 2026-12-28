@@ -113,6 +113,9 @@ pub(super) fn icon<const HARDWARE: bool>(
     let mut after_text = false;
     let (id, symbol) = loop {
         let id = stack.pop()?;
+        if view.snapshot.display_none(id) {
+            continue;
+        }
         if let Some(symbol) = artwork.symbols.get(&id) {
             break (id, symbol);
         }
@@ -150,10 +153,7 @@ pub(super) fn icon<const HARDWARE: bool>(
         // An aligned title can use the entire remaining width. Keep its symbol
         // at the corresponding edge even when the title wraps.
         #[cfg(windows)]
-        let aligned = std::iter::once(button)
-            .chain(view.snapshot.item(button)?.children.iter().copied())
-            .find_map(|id| view.companion.caption(id).alignment)
-            .is_some_and(|align| align != 2);
+        let aligned = view.caption_alignment(button) != 2;
         #[cfg(not(windows))]
         let aligned = false;
         let offset = if cfg!(windows)

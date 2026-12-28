@@ -414,3 +414,93 @@ fn a_line_gap_advances_only_the_baselines_after_the_first() {
         }
     }
 }
+
+#[test]
+fn a_gap_stops_at_the_last_visible_line_with_a_clamp() {
+    for (words, visible) in [("HH", 1), ("HH\\nHH", 2), ("HH\\nHH\\nHH", 2)] {
+        let measure = |height: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    column background-color="#ffffff":
+      text "{words}" white-space="pre-line" line-clamp=2 color="#000000" {height}
+"##
+            );
+            let d = open(&source, (160, 140), 96);
+            let row = d
+                .view
+                .labels
+                .as_ref()
+                .unwrap()
+                .layouts
+                .values()
+                .next()
+                .unwrap();
+            let frame = &d.host.presented().unwrap().frame;
+            let ink: Vec<_> = frame
+                .pixels
+                .chunks_exact(160)
+                .enumerate()
+                .filter(|(_, row)| row.iter().any(|&p| p != 0xffffffff))
+                .map(|(y, _)| y as i32)
+                .collect();
+            (row.shape.2, ink[0], *ink.last().unwrap())
+        };
+        let (height, top, bottom) = measure("");
+        let extra = 4 * (visible - 1);
+        assert_eq!(
+            measure(r#"line-height="calc(1lh + 4px)""#),
+            (height + extra, top, bottom + extra)
+        );
+    }
+}
+
+#[test]
+fn a_title_on_the_button_and_a_text_child_get_the_same_insets() {
+    let show = |button: &str| {
+        let source = format!("component App:\n  view:\n    column:\n      {button}\n");
+        let d = open(&source, (160, 200), 96);
+        let row = d
+            .view
+            .labels
+            .as_ref()
+            .unwrap()
+            .layouts
+            .values()
+            .next()
+            .unwrap();
+        let mut metrics = super::DWRITE_TEXT_METRICS::default();
+        unsafe { row.layout.GetMetrics(&mut metrics).unwrap() };
+        assert_eq!(metrics.layoutWidth, 96.);
+        assert!(metrics.lineCount > 1 && metrics.height <= metrics.layoutHeight);
+        d.host.presented().unwrap().frame.clone()
+    };
+    let direct = show(r#"button "Go on without an account" width=120"#);
+    let child = show("button width=120:\n        text \"Go on without an account\"");
+    assert!(direct == child);
+}
+
+#[test]
+fn a_stacked_caption_measures_collapsed_words_in_the_inherited_direction() {
+    let source = r#"component App:
+  view:
+    column direction="rtl":
+      button flex-direction="column" width=180:
+        text "   Title  "
+        text "  שלום   " text-align="right"
+"#;
+    let d = open(source, (200, 180), 96);
+    let labels = d.view.labels.as_ref().unwrap();
+    for text in ["Title", "שלום"] {
+        let row = labels
+            .layouts
+            .values()
+            .find(|r| r.text.as_ref() == text)
+            .unwrap();
+        let mut metrics = super::DWRITE_TEXT_METRICS::default();
+        unsafe { row.layout.GetMetrics(&mut metrics).unwrap() };
+        assert!(row.shape.0.rtl);
+        assert_eq!(row.shape.4, 2);
+        assert_eq!(row.shape.2, metrics.height.ceil() as i32);
+    }
+}

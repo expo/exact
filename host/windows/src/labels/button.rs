@@ -1,23 +1,33 @@
 //! A native caption occupies the part of the button left by its symbol (LLP 1258.003).
 use super::*;
-fn captions<'a>(view: &'a View<'_>, id: u32) -> impl Iterator<Item = (u32, &'a str)> {
-    let scene = view.snapshot;
-    scene
-        .item(id)
-        .into_iter()
-        .flat_map(|item| item.children.iter())
-        .filter_map(|&child| {
-            let text = scene.row::<Text>(child)?.1.trim();
-            (!text.is_empty() && !scene.display_none(child)).then_some((child, text))
-        })
-}
-
-#[cfg(feature = "artwork")]
-pub(super) fn first(view: &View<'_>, id: u32) -> u32 {
-    captions(view, id).next().map_or(id, |(node, _)| node)
-}
 
 impl Labels {
+    pub(super) fn caption_metrics(
+        &self,
+        view: &View<'_>,
+        node: u32,
+        text: &str,
+        space: WhiteSpace,
+        width: f32,
+    ) -> Result<Metrics> {
+        let facts = view
+            .companion
+            .node(node)
+            .and_then(|m| m.paragraph)
+            .unwrap_or_default();
+        let style = Style {
+            face: Face::of(view, node),
+            space,
+            rtl: facts.rtl.unwrap_or(false),
+            clamp: 0,
+            balance: false,
+            break_words: false,
+            height: facts.line_height.filter(|&h| h > 0.),
+        };
+        let runs = style.single(text, language(view, node));
+        Ok(self.measure.layout(&runs, &style, (width, 1e6))?.1)
+    }
+
     pub(super) fn button(
         &mut self,
         view: &View<'_>,
@@ -33,7 +43,7 @@ impl Labels {
         {
             return self.draw(view, frame, label, None, batch);
         }
-        let mut texts = captions(view, label.id);
+        let mut texts = view.captions(label.id);
         let Some((first, title)) = texts.next() else {
             return self.draw(view, frame, label, None, batch);
         };
@@ -50,23 +60,13 @@ impl Labels {
         label.rect = label.rect.inset([0, inset, 0, inset]);
         label.width = label.rect.w.max(1) as u32;
         let second = texts.next();
-        if let Some((node, subtitle)) = second.filter(|_| face.column) {
+        if let Some((node, subtitle)) = second.filter(|_| face.column && texts.next().is_none()) {
             let lines = [(first, title), (node, subtitle)];
             let mut heights = [0; 2];
             for ((node, text), height) in lines.into_iter().zip(&mut heights) {
-                let style = Style {
-                    face: Face::of(view, node),
-                    space: label.white_space,
-                    rtl: false,
-                    clamp: 0,
-                    balance: false,
-                    break_words: false,
-                    height: None,
-                };
-                let mut runs = Runs::default();
-                runs.push(text, style.space, style.face, None, language(view, node));
-                let size = (label.width as f32, 1e6);
-                *height = self.measure.layout(&runs, &style, size)?.1.height as i32;
+                *height = self
+                    .caption_metrics(view, node, text, label.white_space, label.width as f32)?
+                    .height as i32;
             }
             label.rect.y += (label.rect.h - heights[0] - heights[1] - 1) / 2;
             for ((face, text), height) in lines.into_iter().zip(heights) {

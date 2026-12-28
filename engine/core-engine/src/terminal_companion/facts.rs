@@ -423,7 +423,7 @@ impl MarkdownText {
 }
 
 /// Only Windows paints native button captions from the companion (LLP 1258.003).
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CaptionFacts {
     pub column: bool,
@@ -432,7 +432,7 @@ pub struct CaptionFacts {
     pub clamp: Option<bool>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 impl CaptionFacts {
     pub(super) fn read(
         kind: exact_scene::Kind,
@@ -461,7 +461,7 @@ impl CaptionFacts {
 /// Companion snapshot locked to a specific `exact_scene::Revision` sequence number.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TerminalCompanion {
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub(super) captions: Option<Box<BTreeMap<u32, CaptionFacts>>>,
     pub revision: u64,
     pub open_modals: Vec<String>,
@@ -479,11 +479,15 @@ pub struct TerminalCompanion {
     #[cfg(feature = "markdown-pieces")]
     pub markdown: BTreeMap<u32, MarkdownText>,
     pub insets: BTreeMap<u32, [f32; 4]>,
-    pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
+    pub scopes: Option<Box<BTreeMap<u32, exact_core_plan::paint::ColourScope>>>,
 }
 
 impl TerminalCompanion {
-    #[cfg(windows)]
+    pub fn colour_scope(&self, id: u32) -> Option<exact_core_plan::paint::ColourScope> {
+        self.scopes.as_ref()?.get(&id).copied()
+    }
+
+    #[cfg(any(windows, test))]
     pub fn caption(&self, id: u32) -> CaptionFacts {
         self.captions
             .as_ref()
