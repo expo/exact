@@ -1,8 +1,8 @@
 check = "cargo test -p exact-apple-tool --test scene_admission -- --ignored --test-threads=1"
 
-builds = "Builds the landmark cases with scene admission enabled, links UIKit simulator products and stamps the prepared resident host."
+builds = "Builds the landmark cases with scene admission enabled, compiles session archives for development, links UIKit simulator products and stamps the prepared resident host."
 
-exclusive = ["simulator", "cache:apple-scene-admission"]
+exclusive = ["simulator", "cache:apple-session"]
 
 prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
 

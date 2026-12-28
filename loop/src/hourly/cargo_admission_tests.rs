@@ -1341,6 +1341,15 @@ fn catalogue_release_config_follows_an_isolated_checkout_with_its_own_target() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+#[test]
+fn scene_admission_reserves_the_session_archive() {
+    builds_its_archive_with_the_device_recipe(
+        "apple-tool-scene-admission",
+        "cache:apple-session",
+        "session",
+    );
+}
+
 // The sign-in row builds the auth unit's archive as `delivery::build_archive` does: the device
 // recipe through its wrapper snapshot, beside the row's products. Its `cache:apple-auth`
 // reservation is what lets the row read the device recipe; without it the guard refuses.
