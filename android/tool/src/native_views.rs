@@ -708,6 +708,15 @@ pub(crate) fn stage_or_check(
                 libraries.declare(clipboard::android_pictures());
             }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == local::sensors::PACKAGE_ID {
+            let schema = local::sensors::linked(plan, id)?;
+            write(
+                dir,
+                "Hinge.kt",
+                include_str!("../../../modules/packages/sensors/android/Hinge.kt"),
+            )?;
+            sources += 1;
+            (schema, "exact.modules.exact_sensors".into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
             write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;

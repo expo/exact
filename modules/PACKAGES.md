@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 24 standard packages, named `@exact/<name>`. Their
+Exact includes 25 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -116,6 +116,7 @@ Check each package's entry for browser requirements.
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
+| [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
@@ -127,7 +128,8 @@ Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the iOS
 `pencil-interaction` view from `@exact/pencil`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
-stream from `@exact/device`, the `clipboardKinds` stream from
+stream from `@exact/device`, the `hingeChanges` stream from
+`@exact/sensors`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
@@ -2697,6 +2699,37 @@ The document picker passes the selected files to
 `action picked(files: Picked[])`. To respond when a person cancels the
 picker, add `cancel=stop` to the input and declare `action stop` without
 parameters. The Photos library needs a separate picker.
+
+### `@exact/sensors`
+
+Add `"@exact/sensors"` to `packages` in `app.json` for a standalone iOS or
+Android app without collections. On iOS, omit Canvas drawers in `data/`.
+
+Mount the component that reads `hingeChanges()` while the page is visible.
+It gets the current reading and then the latest change each frame. The last
+reader to leave stops observation. For a component that stays mounted, use
+`when` on the resource to stop reading while the page is hidden.
+
+```contract
+use hingeChanges, HingeState from "@exact/sensors"
+
+component Page:
+  resource hinge = hingeChanges() as shape HingeState
+  derive degrees = match hinge.angle { case some(a) => a, case none => 0 }
+  view:
+    text "Page" translate=`${degrees}px 0px`
+```
+
+`angle` is in degrees. On iOS 27.1 and later, `status` is the system's
+`closed`, `partiallyOpen`, `fullyOpen` or `unknown`. On Android 11 and later,
+the sensor reports only the angle. Zero means `closed`, 180 or more means
+`fullyOpen` and an angle between them means `partiallyOpen`. When the hinge
+is unavailable, including on older systems, `status` is `"none"` and
+`angle` is absent.
+
+Use `exactViewport()` and the viewport segments for layout. In a hostless
+test, `fold 100` followed by `fold 120` turns the page without changing the
+split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 

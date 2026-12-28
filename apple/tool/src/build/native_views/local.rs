@@ -1420,6 +1420,13 @@ impl Packages {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
             }
+            if self
+                .providers
+                .iter()
+                .any(|p| p.package == local::sensors::PACKAGE_ID)
+            {
+                runtime.push(sdk.join("ExactHinge.swift"));
+            }
             if self.playback_level {
                 runtime.push(sdk.join("ExactPlayback.swift"));
             }

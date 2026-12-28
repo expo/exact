@@ -92,8 +92,9 @@ final class FoldHost {
     observeViewportPreferences(view, active: true)
     stopBarObservation = watchDocumentEdge(view)
     if let interaction = Self.hingeInteraction({ [weak self] bent in
-      self?.hinge.bent = bent
-      self?.view?.scheduleViewportUpdate()
+      guard let self, self.hinge.bent != bent else { return }
+      self.hinge.bent = bent
+      self.view?.scheduleViewportUpdate()
     }) {
       view.addInteraction(interaction)
       installedInteraction = interaction

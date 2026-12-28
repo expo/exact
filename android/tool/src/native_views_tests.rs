@@ -721,6 +721,20 @@ fn stage_package(app: &std::path::Path, out: &std::path::Path) {
 }
 
 #[test]
+fn only_a_hinge_reader_stages_the_sensor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (app, reads) in [
+        ("apps/hello", false),
+        ("modules/packages/sensors/tests", true),
+    ] {
+        let out = dir.path().join(app);
+        stage_package(&root.join(app), &out);
+        assert_eq!(out.join("Hinge.kt").is_file(), reads);
+    }
+}
+
+#[test]
 fn recording_level_uses_the_packaged_recorder_and_no_camera() {
     let dir = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -897,7 +911,7 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         .env("stage", dir.path())
         .env("nv_stage", dir.path());
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
-    let calls = ["location/tests/nearby", "media/tests/clip"].map(|app| {
+    let calls = ["location/tests/nearby", "media/tests/clip", "sensors/tests"].map(|app| {
         let staged = dir.path().join(app.replace('/', "-"));
         stage_package(&root.join("../../modules/packages").join(app), &staged);
         let mut calls = kotlinc();

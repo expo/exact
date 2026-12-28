@@ -861,9 +861,13 @@ fn run_lines(
             }
             Step::Fold { degrees, .. } => {
                 let next = *degrees > 0. && *degrees < 180.;
-                if fold.active != next {
+                let sample = faults.lock().set_hinge(Some(*degrees));
+                let posture = fold.active != next;
+                if posture {
                     fold.active = next;
                     resize(client, viewport, edges, fold)?;
+                }
+                if posture || sample {
                     settle(client)?;
                 }
             }

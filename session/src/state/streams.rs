@@ -19,6 +19,7 @@ enum Provider {
 pub(crate) struct Fixture {
     resource: String,
     provider: Provider,
+    hinge: bool,
     events: Arc<[(u32, StreamEvent)]>,
     /// Whether the test gave these events, and whether a subscription has played them.
     given: bool,
@@ -42,10 +43,11 @@ impl Table {
         if !self.streams.is_empty() {
             return Ok(());
         }
-        let mut add = |name: &str, provider| {
+        let mut add = |name: &str, provider, hinge| {
             let fixture = Fixture {
                 resource: name.to_owned(),
                 provider,
+                hinge,
                 events: Arc::default(),
                 given: false,
                 played: false,
@@ -53,13 +55,39 @@ impl Table {
             self.streams.insert(name.to_owned(), fixture);
         };
         for (name, spec) in map.event_streams()? {
-            add(name, Provider::Http(spec.resolve(plan, name)?));
+            add(name, Provider::Http(spec.resolve(plan, name)?), false);
         }
         for row in local_streams(plan) {
             let shape = Shape::from_plan(plan, row.ty)?;
-            add(plan.str(row.name), Provider::Module(shape));
+            add(
+                plan.str(row.name),
+                Provider::Module(shape),
+                contract::is_hinge(plan, plan.str(row.source)),
+            );
         }
+        self.set_hinge(None);
         Ok(())
+    }
+
+    /// Fold changes replace the initial sample too, so a new reader sees the current angle.
+    /// An explicit event schedule owns its stream for the whole test.
+    pub fn set_hinge(&mut self, degrees: Option<f64>) -> bool {
+        let mut changed = false;
+        for fixture in self.streams.values_mut().filter(|f| f.hinge && !f.given) {
+            let status = match degrees {
+                None => "none",
+                Some(0.) => "closed",
+                Some(180.) => "fullyOpen",
+                Some(_) => "partiallyOpen",
+            };
+            let value = serde_json::json!({"angle": degrees, "status": status});
+            let events = [(0, StreamEvent::Value(value.to_string()))];
+            if fixture.events.as_ref() != events {
+                fixture.events = Arc::from(events);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn arm_stream(&mut self, name: &str, events: &[(u32, StreamEvent)]) {
@@ -295,6 +323,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 } else if brought.events != stream.fixture.events {
                     let source = &self.books.held[&ticket].1.url;
                     table.two_answers(source, &stream.fixture.resource, name);
+                }
+            }
+            if stream.fixture.hinge && !stream.fixture.given && !stream.fixture.events.is_empty() {
+                let events = &table.streams[&stream.fixture.resource].events;
+                if !Arc::ptr_eq(events, &stream.fixture.events) {
+                    stream.fixture.events = events.clone();
+                    stream.next = 0;
+                    stream.start = now;
                 }
             }
             stream.readers = readers;
