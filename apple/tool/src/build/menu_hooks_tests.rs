@@ -268,3 +268,48 @@ fn a_symbol_in_a_paragraph_selects_its_room() {
     };
     assert!(hints("text") && !hints("row"));
 }
+
+fn menu_plan(container: &str, other_list: bool) -> exact_plan::Plan {
+    let other = if other_list {
+        r#"
+      list listStyle="inset-grouped":
+        section:
+          row:
+            text "Other""#
+    } else {
+        ""
+    };
+    let indent = "  ".repeat(container.lines().count());
+    contract::compile(&format!(
+        r#"component App:
+  state count = 0
+  action aim:
+    count = count + 1
+  view:
+    column:
+      {container}
+      {indent}link href="/" contextmenu=aim contextPopover="actions":
+      {indent}  text "Open"{other}
+"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn only_links_in_rows_select_the_row_preview() {
+    for (container, other, row) in [
+        ("column:", false, false),
+        ("column:", true, false),
+        ("list:\n        row:", false, true),
+        (
+            r#"list listStyle="inset-grouped":
+        section:
+          row:"#,
+            false,
+            true,
+        ),
+    ] {
+        let plan = menu_plan(container, other);
+        assert_eq!(selection::row_menus(&plan), row, "{container}");
+    }
+}

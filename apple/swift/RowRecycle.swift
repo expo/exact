@@ -62,7 +62,9 @@ extension SessionView {
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
     let vt = type(of: view)
     let k = ObjectIdentifier(vt)
-    guard !hasActiveHatch(self, view), isPoolableView(vt), (pool.views[k]?.count ?? 0) < 128 else {
+    guard !menuHoldsRow(self, view), !hasActiveHatch(self, view), isPoolableView(vt),
+      (pool.views[k]?.count ?? 0) < 128
+    else {
       return false
     }
     // Clearing the paint first could show the outgoing content without its fill.
@@ -145,6 +147,7 @@ extension SessionView {
     var detached: RecycledViews = []
     detached.reserveCapacity(pairs.count)
     for (old, new) in pairs {
+      if let view = views[old], menuHoldsRow(self, view) { continue }
       let keptView = views.removeValue(forKey: old)
       if let view = keptView {
         containerAccess.remove(ObjectIdentifier(view))
@@ -199,6 +202,7 @@ extension SessionView {
 }
 private func resetRecycledLabel(_: some UIView, _: UIView) {}
 private func resetLinkedView(_: some UIView, _: UInt32, _: UIView) {}
+private func menuHoldsRow(_: some UIView, _: UIView) -> Bool { false }
 private func hasActiveHatch(_: some UIView, _: UIView) -> Bool { false }
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func resetRecycledMotion(_: some UIView, _: UInt32, _: UIView) {}
