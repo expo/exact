@@ -45,6 +45,7 @@ pub(super) fn check(root: &Path, stage: &TempDir, jdk: &tools::Jdk, run_cp: &std
     for suite in [
         "exact.android.BackdropBlurTest",
         "exact.android.FieldDecorationsTest",
+        "exact.android.MarkdownFieldTest",
         "exact.android.StackedVideoTest",
         "exact.android.AppHttpRequestTest",
         "exact.android.HttpTransportTest",
