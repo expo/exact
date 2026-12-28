@@ -407,6 +407,22 @@ fn seeded_a_field_without_submit_keeps_the_delivery_stubs() {
 
 #[test]
 fn seeded_button_hosts_link_the_configuration_and_read_overrides_with_native_hints() {
+    for (attrs, enabled) in [("", false), (" destructive=true", true)] {
+        let app = plan(&format!("button \"Save\"{attrs}"));
+        let b = Host::default()
+            .button()
+            .heading()
+            .native_hints()
+            .emit(&app)
+            .unwrap();
+        assert_eq!(b.swift.contains("button.role ="), enabled);
+        assert_eq!(
+            b.required_cfgs
+                .iter()
+                .any(|v| *v == "exact_destructive_button"),
+            enabled
+        );
+    }
     let plan = plan("button \"Save\"");
     let config = crate::root().join("apple/glass/ButtonConfiguration.swift");
     let button = || Host::default().button().heading();

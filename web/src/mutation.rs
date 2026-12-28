@@ -1010,7 +1010,7 @@ pub(crate) fn script(
             // Kept heights serve a restore. A page with only `manual` boxes has none.
             (
                 routed,
-                kept_windows.is_some() && !crate::route_scroll::scroll_kinds(plan).is_empty(),
+                kept_windows.is_some() && crate::route_scroll::places(plan),
             ),
             routed
                 && authored.is_some_and(|plan| {

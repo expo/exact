@@ -104,6 +104,8 @@ To supply a separate web implementation, export `implementation()` from `modules
 
 To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The browser passes the chosen files to `pickFiles` as an array of `File` objects. Return one picked record per file in order, or a promise of them. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
 
+For a folder, add `webkitdirectory=true` to the input. `pickFiles` receives every file that `accept` takes, in the order of their paths. Return `relativePath: file.webkitRelativePath` in each record. The property is empty for a file that was not chosen with a folder. When more than 10,000 files match, `pickFiles` is not called and the input's `error` action receives `"too-many-files"`.
+
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The dropped files go to `pickFiles` as chosen files do. The action receives the returned records in `e.files`. If the action takes no event, or `dropAccept` names only `text/plain` or `text/uri-list`, it needs no picker.
 
 For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `input` or an element with `tabindex`, and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their `Picked` records arrive in `e.files`. Use `e.files.map(f => f.path)` for just the paths. An action that reads only `e.text` or `e.html` needs no picker.

@@ -215,6 +215,7 @@ pub(super) fn link_and_finalize(
     }
     // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
+        ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool"];
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
         ctx.own.config.geometry_observers, "resize, intersect or truncationchange", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
@@ -409,6 +410,9 @@ pub(in crate::build) fn entitle_simulator(
             || !entitlements.associated_domains.is_empty()
             || entitlements.aps_environment.is_some()
             || !entitlements.application_groups.is_empty()
+            || entitlements
+                .devices
+                .contains_key("com.apple.developer.healthkit")
             || entitlements.mail_client)
     {
         account_origin::entitle(args, bundle, entitlements)?;

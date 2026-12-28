@@ -47,14 +47,18 @@ pub(super) fn runs(
     parts: &mut inline::Parts,
     moves: bool,
 ) -> Vec<Run> {
-    let inline::Parts { spans, spaces } = parts;
+    let inline::Parts {
+        spans,
+        spaces,
+        line_inks,
+    } = parts;
     let owners = |id| native::hover::ink_owners(scene, companion, id);
     let own = owners(node);
     let own_ink = palette.enter(companion, node).text_ink(scene, node);
     let mut runs = Vec::new();
-    let mut first = Some((node, palette, None::<usize>));
+    let mut first = Some((node, palette, 0, None::<usize>));
     let mut stack = Vec::new();
-    while let Some((id, inherited, close)) = first.take().or_else(|| stack.pop()) {
+    while let Some((id, inherited, around, close)) = first.take().or_else(|| stack.pop()) {
         if let Some(i) = close {
             spans[i].end = title.len() as i32;
             continue;
@@ -68,7 +72,7 @@ pub(super) fn runs(
         let hears = meta.is_some_and(|m| m.has_hover && !m.pointer_ignored);
         let paint = palette.box_paint(scene, id).filter(inline::shows);
         if id != node && (hears || paint.is_some()) {
-            stack.push((id, palette, Some(spans.len())));
+            stack.push((id, palette, 0, Some(spans.len())));
             spans.push(inline::Span {
                 target: Target {
                     node: id,
@@ -81,7 +85,10 @@ pub(super) fn runs(
                 paint: paint.unwrap_or_default(),
             });
         }
-        stack.extend(item.children.iter().rev().map(|&id| (id, palette, None)));
+        // The lines of a text go on under the runs inside it.
+        let lines = around | meta.map_or(0, |m| m.text_decoration_line);
+        let children = item.children.iter().rev();
+        stack.extend(children.map(|&id| (id, palette, lines, None)));
         let [height, after, width, before] = companion.insets.get(&id).copied().unwrap_or_default();
         let image = id != node
             && companion
@@ -137,12 +144,19 @@ pub(super) fn runs(
         };
         let moving = || moves && ink == own_ink && inherits();
         let follows = (own != [None; 3] || moving()) && owners(id) == own;
-        runs.push(from_meta(
+        let mut run = from_meta(
             m,
             title.len() as u32,
             ink.filter(|_| !follows),
             language(scene, id),
-        ));
+        );
+        let (shown, inks) = palette.text_lines(scene, id, lines);
+        run.decoration = shown;
+        if let Some(inks) = inks {
+            run.decoration |= COLOURED;
+            line_inks.push((runs.len(), inks));
+        }
+        runs.push(run);
     }
     let space = companion.nodes.get(&node).map(|m| m.white_space);
     if !matches!(space, Some(2 | 3)) {
@@ -176,8 +190,13 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         part.space.apply(&attrs, &c.title);
     }
     let mut start = 0;
-    for run in &c.runs {
+    let inks = c.inner.as_ref().map_or(&[][..], |i| &i.parts.line_inks);
+    let mut inks = inks.iter().peekable();
+    for (i, run) in c.runs.iter().enumerate() {
         run.apply(&attrs, start);
+        if let Some((_, inks)) = inks.next_if(|(run, _)| *run == i) {
+            run.colour_lines(&attrs, start, inks);
+        }
         start = run.end;
     }
     if c.runs.is_empty() {

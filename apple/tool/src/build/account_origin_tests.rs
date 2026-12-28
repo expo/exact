@@ -412,13 +412,13 @@ fn account_sources_require_the_selected_account_archive() {
         )
     };
     let (mapped, origin) = compile().unwrap();
-    let missing = origin::admit_mapped(&mapped, None, Failure::Check)
+    let missing = origin::admit_mapped(&mapped, None, false, Failure::Check)
         .unwrap_err()
         .to_string();
     for name in ["exactAccount", "exactSignIn", "exactSignOut"] {
         assert!(missing.contains(name), "{missing}");
     }
-    origin::admit_mapped(&mapped, origin.as_ref(), Failure::Check).unwrap();
+    origin::admit_mapped(&mapped, origin.as_ref(), false, Failure::Check).unwrap();
     let origin = origin.unwrap();
     origin.check_view(false, true).unwrap();
     assert!(origin.check_view(false, false).is_err());
@@ -433,7 +433,7 @@ fn account_sources_require_the_selected_account_archive() {
         );
     fs::write(&source, text).unwrap();
     let (mapped, origin) = compile().unwrap();
-    let error = origin::admit_mapped(&mapped, origin.as_ref(), Failure::Check)
+    let error = origin::admit_mapped(&mapped, origin.as_ref(), false, Failure::Check)
         .unwrap_err()
         .to_string();
     assert!(error.contains("command.openURL.reply"), "{error}");

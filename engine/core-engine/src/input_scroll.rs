@@ -348,6 +348,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .or_else(|| Self::swipe_toggle(session, id))
     }
 
+    /// Content that overflows on one side only cannot move along the other.
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    pub(crate) fn scrolls_across(
+        style: &exact_core::style_ir::ComputedStyle,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> bool {
+        match (port.horizontal_maximum > 0., port.maximum > 0.) {
+            (across, down) if across != down => across,
+            _ => style.horizontal_scroll(),
+        }
+    }
+
     /// Whether a host sends the offset of this scroller along the side that its content
     /// overflows. Otherwise the style alone chooses the axis.
     #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]

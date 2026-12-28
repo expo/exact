@@ -21,9 +21,11 @@ impl Encoded {
     pub fn size(&self) -> [u32; 2] {
         self.1
     }
+}
 
+impl exact_canonical::Encoded for Encoded {
     /// The picture in sRGB. One that cannot be read is clear.
-    pub fn decode(&self) -> Picture {
+    fn decode(&self) -> Picture {
         let [width, height] = self.1.map(|side| side as usize);
         let mut pixels = vec![0; width * height * 4];
         // SAFETY: the context has rows of this length in `pixels`, which outlive it.
@@ -43,17 +45,6 @@ impl Encoded {
         let all = CGRect::new(CGPoint::ZERO, size);
         CGContext::draw_image(context.as_deref(), all, Some(&self.0));
         drop(context);
-        for [red, green, blue, alpha] in pixels.as_chunks_mut::<4>().0 {
-            if !matches!(*alpha, 0 | 255) {
-                let alpha = u32::from(*alpha);
-                for channel in [red, green, blue] {
-                    *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
-                }
-            }
-        }
-        Picture {
-            size: self.1,
-            pixels,
-        }
+        Picture::from_premultiplied(self.1, pixels)
     }
 }
