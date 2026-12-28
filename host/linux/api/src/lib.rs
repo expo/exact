@@ -193,6 +193,8 @@ pub(crate) fn recolours(name: &str, arguments: u64) -> bool {
 #[derive(Default, PartialEq)]
 struct Interactions {
     motion: bool,
+    /// A gesture, a row that a drag reorders or a sheet that a drag sizes.
+    drags: bool,
     collection_commands: bool,
     other_commands: bool,
 }
@@ -207,15 +209,15 @@ fn command_control(name: &str) -> bool {
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
-    let mut motion = false;
+    let mut drags = false;
     let commands = presenter::commands(plan);
-    let mut collection_commands = commands.editor;
+    let mut collection_commands = commands.editor || exact_core_plan::pointer_events(plan);
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
-            Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),
-            Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
+            Some(Dataset) => drags |= exact_core_link::literal_gesture(plan, &b).is_some(),
+            Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
@@ -248,7 +250,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
                 .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
     });
     Interactions {
-        motion: motion || motion::used(plan),
+        motion: drags || motion::used(plan),
+        drags,
         collection_commands,
         other_commands,
     }
@@ -642,12 +645,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let drawing = false;
     let Interactions {
         motion,
+        drags,
         collection_commands,
         other_commands,
     } = interactions(p, drawing);
-    let moves = motion::used(p);
-    if moves && MOTION && !matches!(presenter, Provider::Motion | Provider::MotionWindow(_)) {
-        return Err(motion::REFUSAL.into());
+    if MOTION {
+        motion::owned(app, p, presenter, drags)?;
     }
     if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
         return Err("wrong Linux host or launch mode".into());
@@ -685,6 +688,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if !presenter.status_items() {
             return Err(presenter::STATUS_REFUSAL.into());
         }
+    }
+    let sends = presenter.sends_pointers() || collection && cfg!(feature = "commands");
+    if exact_core_plan::pointer_events(p) && !sends {
+        return Err(presenter::POINTER_REFUSAL.into());
     }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
@@ -775,6 +782,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut documents = 0;
     let sheets = sheet_transitions(p)?;
     let mut grips = std::collections::BTreeSet::new();
+    let mut held = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let mut gestured = std::collections::BTreeSet::new();
     let mut panes = std::collections::BTreeSet::new();
@@ -787,6 +795,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     for (site, n) in p.nodes.iter().enumerate() {
         let kind = NodeType::from_wire(n.node_type).ok_or("unknown node kind")?;
         let mut control = None;
+        if presenter::hears_pointer(p, &n) {
+            held.extend(n.bindings.iter().map(|id| id.0));
+        }
         let prop_value = |id: PropId| {
             n.bindings
                 .iter()
@@ -1061,7 +1072,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 if style == Transition && sheets.contains(&(index as u32)) {
                     continue;
                 }
-                if style == TouchAction && grips.contains(&(index as u32)) {
+                let held = held.contains(&(index as u32));
+                if style == TouchAction && (held || grips.contains(&(index as u32))) {
                     let value = exact_core_plan::literal_value(p, &b);
                     if value != Some(exact_plan::Value::str("none"))
                         && value
@@ -1069,7 +1081,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                                 exact_schema::TouchAction::None as u8 as f64,
                             ))
                     {
-                        return Err("Linux drag handles need touch-action none".into());
+                        return Err(match held {
+                            true => "On an element with pointer events, Linux reads only `touch-action=\"none\"`. Remove any other value.",
+                            false => "Linux drag handles need touch-action none",
+                        }
+                        .into());
                     }
                     continue;
                 }
@@ -1082,6 +1098,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 let gesture = gestured.contains(&(index as u32));
                 if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
                     || MOTION && !gesture && motion::moves(style)
+                    || MOTION && motion::names_drag(style)
                 {
                     continue;
                 }

@@ -1185,6 +1185,13 @@ pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
 }
 
 fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    exact_apple_tool::build::emit_edges(
+        selected.archive_plan.box_edges,
+        selected.image_edges,
+        false,
+        header,
+        swift,
+    );
     let events = selected.image_events;
     swift_sources!(swift; events.any() => [IMAGE_LOAD, include_str!("../swift/ImageEvents.swift")]
         else r#"enum MacImageResults {
@@ -1201,7 +1208,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         "isMacImageView(_ view: NSView) -> Bool" => ["{ view is SceneImageView }"], "false";
         "macPictureReady(_ view: NSView) -> Bool" => [r#"{
   guard let image = view as? SceneImageView else { return true }
-  return image.currentImage != nil
+  return image.hasPicture
 }"#], "true";
         "macClippedRowImage(_ view: NSView) -> Bool" => [r#"{
   guard let image = view as? SceneImageView else { return false }
@@ -1217,7 +1224,6 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
 }"#];
     }
     if selected.archive_plan.images {
-        swift_sources!(swift; selected.image_edges => [include_str!("../../../apple/image-pipeline/ImageEdges.swift")]);
         swift.push_str(IMAGE_PIXELS);
         swift.push_str(&image_loader_swift(
             selected.image_data,
@@ -1225,6 +1231,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         ));
         swift.push_str(include_str!("../swift/ImageReports.swift"));
 
+        let replacement = optional(
+            selected.symbol_replace,
+            "replace: style.map { $0.symbol_rendering & 4 != 0 && $0.extend == 0 } ?? false,",
+        );
         let status_image = optional(
             selected.status_items,
             "if let host { refreshMacStatusImage(host, id) }",
@@ -1300,7 +1310,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    hintSize: node.frame.size, scale: host.textScale,
+    {replacement} hintSize: node.frame.size, scale: host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
     {outcome}

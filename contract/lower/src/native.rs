@@ -329,14 +329,15 @@ impl Lowerer<'_> {
                     && a.name != VIEW_ADDRESS
                     && !view.props.contains_key(&a.name) =>
                 {
-                    return err(
-                        "lower-native-attr",
-                        format!(
-                            "`{}` on `{tag}` is not declared by its package as a prop or event",
-                            a.name
-                        ),
-                        a.span,
+                    let mut message = format!(
+                        "`{}` on `{tag}` is not declared by its package as a prop or event",
+                        a.name
                     );
+                    let mut matches = view.props.keys().filter(|name| name.starts_with(&a.name));
+                    if let (Some(prop), None) = (matches.next(), matches.next()) {
+                        message.push_str(&format!(". Did you mean `{prop}`?"));
+                    }
+                    return err("lower-native-attr", message, a.span);
                 }
                 None => {
                     keyed.insert(a.name.as_str(), a);

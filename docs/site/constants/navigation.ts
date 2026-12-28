@@ -495,7 +495,7 @@ export const sections: NavSection[] = [
         route: 'gamesWeb',
         path: '/docs/learn/games-web',
         source: '@main/game/guide/WEB.md',
-        description: 'Publish a game as static files, put its canvas on your page and check the release in Chromium.',
+        description: 'Publish a game as static files, load pixels before registering a producer and check the release in Chromium.',
       },
       {
         route: 'gamesPlaytest',

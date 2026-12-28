@@ -135,9 +135,11 @@ impl Session {
             let mut progressed = self.drain_app_http();
             #[cfg(not(exact_app_http))]
             let mut progressed = false;
-            let _ = self
-                .loader
-                .pump(&mut self.engine, &mut self.transport, now_ms);
+            let _ = self.loader.pump(
+                crate::core_engine::core(&mut self.engine),
+                &mut self.transport,
+                now_ms,
+            );
             #[cfg(feature = "app-modules")]
             let calls = self.engine.take_module_calls(false);
             #[cfg(not(feature = "app-modules"))]

@@ -1,5 +1,5 @@
 {
-  "version": 322,
+  "version": 354,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -2412,9 +2412,9 @@
           "u32",
           [
             0,
-            3
+            7
           ],
-          "Kernel SymbolRendering for an SF Symbol."
+          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes."
         ],
         [
           "palette_count",
@@ -5548,6 +5548,19 @@
         ["node", "u32"],
         ["category", "u32", [1, 12], "The largest text size category that a control the platform draws follows, an index in `textStyleBodies`."]
       ]
+    },
+    {
+      "name": "BoxEdges",
+      "rows": "box_edges",
+      "feature": "box_edges",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["extend", "u32", [1, 15], "LLP 1263.001 D2. The same physical bands as ImageStyle.extend."]
+      ],
+      "raises": {"uikit": "View", "appkit": "View", "painted": "Nothing", "android": "Nothing"}
     }
   ],
   "uikit_styles": {
@@ -5621,6 +5634,7 @@
     ],
     "images": [
       "object_fit",
+      "symbol_effect",
       "symbol_palette",
       "symbol_rendering",
       "symbol_variant",
@@ -6190,7 +6204,7 @@
     }
   ],
   "core_version": 309,
-  "typography_version": 311,
+  "typography_version": 355,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -6211,8 +6225,8 @@
   "field_decorations_version_bit": 2097152,
   "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 350,
-  "admission_version": 351,
+  "native_version": 358,
+  "admission_version": 359,
   "field_traits": {
     "content": [
       [
@@ -7011,10 +7025,10 @@
       }
     ]
   },
-  "vector_version": 338,
-  "typography_vector_version": 339,
-  "native_vector_version": 352,
-  "admission_vector_version": 353,
+  "vector_version": 356,
+  "typography_vector_version": 357,
+  "native_vector_version": 360,
+  "admission_vector_version": 361,
   "vector_kinds": [
     {
       "name": "Svg",

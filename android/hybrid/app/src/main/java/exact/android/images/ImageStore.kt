@@ -28,10 +28,8 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.ceil
 
 /** An image is decoded for at most this many pixels of its box on a side. */
-private const val MAX_SIDE = 2048
 
 data class ImageCacheKey(
     val url: String,
@@ -645,12 +643,9 @@ class ImageStore(
                 val nw = info.size.width
                 val nh = info.size.height
                 if (fit and FIT_MASK != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {
-                    val sx = minOf(bucketW, MAX_SIDE).toFloat() / nw.toFloat()
-                    val sy = minOf(bucketH, MAX_SIDE).toFloat() / nh.toFloat()
-                    val scale = minOf(1f, maxOf(sx, sy))
-                    if (scale < 1f) {
-                        width = ceil(nw * scale).toInt().coerceAtLeast(1)
-                        height = ceil(nh * scale).toInt().coerceAtLeast(1)
+                    keptSize(nw, nh, bucketW, bucketH)?.let {
+                        width = it.first
+                        height = it.second
                         // Four workers together hold at most one cache of pixels that they still have to average.
                         decoder.shrinkTo(info, width, height, maxRamBytes / 16)
                     }
@@ -697,9 +692,7 @@ class ImageStore(
         if (IMAGE_BLUR && fit > FIT_MASK && reqWidthPx > 0 && reqHeightPx > 0) {
             return ImageCacheKey(url, reqWidthPx, reqHeightPx, fit)
         }
-        val bw = (reqWidthPx.coerceIn(32, MAX_SIDE) + 31) and -32
-        val bh = (reqHeightPx.coerceIn(32, MAX_SIDE) + 31) and -32
-        val key = ImageCacheKey(url, bw, bh, fit)
+        val key = ImageCacheKey(url, bucket(reqWidthPx), bucket(reqHeightPx), fit)
         if (IMAGE_SIZES) return sizes?.reuse(key, reqWidthPx, reqHeightPx, cache, appImages) ?: key
         return key
     }

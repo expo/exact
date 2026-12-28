@@ -903,6 +903,40 @@ component App
     );
 }
 
+#[cfg(exact_box_edges)]
+#[test]
+fn container_edges_raise_the_live_box_without_an_image_or_layout_change() {
+    use exact_scene::{BoxEdges, Host, Tier};
+    let plan = compile(
+        r#"component App:
+  view:
+    column direction="rtl":
+      column testId="chart" width=150 -exact-safe-area-extend="start":
+        row:
+          view testId="bar" width=90 height=20 background-color="AccentColor"
+          view width=60 height=20 background-color="-exact-fill"
+        text "12 days"
+      view testId="plain" -exact-safe-area-extend="none"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390., 844.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = node_id(&mut engine, "chart");
+    let plain = node_id(&mut engine, "plain");
+    assert_eq!(
+        scene.row::<BoxEdges>(id).map(|(row, _)| row.extend),
+        Some(2)
+    );
+    assert!(scene.row::<BoxEdges>(plain).is_none());
+    for host in [Host::Uikit, Host::Appkit] {
+        assert_eq!(scene.tier(id, host), Some(Tier::View));
+    }
+    assert!(engine.image_and_vector_rows().unwrap().0.is_empty());
+    assert_eq!(node_frame(&mut engine, &scene, "bar"), (60., 0., 90., 20.));
+}
+
 #[test]
 fn image_edges_follow_inherited_direction_without_affecting_fit_or_loading() {
     let plan = compile(

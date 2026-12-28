@@ -292,6 +292,9 @@ pub struct TerminalNodeMeta {
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
     pub motion: Option<Box<crate::MotionStyle>>,
+    /// The declaration gives this node a color of its own, which can equal the one around it.
+    /// Read only in an app with motion.
+    pub own_ink: bool,
     /// The looks with the keyboard's focus and while pressed. Their rows name no node.
     #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
     pub held: Option<Box<HeldLooks>>,
@@ -307,6 +310,15 @@ pub struct PointerHandlers {
     pub moves: bool,
     pub up: bool,
     pub cancel: bool,
+    /// `touch-action="none"`: a finger on the element scrolls nothing.
+    pub keeps_touch: bool,
+}
+
+#[cfg(feature = "pointer-events")]
+impl PointerHandlers {
+    pub fn any(self) -> bool {
+        self.down || self.moves || self.up || self.cancel
+    }
 }
 
 /// A mouse over an element, in layout pixels.
