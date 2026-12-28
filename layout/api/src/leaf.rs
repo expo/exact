@@ -378,8 +378,10 @@ pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2])
     let natural = src.measure([None; 2]).ok()?;
     let size = natural.size;
     let Some(ratio) = natural.ratio else {
-        // An image that has not loaded is empty, and neither of its sizes gives the other.
-        let is_empty = size == [ZERO; 2] && natural.baseline.is_none();
+        // An image that has not loaded is empty, and neither of its sizes gives the other. With an
+        // automatic width it fills its container once its style gets a ratio, which no answer kept
+        // here would show.
+        let is_empty = size == [ZERO; 2] && natural.baseline.is_none() && !s.size[0].is_auto();
         return is_empty.then(|| known.map(Option::unwrap_or_default));
     };
     let parts = ratio_components(ratio, size);
