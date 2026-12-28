@@ -20,20 +20,22 @@ func passwordSheet(
     user.stringValue = ""
     password.stringValue = ""
   }
-  return PasswordSheet(show: {
-    guard window.attachedSheet == nil else { return false }
-    alert.beginSheetModal(for: window) { response in
-      let values = (user.stringValue, password.stringValue)
-      clear()
-      if response == .alertFirstButtonReturn {
-        finish(values.0, values.1)
-      } else {
-        finish(nil, nil)
+  return PasswordSheet(
+    show: {
+      guard window.attachedSheet == nil else { return false }
+      alert.beginSheetModal(for: window) { response in
+        let values = (user.stringValue, password.stringValue)
+        clear()
+        if response == .alertFirstButtonReturn {
+          finish(values.0, values.1)
+        } else {
+          finish(nil, nil)
+        }
       }
-    }
-    return true
-  }, dismiss: {
-    clear()
-    window.endSheet(alert.window, returnCode: .cancel)
-  })
+      return true
+    },
+    dismiss: {
+      clear()
+      window.endSheet(alert.window, returnCode: .cancel)
+    })
 }
