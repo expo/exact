@@ -183,7 +183,8 @@ fn a_module_that_runs_at_launch_needs_a_capable_sdk() {
         assert!(
             plan.native_reasons
                 .iter()
-                .any(|r| r.kind == "app_launch_unsupported" && r.detail.contains("standalone")),
+                .any(|r| r.kind == "app_launch_unsupported"
+                    && r.detail.contains("Update the pack or build from source.")),
             "{:?}",
             plan.native_reasons
         );

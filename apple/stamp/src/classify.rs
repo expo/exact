@@ -465,7 +465,8 @@ pub(crate) fn classify_and_compile(
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
             standalone("video_unsupported", "video playback");
         }
-        if manifest.runs_at_launch() && !(local && host.module_launch) {
+        let launch = manifest.runs_at_launch();
+        if launch && !local {
             standalone("app_launch_unsupported", "app.launch support");
         }
         if manifest.maps_spotlight() {
@@ -486,6 +487,9 @@ pub(crate) fn classify_and_compile(
             );
             contract_reason(&mut reasons, kind, detail);
         };
+        if launch && local && !host.module_launch {
+            unsupported("app_launch_unsupported", "app.launch");
+        }
         use exact_plan::EventKind::Scrollend;
         use exact_schema::{safe_area, PropId};
         if lacks(host.scroll_policy) && uses_any_prop(full, &safe_area::SCROLL_PROPERTIES) {
