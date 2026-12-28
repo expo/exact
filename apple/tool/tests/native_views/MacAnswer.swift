@@ -17,6 +17,10 @@
       widget.destroy()
       window.orderOut(nil)
     }
+    func update(_ value: String, _ shape: String) throws {
+      try widget.setProps(["value": value, "shape": shape, "placeholder": "Answer"])
+    }
+    field.setFrameSize(NSSize(width: 240, height: 0))
     for size in [NSControl.ControlSize.small, .regular, .large] {
       field.controlSize = size
       field.font = .systemFont(ofSize: NSFont.systemFontSize(for: size))
@@ -24,10 +28,9 @@
         ("automatic", NSControl.BorderShape.automatic), ("capsule", .capsule),
         ("rounded-rectangle", .roundedRectangle),
       ] {
-        try widget.setProps(["value": "7", "shape": name, "placeholder": "Answer"])
+        try update("7", name)
         precondition(field.borderShape == shape && field.placeholderString == "Answer")
-        field.setFrameSize(NSSize(width: 240 + CGFloat(size.rawValue), height: 0))
-        field.layoutSubtreeIfNeeded()
+        window.contentView!.layoutSubtreeIfNeeded()
         precondition(
           measured.width == field.bounds.width
             && measured.height == field.intrinsicContentSize.height)
@@ -38,13 +41,31 @@
         editor.setSelectedRange(range)
         let box = editor.convert(editor.visibleRect, to: field)
         precondition(box.minX > 0 && box.maxX < field.bounds.width)
-        try widget.setProps(["value": "7", "shape": "automatic", "placeholder": "Answer"])
+        try update("7", "automatic")
         precondition(field.currentEditor() === editor && editor.selectedRange() == range)
       }
     }
     precondition(edits.isEmpty)
-    (field.currentEditor() as! NSTextView).insertText(
-      "8", replacementRange: NSRange(location: 1, length: 0))
-    precondition(edits.count == 1 && edits[0].contains("78"))
+    let editor = field.currentEditor() as! NSTextView
+    editor.insertText("8", replacementRange: NSRange(location: 1, length: 0))
+    editor.insertText("9", replacementRange: NSRange(location: 2, length: 0))
+    precondition(edits.count == 2 && edits[0].contains("78") && edits[1].contains("789"))
+    editor.insertText("0", replacementRange: NSRange(location: 3, length: 0))
+    editor.deleteBackward(nil)
+    let selection = NSRange(location: 1, length: 1)
+    editor.setSelectedRange(selection)
+    for echo in ["7", "78", "789", "7890", "789"] {
+      try update(echo, "capsule")
+      precondition(editor.string == "789" && editor.selectedRange() == selection)
+    }
+    editor.setMarkedText(
+      "漢", selectedRange: NSRange(location: 1, length: 0), replacementRange: selection)
+    try update("789", "automatic")
+    precondition(editor.hasMarkedText() && edits.count == 4)
+    editor.insertText("字", replacementRange: editor.markedRange())
+    try update("789", "rounded-rectangle")
+    precondition(editor.string == "7字9" && edits.count == 5)
+    try update("reset", "capsule")
+    precondition(editor.string == "reset" && edits.count == 5)
   }
 }

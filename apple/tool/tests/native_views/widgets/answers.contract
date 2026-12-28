@@ -13,6 +13,7 @@ component Answers:
       Form(value=answer, shape=(rounded ? "rounded-rectangle" : "capsule"), edit=edit)
       button "Check" press=switchShape
       text `Answer [${answer}]`
+      text (rounded ? "Rounded" : "Capsule")
 
 component Form(value: string, shape: AnswerShape, edit: action(string)):
   view:

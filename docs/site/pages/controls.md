@@ -201,7 +201,7 @@ module:
     event pasted(value: string)
 ```
 
-Your action receives the first text item and can trim or validate it.
+Your action receives the first text item and can trim or validate it. This example targets iOS only. On a shared screen, put the widget under `if page.platform == "ios":` as in the [feed form](../../@main/apple/tool/tests/native_views/widgets/app.contract). Without the guard, `exact check` refuses `local/text-paste` on other hosts.
 
 ```contract
 use text-paste from "local/text-paste"
@@ -216,7 +216,7 @@ component Feed:
       text-paste(pasted=acceptURL, width=100, height=44)
 ```
 
-For a bordered field on iOS and macOS, copy [the answer-field module](../../@main/apple/tool/tests/native_views/widgets/modules/answer-field) into `modules/answer-field/` and add `"local/answer-field"` to `packages`. Omit `shape` or set it to `"automatic"` for the system default. The widget reports its height at the width you give it. The shape choice takes effect on iOS 27 and macOS 26.1 or later. Earlier systems keep their standard bordered field.
+For a bordered field on iOS and macOS, copy [the answer-field module](../../@main/apple/tool/tests/native_views/widgets/modules/answer-field) into `modules/answer-field/` and add `"local/answer-field"` to `packages`. Omit `shape` or set it to `"automatic"` for the system default. Give the field a width and leave `height` unset for its natural height. On other hosts, `exact check` refuses `local/answer-field`.
 
 ```contract modules/answer-field/module.contract
 enum AnswerShape = "automatic" | "capsule" | "rounded-rectangle"
@@ -229,7 +229,7 @@ module:
     event changed(value: string)
 ```
 
-Use `shape="capsule"` for a short answer or `shape="rounded-rectangle"` for the editor.
+On macOS 26.1 or later, use `shape="capsule"` for a short answer or `shape="rounded-rectangle"` for the editor. On iOS 27 the module passes the same choice to SwiftUI, but the iOS 27.3 simulator draws the same rounded rectangle for both. Earlier systems keep their default border.
 
 ```contract
 use answer-field from "local/answer-field"

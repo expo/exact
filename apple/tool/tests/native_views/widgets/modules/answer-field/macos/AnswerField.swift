@@ -1,14 +1,9 @@
 import AppKit
 import ExactAppModules
 
-final class AnswerFieldModule: ExactModule {
-  override class var views: [String: ExactNativeFactory] {
-    [AnswerField.tag: AnswerField.factory { _, events in AnswerField(events: events) }]
-  }
-}
-
-private final class AnswerField: LocalAnswerField_AnswerField {
+final class AnswerField: LocalAnswerField_AnswerField {
   private let field = Editor()
+  fileprivate var edits = Edits()
   override var view: NSView { field }
   override var keyView: NSView? { field }
 
@@ -30,7 +25,8 @@ private final class AnswerField: LocalAnswerField_AnswerField {
     }
     field.placeholderString = props.placeholder
     field.setAccessibilityLabel(props.placeholder)
-    if field.stringValue != props.value, field.editor?.hasMarkedText() != true {
+    if field.editor?.hasMarkedText() != true, edits.accept(props.value, current: field.stringValue)
+    {
       field.stringValue = props.value
     }
   }
@@ -48,7 +44,9 @@ private final class Editor: NSTextField {
 
   override func textDidChange(_ notification: Notification) {
     super.textDidChange(notification)
-    if editor?.hasMarkedText() != true { try? owner?.emitChanged(stringValue) }
+    guard let owner, editor?.hasMarkedText() != true else { return }
+    owner.edits.sent(stringValue)
+    try? owner.emitChanged(stringValue)
   }
 
   override func layout() {

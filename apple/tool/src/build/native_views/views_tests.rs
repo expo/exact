@@ -299,10 +299,12 @@ fn answer_field_follows_appkit_geometry() -> crate::Result<()> {
     let module = "LocalAnswerField";
     super::super::calls::adapter(&schema, module, "AnswerFieldModule", &mut source);
     super::emit(&schema, module, "AnswerFieldModule", &mut source);
-    source.push_str(
-        &fs::read_to_string(fixture.join("modules/answer-field/macos/AnswerField.swift"))?
-            .replace("import ExactAppModules", ""),
-    );
+    let provider = fixture.join("modules/answer-field");
+    for file in ["apple/Edits.swift", "macos/AnswerField.swift"] {
+        source.push_str(
+            &fs::read_to_string(provider.join(file))?.replace("import ExactAppModules", ""),
+        );
+    }
     source.push_str(&fs::read_to_string(app.join("MacAnswer.swift"))?);
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("Answer.swift");

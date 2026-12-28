@@ -58,23 +58,36 @@ import XCTest
   private func checkAnswers(_ app: XCUIApplication) {
     let answer = app.textFields["Answer"]
     XCTAssertTrue(answer.waitForExistence(timeout: 5), app.debugDescription)
-    let original = answer.frame
-    XCTAssertGreaterThan(original.height, 0)
-    XCTAssertLessThanOrEqual(original.maxY, app.textFields["Editor"].frame.minY)
+    let editor = app.textFields["Editor"]
+    let standard = app.textFields["Default"]
+    let fields = [answer, editor, standard]
+    let original = fields.map { $0.frame }
+    for frame in original { XCTAssertGreaterThan(frame.height, 0) }
+    XCTAssertLessThanOrEqual(answer.frame.maxY, editor.frame.minY)
+    XCTAssertLessThanOrEqual(editor.frame.maxY, standard.frame.minY)
+    app.buttons["Check"].tap()
+    XCTAssertTrue(app.staticTexts["Rounded"].waitForExistence(timeout: 5))
+    for (field, before) in zip(fields, original) {
+      XCTAssertEqual(field.frame.size, before.size)
+    }
     app.terminate()
     app.launchArguments = [
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL",
     ]
     app.launch()
     XCTAssertTrue(answer.waitForExistence(timeout: 5))
-    XCTAssertGreaterThan(answer.frame.height, original.height)
-    XCTAssertEqual(answer.frame.width, original.width, accuracy: 1)
+    for (field, before) in zip(fields, original) {
+      XCTAssertGreaterThan(field.frame.height, before.height)
+      XCTAssertEqual(field.frame.width, before.width, accuracy: 1)
+    }
     answer.tap()
     answer.typeText("7")
     XCTAssertTrue(app.staticTexts["Answer [7]"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.keyboards.firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["Rounded"].exists)
     answer.typeText("8")
     XCTAssertTrue(app.staticTexts["Answer [78]"].waitForExistence(timeout: 5))
+    for field in fields { XCTAssertEqual(field.value as? String, "78") }
   }
 }
 
