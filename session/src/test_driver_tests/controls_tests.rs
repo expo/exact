@@ -1117,3 +1117,82 @@ test "square":
     );
     assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
 }
+
+#[test]
+fn authored_reserved_regions_follow_the_page_at_fixed_bounds() {
+    let out = run_inline(
+        r#"type Rect = { x: number, y: number, width: number, height: number }
+type Region = { id: number, kind: string, frame: Rect?, active: bool }
+type Box = { regions: Region[]? }
+fn describe(r: Region) -> string = match r.frame { case some(f) => `${r.id} ${r.kind} ${r.active} ${f.x} ${f.y} ${f.width} ${f.height}`, case none => "missing" }
+fn textOf(b: Box) -> string = match b.regions { case some(all) => all.length == 0 ? "empty" : all.map(r => describe(r)).join(";"), case none => "absent" }
+fn blocked(b: Box) -> bool = match b.regions { case some(all) => all.filter(r => r.active && r.kind == "occlusion").length > 0, case none => false }
+routes nav
+  home "/"
+component App
+  resource box = exactGeometry("target") as shape Box
+  resource doc = exactGeometry("document") as shape Box
+  view
+    main width="100%" height="100%"
+      text textOf(doc) id="document" testId="doc" position="absolute" top=20
+      for page in stack(nav) key=page.id
+        column position="absolute" inset=0 testId="owner" navigationKey=`${page.id}`
+          column id="target" position="absolute" inset=0
+          text textOf(box) testId="result"
+          button "Save" position="absolute" right=8 top=(blocked(box) ? 124 : 8) testId="save"
+
+test "camera"
+  size 951x669
+  expect text "result" == "absent"
+  prefer reserved-regions.owner "2 occlusion inactive 867 0 84 124"
+  expect text "result" == "2 occlusion false 867 0 84 124"
+  expect layout "save" top == 8
+  prefer reserved-regions.owner "2 occlusion active 867 0 84 124"
+  expect text "result" == "2 occlusion true 867 0 84 124"
+  expect layout "save" top == 124
+  expect text "doc" == "absent"
+  expect layout "doc" top == 20
+  prefer reserved-regions.owner "2 occlusion inactive 867 0 84 124"
+  expect layout "save" top == 8
+  prefer reserved-regions.owner empty
+  expect text "result" == "empty"
+  prefer reserved-regions.owner absent
+  expect text "result" == "absent"
+
+test "page sample after mount"
+  prefer reserved-regions.owner "1 division inactive -3 0 8 600 1 2 3 4, 2 occlusion active 867 0 84 124"
+  expect text "result" == "1 division false -3 0 8 600;2 occlusion true 867 0 84 124"
+  prefer reserved-regions.owner empty
+  reload
+  expect text "result" == "empty"
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn reserved_regions_refuse_duplicate_ids_and_malformed_frames() {
+    let out = run_inline(
+        r#"routes nav
+  home "/"
+component App
+  view
+    main
+      for page in stack(nav) key=page.id
+        column testId="owner" navigationKey=`${page.id}`
+          text "Home"
+
+test "duplicate"
+  prefer reserved-regions.owner "2 division inactive 10 0 2 300, 2 occlusion active 10 0 8 20"
+test "incomplete"
+  prefer reserved-regions.owner "2 occlusion active 10 0 8"
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 2 failed", "{:?}", out.findings);
+    for finding in out.findings {
+        assert!(
+            finding.message.contains("unique positive region IDs"),
+            "{finding:?}"
+        );
+    }
+}

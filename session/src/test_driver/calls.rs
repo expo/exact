@@ -124,13 +124,23 @@ pub(super) fn configure(client: &Client, step: &Step) -> Result<(), String> {
         Step::AnswerCall { source, body, span } => ("answer source", source, body, span),
         _ => unreachable!(),
     };
+    let local = name.starts_with("reserved-regions.");
+    // A controller report needs the shown mount and publishes its reading on the next revision.
+    let present = || super::wait(client, super::Until::Presented(None), 30_000);
+    if local {
+        present()?;
+    }
     let op = Op::TestPreference {
         name: name.clone(),
         value: value.clone(),
     };
     let line = span.line;
     match call(client, op)? {
+        Answer::Verdict(Verdict::Accepted) if local => present(),
         Answer::Verdict(Verdict::Accepted | Verdict::Idle) => Ok(()),
+        Answer::Verdict(Verdict::AppRefused) if local => Err(format!(
+            r#"line {line}: use a mounted page's test ID and unique positive region IDs, as in `prefer reserved-regions.owner "2 occlusion active 867 0 84 124"`, or supply `empty` or `absent`"#
+        )),
         Answer::Verdict(Verdict::AppRefused) => Err(format!(
             "line {line}: unsupported test preference `{word} {name} {value}`"
         )),

@@ -536,6 +536,9 @@ impl CoreEngine {
     pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         use exact_plan_analysis::viewport::{Hover, Pointer, Preferences};
         let mut sample = self.viewport_sample();
+        if let Some(target) = name.strip_prefix("reserved-regions.") {
+            return self.test_reserved_regions(target, value);
+        }
         let mut media = Preferences::from_bits(sample.preferences);
         let before = media.bits();
         match (name, value) {

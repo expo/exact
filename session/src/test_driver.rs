@@ -780,15 +780,24 @@ fn run_lines(
                   viewport,
                   edges: Option<[f32; 4]>,
                   fold: Fold,
-                  settings: &BTreeMap<&String, &Step>| {
+                  settings: &BTreeMap<&String, &Step>|
+     -> Result<(), String> {
         if viewport != DEFAULT_VIEWPORT || edges.is_some() || fold.active {
             resize(client, viewport, edges, fold)?;
         }
-        for step in settings.values() {
+        let local = |name: &str| name.starts_with("reserved-regions.");
+        for (_, step) in settings.iter().filter(|(name, _)| !local(name)) {
             configure(client, step).inspect_err(|_| faults.lock().active_step = step.span())?;
         }
         let before_data = faults.lock().before_data;
-        open(client, location, before_data)
+        open(client, location, before_data)?;
+        for (_, step) in settings.iter().filter(|(name, _)| local(name)) {
+            configure(client, step).inspect_err(|_| faults.lock().active_step = step.span())?;
+            if !before_data {
+                settle(client)?;
+            }
+        }
+        Ok(())
     };
     if viewport.width <= viewport.height {
         fold.orientation = TestOrientation::Portrait;

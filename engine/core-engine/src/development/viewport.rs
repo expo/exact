@@ -15,6 +15,41 @@ pub(super) struct Sizes {
     cut: BTreeMap<Mount, bool>,
 }
 
+fn reserved_region(row: &str) -> Option<exact_core_plan::ReservedRegion> {
+    let mut words = row.split_whitespace();
+    let id = words.next()?.parse().ok()?;
+    let kind = match words.next()? {
+        "division" => 0,
+        "occlusion" => 1,
+        _ => return None,
+    };
+    let active = match words.next()? {
+        "inactive" => 0,
+        "active" => 1,
+        _ => return None,
+    };
+    let mut frame = [0.; 4];
+    let mut margins = [0.; 4];
+    for point in &mut frame {
+        *point = words.next()?.parse().ok()?;
+    }
+    if words.clone().next().is_some() {
+        for point in &mut margins {
+            *point = words.next()?.parse().ok()?;
+        }
+    }
+    words
+        .next()
+        .is_none()
+        .then_some(exact_core_plan::ReservedRegion {
+            id,
+            kind,
+            active,
+            frame,
+            margins,
+        })
+}
+
 fn aligned(
     current: f64,
     span: f32,
@@ -43,6 +78,60 @@ fn aligned(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub(super) fn test_reserved_regions(&mut self, target: &str, value: &str) -> Verdict {
+        use exact_core_plan::{NativeBand, NativeReport};
+        use exact_engine_api::{ContentOwnerId, OwnerSample};
+
+        let regions = match value {
+            "absent" => None,
+            "empty" => Some(Vec::new()),
+            _ => {
+                let Some(rows) = value
+                    .split(',')
+                    .map(reserved_region)
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Verdict::AppRefused;
+                };
+                Some(rows)
+            }
+        };
+        let mounted = || {
+            let slot = self.test_target(target)?;
+            let node = self.session.as_ref()?.reader().number(slot)?;
+            let snapshot = self.view.scene.snapshot();
+            let (x, y, width, height) = snapshot.window_frame(node)?;
+            let owner = ContentOwnerId {
+                node,
+                generation: snapshot.item(node)?.node.generation,
+            };
+            let allocation = OwnerSample {
+                width,
+                height,
+                safe_area: self
+                    .local_safe_area(owner)
+                    .unwrap_or_else(|| self.viewport_sample().safe_area),
+                cover: 1,
+            };
+            Some((owner, allocation, [x, y, width, height]))
+        };
+        let Some((owner, allocation, frame)) = mounted() else {
+            return Verdict::AppRefused;
+        };
+        let area = allocation.safe_area;
+        let bands = [NativeBand {
+            available: 1,
+            frame,
+            insets: [area.top, area.right, area.bottom, area.left],
+            ..Default::default()
+        }];
+        let report = NativeReport {
+            reserved: regions.as_deref(),
+            ..NativeReport::chain(&bands)
+        };
+        self.update_controller_native(owner, allocation, None, [0.; 2], Default::default(), report)
+    }
+
     /// An authored engine leaves editor and window focus requests in action
     /// order. Window opens, including links, have already become intents.
     pub fn unpresented_command(&self) -> Option<&str> {
