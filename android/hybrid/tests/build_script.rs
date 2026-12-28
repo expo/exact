@@ -142,7 +142,7 @@ fn apk_contract_build_selects_android_package_admission() {
 #[cfg(unix)]
 #[test]
 fn document_activity_selection_follows_the_staged_manifest() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../host-sources.sh");
     let (_, cases) = script.split_once("case \"$base\" in").unwrap();
     let (cases, _) = cases.split_once("esac").unwrap();
     let stage = std::env::temp_dir().join(format!("exact-document-{}", std::process::id()));
@@ -1141,7 +1141,7 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
 #[cfg(unix)]
 #[test]
 fn gesture_keyboard_disclosure_and_tap_position_sources_follow_their_own_flags() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../host-sources.sh");
     let (_, choices) = script.split_once("case \"$base\" in").unwrap();
     let choices = choices.split_once("esac").unwrap().0;
     let select = format!(
