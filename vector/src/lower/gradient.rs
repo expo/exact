@@ -186,7 +186,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let mut budget = usize::from(u16::MAX);
         let paints = std::mem::take(&mut self.scratch.paints);
         for (site, style, id) in &paints {
-            match self.scratch.definitions.get_mut(id.as_str()) {
+            match definition(self.plan, &mut self.scratch.definitions, *site, id) {
                 Some(def) if def.gradient.is_some() => def.used = true,
                 _ => self.refuse_binding(
                     *site,
@@ -199,7 +199,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         for (node, reference) in std::mem::take(&mut self.scratch.painted) {
             let (site, _, id) = &paints[usize::from(reference)];
-            let Some(source) = self.scratch.definitions.get(id.as_str()).and_then(|d| d.gradient.as_ref()) else {
+            let Some(source) =
+                definition(self.plan, &mut self.scratch.definitions, *site, id).and_then(|d| d.gradient.as_ref())
+            else {
                 continue;
             };
             let view = self.scratch.record.view_box.map(|[_, _, w, h]| (w, h));

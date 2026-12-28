@@ -125,18 +125,71 @@ fn a_loop_refuses_what_the_host_cannot_copy() {
         (
             "        circle r=k",
             "        clipPath id=\"own\":\n          rect width=9 height=9\n        circle r=k",
-            "<clipPath> inside a loop",
+            r#"unused <clipPath> "own""#,
         ),
         (
             "          rect width=9 height=9",
             "          for n in range(2) key=n:\n            rect width=n height=9",
             "`for` loop inside an SVG",
         ),
-        ("        circle r=k", "        if on:\n          circle r=2\n        circle r=k", "an `if` on `on`"),
     ] {
         let source = chart.replace(from, to);
         assert_ne!(source, chart);
         let refused = refusals(&source);
         assert!(refused.iter().any(|r| r.contains(refusal)), "{to}: {refused:?}");
     }
+}
+
+#[test]
+fn groups_and_items_supply_only_the_mounted_arm() {
+    let source = r#"component App:
+  state on = false
+  view:
+    svg width=20 height=20:
+      g:
+        if on:
+          circle r=4
+        else:
+          rect width=2 height=2
+      for k in range(2) key=k:
+        if k > 0:
+          circle r=k
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(lower(source).parts.len(), 3);
+    for host in [exact_vector::Catalogue::Uikit, exact_vector::Catalogue::Appkit] {
+        assert!(exact_vector::has_loops(&plan, host));
+    }
+    for bake in [exact_vector::bake, exact_vector::bake_android] {
+        assert!(bake(&plan).unwrap_err().contains("inside an SVG"));
+    }
+}
+
+#[test]
+fn each_arm_resolves_its_own_definitions() {
+    let source = r##"component App:
+  view:
+    svg width=20 height=20:
+      for k in range(2) key=k:
+        if k > 0:
+          clipPath id="edge":
+            circle r=4
+          rect width=10 height=10 clip-path="url(#edge)" fill="url(#ink)"
+          linearGradient id="ink":
+            stop stop-color="red"
+            stop offset=1 stop-color="blue"
+        else:
+          mask id="edge":
+            rect fill="white" width=6 height=6
+          circle r=8 mask="url(#edge)" fill="url(#ink)"
+          linearGradient id="ink":
+            stop stop-color="blue"
+            stop offset=1 stop-color="red"
+"##;
+    let drawing = lower(source);
+    assert_eq!(drawing.clips.len(), 2);
+    assert_eq!(drawing.gradients.len(), 2);
+    assert_ne!(drawing.gradients[0].stops[0].paint, drawing.gradients[1].stops[0].paint);
+    let missing = source.replacen("id=\"ink\"", "id=\"other\"", 1);
+    assert!(refusals(&missing).iter().any(|r| r.contains("missing gradient")));
 }
