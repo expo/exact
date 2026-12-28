@@ -34,11 +34,11 @@ export function pack(save, resume) {
   return bytes;
 }
 
-// The identity a save was written under: its logic and content words, after its magic and version.
-function identityOf(save) {
-  if (save.length < 28 || new TextDecoder().decode(save.subarray(0, 8)) !== 'EXACT3GS') return null;
-  const view = new DataView(save.buffer, save.byteOffset), word = at => `0x${view.getBigUint64(at, true).toString(16).padStart(16, '0')}`;
-  return { logic: word(12), content: word(20) };
+// The identity a record's save was written under: its logic and content words, after its length, magic and version.
+function identityOf(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length), word = at => `0x${view.getBigUint64(at, true).toString(16).padStart(16, '0')}`;
+  if (bytes.length < 32 || view.getUint32(0, true) < 28 || new TextDecoder().decode(bytes.subarray(4, 12)) !== 'EXACT3GS') return null;
+  return { logic: word(16), content: word(24) };
 }
 
 export function unpack(bytes) {
@@ -50,12 +50,12 @@ export function unpack(bytes) {
 }
 
 /** Restores a page's settings and save before its worker starts. */
-export async function page(keys, config, supplied) {
+export async function page(own, config, supplied) {
   if (config.save === config.settings) {
     throw Error('save and settings names are distinct; fix: rename one');
   }
   const storage = supplied ?? await open(config);
-  keys = { ...keys };
+  let keys = { ...own };
   const storedSettings = await storage.get(config.settings);
   let volumes = {}, surfaced = null;
   if (storedSettings) {
@@ -73,12 +73,12 @@ export async function page(keys, config, supplied) {
   try { if (storedBlob) stored = unpack(storedBlob); } catch (error) { surfaced ??= error; damaged = true; }
   const { settings: found, wall } = stored?.resume ?? {}, invalid = [];
   if (found !== undefined) {
+    keys = { ...own }; volumes = Object.fromEntries(usableVolumes(found?.volumes));
     if (keysValid(found?.keys)) keys = { ...found.keys }; else invalid.push('key bindings');
-    if (plain(found?.volumes)) volumes = Object.fromEntries(usableVolumes(found.volumes));
     if (!volumesValid(found?.volumes)) invalid.push('volumes');
   }
-  if (AWAY && wall !== undefined && (!Number.isSafeInteger(wall) || wall < 0)) { invalid.push('time'); delete stored.resume.wall; }
-  if (invalid.length) surfaced ??= refusal('partly', invalid.join(' and '));
+  if (AWAY && wall !== undefined && (!Number.isSafeInteger(wall) || wall < 0)) { invalid.push('time'); stored.resume.wall = Date.now(); }
+  if (invalid.length) surfaced ??= refusal('partly', new Intl.ListFormat('en').format(invalid));
   const settings = () => ({ keys: { ...keys }, volumes: { ...volumes } });
   if (stored && stored.save.length === 0) stored = null;
   let tail = Promise.resolve();
@@ -99,7 +99,7 @@ export async function page(keys, config, supplied) {
   const setAside = async () => {
     try {
       if (await storage.refused(config.save)) throw Error('one is kept already');
-      await storage.putRefused(config.save, identityOf(storedBlob.subarray(4)), storedBlob);
+      await storage.putRefused(config.save, identityOf(storedBlob), storedBlob);
       await write(null, settings());
     } catch (error) {
       holding = `the refused save was not kept aside (${error.message}): it stays where it is, and nothing is kept until a reset; reset permanently discards this save; fix: free storage or forgetRefused(), then reload; or reset`;

@@ -213,8 +213,9 @@ describe('the page store interface', () => {
     const config = { save: 'save', settings: 'settings' };
     const whole = pack(Uint8Array.from([...new TextEncoder().encode('EXACT3GS'), 1, 0, 0, 0, 7, ...Array(7).fill(0), 9, ...Array(15).fill(0)]), {});
     const identity = { logic: '0x0000000000000007', content: '0x0000000000000009' };
-    // A record with no length, a length past its end, and metadata cut short.
-    for (const [bytes, of] of [[Uint8Array.of(1, 2), null], [whole.slice(0, -4), identity], [whole.slice(0, -1), identity]]) {
+    const short = pack(whole.slice(4, 16), { settings: { keys: {}, volumes: {} } });
+    // A record with no length, a length past its end, metadata cut short, and that after a save too short for an identity.
+    for (const [bytes, of] of [[Uint8Array.of(1, 2), null], [whole.slice(0, -4), identity], [whole.slice(0, -1), identity], [short.slice(0, -1), null]]) {
       for (const refuses of [null, 'one is kept', 'quota']) {
         const blobs = new Map([['save', bytes]]), earlier = { bytes: Uint8Array.of(9) };
         let aside = refuses === 'one is kept' ? earlier : null;

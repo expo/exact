@@ -98,10 +98,11 @@ async function loadRefused(make = page) {
 
     const resume = { actions: [], contacts: [], settings: value };
     const bytes = pack(Uint8Array.of(9), resume);
-    const embedded = await host(make, new Map([['save', bytes]]));
+    const older = encoded({ keys: { KeyZ: 'older' }, volumes: { master: 100 } });
+    const embedded = await host(make, new Map([['settings', older], ['save', bytes]]));
     read = await embedded.launch();
     assert.equal(read.keeper.error?.code, 'E0743', `a save's settings with ${what} are refused`);
-    assert.deepEqual(read.settings(), { ...defaults, keys }, `a save's settings with ${what} leave the defaults in place of what is invalid`);
+    assert.deepEqual(read.settings(), { ...defaults, keys }, `a save's settings with ${what} leave the defaults, and not older settings, in place of what is invalid`);
     assert.deepEqual(read.keeper.stored?.save, Uint8Array.of(9), `a save whose settings hold ${what} keeps its world`);
     assert.deepEqual([embedded.blobs.get('save'), embedded.writes, embedded.dropped, embedded.aside], [bytes, [], [], []], 'a load leaves the record as it was');
   }
@@ -115,7 +116,7 @@ async function recovered(make = page) {
   let read = await h.launch();
   assert.match(String(read.keeper.error), /E0743: the save's volumes and time cannot be used;.*fix:/);
   assert.deepEqual(read.settings(), { keys: { KeyD: 'right' }, volumes: { music: 300 } }, 'the valid settings are kept');
-  assert.equal(read.keeper.stored.resume.wall, undefined, 'an invalid time is not handed to the worker');
+  assert(Math.abs(Date.now() - read.keeper.stored.resume.wall) < 60_000, 'the time of the load replaces an invalid time');
   await read.volume('master', 500);
   read = await h.launch();
   assert.equal(read.keeper.error, null, 'the next write leaves a valid record');
@@ -125,6 +126,12 @@ async function recovered(make = page) {
 }
 
 test('an invalid volume in a save costs that volume, and not the save or its metadata', () => recovered());
+
+test('a report lists every setting that cannot be used', async () => {
+  const resume = { settings: { keys: true, volumes: true }, wall: -1 };
+  const { keeper } = await (await host(page, new Map([['save', pack(Uint8Array.of(9), resume)]]))).launch();
+  assert.match(String(keeper.error), /the save's key bindings, volumes, and time cannot be used/);
+});
 
 test('stored key bindings that cannot be used leave the volumes beside them', async () => {
   const settings = { keys: { KeyD: 5, KeyB: 'jump' }, volumes: { master: 300 } };
@@ -198,8 +205,8 @@ test('seeded load that trusts a save\'s settings is refused', async () => {
 });
 
 test('seeded load that refuses a save for one setting is refused', async () => {
-  const make = await mutated("if (invalid.length) surfaced ??= refusal('partly', invalid.join(' and '));",
-    "if (invalid.length) { surfaced ??= refusal('partly', invalid.join(' and ')); await storage.drop(config.save); stored = null; }");
+  const make = await mutated("if (invalid.length) surfaced ??= refusal('partly', new Intl.ListFormat('en').format(invalid));",
+    "if (invalid.length) { surfaced ??= refusal('partly', new Intl.ListFormat('en').format(invalid)); await storage.drop(config.save); stored = null; }");
   await assert.rejects(loadRefused(make), /keeps its world/);
   await assert.rejects(recovered(make));
 });
