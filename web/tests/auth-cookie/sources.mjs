@@ -167,6 +167,21 @@ export function add(subject) { return seen += subject }`,
 
 export function sourceCases({site, channel, backend, install, openTab, pressed, text, until, held}) {
   const cases = {};
+  const signOut = async (tab, button) => {
+    // The fence also paints signed-out. Wait for the committed session notice.
+    await tab.evaluate(name => {
+      const peer = new BroadcastChannel(name);
+      peer.onmessage = ({data}) => {
+        if (data.sure && data.subject === '') {
+          window.visitor = true;
+          peer.close();
+        }
+      };
+    }, channel);
+    await pressed(tab, button);
+    await tab.waitForFunction(() => window.visitor);
+    await until(tab, 'signed-out');
+  };
   for (const mode of ['release', 'development']) {
     const sites = new Map();
     const open = async (context, violations, before = () => {}, name = 'trusted', contract = source, files = app) => {
@@ -254,8 +269,7 @@ component Reader:
       await pressed(tab, 'rich');
       await tab.waitForFunction(() => window.finish !== undefined);
       await pressed(tab, 'queued');
-      await pressed(tab, 'leave');
-      await until(tab, 'signed-out');
+      await signOut(tab, 'leave');
       await tab.evaluate(() => finish());
       await pressed(tab, 'queued');
       await tab.waitForFunction(() => writes.includes(''));
@@ -334,19 +348,7 @@ export async function save(label: string) {
       assert.equal(await text(tab, 'other'), 'initial');
       await pressed(tab, 'save');
       await until(tab, 'note of B', 'draft');
-      // The fence also paints signed-out. Wait for the committed session notice.
-      await tab.evaluate(name => {
-        const peer = new BroadcastChannel(name);
-        peer.onmessage = ({data}) => {
-          if (data.sure && data.subject === '') {
-            window.visitor = true;
-            peer.close();
-          }
-        };
-      }, channel);
-      await pressed(tab, 'sign-out');
-      await tab.waitForFunction(() => window.visitor);
-      await until(tab, 'signed-out');
+      await signOut(tab, 'sign-out');
       await pressed(tab, 'save');
       await until(tab, 'note of ', 'draft');
       await pressed(tab, 'sign-in');
