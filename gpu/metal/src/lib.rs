@@ -25,6 +25,7 @@ pub use frame_executor::{MetalFrameBinding, MetalFrameExecutor};
 mod host;
 pub use host::HostLayer;
 mod indirect;
+pub use indirect::CountedDrawPath;
 mod planner;
 mod submission;
 pub use submission::MetalSubmission;
@@ -170,7 +171,10 @@ impl FrameScan {
     }
 }
 
+const IN_FLIGHT_LIMIT: usize = 3;
+
 struct InFlight {
+    atlas: bool,
     serial: u64,
     submission: SubmissionId,
     cmd: Obj<dyn MTLCommandBuffer>,
@@ -180,10 +184,10 @@ pub struct MetalDevice {
     raw: Obj<dyn MTLDevice>,
     adapter: AdapterIdentity,
     queue: Obj<dyn MTLCommandQueue>,
-    async_compute: Option<fn(&str) -> bool>,
+    async_compute: Option<planner::Selection>,
     rate_maps: BTreeMap<u32, rate::RateMap>,
-    tile_programs: &'static [TileProgram],
-    mesh_programs: &'static [MeshProgram],
+    tile_programs: BTreeMap<Option<ShaderKey>, &'static [TileProgram]>,
+    mesh_programs: mesh::Programs,
     completion: Option<fn(SubmissionId, u64)>,
     auxiliary_queue: Option<Obj<dyn MTLCommandQueue>>,
     event: Obj<dyn MTLSharedEvent>,
@@ -309,8 +313,8 @@ impl MetalDevice {
                 auxiliary_queue: None,
                 async_compute: None,
                 rate_maps: BTreeMap::new(),
-                tile_programs: &[],
-                mesh_programs: &[],
+                tile_programs: BTreeMap::new(),
+                mesh_programs: mesh::Programs::default(),
                 completion: None,
                 raw,
                 adapter,
@@ -486,11 +490,29 @@ impl MetalDevice {
         }
         self.table.detach(surface);
     }
+    /// Whether four sampled array views can share a native argument buffer.
+    pub fn supports_texture_heap(&self) -> bool {
+        self.raw.argumentBuffersSupport() == MTLArgumentBuffersTier::Tier2
+    }
+
     /// Nominate compute entries for overlap. The planner checks all pipelines
     /// in a pass and joins before the first conflicting use. None selects one queue.
     pub fn set_async_compute(&mut self, select: Option<fn(&str) -> bool>) {
-        self.async_compute = select;
-        self.auxiliary_queue = select.and_then(|_| self.raw.newCommandQueue());
+        self.select_compute(select.map(planner::Selection::Entries));
+    }
+
+    /// Nominate pass IDs for overlap, replacing the previous selection.
+    /// The planner still checks physical dependencies. An empty slice disables overlap.
+    pub fn set_async_compute_passes(&mut self, passes: &[u32]) {
+        self.select_compute(
+            (!passes.is_empty())
+                .then(|| planner::Selection::Passes(passes.iter().copied().collect())),
+        );
+    }
+
+    fn select_compute(&mut self, selection: Option<planner::Selection>) {
+        self.auxiliary_queue = selection.as_ref().and_then(|_| self.raw.newCommandQueue());
+        self.async_compute = selection;
     }
 
     /// Wait for final timestamps at retirement and report each duration in nanoseconds.
@@ -499,7 +521,13 @@ impl MetalDevice {
         self.completion = Some(observer);
     }
 
-    /// The two identity words preserve Metal's complete 64-bit registry ID.
+    /// Stop reporting durations, including for submissions still in flight.
+    /// Independent collection via [Self::measure_gpu_elapsed] stays enabled if requested.
+    pub fn clear_completion_observer(&mut self) {
+        self.completion = None;
+    }
+
+    /// The two identity words preserve Metal’s complete 64-bit registry ID.
     pub fn adapter_identity(&self) -> AdapterIdentity {
         self.adapter.clone()
     }
@@ -660,10 +688,11 @@ impl MetalDevice {
                 self.thread.clone(),
                 self.thread.host.then(|| self.raw.clone()),
             )?;
-            next.set_async_compute(self.async_compute);
+            next.select_compute(self.async_compute.clone());
             next.restore_rate_maps(self)?;
-            next.tile_programs = self.tile_programs;
-            next.mesh_programs = self.mesh_programs;
+            next.restore_tile_programs(self)?;
+            #[cfg(target_os = "macos")]
+            next.restore_mesh_programs(self)?;
             next.completion = self.completion;
             next.measure_elapsed = self.measure_elapsed;
             for (v, libraries) in self.shaders.values() {
@@ -678,7 +707,13 @@ impl MetalDevice {
         })?
     }
     /// Validate once and reuse the frame scan while the resource set is fixed.
-    pub fn prepare(&mut self, frame: Frame) -> Result<CommandTemplate<'_, Self>, Refusal> {
+    /// Pass `&frame` to retain the recording after the template is dropped.
+    /// Each call rechecks its handles against the current device generation.
+    pub fn prepare<'a>(
+        &'a mut self,
+        frame: impl Into<std::borrow::Cow<'a, Frame>>,
+    ) -> Result<CommandTemplate<'a, Self>, Refusal> {
+        let frame = frame.into();
         let (_, _, _, scan) = self.check(&frame)?;
         CommandTemplate::checked(self, frame, move |device, id, frame| {
             let result = if device.lost {
@@ -771,7 +806,7 @@ impl MetalDevice {
         frame: &'a Frame,
     ) -> validate::Checks<'a, impl Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>>
     {
-        let checks = validate::Checks::new(frame, &self.resources, move |key, layouts| {
+        validate::Checks::new(frame, &self.resources, move |key, layouts| {
             match layouts {
                 Some(layouts) => self.shaders.get(&(key, *layouts)),
                 None => self
@@ -782,11 +817,9 @@ impl MetalDevice {
             }
             .map(|(variant, _)| variant)
         })
+        .with_mesh_programs(&self.mesh_programs)
         .with_rate_maps(&self.rate_maps)
-        .with_compute_limits(self.max_threads_per_threadgroup, self.max_total_threads);
-        #[cfg(target_os = "macos")]
-        let checks = checks.with_mesh_programs(self.mesh_programs);
-        checks
+        .with_compute_limits(self.max_threads_per_threadgroup, self.max_total_threads)
     }
     fn preflight(&self, frame: &Frame) -> Result<FrameScan, Refusal> {
         let refuse = |i: usize, reason: &str| Refusal {
@@ -861,7 +894,7 @@ impl MetalDevice {
                     if entries
                         .iter()
                         .any(|e| matches!(e.resource, BindingResource::TextureHeap(_)))
-                        && self.raw.argumentBuffersSupport() != MTLArgumentBuffersTier::Tier2
+                        && !self.supports_texture_heap()
                     {
                         return Err(refuse(
                             i,
@@ -995,7 +1028,7 @@ impl MetalDevice {
                 command_index: 0,
                 reason,
             };
-            if self.flight.len() >= 3 {
+            if self.flight.len() >= IN_FLIGHT_LIMIT {
                 let oldest = &self.flight[0];
                 *inspection = Some(oldest.submission);
                 let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1033,7 +1066,7 @@ impl MetalDevice {
             // The completion event can precede the final command-buffer
             // timestamps. Do not refuse a fourth measured frame in that gap.
             if (self.measure_elapsed || self.completion.is_some())
-                && self.flight.len() >= 3
+                && self.flight.len() >= IN_FLIGHT_LIMIT
                 && let Some(oldest) = self.flight.front()
                 && self.event.signaledValue() >= oldest.serial
                 && oldest.failed().is_none()
@@ -1044,7 +1077,7 @@ impl MetalDevice {
             if self.lost {
                 return Err(fail("device lost; fix: recover and rebuild".into()));
             }
-            if self.flight.len() >= 3 {
+            if self.flight.len() >= IN_FLIGHT_LIMIT {
                 return Err(fail(
                     "completion held at in-flight limit; fix: advance completion".into(),
                 ));
@@ -1058,6 +1091,11 @@ impl MetalDevice {
                 .commandBuffer()
                 .ok_or_else(|| fail("Metal command buffer allocation failed".into()))?;
             self.count.command_buffers_created(1);
+            // Automatic hazard tracking does not cover sparse mapping changes. A frame
+            // between this one and the change does not hold this one back either.
+            if let Some(update) = self.flight.iter().rev().find(|f| f.atlas) {
+                cmd.encodeWaitForEvent_value(ProtocolObject::from_ref(&*self.event), update.serial);
+            }
             let mut transfers = self.transfers_pool.pop().unwrap_or_default();
             let pass_total = scan.pass_count + scan.extra_passes.len();
             if pass_total > 0
@@ -1100,6 +1138,7 @@ impl MetalDevice {
             self.serial = serial;
             self.belt.submitted(&mut transfers);
             self.flight.push_back(InFlight {
+                atlas: false,
                 serial,
                 submission: id,
                 cmd,
@@ -1266,7 +1305,7 @@ impl MetalDevice {
                 snap.finish();
             }
             let mut flight = self.flight.pop_front().unwrap();
-            if measuring {
+            if measuring && !flight.atlas {
                 self.record(&flight);
             }
             if let (Some(ts), Some(sub)) =
@@ -1285,10 +1324,11 @@ impl MetalDevice {
                 });
             }
             self.belt.recycle(&mut flight.transfers.chunks);
+            self.indirect.retire_lists(&mut flight.transfers.counted);
             self.indirect
                 .recycle(&mut flight.transfers.indirect_scratch);
             flight.transfers.reset();
-            if self.transfers_pool.len() < 3 {
+            if self.transfers_pool.len() < IN_FLIGHT_LIMIT {
                 self.transfers_pool.push(flight.transfers);
             }
         }
@@ -1374,7 +1414,11 @@ fn probe_capabilities(raw: &ProtocolObject<dyn MTLDevice>) -> Capabilities {
     for (caps, available) in [
         (
             Capabilities::MULTI_DRAW_INDIRECT_COUNT,
-            raw.supportsFamily(MTLGPUFamily::Apple9) && !cfg!(target_env = "sim"),
+            // The GPU writes ordinary draws through a Tier 2 command-list ID.
+            // Mesh commands and rendering barriers never enter this list.
+            !cfg!(target_env = "sim")
+                && raw.supportsFamily(MTLGPUFamily::Apple6)
+                && raw.argumentBuffersSupport() == MTLArgumentBuffersTier::Tier2,
         ),
         (
             Capabilities::BASE_INSTANCE | Capabilities::INDIRECT_FIRST_INSTANCE,

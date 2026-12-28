@@ -11,32 +11,6 @@ mod sites;
 mod structure;
 mod update;
 
-/// An authored placeholder belongs to its enclosing visit. An outlet's
-/// generated `empty=` box is a sibling of the visits and already selected.
-fn pane_matches(
-    reader: &exact_core::scene_delta::ReaderProjection,
-    slot: SlotId,
-    pane: &Entry,
-    entries: &exact_scene::Rows<Entry>,
-) -> bool {
-    let mut parent = reader.get(slot).and_then(|row| row.layout?.parent);
-    while let Some(row) = parent.and_then(|id| reader.get(id)) {
-        if helpers::has_back_action(&row) {
-            break;
-        }
-        if let Some(key) = row.properties.string(StringProperty::NavigationKey) {
-            return key
-                .with_str(|s| s.parse().ok())
-                .and_then(|id| entries.get(&id))
-                .is_some_and(|(owner, _)| {
-                    owner.route == pane.route && owner.stack() == pane.stack()
-                });
-        }
-        parent = row.layout.and_then(|l| l.parent);
-    }
-    true
-}
-
 #[cfg(any(
     exact_native,
     exact_host_appkit,
@@ -616,6 +590,19 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 side(sides, face);
             }
+        }
+        // A menu stacks the two texts of a row unless its author wrote a horizontal direction.
+        // The image placement cannot say so: a block with a trailing symbol has one too.
+        #[cfg(exact_native)]
+        if self.dialogs
+            && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
+            && matches!(kind, Kind::Button | Kind::Pressable)
+            && computed_style.as_deref().is_some_and(helpers::written_row)
+            && helpers::in_popover(core, row.id)
+        {
+            let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
+            face.node = node;
+            face.flags |= 1 << 8;
         }
         #[cfg(not(exact_native))]
         let has_material = carried_ref

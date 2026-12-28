@@ -9,7 +9,7 @@ mod support;
 use exact_gpu_device::*;
 use exact_gpu_metal::MetalDevice;
 use objc2_metal::{
-    MTLCommonCounterSetTimestamp, MTLCounterSamplingPoint, MTLCounterSet,
+    MTLArgumentBuffersTier, MTLCommonCounterSetTimestamp, MTLCounterSamplingPoint, MTLCounterSet,
     MTLCreateSystemDefaultDevice, MTLDevice, MTLGPUFamily,
 };
 
@@ -95,7 +95,11 @@ fn the_device_grants_what_it_reports() {
         });
     let expected = |caps: Capabilities| match caps {
         Capabilities::INDIRECT_FIRST_INSTANCE | Capabilities::BASE_INSTANCE => Some(base),
-        Capabilities::MULTI_DRAW_INDIRECT_COUNT => Some(has("Apple9") && !cfg!(target_env = "sim")),
+        Capabilities::MULTI_DRAW_INDIRECT_COUNT => Some(
+            has("Apple6")
+                && raw.argumentBuffersSupport() == MTLArgumentBuffersTier::Tier2
+                && !cfg!(target_env = "sim"),
+        ),
         Capabilities::SAMPLE_COUNT_TWO => Some(samples.contains(&2)),
         Capabilities::COMPUTE_SUBGROUPS => Some(has("Apple7") || has("Mac2") || has("Metal3")),
         Capabilities::SHADER_F16 => Some(has("Apple1") || has("Mac2")),

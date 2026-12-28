@@ -572,7 +572,7 @@ More: `contract vocab dates-and-days timers`
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
 A root `state` that ends in `persist` is read before the first frame and saved after every
-change (the page's `localStorage`, `UserDefaults` on Apple): no data module, grant or JSON.
+change (the page's `localStorage`, `UserDefaults` on Apple).
 
 ```contract
 component App
@@ -588,12 +588,12 @@ component App
 ```
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
-  web) is not saved; only the log says so. Bound lists. Keep data that must survive in a
-  source (`contract vocab files-and-grants`). Only the root persists. A test's `reload`
-  keeps the store; so does a drive with `--storage s1` (web: and `--keep-storage`).
-- The action statement `forget units` removes it (web, Linux).
-- `state open = false restore` keeps a value with its window or browser tab instead.
+  record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
+  saved; only the log says so. Keep data that must survive in a source
+  (`contract vocab files-and-grants`). Only the root persists. A test's `reload` keeps
+  it; so does a drive with `--storage s1` (web: and `--keep-storage`).
+- `forget units` in an action removes it (web, Linux).
+- `state open = false restore` keeps it with its window or tab instead.
 
 More: `contract vocab persisted-setting`
 
@@ -1314,7 +1314,13 @@ component App
 - A checkmark: `role="menuitemradio" aria-checked=(sortKey == "name")` on the row (a toggle:
   `role="menuitemcheckbox"`).
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
-  its grey subtitle: `text "Name"` then `text "A to Z"`. Side by side they stay one title.
+  its grey subtitle on iOS and macOS 14.4 or later. For example, write `text "Name"` then
+  `text "A to Z"`. Side by side or on older macOS versions they stay one title.
+- On iOS and macOS, put a symbol before the text. Give it an alternative such as
+  `image "symbol:sf/folder" alt="Folder"` when it distinguishes the destination. The menu
+  includes the alternative in the accessible name unless the button has its own label.
+  From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
+  or write `alt=""` for decoration to leave visibility to the system.
 - An `hr` between rows starts a section; `destructive=true` paints a row red.
 - A titled section is a `column role="group" aria-label="Your presets"` holding its rows, as
   WAI-ARIA groups a menu's items: iOS shows the title over the section

@@ -52,3 +52,24 @@ pub(crate) fn rate_map(
         ))
     }
 }
+
+pub(crate) enum RateSpace {
+    Screen,
+    Physical,
+}
+
+pub(crate) fn rate_coordinates(
+    map: &ProtocolObject<dyn MTLRasterizationRateMap>,
+    [x, y]: [f32; 2],
+    from: RateSpace,
+) -> [f32; 2] {
+    let point = MTLCoordinate2D { x, y };
+    // SAFETY: rate_map creates a single-layer map. Layer zero always exists.
+    let mapped = unsafe {
+        match from {
+            RateSpace::Screen => map.mapScreenToPhysicalCoordinates_forLayer(point, 0),
+            RateSpace::Physical => map.mapPhysicalToScreenCoordinates_forLayer(point, 0),
+        }
+    };
+    [mapped.x, mapped.y]
+}

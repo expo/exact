@@ -1226,7 +1226,7 @@ class SceneBitmapView: SceneDrawingView {
 @inline(__always) func headingRole<T>(_ role: T) -> T { role }
 @inline(__always) func macHeadingLevel<T>(_: @autoclosure () -> T) -> Int? { nil }
 @inline(__always) func bindMacNumber<T>(_: T, _: UInt32) {}
-@inline(__always) private func presentMacNumber<T>(_: T, _: MacLabel) -> Bool { false }
+@inline(__always) private func presentMacNumber<T, L>(_: T, _: L) -> Bool { false }
 // An app with a labelled text links the concrete overload.
 @inline(__always) func macName<T>(_: @autoclosure () -> T) -> String? { nil }
 // Pills that hear a press link these.
