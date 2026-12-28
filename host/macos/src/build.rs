@@ -681,7 +681,7 @@ fn build_compiled(
     if !options.release {
         compiled
             .packages
-            .prepare_editor(app_dir, exact_module_schema::Target::Macos)?;
+            .prepare_editor(app_dir, local::Target::Macos)?;
     }
     let packages = &compiled.packages;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
