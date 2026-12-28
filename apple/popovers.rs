@@ -790,9 +790,22 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
     // beside it, and opens no other.
     let items = |root| -> Option<Vec<NodesId>> {
         return_if!(!has_items(root) => None);
+        let mut preview = false;
         let mut items = vec![root];
         for id in rows(root) {
             items.push(id);
+            if has(id, ContextPreview) {
+                let n = plan.node(id);
+                let marked = [Opcode::Bool as u8, 1, Opcode::Return as u8];
+                let_or_return!([label] = child_ids(id) => None);
+                return_if!(preview || n.parent != Some(root) || n.arm != plan.node(root).arm
+                    || expr(id, ContextPreview).as_deref() != Some(marked.as_slice())
+                    || !bare_button(id) || !handles(&n, EventKind::Press)
+                    || has(id, Popovertarget) || has(id, Popovertargetaction)
+                    || !text_label(id, *label) || plan.node(*label).handlers.len != 0 => None);
+                preview = true;
+                continue;
+            }
             if heads(id) || choice(id, root) {
                 continue;
             }
@@ -811,6 +824,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             return_if!(!own_id(inner)? || !has_items(inner) => None);
             items.push(inner);
             for id in rows(inner) {
+                return_if!(has(id, ContextPreview) => None);
                 return_if!(!heads(id) && !choice(id, inner) && !choice(id, root) => None);
                 items.push(id);
             }
@@ -933,6 +947,14 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         };
         let mut openers = shared_openers(root).unwrap_or_default();
         openers.extend(page_opener(root));
+        if items.iter().any(|&id| has(id, ContextPreview))
+            && (!openers
+                .iter()
+                .any(|&id| contextual(id) && route_of(id).is_some())
+                || !rows(root).any(|id| !heads(id) && !separator(id) && !has(id, ContextPreview)))
+        {
+            continue;
+        }
         if !openers.is_empty() {
             accepted.extend(openers);
             accepted.extend(items);

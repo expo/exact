@@ -666,6 +666,8 @@ component App:
               text item
           column:
             column id=`card-${e.id}` popover="auto" role="menu" testId="root":
+              button appearance="none" contextPreview=true press=save:
+                text aimed
               button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
                 image "symbol:heart"
                 text "Save"

@@ -46,6 +46,15 @@ pub(super) fn parent(reader: &ReaderProjection, node: u32) -> Option<u32> {
     Some(reader.get(slot)?.number)
 }
 
+pub(super) fn preview(props: &Properties) -> bool {
+    props.carried().is_some_and(|c| {
+        matches!(
+            c.get(PropId::ContextPreview as u16),
+            Some(Value::Bool(true))
+        )
+    })
+}
+
 pub(super) fn context_id(props: &Properties) -> Option<Text> {
     let columns = props.carried()?;
     let Value::Str(name) = columns.get(PropId::ContextPopover as u16)? else {
@@ -174,6 +183,10 @@ impl Dialogs {
                 }
                 if opens_dialog(p) {
                     result.dialogs.insert(child);
+                    continue;
+                }
+                if *pressed && preview(p) {
+                    result.actions.insert(child);
                     continue;
                 }
                 if *pressed {

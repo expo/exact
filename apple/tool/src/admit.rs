@@ -811,6 +811,17 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 });
             }
         };
+        if last_prop(plan, &node, PropId::ContextPreview).is_some()
+            && (!popovers.menus.contains(&node_id)
+                || node.node_type != exact_schema::NodeType::Pressable as u8)
+        {
+            refuse(
+                "host.ios.context-preview".into(),
+                "Use contextPreview=true on one read-only preview button in a routed link menu."
+                    .into(),
+                "Give the preview a press action and move other actions into ordinary menu rows.",
+            );
+        }
         if faded
             .iter()
             .any(|&id| node.bindings.iter().any(|b| b == id))

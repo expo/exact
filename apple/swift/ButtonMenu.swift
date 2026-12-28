@@ -332,7 +332,8 @@ func menuElements(
     let state = menuState(snapshot)
     guard let row = snapshot.node(child),
       let part: ExactSceneDialogPart = snapshot.row(child, .dialogpart),
-      part.owner == menu.node, part.part == 4
+      part.owner == menu.node, part.part == 4,
+      part.preferred == 0 || (snapshot.row(opener, .href) as ExactSceneHref?) == nil
     else { continue }
     let inert = row.flags | menu.flags | (snapshot.node(parent)?.flags ?? 0)
     let enabled =

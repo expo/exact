@@ -795,6 +795,58 @@ pub(super) fn link_menu() -> Probe {
     scene.checked = false
     second.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "the live choice must dispatch once")
+    host.presses = []
+    host.postedRuns = 0
+    final class Commit: NSObject, UIContextMenuInteractionCommitAnimating {
+      var previewViewController: UIViewController?
+      var preferredCommitStyle: UIContextMenuInteractionCommitStyle = .dismiss
+      func addAnimations(_ animations: @escaping () -> Void) {}
+      func addCompletion(_ completion: @escaping () -> Void) { completion() }
+    }
+    scene.preview = true
+    _ = prepare(8)
+    let source = host.views[8]!
+    let interaction = source.interactions.compactMap { $0 as? LinkMenu }.first!
+    func preview(_ first: Bool) -> () -> Void {
+      let before = host.aims
+      let config = host.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)!
+      typealias Preview = @convention(block) () -> UIViewController?
+      typealias Actions = @convention(block) ([UIMenuElement]) -> UIMenu?
+      let show = unsafeBitCast(config.value(forKey: "previewProvider") as AnyObject, to: Preview.self)
+      let actions = unsafeBitCast(config.value(forKey: "actionProvider") as AnyObject, to: Actions.self)
+      let tap = Commit()
+      if first { tap.previewViewController = show() }
+      let choices = actions([])
+      if !first { tap.previewViewController = show() }
+      check(host.aims == before + [8], "the two providers aimed twice")
+      check(choices?.children.count == 1 && choices?.children.first is UIMenu,
+            "the preview appeared among the menu actions")
+      check(tap.previewViewController?.view.subviews.first is UILabel, "missing preview content")
+      return {
+        host.contextMenuInteraction(interaction, willPerformPreviewActionForMenuWith: config, animator: tap)
+      }
+    }
+    let cancelled = preview(true)
+    check(host.presses.isEmpty, "a cancelled preview activated")
+    let tap = preview(false)
+    cancelled()
+    check(host.presses.isEmpty, "the previous preview activated")
+    tap()
+    tap()
+    check(host.presses == [9], "the preview did not press its button exactly once")
+    host.presses = []
+    let oldPreview = preview(true)
+    let destination = scene.destination
+    scene.destination = "/changed"
+    oldPreview()
+    scene.destination = destination
+    let recycled = preview(false)
+    host.views[8] = UIButton()
+    recycled()
+    host.views[8] = source
+    check(host.presses.isEmpty, "a replaced link activated")
+    scene.preview = false
+    host.aims = []
     print("Link menu passed")
   }
 }
@@ -803,7 +855,7 @@ pub(super) fn link_menu() -> Probe {
     .unwrap();
     let swift = repo_root().join("apple/swift");
     prepare(
-        "link_menu",
+        "m-link-preview",
         &[
             &swift.join("BarMenu.swift"),
             &swift.join("BarSelection.swift"),
@@ -811,6 +863,7 @@ pub(super) fn link_menu() -> Probe {
             &swift.join("MenuSymbol.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
+            &swift.join("LinkContentPreview.swift"),
             &swift.join("RowPreview.swift"),
             &swift.join("RowRecycle.swift"),
             &repo_root().join("apple/tool/tests/native_bar_identifiers/RowPreviewChecks.swift"),
@@ -819,6 +872,18 @@ pub(super) fn link_menu() -> Probe {
         &["FIELD", "ALERTS"],
         "Link menu passed",
         &[
+            Mutation {
+                file: "LinkContentPreview.swift",
+                anchor: "guard !committed,",
+                replacement: "guard ($active || !committed),",
+                failure: "the preview did not press its button exactly once",
+            },
+            Mutation {
+                file: "LinkContentPreview.swift",
+                anchor: "if let result { return complete(result) }",
+                replacement: "if !$active, let result { return complete(result) }",
+                failure: "the two providers aimed twice",
+            },
             Mutation {
                 file: "RowRecycle.swift",
                 anchor: "&& !menuHoldsRow(self, view)",

@@ -244,6 +244,8 @@ component App:
             link href="/" contextmenu=aim(item) contextPopover=`card-${e.id}` testId=item:
               text item
           column id=`card-${e.id}` popover="auto" role="menu" testId="root":
+            button appearance="none" contextPreview=true press=save testId="preview":
+              text aimed
             button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
               image "symbol:heart"
               text "Save"
@@ -277,6 +279,9 @@ component App:
     let root = h.node("root");
     let opener = h.node("opener");
     let inner = h.node("inner");
+    let button = h.node("preview");
+    let preview = h.scene.row::<exact_scene::DialogPart>(button).unwrap().0;
+    assert_eq!((preview.owner, preview.preferred), (root, 1));
     let trip = h.node("Trip");
     for (card, saved) in [
         ("Lake", false),
