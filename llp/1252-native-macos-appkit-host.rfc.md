@@ -223,7 +223,8 @@ This lets helpers run while the host prepares the window. If a part throws or th
 cannot read the bundled plan, stop the started parts in reverse order and fail startup.
 Run the Swift providers granted `app.launch` as the final launch part (LLP 1172.008.003).
 The delegate owns them until it transfers them to the first window.
-Normal termination releases session views before launch parts.
+On termination or startup failure, destroy the providers before stopping earlier launch
+parts, even if the first view never opened a session.
 A window can close while a scene is being applied. Keep its session until the next main
 queue turn or drain it at termination before releasing the shared application handle.
 

@@ -69,6 +69,29 @@ enum WatchLaunch: ExactLaunchPart {
     }
   }
 }
+
+// Stand in for the store and Origin at the two boundaries before a session exists.
+extension ExactMacAppDelegate {
+  var macOpensStore: Bool { CommandLine.arguments.contains("--fail-store") }
+
+  @MainActor func startMacCalls(_ view: SessionView, _ plan: Data) -> Bool {
+    precondition(view.session == nil && AppModuleHost.attached(to: view) != nil)
+    print("store refused")
+    view.presentRefusal("The store refused to start.")
+    return false
+  }
+}
+
+extension SessionView {
+  var macosUsesOrigin: Bool { CommandLine.arguments.contains("--await-origin") }
+
+  func startAppOriginSession(_ view: SessionView) {
+    precondition(view.session == nil && AppModuleHost.attached(to: view) != nil)
+    view.originStartupStorage = NSObject()
+    print("waiting")
+    DispatchQueue.main.async { NSApp.terminate(nil) }
+  }
+}
 "#,
     )
     .unwrap();
@@ -98,6 +121,21 @@ enum WatchLaunch: ExactLaunchPart {
         .unwrap();
         let product = build_app(app, &MacosBuildOptions::default()).unwrap();
         let log = app.join("events");
+        if granted {
+            let waiting = "start\nlaunch\nwaiting\ndestroy true\nstop\n";
+            let refused = "start\nlaunch\nstore refused\ndestroy true\nstop\n";
+            for (args, code, events) in [
+                (&["--exact-background", "--await-origin"][..], 0, waiting),
+                (&["--fail-store"], 1, refused),
+                (&["--exact-background", "--fail-store"], 1, refused),
+            ] {
+                let mut cmd = Command::new(&product.executable);
+                cmd.args(args).stdout(fs::File::create(&log).unwrap());
+                let status = run_probe_command(&product.executable, &mut cmd);
+                assert_eq!(status.code(), Some(code), "{args:?}");
+                assert_eq!(fs::read_to_string(&log).unwrap(), events, "{args:?}");
+            }
+        }
         let mut cmd = Command::new(&product.executable);
         cmd.args([
             "--exact-background",
