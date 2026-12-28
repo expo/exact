@@ -63,6 +63,7 @@ InterestStubKt.class
 KeptSecretsStubKt.class
 KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
+KeyboardMotionKt.class
 KeyboardMotionStubKt.class
 KeyframesStubKt.class
 LaunchingApplicationStubKt.class
@@ -119,6 +120,7 @@ SoundsStubKt.class
 SpinbuttonStubKt.class
 StateWordsStubKt.class
 StatusBarStubKt.class
+SurfaceKeyboardStubKt.class
 SwipeRowsStubKt.class
 TapPositionsStubKt.class
 TextBoxStubKt.class

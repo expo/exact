@@ -116,6 +116,9 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let schema = local::reminder_provider(plan, &id, notifications::schema())?;
         let mut hash = Sha256::new();
         if used(plan) {
+            if crate::hybrid_verify::app_config(app)?["quiet_push_when_shown"] == true {
+                hash.update(b"quiet_push_when_shown");
+            }
             let settings = std::fs::read_to_string(app.join(SETTINGS))
                 .map_err(|e| format!("{SETTINGS}: {e}"))?;
             for text in [
@@ -214,7 +217,13 @@ pub(super) fn settings(root: &Path, package: &str) -> Result<String> {
 
 /// Write the provider, and what the service needs when Android starts it without the app's activity:
 /// the channels, and whether a page reads the messages.
-pub(super) fn sources(dir: &Path, channels: &str, events: bool) -> Result<()> {
+pub(super) fn sources(dir: &Path, channels: &str, events: bool, quiet: bool) -> Result<()> {
+    let shown = if quiet {
+        write(dir, "quiet-push", "")?;
+        "exact.android.QuietPush.shown(path)"
+    } else {
+        "false"
+    };
     let list = Some(channels).filter(|c| !c.is_empty());
     let package = notifications::KOTLIN_PACKAGE;
     write(dir, "PushProvider.kt", notifications::ANDROID_PUSH_SOURCE)?;
@@ -222,7 +231,7 @@ pub(super) fn sources(dir: &Path, channels: &str, events: bool) -> Result<()> {
         dir,
         "PushChannels.kt",
         format!(
-            "package {package}\n\ninternal const val PUSH_EVENTS = {events}\ninternal val pushChannels: List<ReminderChannel> = {}\n",
+            "package {package}\n\ninternal const val PUSH_EVENTS = {events}\ninternal const val QUIET_PUSH = {quiet}\ninternal fun quietPush(path: String) = {shown}\ninternal val pushChannels: List<ReminderChannel> = {}\n",
             list.unwrap_or("emptyList()")
         ),
     )

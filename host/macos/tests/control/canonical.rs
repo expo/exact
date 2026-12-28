@@ -120,3 +120,33 @@ fn the_canonical_renderer_draws_what_an_engine_on_its_own_thread_says() {
         assert_eq!(shown, colours, "{script:?}");
     }
 }
+
+#[test]
+#[ignore = "builds a release app and asks its window for what a reader and a press need"]
+fn the_canonical_renderer_gives_a_text_a_view_when_one_is_asked_for() {
+    let page = r#"component Page:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column width="100%" height="100%" padding=20 background-color="canvas":
+      text (on ? "New title" : "Title") testId="title" font-size=20
+      text "A note to select" testId="note"
+      list virtualized=true testId="list" width="100%" height=60:
+        for i in range(8) key=i:
+          row height=20:
+            text `Row ${i}` testId=(i == 0 ? "row" : "")
+      button testId="flip" press=flip:
+        text "Flip" testId="caption"
+      if on:
+        text "Later" testId="later"
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.texts", "name": "Texts"});
+    let manifest = json!({"name": "Texts", "app": id, "renderer": "canonical"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-drawn-texts");
+    let exercise = include_str!("CanonicalTexts.swift");
+    crate::exercise_window(app.path(), &out, "Texts", exercise, false);
+}

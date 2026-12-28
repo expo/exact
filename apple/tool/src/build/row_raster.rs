@@ -67,6 +67,7 @@ impl SwiftHooks {
             && !self.window_host
             && !unsupported_hints
             && !self.field
+            && !self.owner.view_geometry
             && !self.owner.scroll_geometry
             && !self.ibex_carrier
             && !self.rust_queries

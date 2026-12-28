@@ -142,6 +142,7 @@ fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<Path
             let own = path.file_name().is_some_and(|name| own.contains(name));
             if dir == app
                 && path.file_name() != Some(OsStr::new("Frameworks"))
+                && !path.ends_with("Metadata.appintents")
                 && (own || path.extension().is_none_or(|e| e != "bundle"))
             {
                 continue;
@@ -378,6 +379,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     args.extend(["-o".into(), executable.display().to_string()]);
     native_views::link_with_runtime(&mut args, &executable, |args| run_in(app, "xcrun", args))?;
     sections.remove()?;
+    widgets::shortcuts(&packages, &ctx, &plist.minimum_os, &executable)?;
     if !simulator && !exact_apple_stamp::icons::has_alternates(&manifest.json) {
         compile_icon(manifest, app, sdk_name, bundle, plist, false)?;
     }

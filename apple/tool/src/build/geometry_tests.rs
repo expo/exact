@@ -1019,3 +1019,31 @@ fn inline_padding_selects_scroll_credit_and_tracks_local_changes() {
         assert_eq!(readers.dynamic_padding, dynamic, "{row}");
     }
 }
+
+#[test]
+fn size_class_observers_link_only_for_local_traits() {
+    for field in [
+        "horizontalSizeClass: string?",
+        "verticalSizeClass: string?",
+        "available: bool",
+    ] {
+        let plan = contract::compile(&format!(
+            "type Box = {{ {field} }}\ncomponent App\n  resource box = exactGeometry(\"card\") as shape Box\n  view\n    column id=\"card\"\n      text \"Review\"\n"
+        )).unwrap();
+        let mut out = String::new();
+        let hooks = SwiftHooks {
+            row_recycle: true,
+            text_styles: true,
+            owner: owner_policy(&plan),
+            ..Default::default()
+        };
+        hooks.emit(&mut out);
+        let reads = field.contains("SizeClass");
+        assert_eq!(
+            hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false),
+            !reads
+        );
+        assert_eq!(out.contains("class SizeClassReader"), reads);
+        assert_eq!(out.contains("exact_session_next_view_geometry("), reads);
+    }
+}

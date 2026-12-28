@@ -102,7 +102,8 @@ open class ExactActivity : ShareActivity() {
     private var reportedFullyDrawn: Boolean = false
     private lateinit var windowInsets: ExactWindowInsets
     internal var darkMode = false
-    @Volatile private var activityResumed = false
+    @Volatile internal var activityResumed = false
+        private set
     private var touching = false
     private val clipboard = if (ExactClipboardWriter.selected) {
         ExactClipboardWriter(this, owner, { sessionHandle }, { appHandle })
@@ -1206,7 +1207,9 @@ open class ExactActivity : ShareActivity() {
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
                                     }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
                                         fields?.applyFieldCommand(id, blur)
-                                        if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
+                                        if (KEY_SURFACES || SURFACE_KEYBOARD) {
+                                            (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
+                                        }
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
