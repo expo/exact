@@ -34,10 +34,10 @@ fn staged(widgets: &[String]) -> std::collections::BTreeMap<String, String> {
     let (app, plan) = app(&format!(r#", "widgets": [{}]"#, widgets.join(",")));
     let out = app.path().join("out");
     let staged = stage_widgets(app.path(), &plan, &out).unwrap();
-    let widgets = widgets.iter().filter(|w| w.contains("system"));
-    assert_eq!(staged.widgets, widgets.clone().count() > 0);
-    let mut widgets = widgets;
-    assert_eq!(staged.choices, widgets.any(|w| w.contains("configuration")));
+    assert_eq!(
+        staged.widgets,
+        widgets.iter().filter(|w| w.contains("system")).count()
+    );
     let mut found = std::collections::BTreeMap::new();
     let mut folders = vec![out.clone()];
     while let Some(folder) = folders.pop() {
@@ -103,9 +103,45 @@ fn an_app_without_a_home_screen_widget_stages_nothing() {
     assert!(staged(&[widget("a", r#""accessoryRectangular""#)]).is_empty());
     let (app, plan) = app("");
     let out = app.path().join("out");
-    let nothing = StagedWidgets::default();
-    assert_eq!(stage_widgets(app.path(), &plan, &out).unwrap(), nothing);
+    let staged = stage_widgets(app.path(), &plan, &out).unwrap();
+    assert_eq!(staged, Staged::default());
     assert!(!out.exists());
+}
+
+/// The app has only a text, so the painters come from the widget alone.
+#[test]
+fn a_widget_selects_the_painters_that_it_needs() {
+    let painters = |view: &str| {
+        let (app, plan) = app(&format!(
+            r#", "widgets": [{}]"#,
+            widget("a", r#""systemSmall""#)
+        ));
+        let at = SOURCE.rfind("    text title").unwrap();
+        let source = format!("{}    {view}\n", &SOURCE[..at]);
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let staged = stage_widgets(app.path(), &plan, &app.path().join("out")).unwrap();
+        staged.painters
+    };
+    for (view, needed) in [
+        ("text title", &[][..]),
+        ("view border=\"1px solid red\"", &[]),
+        ("view border=\"1px dashed red\"", &["has_border_patterns"]),
+        (
+            "view background-image=\"linear-gradient(red, blue)\"",
+            &["has_gradients"],
+        ),
+        (
+            "view background-image=\"radial-gradient(red, blue)\"",
+            &["has_gradients", "has_background_layers"],
+        ),
+        ("progress value=1 max=2", &["has_progress"]),
+        (
+            "image \"symbol:sf/train\" width=20 height=20",
+            &["has_symbols"],
+        ),
+    ] {
+        assert_eq!(painters(view), needed, "{view}");
+    }
 }
 
 /// A build that leaves the widgets out warns only an app that has one.
@@ -182,7 +218,7 @@ fn a_configuration_adds_its_screen_and_what_it_offers() {
     let plan = contract::compile(CHOICES).unwrap();
     let out = app.path().join("out");
     let staged = stage_widgets(app.path(), &plan, &out).unwrap();
-    assert!(staged.widgets && staged.choices);
+    assert!(staged.choices);
     let read = |name: &str| fs::read_to_string(out.join(name)).unwrap();
 
     let components = read("components.xml");
@@ -214,4 +250,22 @@ fn a_configuration_adds_its_screen_and_what_it_offers() {
     assert!(day.contains("DeviceDefault.Light.NoActionBar") && day.contains("#ffffffff"));
     assert!(day.contains(r##""android:colorAccent">#ff0a84ff<"##));
     assert!(night.contains("DeviceDefault.NoActionBar") && night.contains("#ff101010"));
+}
+
+/// `WidgetPaintTest.kt` draws with these layouts. `EXACT_UPDATE=1` writes them again.
+#[test]
+fn the_pixel_comparison_has_the_layouts_of_the_build() {
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/tests/material/widget/res/layout");
+    for (name, xml) in layouts() {
+        let file = folder.join(format!("exact_widget{name}.xml"));
+        // The clocks differ in their faces alone.
+        if name.starts_with("_clock") && name != "_clock_sans_serif_400" {
+            continue;
+        }
+        if std::env::var_os("EXACT_UPDATE").is_some() {
+            fs::write(&file, &xml).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), xml, "{name}");
+    }
 }

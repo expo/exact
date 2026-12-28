@@ -11,7 +11,9 @@ use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
     PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_TEXT, WRITE_URL,
 };
-use exact_module_schema::local::{device, media, MAPS, MAPS_PROVIDER, NOTIFICATIONS};
+use exact_module_schema::local::{
+    device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
+};
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -220,8 +222,15 @@ impl Modules {
         let packages: BTreeMap<_, _> = plan
             .package_extensions()
             .into_iter()
-            .map(|(ext, pkg)| (page_name(ext, pkg), pkg))
+            .map(|(ext, pkg)| match pkg {
+                MEDIA_PROVIDER => (page_name(ext, pkg), media::PACKAGE_ID),
+                _ => (page_name(ext, pkg), pkg),
+            })
             .collect();
+        let finder = plan
+            .views
+            .iter()
+            .any(|v| plan.str(v.package) == MEDIA_PROVIDER);
         let local = packages.keys().any(|id| id.starts_with("local/"));
 
         // Standard streams share the typed resource path. Keeping them off the
@@ -333,6 +342,7 @@ impl Modules {
                         }
                         let source = std::str::from_utf8(bytes).unwrap();
                         let source = select_template(source, "levels", live(media::LEVEL));
+                        let source = select_template(&source, "finder", finder);
                         select_template(&source, "playback", live(media::PLAYBACK_LEVEL))
                             .into_bytes()
                     } else if pkg == exact_module_schema::local::passkeys::PACKAGE_ID {
@@ -361,6 +371,10 @@ impl Modules {
                         bytes.to_vec()
                     };
                     assets.insert(path(name), bytes);
+                }
+                if finder && pkg == media::PACKAGE_ID {
+                    let view = include_bytes!("../../modules/packages/media/web/viewfinder.mjs");
+                    assets.insert(path("viewfinder"), view.to_vec());
                 }
                 loaders.insert(ext.to_owned(), path(files[0].0));
                 if matches!(slug, "auth-session" | "oauth") {
@@ -516,6 +530,7 @@ impl Modules {
         runtime = select_template(&runtime, "local", local)
             .replace("/*pinned*/\n", &split::pinned(!modules.split.is_empty()));
         runtime = select_template(&runtime, "keyed", reads_a_player);
+        runtime = select_template(&runtime, "finder", finder);
         runtime = select_template(&runtime, "typed", local || has_streams);
         if has_streams {
             runtime = runtime.replace(
@@ -1183,7 +1198,10 @@ pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -
 /// The page tells a local provider by its `local/` prefix. The extension of a standard view is the
 /// digest of its schema, so its package names it.
 fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
-    if package.starts_with("local/") && !extension.starts_with("local/") {
+    if package == MEDIA_PROVIDER {
+        // The view shares its camera with `takePhoto`.
+        "media"
+    } else if package.starts_with("local/") && !extension.starts_with("local/") {
         package
     } else {
         extension

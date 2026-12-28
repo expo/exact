@@ -89,7 +89,7 @@ private final class Finder: ExactMedia_Viewfinder {
 
   override func update(_ props: Props) throws {
     active = props.active ?? true
-    front = props.facing == .user
+    front = props.facingMode == .user
     if let src = props.src, !src.isEmpty {
       guard let photo, photo.id == src else {
         picture.image = nil

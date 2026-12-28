@@ -232,13 +232,14 @@ fn command(args: Vec<OsString>) -> Result<()> {
                         no_widgets.display()
                     );
                 }
-                host::StagedWidgets::default()
+                host::Staged::default()
             };
             println!(
-                "has_widgets={} widget_pictures={} widget_choices={}",
-                u8::from(staged.widgets),
+                "has_widgets={} widget_pictures={} widget_choices={} widget_painters='{}'",
+                u8::from(staged.widgets > 0),
                 u8::from(staged.pictures),
-                u8::from(staged.choices)
+                u8::from(staged.choices),
+                staged.painters.join(" ")
             );
         }
         [command, app, stage, facts, modules] if command == "stage-delivery" => {

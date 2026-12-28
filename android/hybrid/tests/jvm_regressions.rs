@@ -1483,6 +1483,7 @@ fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
     let hybrid = repo_root().join("android/hybrid");
     let widget = hybrid.join("app/src/main/java/exact/android/widget");
     let mut sources = vec![
+        widget.join("../CornerRadii.kt"),
         widget.join("WidgetViews.kt"),
         widget.join("WidgetValues.kt"),
         widget.join("WidgetChoices.kt"),

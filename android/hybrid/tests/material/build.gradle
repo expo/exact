@@ -44,6 +44,11 @@ android {
         java.srcDirs = ["$repo/android/shell/java"]
         kotlin.srcDirs = [layout.buildDirectory.dir('host').get().asFile]
     }
+    // WidgetPaintTest draws with the layouts that the build gives a widget.
+    sourceSets.debug {
+        res.srcDirs = ['widget/res']
+        assets.srcDirs = ['widget/assets']
+    }
     // DocumentsTest declares the types that a build generates for the provider.
     sourceSets.test.kotlin.srcDirs = [projectDir, "$repo/modules/schema/src/local/install/documents"]
     // It sets a `maxlength`.
