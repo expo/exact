@@ -3,6 +3,8 @@ package exact.android
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -13,6 +15,7 @@ open class ShadowHost : StatusHost() {
     internal data class Shadow(
         val tag: Int, val dx: Float, val dy: Float, val blur: Float, val spread: Float, val color: Int,
     ) {
+        val tint = if (tag == 0x82 && blur == 0f) PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN) else null
         val inset get() = tag == 0x81
         // CSS sigma is half the blur length. Android uses radius / sqrt(3) + 0.5.
         fun radius(density: Float) = ((blur * density - 1f) * 0.8660254f).coerceAtLeast(0.01f)
@@ -156,12 +159,13 @@ internal inline fun SceneState?.drawInk(
     val dy = shadow.dy * density
     // A zero radius disables Android's shadow layer.
     if (shadow.blur == 0f) {
-        val color = paint.color
+        // A span sets its own colour after the layout has copied the paint.
+        val filter = paint.colorFilter
         val save = canvas.save()
         canvas.translate(dx, dy)
-        paint.color = shadow.color
+        paint.colorFilter = shadow.tint
         draw()
-        paint.color = color
+        paint.colorFilter = filter
         canvas.restoreToCount(save)
         draw()
     } else {

@@ -729,7 +729,6 @@ internal class CanvasPrimitives(
         return node.singleLineState == 1
     }
 
-    @JvmOverloads
     fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float, fallbackInk: Int, scene: SceneState? = null) {
         val color = if (node.hasTextColor) node.textColor else fallbackInk
         if (node.singleLineState < 2) {

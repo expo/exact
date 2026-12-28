@@ -333,7 +333,11 @@ component App:
         text "New"
 ```
 
-The web and iOS draw both shadows. `exact check` refuses them on macOS, Android, Linux and Windows, and a terminal app cannot draw them. On macOS and Android, put a `box-shadow` on a box instead. On Linux, Windows and in a terminal, set the text on a contrasting `background-color`.
+The web and iOS draw both shadows. Android draws one `text-shadow` on a standalone `text` with visible overflow and no filter. The shadow follows the letters without changing line breaks or the size of the label. Android refuses `drop-shadow()`.
+
+If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
+
+On macOS, put a `box-shadow` on a box instead. On Linux, Windows and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 

@@ -378,6 +378,7 @@ class CanvasProbe : Instrumentation() {
                 }
             }
             checkGlassPixels(activity)
+            onMain { checkGlyphShadow(activity) }
             checkInk(activity)
             checkNativeHoles(activity)
         } finally {
@@ -1175,11 +1176,6 @@ private fun checkBoxClips(context: Context) {
         pixels.eraseColor(Color.TRANSPARENT)
         view.draw(Canvas(pixels))
     }
-    checkGlyphShadow(scene, pixels, ::px) { label, blur ->
-        if (blur == null) drawShadows(label)
-        else drawShadows(label, layer(Color.RED, x = 48f, blur = blur).apply { this[0] = 0x82.toByte() })
-    }
-    scene.roots = intArrayOf(root.id)
     fun drawShadow(blur: Float, spread: Float = 0f, x: Float = 16f, y: Float = 0f, box: SceneNode = root) =
         drawShadows(box, layer(Color.RED, x, blur, spread, y))
     drawShadow(0f)
