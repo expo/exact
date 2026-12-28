@@ -6,9 +6,9 @@ use contract::Manifest;
 
 pub(crate) const LIB: &str = "lib/arm64-v8a/libexact_uniform.so";
 pub(crate) const CLASS: &str = "UniformNative";
-pub(crate) const METHODS: [&str; 13] = [
-    "apply", "close", "drawings", "end", "letter", "open", "picture", "pixels", "refresh",
-    "scroll", "shown", "still", "wanted",
+pub(crate) const METHODS: [&str; 16] = [
+    "apply", "close", "drawings", "end", "face", "font", "forget", "letter", "open", "picture",
+    "refresh", "scroll", "shown", "still", "tile", "wanted",
 ];
 
 /// Whether app.json names the renderer.

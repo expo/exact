@@ -200,10 +200,11 @@ impl WindowState {
     }
 }
 
-/// Opt-in kept-answers state for plans declaring `keep` resources (`LLP 1240.002` D4, `LLP 1240.004` D2).
-/// Boxed lazily inside `CoreEngine` so non-`keep` plans allocate zero bytes (`P9`).
+/// Allocated on demand for kept answers or window restoration.
 #[derive(Default)]
 pub(super) struct KeptStore {
+    #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+    pub(super) window_defaults: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
     pub(super) image: exact_core_plan::kept::KeptImage,
     pub(super) dirty: bool,
     pub(super) sizes: exact_core_plan::kept::Sizes,

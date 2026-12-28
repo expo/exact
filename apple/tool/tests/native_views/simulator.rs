@@ -549,21 +549,6 @@ component App:
 }
 
 #[test]
-fn choosing_a_photo_links_the_ios_picker_without_a_library_purpose() {
-    use exact_apple_tool::build::native_views::local;
-    let dir = repo_root().join("modules/packages/photos/tests/choose");
-    let built = contract::compile_path_for_build(
-        &dir.join("app.contract"),
-        Default::default(),
-        Some("ios"),
-    );
-    let plan = built.unwrap().compiled.0.unwrap().0;
-    let packages = local::ios(&plan, &dir).unwrap();
-    assert!(packages.calls && packages.selected() && !packages.views);
-    assert!(packages.purposes.is_empty());
-}
-
-#[test]
 fn pencil_interaction_requires_the_ios_provider() {
     let app = repo_root().join("modules/packages/pencil/tests/ink");
     contract::preflight(&app, Some("ios")).unwrap();

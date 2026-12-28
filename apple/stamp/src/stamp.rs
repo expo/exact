@@ -351,7 +351,7 @@ pub fn assemble(
         compiled.classification.privacy_manifest.as_bytes(),
     )?;
     write("hello.plan", &compiled.plan_bytes)?;
-    crate::drag_files::stage_drag_reads(&bundle_path, &compiled.plan, &compiled.map)
+    crate::drag_files::stage_file_reads(&bundle_path, &compiled.plan, &compiled.map, None)
         .map_err(|e| StampError::new("stamp.drag-files", e))?;
     if let Some(stacks_json) = crate::plist::serialize_custom_font_stacks(&compiled.plan) {
         write("font-stacks.json", &stacks_json)?;

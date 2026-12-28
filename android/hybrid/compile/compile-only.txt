@@ -9,7 +9,6 @@ BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
-UniformStubKt.class
 CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
@@ -138,6 +137,7 @@ TextureHolderKt.class
 TileReorderStubKt.class
 TimePickerStubKt.class
 TogglesStubKt.class
+UniformStubKt.class
 VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class

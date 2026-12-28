@@ -777,8 +777,7 @@ fn check_report(
             findings.extend(minimum_os(request, manifest));
         }
         let instead = match host {
-            "web" | "android" => None,
-            "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
+            "web" | "android" | "ios" => None,
             _ => Some("A world there receives one pointer, which its game reads with `pointers()`: remove this key."),
         };
         if let Some(instead) =

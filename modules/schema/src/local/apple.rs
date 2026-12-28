@@ -5,6 +5,13 @@ use exact_plan_analysis::device::{
     ICLOUD_ENVIRONMENT, ICLOUD_GRANTS, UBIQUITY_CONTAINERS,
 };
 
+/// The desktop window provider mounts routes without an openWindow action.
+pub fn mounts_routes(plan: &exact_plan::Plan) -> bool {
+    plan.views
+        .iter()
+        .any(|view| plan.str(view.package) == "local/desktop-window")
+}
+
 const HEALTH_BACKGROUND: &str = "device.health-background";
 const PRIVATE_CLOUD: &str = "device.private-cloud-compute";
 
@@ -84,11 +91,11 @@ impl From<String> for AppleAccessError {
 }
 
 pub(super) const CALLS: &str = "device.calls";
-pub(super) const PUSH: &str = "device.calls-push";
+use calls::PUSH;
 const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
-    "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
-    On iOS, use device.calls only for calls while the app is running.";
+    "Remove device.calls-push from the local provider. Use callEvents from @exact/calls. \
+    Keep device.calls on the iOS transport.";
 pub(super) const RECORDING: &str = "geolocation.background-updates";
 /// The provider runs at each start of the process, before a window opens.
 pub const LAUNCH: &str = "app.launch";
@@ -451,8 +458,11 @@ pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
         let Some(name) = line.split_whitespace().next() else {
             continue;
         };
-        if name == PUSH {
-            return Err(NO_PUSH.into());
+        if name == PUSH && (line != PUSH || !approves(manifest, CALLS)) {
+            return Err(format!(
+                "List {PUSH} and {CALLS} together in app.json grants without arguments. \
+                 Select an iOS transport that requires {CALLS} and media.microphone."
+            ));
         }
         if name == CALLS && line != CALLS {
             return Err(format!(
@@ -482,6 +492,7 @@ pub fn check_ios_background(
         (RECORDING, granted(RECORDING)),
         (LAUNCH, granted(LAUNCH)),
         (CALLS, ios_calls_requested(manifest)?),
+        (PUSH, granted(PUSH)),
     ] {
         if requested && !selected.contains(&GrantSpec::Capability { name: name.into() }) {
             return Err(format!(
@@ -768,6 +779,7 @@ pub fn apple_provider(
     | device::PACKAGE_ID
     | language_model::PACKAGE_ID
     | sensors::PACKAGE_ID
+    | calls::PACKAGE_ID
     | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | local_network::PACKAGE_ID
@@ -783,6 +795,13 @@ pub fn apple_provider(
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
             language_model::PACKAGE_ID => language_model::linked(plan, id),
             sensors::PACKAGE_ID => sensors::linked(plan, id),
+            calls::PACKAGE_ID => linked_slice(
+                plan,
+                id,
+                calls::schema(),
+                &[("core", &["callEvents"])],
+                include_bytes!("../../../registry/declarations/calls.json"),
+            ),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
