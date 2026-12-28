@@ -11,8 +11,8 @@ import QuartzCore
   let layer = CAGradientLayer()
   private var source = ExactSceneLinearGradient()
   private var paintedDark: Bool?
-  /// The ends of each layer at the last commit, from which a resize turns them.
-  var ends: [(CAGradientLayerType, start: CGPoint, end: CGPoint)] = []
+  /// The geometry of each layer at the last commit, from which a resize moves it.
+  var places: [GradientPlace] = []
 
   private init() {
     // Paint ranks double signed 32-bit z-indices. A scroller can also subtract its highest rank.
@@ -76,10 +76,19 @@ import QuartzCore
     } else {
       layer.mask = nil
     }
-    placeLayers(layer, source)
+    placeLayers(layer, source, dark: dark)
     // CALayer.render(in:) snapshots follow array order even when zPosition differs.
     if owner.sublayers?.first !== layer { owner.insertSublayer(layer, at: 0) }
   }
+}
+
+/// The geometry of a layer that a resize can change, and the place of what draws a conic or
+/// repeating one.
+struct GradientPlace {
+  let type: CAGradientLayerType
+  let start, end: CGPoint
+  let locations: [NSNumber]
+  let face: CGPoint?
 }
 
 extension CAGradientLayer {
@@ -124,4 +133,4 @@ extension CAGradientLayer {
 
 // BackgroundLayers.swift replaces these in an app whose background needs it.
 private func paintLayers(_: some CAGradientLayer, _: ExactSceneLinearGradient, dark: Bool) {}
-private func placeLayers(_: some CAGradientLayer, _: ExactSceneLinearGradient) {}
+private func placeLayers(_: some CAGradientLayer, _: ExactSceneLinearGradient, dark: Bool) {}

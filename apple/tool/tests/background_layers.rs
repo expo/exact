@@ -15,14 +15,14 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
     let cases = [
         ("", "", ""),
         (
-            "row.radial & 1 == 0",
+            "row.radial >> index & 1 == 0",
             "true",
             "100x60 colours, 160x60 colours",
         ),
         (
             "layer.frame = bottom.bounds",
             "",
-            "100x60 colours, 160x60 colours",
+            "100x60 colours, 160x60 colours, order",
         ),
         (
             "layer.aim(source.start_x, source.start_y, source.end_x, source.end_y)",
@@ -34,13 +34,33 @@ fn layers_match_css_colours_and_clip_through_a_resize() {
             "",
             "100x60 corner, 160x60 corner",
         ),
-        ("layers.count > count", "layers.count > 1", "leftover"),
+        (
+            "dropFirst(count)",
+            "dropFirst(max(count, 1))",
+            "leftover, plain again",
+        ),
         (
             "min(Int(row.above_count), room)",
             "Int(row.above_count)",
             "count",
         ),
         ("(start.x + end.x) / 2", "0.5", "border"),
+        (
+            "height: radius * 2)",
+            "height: radius)",
+            "100x60 conic, 160x60 conic, order",
+        ),
+        (
+            "whole * turns",
+            "whole * 0",
+            "100x60 short repeats, 160x60 short repeats",
+        ),
+        (
+            "CATransform3DMakeRotation(atan2(dy, dx), 0, 0, 1)",
+            "CATransform3DIdentity",
+            "100x60 diagonal repeats, 160x60 diagonal repeats",
+        ),
+        ("old?.removeFromSuperlayer()", "", "plain again"),
     ];
     std::thread::scope(|scope| {
         for (i, (from, to, failures)) in cases.into_iter().enumerate() {

@@ -230,6 +230,9 @@ extension SessionView {
     (grow.fromValue, grow.toValue) = (CGFloat(100), CGFloat(300))
     (grow.beginTime, grow.duration) = (CACurrentMediaTime(), 60)
     box.layer.add(grow, forKey: key)
+    // A stop in px has another place in a box of another size.
+    let stops = gradient.locations
+    (row.light.stops.1.at, row.dark.stops.1.at) = (0.125, 0.125)
     size(300)
     let layers = resizeGradient(self, id, with: box.layer)
     let (height, place, end) = (track("bounds.size.height"), track("position.y"), track("endPoint"))
@@ -239,6 +242,11 @@ extension SessionView {
         && end?.fromValue as? CGPoint == first && end?.toValue as? CGPoint == gradient.endPoint
         && [height, place, end].allSatisfy { $0?.beginTime == grow.beginTime },
       "the gradient left the clock of its box")
+    let moved = track("locations")
+    check(
+      moved?.fromValue as? [NSNumber] == stops && moved?.toValue as? [NSNumber] == [0, 0.125, 1]
+        && moved?.beginTime == grow.beginTime,
+      "a stop left the clock of its box")
     aim(0, 1)
     size(300)
     _ = resizeGradient(self, id, with: box.layer)

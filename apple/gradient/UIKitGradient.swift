@@ -46,7 +46,7 @@ import UIKit
     // Painting a box of another size removes what is in its paint layer.
     if layer.superlayer !== owner { owner.insertSublayer(layer, at: 0) }
     layer.frame = bounds
-    for above in layer.sublayers ?? [] { above.frame = layer.bounds }
+    for case let above as CAGradientLayer in layer.sublayers ?? [] { above.frame = layer.bounds }
     return CATransaction.commit()
   }
   NativeGradient.configure(view, snapshot, id)
@@ -69,44 +69,59 @@ private func joinLayout(_: some UIView, _: CALayer, _: [String], _ change: () ->
   }.max { $0.beginTime < $1.beginTime }
   // A transition with a delay and no duration holds the first size.
   let holds = clock.map { $0.fromValue as? CGFloat == $0.toValue as? CGFloat } ?? false
-  let ends = layers.map { ($0.type, start: $0.startPoint, end: $0.endPoint) }
+  let places = layers.map {
+    GradientPlace(
+      type: $0.type, start: $0.startPoint, end: $0.endPoint, locations: $0.locations ?? [],
+      face: gradientFace($0)?.position)
+  }
   // With another number of layers, a layer can belong to another gradient than before.
-  let last = gradient.ends.count == ends.count ? gradient.ends : ends
+  let last = gradient.places.count == places.count ? gradient.places : places
   for (index, layer) in layers.enumerated() {
     layer.followSize(of: face)
     // The ends are fractions of the box, so those of a diagonal line or a circle change with its
-    // size. They move linearly, so they are approximate between the two sizes. A new direction is
-    // not in transition and shows at once, with the ends for the last size.
-    let (old, new) = (last[index], ends[index])
+    // size, and so do the locations of stops in px. They move linearly, so they are approximate
+    // between the two sizes. A new direction is not in transition and shows at once, with the
+    // ends for the last size.
+    let (old, new) = (last[index], places[index])
     let turns =
-      old.0 == new.0 && (old.end.x - old.start.x).hasSign(of: new.end.x - new.start.x)
+      old.type == new.type && (old.end.x - old.start.x).hasSign(of: new.end.x - new.start.x)
       && (old.end.y - old.start.y).hasSign(of: new.end.y - new.start.y)
-    for (key, from, to) in [
-      ("startPoint", old.start, new.start), ("endPoint", old.end, new.end),
-    ] {
+    let follow = { (layer: CALayer, key: String, from: NSObject, to: NSObject, moves: Bool) in
       let name = "exact." + key
       let running = layer.animation(forKey: name) as? CABasicAnimation
       if let running, running.beginTime == clock?.beginTime,
-        holds ? turns : running.toValue as? CGPoint == to
+        holds ? moves : running.toValue as? NSObject == to
       {
-        continue
+        return
       }
-      let shown = running == nil ? from : layer.presentation()?.value(forKey: key) as? CGPoint
+      let shown = running == nil ? from : layer.presentation()?.value(forKey: key) as? NSObject
       layer.removeAnimation(forKey: name)
-      guard turns, running?.beginTime != clock?.beginTime, let shown, shown != to,
+      guard moves, running?.beginTime != clock?.beginTime, let shown, shown != to,
         let track = clock?.copy() as? CABasicAnimation
-      else { continue }
+      else { return }
       (track.keyPath, track.fromValue, track.toValue) = (key, shown, holds ? shown : to)
       layer.add(track, forKey: name)
     }
+    follow(layer, "startPoint", old.start as NSValue, new.start as NSValue, turns)
+    follow(layer, "endPoint", old.end as NSValue, new.end as NSValue, turns)
+    let same = turns && old.locations.count == new.locations.count
+    follow(layer, "locations", old.locations as NSArray, new.locations as NSArray, same)
+    if let drawn = gradientFace(layer), let to = new.face {
+      follow(drawn, "position", (old.face ?? to) as NSValue, to as NSValue, turns)
+    }
   }
-  gradient.ends = ends
+  gradient.places = places
   return layers
 }
 
+private func gradientFace(_: some CALayer) -> CALayer? { nil }
+
 @MainActor func stopGradientEnds(_ layers: [CALayer]) {
   for layer in layers {
-    for key in ["startPoint", "endPoint"] { layer.removeAnimation(forKey: "exact." + key) }
+    for key in ["startPoint", "endPoint", "locations"] {
+      layer.removeAnimation(forKey: "exact." + key)
+    }
+    gradientFace(layer)?.removeAnimation(forKey: "exact.position")
   }
 }
 

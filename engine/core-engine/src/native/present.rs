@@ -151,18 +151,23 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some(fill) = paint.and_then(|p| p.gradient.as_ref()) {
         if w > 0. && h > 0. {
             let border = style.map_or([0.; 4], |s| s.layout_border());
-            let ([x, y, u, v], [light, dark]) = gradient::layer(fill, [w, h], border);
+            let bottom = gradient::layer(fill, [w, h], border);
+            let ([x, y, u, v], [light, dark]) = (bottom.ends, bottom.ramps);
             #[cfg_attr(not(exact_background_layers), allow(unused_mut))]
             let mut row = exact_scene::LinearGradient::new(node, x, y, u, v, light, dark);
             #[cfg(exact_background_layers)]
             {
                 let above = fill.above();
-                row.radial = u32::from(fill.shape().is_some());
                 row.above_count = above.len() as u32;
+                [row.radial, row.conic, row.repeating] = bottom.forms;
                 for (i, (dest, fill)) in row.above.iter_mut().zip(above).enumerate() {
-                    let ([x, y, u, v], [light, dark]) = gradient::layer(fill, [w, h], border);
+                    let layer = gradient::layer(fill, [w, h], border);
+                    let ([x, y, u, v], [light, dark]) = (layer.ends, layer.ramps);
                     *dest = exact_scene::GradientLayer::new(x, y, u, v, light, dark);
-                    row.radial |= u32::from(fill.shape().is_some()) << (i + 1);
+                    let [radial, conic, repeating] = layer.forms.map(|set| set << (i + 1));
+                    row.radial |= radial;
+                    row.conic |= conic;
+                    row.repeating |= repeating;
                 }
             }
             side(sides, row);

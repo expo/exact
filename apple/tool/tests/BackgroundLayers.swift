@@ -83,13 +83,14 @@ func ramp(_ from: UInt32, _ to: UInt32) -> ExactSceneGradientRamp {
   }
 }
 
-/// Whether a pixel of the box differs from its CSS colour by more than 4 of 255.
+/// Whether a pixel of the box differs from its CSS colour by more than 4 of 255. A pixel on a hard
+/// edge has none.
 func differs(
-  _ image: [UInt8], _ w: Int, _ h: Int, _ color: (Double, Double) -> [Double]
+  _ image: [UInt8], _ w: Int, _ h: Int, _ color: (Double, Double) -> [Double]?
 ) -> Bool {
   for y in stride(from: 2, to: h, by: 5) {
     for x in stride(from: 14, to: w - 14, by: 7) {
-      let want = color(Double(x) + 0.5, Double(y) + 0.5)
+      guard let want = color(Double(x) + 0.5, Double(y) + 0.5) else { continue }
       for channel in 0..<3 {
         let got = Double(image[(y * 160 + x) * 4 + channel])
         if abs(got - want[channel] * 255) > 4 { return true }
@@ -182,8 +183,85 @@ func differs(
   NativeGradient.configure(view, snapshot, 1)
   NativeGradient.current(view)!.paint(owner, dark: true)
   if bottom.sublayers?.count != 3 { failures.append("count") }
+  bottom.actions = ["sublayers": NSNull()]
   bottom.addSublayer(CAGradientLayer())
   NativeGradient.current(view)!.paint(owner, dark: true)
+  return failures + turned(screen, owner, view, snapshot)
+}
+
+/// Conic and repeating layers, over a plain one, before and after a resize.
+@MainActor func turned(
+  _ screen: Screen, _ owner: CALayer, _ view: NSObject, _ snapshot: Snapshot
+) -> [String] {
+  var failures: [String] = []
+  let (teal, sand): (UInt32, UInt32) = (0x14b8_a6ff, 0xffcf_a8ff)
+  let (red, blue): (UInt32, UInt32) = (0xff00_0080, 0x0000_ff80)
+  let colors = Layer(from: rgba(teal), to: rgba(sand)) { t, _ in t }
+  for (w, h) in [(100, 60), (160, 60)] {
+    owner.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+    let (width, height) = (Double(w), Double(h))
+    /// Draws one layer between two points. `at` gives a pixel its place in the ramp from 0 to 1,
+    /// and how many pixels away the ramp starts again.
+    func check(
+      _ name: String, _ start: (Double, Double), _ end: (Double, Double), conic: Bool,
+      _ at: (Double, Double) -> (Double, edge: Double)
+    ) {
+      var row = ExactSceneLinearGradient()
+      (row.start_x, row.start_y) = (Float(start.0 / width), Float(start.1 / height))
+      (row.end_x, row.end_y) = (Float(end.0 / width), Float(end.1 / height))
+      row.light = ramp(teal, sand)
+      (row.conic, row.repeating) = conic ? (1, 0) : (0, 1)
+      snapshot.row = row
+      NativeGradient.configure(view, snapshot, 1)
+      NativeGradient.current(view)!.paint(owner, dark: false)
+      let image = screen.draw(owner)
+      let wrong = differs(image, w, h) { x, y in
+        let (t, edge) = at(x, y)
+        return edge < 1.5 ? nil : colors.over([1, 1, 1, 1], t, 0)
+      }
+      if wrong { failures.append("\(w)x\(h) \(name)") }
+      if image[0..<3] != [255, 255, 255] { failures.append("\(w)x\(h) \(name) corner") }
+    }
+    // `from 90deg at 25% 40px`: the turn starts to the right and runs clockwise.
+    let centre = (width / 4, 40.0)
+    check("conic", centre, (centre.0 + 50, centre.1), conic: true) { x, y in
+      let (dx, dy) = (x - centre.0, y - centre.1)
+      let turn = atan2(dy, dx) / (2 * .pi)
+      return (turn < 0 ? turn + 1 : turn, dx > 0 ? abs(dy) : hypot(dx, dy))
+    }
+    // From 5px to 29px along the line, level and then at an angle.
+    for (name, ux, uy) in [("repeats", 1.0, 0.0), ("diagonal repeats", 0.6, 0.8)] {
+      check(name, (5 * ux, 5 * uy), (29 * ux, 29 * uy), conic: false) { x, y in
+        let t = (x * ux + y * uy - 5) / 24
+        let part = t - t.rounded(.down)
+        return (part, min(part, 1 - part) * 24)
+      }
+    }
+    check("short repeats", (0, 0), (0.02, 0), conic: false) { _, _ in (0.5, 24) }
+  }
+  // A repeating layer over a conic one. Then the same layers draw a plain gradient.
+  var row = snapshot.row!
+  (row.start_x, row.start_y, row.end_x, row.end_y) = (0.5, 0.5, 1, 0.5)
+  (row.conic, row.repeating, row.above_count) = (1, 2, 1)
+  row.above.0 = ExactSceneGradientLayer(
+    start_x: 0, start_y: 0, end_x: 0.25, end_y: 0, light: ramp(red, blue), dark: ramp(red, blue))
+  for plain in [false, true] {
+    if plain {
+      (row.start_x, row.conic, row.repeating, row.above_count) = (0, 0, 0, 0)
+    }
+    snapshot.row = row
+    NativeGradient.configure(view, snapshot, 1)
+    NativeGradient.current(view)!.paint(owner, dark: false)
+    let stripe = Layer(from: rgba(red), to: rgba(blue)) { x, _ in x / 40 - (x / 40).rounded(.down) }
+    let wrong = differs(screen.draw(owner), 160, 60) { x, y in
+      if plain { return colors.over([1, 1, 1, 1], x / 160, 0) }
+      let turn = atan2(y - 30, x - 80) / (2 * .pi)
+      let edge = min(abs(x - (x / 40).rounded() * 40), x > 80 ? abs(y - 30) : 9)
+      let below = colors.over([1, 1, 1, 1], turn < 0 ? turn + 1 : turn, 0)
+      return edge < 1.5 ? nil : stripe.over(below, x, y)
+    }
+    if wrong { failures.append(plain ? "plain again" : "order") }
+  }
   return failures
 }
 

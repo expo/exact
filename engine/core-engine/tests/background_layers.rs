@@ -185,3 +185,59 @@ fn a_resize_moves_every_layer_and_one_linear_gradient_drops_them() {
     app.next();
     assert!(app.row("panel").is_none());
 }
+
+#[test]
+fn stops_in_px_keep_their_distance_through_a_resize() {
+    let mut app = App::open(
+        r##"component App:
+  state wide = false
+  action next:
+    wide = true
+  view:
+    column:
+      button "Next" testId="next" press=next
+      view testId="stops" width=(wide ? 200 : 80) height=100 background-image="linear-gradient(90deg, red -10px, lime 20px, blue 160px)"
+      view testId="circle" width=(wide ? 200 : 80) height=100 background-image="radial-gradient(circle closest-side, red 20px, blue 60px)"
+      view testId="repeats" width=(wide ? 200 : 80) height=100 background-image="repeating-linear-gradient(90deg, red 5px, lime 15px, blue 25px), conic-gradient(from 90deg at 25% 10px, red, blue)"
+      view testId="solid" width=(wide ? 200 : 80) height=100 background-image="repeating-linear-gradient(red 5px, lime 5px)"
+"##,
+    );
+    let places = |ramp: exact_scene::GradientRamp, from: f32, to: f32| {
+        let stops = ramp.stops[..ramp.count as usize].iter();
+        let places = stops.map(|stop| from + stop.at * (to - from));
+        places.map(f32::round).collect::<Vec<_>>()
+    };
+    for w in [80., 200.] {
+        let row = app.row("stops").unwrap();
+        // The line reaches past both ends of the box to the stops there.
+        near(
+            [row.start_x * w, row.end_x * w, 0., 0.],
+            [-10., w.max(160.), 0., 0.],
+        );
+        assert_eq!(places(row.light, -10., w.max(160.)), [-10., 20., 160.]);
+
+        let row = app.row("circle").unwrap();
+        let reach = (row.end_x - row.start_x) * w;
+        assert_eq!(reach.round(), 60.);
+        assert_eq!(places(row.light, 0., reach), [20., 60.]);
+
+        // A repeating line runs from its first stop to its last.
+        let row = app.row("repeats").unwrap();
+        assert_eq!((row.radial, row.conic, row.repeating), (0, 0b01, 0b10));
+        let top = row.above[0];
+        near([top.start_x * w, top.end_x * w, 0., 0.], [5., 25., 0., 0.]);
+        assert_eq!(places(top.light, 5., 25.), [5., 15., 25.]);
+        // `90deg` starts to the right of the centre.
+        let [x, y, u, v] = points([row.start_x, row.start_y, row.end_x, row.end_y], [w, 100.]);
+        near([x, y, 0., v], [w / 4., 10., 0., 10.]);
+        assert!(u > x);
+
+        // Without a period, the last colour fills the box.
+        let row = app.row("solid").unwrap();
+        assert_eq!((row.repeating, row.light.count), (0, 2));
+        assert!(row.light.stops[..2].iter().all(|s| s.rgba == 0x00ff00ff));
+        if w == 80. {
+            app.next();
+        }
+    }
+}

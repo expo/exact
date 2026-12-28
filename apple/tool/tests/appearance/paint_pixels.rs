@@ -873,6 +873,7 @@ fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
 fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
     let _lease = super::super::appearance_lease()?;
     let lines = "linear-gradient(45deg, rgba(255,0,0,0.6), rgba(0,0,255,0.6)), radial-gradient(circle, #ffff00, #0000ff)";
+    let turned = "repeating-linear-gradient(45deg, rgba(255,0,0,0.6) 5px, rgba(0,0,255,0.6) 25px, rgba(255,0,0,0.6) 45px), conic-gradient(from 30deg at 50% 40%, #ffff00, #0000ff, #ffff00)";
     let ring = "box-shadow=\"inset 0 0 0 8px #00ff00\"";
     let height = "transition=\"height 2000s linear -1000s\"";
     // The first and the last size of each box, its paint and its transition.
@@ -893,7 +894,7 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
         (
             [40, 60],
             [40, 240],
-            format!("border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=0.5 background-image=\"{lines}\""),
+            format!("border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=0.5 background-image=\"{turned}\""),
             height,
         ),
         (
