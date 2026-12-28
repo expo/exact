@@ -1205,6 +1205,14 @@ fn build_at(
         {
             header += "bool exact_revision_still(const void *);\n";
             sources.swift(true, "transform/MotionTransaction");
+            if hooks.vector_motion {
+                registry += r#"
+import ExactVectors
+@MainActor func updateVectorAnimation(_ host: SessionView, _ vector: VectorView) {
+  vector.animation = skipsTransitions(host) ? nil : ExactSceneTransitionTiming.animation
+}
+"#;
+            }
             if hooks.gestures {
                 header += "void exact_gesture_finish_style(void *, uint64_t, uint32_t);\n";
                 registry += r#"

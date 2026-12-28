@@ -522,3 +522,43 @@ fn only_a_restore_with_transitions_links_the_motion_transaction() {
         );
     }
 }
+
+#[test]
+fn only_motion_actions_override_vector_timing_after_creation() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let host = include_str!("../../../vectors/Host.swift");
+    let (creation, update) = host.split_once("guard let vector = view.vector").unwrap();
+    assert_eq!(creation.matches("vector.animation =").count(), 1);
+    assert!(!update.contains("vector.animation ="));
+    for policy in ["", "motion(transition=\"none\")\n    "] {
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  state radius = 2
+  action grow:
+    {policy}radius = 4
+  view:
+    column:
+      button "Grow" press=grow
+      svg width=9 height=9:
+        circle r=radius transition="r 1s"
+"#
+            ),
+        )
+        .unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            &Included::new(),
+        )
+        .unwrap();
+        assert!(linked.names.contains("apple/vectors/Timing.swift"));
+        assert_eq!(
+            linked.links.contains("vector.animation ="),
+            !policy.is_empty()
+        );
+    }
+}
