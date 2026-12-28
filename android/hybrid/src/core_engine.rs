@@ -416,33 +416,26 @@ pub(crate) fn boot_in_app(
             viewport,
             move || answered(),
             move |app, platform, plan| {
-                let input = plan.into_input();
-                let wake = move || wake();
-                attached(
-                    app, &input, session_id, is_primary, rooted, platform, viewport, wake,
-                )
+                let mut engine = from_plan(&plan.into_input(), session_id, platform, viewport)?;
+                attach(&mut engine, app, is_primary, rooted, move || wake());
+                Ok(engine)
             },
         );
     }
-    let input = app.app.plan_input();
-    attached(
-        app, &input, session_id, is_primary, rooted, platform, viewport, wake,
-    )
-    .map(Into::into)
+    let mut engine = from_plan(&app.app.plan_input(), session_id, platform, viewport)?;
+    attach(&mut engine, app, is_primary, rooted, wake);
+    #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+    let engine = crate::ActiveEngine::Core(engine);
+    Ok(engine)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn attached(
+fn attach(
+    engine: &mut CoreEngine,
     app: &crate::window::AndroidApp,
-    input: &PlanInput,
-    session_id: u64,
     is_primary: bool,
     rooted: bool,
-    platform: Box<dyn StyledPlatform>,
-    viewport: Viewport,
     wake: impl Fn() + Send + Sync + 'static,
-) -> Result<CoreEngine, String> {
-    let mut engine = from_plan(input, session_id, platform, viewport)?;
+) {
     engine.set_rooted(rooted);
     #[cfg(any(test, exact_android_delivery))]
     if app.release_sequence != 0 {
@@ -454,7 +447,6 @@ fn attached(
         engine.set_root_settings(settings.clone());
     }
     engine.attach_app(app.app.clone(), is_primary, wake);
-    Ok(engine)
 }
 
 #[cfg(feature = "ibex-carrier")]

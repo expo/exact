@@ -295,7 +295,7 @@ impl Session {
         } else {
             initial_url
         };
-        Self::open_window(engine.into(), viewport, insets, inputs, url, saved_nav)
+        Self::open_window(engine, viewport, insets, inputs, url, saved_nav)
     }
 
     /// Run the tasks that the change makes due, drain the owner for changed subscriptions and

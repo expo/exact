@@ -229,7 +229,7 @@ open class ExactActivity : CaptureActivity() {
         )
 
         postBoot {
-            val h = openRecords { openRelease { plan, start ->
+            val h = openRelease { plan, start ->
                 if (owner.isClosed()) return@postBoot false
                 val ownApp = if ((EVENT_STREAMS || COLLECTION) && appHost == null) Native.appCreate(plan) else null
                 val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan) ?: ownApp)
@@ -241,7 +241,7 @@ open class ExactActivity : CaptureActivity() {
                     this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, start ?: initialUrl, savedNav,
                     plan, keptBytes, initialWindow, bootDark, measurer, waker,
                 )
-            } }
+            }
             if (COLLECTION && h == 0L) return@postBoot false
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
             if (h != 0L) {
