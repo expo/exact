@@ -39,11 +39,11 @@ component App:
 `;
 
 /** Build `contract`, open it, and pass the page and its field to \`run\`. */
-async function open(contract,run,options={}){
+async function open(contract,run,{app,...options}={}){
   const dir=mkdtempSync(join(tmpdir(),'exact-decorations-'));
   let page;
   try{
-    writeFileSync(join(dir,'app.json'),JSON.stringify({name:'Note',app:{name:'Note',id:'dev.exact.note'}}));
+    writeFileSync(join(dir,'app.json'),JSON.stringify({name:'Note',app:{name:'Note',id:'dev.exact.note'},...app}));
     writeFileSync(join(dir,'app.contract'),contract);
     const errors=[];
     page=await publishedPage(dir,join(dir,'site'),browser,options);
@@ -249,7 +249,7 @@ test('a range keeps whole characters when a neighbour shares half of one',()=>op
 }),30000);
 
 // A plain field beside the decorated one gets the same keys.
-const code=(draft,{style='font-style="italic"',field='',name='comment'}={})=>`decoration comment color="#15803d" ${style}
+const code=(draft,{style='font-style="italic"',field='',name='comment',extra=''}={})=>`decoration comment color="#15803d" ${style}
 component App:
   state draft = ${JSON.stringify(draft)}
   state plain = ${JSON.stringify(draft)}
@@ -263,12 +263,22 @@ component App:
     plain = value
   action insert:
     setRangeText("note", "/* new */")
+  state size = 4
+  state grows = false
+  action resize(rows: number):
+    size = rows
+  action grow:
+    grows = true
   view:
     column:
+      ${extra}
       textarea id="note" value=draft input=edit decorations=TextDecorations(value=draft, spans=[TextDecorationSpan(name="${name}", start=start, end=end)]) aria-label="Note" ${field}
       textarea value=plain input=other aria-label="Plain" ${field}
       text draft testId="out"
       button "Insert" press=insert
+      button "More" press=resize(6)
+      button "None" press=resize(0)
+      button "Grow" press=grow
 `;
 const SOURCE='let x = 1;\n// note\n\nreturn x;';
 /** The value of a field, and its selection. */
@@ -319,6 +329,50 @@ test('italic ranges edit as the plain field does',()=>open(code(SOURCE,{field:'f
   await both(0,['+a // b','Enter','+c']);
   expect(await slanted(field)).toEqual(['// b']);
 }),60000);
+
+test('a field with italic ranges has the size of the plain field',async()=>{
+  for(const [field,buttons] of [
+    ['rows=size',['More','None']],
+    ['field-sizing="fixed" rows=3 width="200px"',[]],
+    ['field-sizing=(grows ? "content" : "fixed")',['Grow']],
+  ])await open(code(SOURCE+'\n1\n2\n3',{field}),async(page,note)=>{
+    const plain=page.getByLabel('Plain'),seen=[];
+    const size=async field=>{const {width,height}=await field.boundingBox();return [width,height];};
+    const same=async()=>{seen.push((await size(plain))[1]);expect(await size(note)).toEqual(await size(plain));};
+    await same();
+    for(const name of buttons){
+      await page.getByRole('button',{name}).click();
+      await until(async()=>(await size(plain))[1]!==seen.at(-1),'new size');
+      await same();
+    }
+  });
+},60000);
+
+test('an edit keeps the elements of the other lines',()=>open(code(SOURCE),async(page,field)=>{
+  const lines=()=>field.evaluate(n=>[...n.children].map(line=>line===window.lines?.[0]||line===window.lines?.at(-1)));
+  await field.evaluate(n=>{window.lines=[...n.children];n.focus();n.setSelectionRange(14,14);});
+  await page.keyboard.press('Enter');
+  expect(await lines()).toEqual([true,false,false,false,true]);
+}),30000);
+
+test('a page with live Markdown draws italic ranges too',()=>open(
+  code(SOURCE,{extra:'text draft markup="markdown" testId="doc"'}),async(page,field)=>{
+    expect(await slanted(field)).toEqual(['// note']);
+    await field.fill('**b** // c');
+    await page.getByTestId('doc').getByText('b',{exact:true}).waitFor();
+    expect(await slanted(field)).toEqual(['// c']);
+  },{app:{web_live_markdown:true}}),30000);
+
+test('an action writes past `maxlength`, as in the plain field',()=>open(code(SOURCE,{field:'maxlength=30'}),async(page,field)=>{
+  await field.focus();
+  await field.evaluate(n=>n.setSelectionRange(0,0));
+  await page.getByRole('button',{name:'Insert'}).evaluate(n=>n.click());
+  await page.getByTestId('out').filter({hasText:'new'}).waitFor();
+  expect(await field.evaluate(n=>n.value)).toBe('/* new */'+SOURCE);
+  // The limit still holds for the person.
+  await page.keyboard.type('x');
+  expect(await field.evaluate(n=>n.value)).toBe('/* new */'+SOURCE);
+}),30000);
 
 test('an action writes into a field with italic ranges',()=>open(code(SOURCE),async(page,field)=>{
   await field.focus();

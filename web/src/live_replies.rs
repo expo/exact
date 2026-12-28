@@ -49,13 +49,13 @@ var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
 [data-exact-line=rule]>span{color:transparent}}";
 
 /// The box that browsers give a `textarea`, for the `div` that draws one whose decorations change
-/// its letters. Its size does not follow its text unless the author asks for that.
+/// its letters. The declaration of `field-sizing` sets `--exact-fit` where the text sets the size.
 const FONTS: &str = "@layer{\
 div[data-exact-fonts]{box-sizing:content-box;border:1px solid light-dark(#767676,#858585);padding:2px;\
 background:Field;color:FieldText;font-size:13.3333px;font-style:normal;font-weight:400;line-height:normal;\
 letter-spacing:normal;word-spacing:normal;text-align:start;text-indent:0;text-transform:none;text-shadow:none;\
-cursor:text;overflow:auto;resize:both;white-space:pre-wrap;overflow-wrap:break-word;line-break:auto}\
-div[data-exact-fonts='']{height:calc(var(--exact-rows,2)*1lh);contain:inline-size;contain-intrinsic-inline-size:calc(20ch + 15px)}\
+cursor:text;overflow:auto;resize:both;white-space:pre-wrap;overflow-wrap:break-word;line-break:auto;\
+height:var(--exact-fit,calc(var(--exact-rows,2)*1lh));contain:var(--exact-fit,inline-size);contain-intrinsic-inline-size:calc(20ch + 15px)}\
 div[data-exact-fonts]:empty::before{content:attr(placeholder);display:inline-block;color:GrayText;pointer-events:none}}";
 
 /// Every projection of a publication adds to one table, also from another thread.
@@ -167,7 +167,7 @@ impl Replies {
         css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
             box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
             &:dir(ltr){--exact-padding-left:28px}&:dir(rtl){--exact-padding-right:28px}}}");
-        css.push_if(self.styled || self.upgrades(), "[data-exact-editor][contenteditable]{white-space:pre-wrap;overflow-wrap:anywhere}[data-exact-editor][contenteditable]:empty::before{content:attr(placeholder);color:GrayText;pointer-events:none}");
+        css.push_if(self.styled || self.atoms || self.handles(), "[data-exact-editor][contenteditable]{white-space:pre-wrap;overflow-wrap:anywhere}[data-exact-editor][contenteditable]:empty::before{content:attr(placeholder);color:GrayText;pointer-events:none}");
     }
 
     pub fn select_reader(&mut self, site: usize, text: Code) {
@@ -337,8 +337,7 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
             attrs.push("'data-exact-editor':''".into());
         }
         if crate::decorations::change_letters(plan, site) {
-            let sizing = crate::decorations::sizing(plan, site);
-            attrs.push(format!("'data-exact-fonts':'{sizing}'"));
+            attrs.push("'data-exact-fonts':''".into());
         }
         let replies = &plan.facts.replies;
         if markup && (replies.styled || replies.upgrades()) {
@@ -597,7 +596,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
             replies.streams.values().any(|s| s.socket_url.is_none()),
         ));
     }
-    if !replies.reads() && replies.fonts {
+    if !replies.editor && replies.fonts {
         js.push_str(&styled_editor(plan));
         js.push_str(&upgrade(replies, picks));
     }
@@ -688,7 +687,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         } else {
             js.push_str(&reader.replace("/*reader*/", &encode(module)));
         }
-        if replies.upgrades() {
+        if replies.editor && replies.upgrades() {
             js.push_str(&upgrade(replies, picks));
         }
         if replies.atoms {

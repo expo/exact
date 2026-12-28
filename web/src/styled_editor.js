@@ -289,7 +289,7 @@ function styledEditor(){
     return max>=0&&text.length>max&&text.length>=value.length;
   }
   function write(text,a,b,type,data,prior=snapshot()/*task{*/,box/*}else{*//*}task*/){
-    if(closed()||overLimit(text))return false;
+    if(closed()||/*fonts{*/type&&/*}else{*//*}fonts*/overLimit(text))return false;
     const now=performance.now(),simple=type==='insertText'&&data?.length===1&&prior[1]===prior[2];
     if(!simple||!typing||typing.pos!==prior[1]||now-typing.at>1000){
       undo.push(prior);
@@ -416,7 +416,8 @@ function styledEditor(){
       identity=n.id;
       if(n.contentEditable!==mode)n.contentEditable=mode;
       n.ariaPlaceholder=n.getAttribute('placeholder');
-/*fonts{*/      if(n.hasAttribute('rows'))n.style.setProperty('--exact-rows',n.getAttribute('rows'));
+/*fonts{*/      const rows=parseInt(n.getAttribute('rows'));
+      n.style.setProperty('--exact-rows',rows>0?rows:'');
 /*}else{*//*}fonts*/      n.ariaReadOnly=String(n.readOnly);n.ariaDisabled=String(n.disabled);
     },
     refresh(){if(!composing){read();draw()}},
@@ -457,10 +458,11 @@ function styledEditor(){
     disabled:{get:()=>n.hasAttribute('disabled')}
   });
   n.createValueRange=range;
-/*fonts{*/  n.setRangeText=(text,...rest)=>{
+/*fonts{*/  // The limit is for the person, as in a `textarea`.
+  n.setRangeText=(text,...rest)=>{
     const next=document.createElement('textarea');
     read();next.value=value;next.setSelectionRange(start,end);next.setRangeText(text,...rest);
-    write(next.value,next.selectionStart,next.selectionEnd,'insertReplacementText');
+    write(next.value,next.selectionStart,next.selectionEnd);
   };
 /*}else{*//*}fonts*/  n.setSelectionRange=(a,b,dir)=>{
     end=Math.max(0,Math.min(b,value.length));start=Math.max(0,Math.min(a,end));back=dir==='backward';

@@ -1173,12 +1173,8 @@ pub(crate) fn attribute_at(
         .ok_or("property has no plan site")?;
     let site = source.0 as usize;
     if id == PropId::DecorationStyles {
-        let sizing = crate::decorations::sizing(plan, site);
-        return Ok(if crate::decorations::change_letters(plan, site) {
-            format!(" data-exact-fonts=\"{sizing}\"")
-        } else {
-            String::new()
-        });
+        let fonts = crate::decorations::change_letters(plan, site);
+        return Ok(pick(fonts, " data-exact-fonts").into());
     }
     if matches!(disposition(id), Disposition::GroupedRow) {
         let (name, text) = crate::grouped::row(plan, site, value.as_bool())?;

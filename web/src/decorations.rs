@@ -29,13 +29,6 @@ pub(crate) fn change_letters(plan: &Plan, site: usize) -> bool {
         && crate::projection::nodes::textarea(plan, &plan.node(exact_plan::NodesId(site as u32)))
 }
 
-/// Whether the text of this field sets its size, for the rules of `data-exact-fonts`.
-pub(crate) fn sizing(plan: &Plan, site: usize) -> &'static str {
-    let node = plan.node(exact_plan::NodesId(site as u32));
-    let content = crate::mode::style(plan, &node, StyleId::FieldSizing).is_some();
-    crate::control_emission::pick(content, "content")
-}
-
 /// The row's fields for the styles of `table`: the highlight of each layer that a name paints, and
 /// the fonts of each name. The page gets the rule of each highlight.
 pub(crate) fn paints(
