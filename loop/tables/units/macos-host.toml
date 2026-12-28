@@ -141,6 +141,8 @@ paths = [
     "apple/selection/MarkdownEdit.swift",
     "apple/image-pipeline/ExactAppFiles.swift",
     "apple/image-pipeline/ImageData.swift",
+    "apple/image-pipeline/BoxEdges.swift",
+    "apple/image-pipeline/EdgeBands.swift",
     "apple/image-pipeline/ImageEdges.swift",
     "apple/image-pipeline/ImagePixels.swift",
     "apple/image-pipeline/SourcePictures.swift",

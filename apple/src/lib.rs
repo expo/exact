@@ -71,6 +71,8 @@ pub use settings::account_settings;
 #[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 #[doc(hidden)]
 pub use settings::store as root_settings;
+#[cfg(exact_box_edges)]
+mod box_edges;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;
