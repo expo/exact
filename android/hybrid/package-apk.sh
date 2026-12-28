@@ -28,7 +28,8 @@ if icon and Path(icon, 'drawable-xhdpi').exists():
                        for name in ['hardware.touchscreen', 'software.leanback'])
     launcher = '<category android:name="android.intent.category.LAUNCHER" />'
     xml = xml.replace('<application', features + '<application android:banner="@drawable/exact_tv_banner"', 1)
-    xml = xml.replace(launcher, launcher + launcher.replace('LAUNCHER', 'LEANBACK_LAUNCHER'), 1)
+    # Each alternate icon has a launcher entry.
+    xml = xml.replace(launcher, launcher + launcher.replace('LAUNCHER', 'LEANBACK_LAUNCHER'))
 if icon and Path(icon, 'mipmap-anydpi-v26').exists():
     xml = xml.replace('<application', '<application android:icon="@mipmap/exact_app_icon"', 1)
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
@@ -209,6 +210,7 @@ if [ -n "$export_kit" ]; then
     git -C "$root" rev-parse HEAD > "$export_kit/commit"
 fi
 mv "$stage/signed.apk" "$out_apk"
+record_published_icons
 if [ -f "$stage/classes-key" ] && ! host_product classes save; then
     echo "Published $out_apk without updating the Android host classes." >&2
 fi

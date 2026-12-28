@@ -5,12 +5,13 @@
 //! `naga::`/`4naga`/`libnaga` symbols on embedded world libraries). Stage 2 validates the staged
 //! signed APK before atomic publication: ZIP32 layout (at most 16 core entries plus verified
 //! SDK resources and allowlisted app assets, `4..=8192` total), stored uncompressed
-//! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs for the host's own,
+//! Arm libraries with ABI-specific `PT_LOAD` alignment, platform-only `NEEDED` libs for the host's own,
 //! approved digests for those of Android archives, zero WGSL payload
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod assets;
+pub(crate) mod canonical;
 mod collection;
 pub(crate) mod delivery;
 mod identity;
@@ -47,7 +48,8 @@ use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
 pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
-pub use version::{hybrid_settings, stage_icon};
+pub(crate) use version::adaptive_icon;
+pub use version::{draws_canonically, hybrid_settings, record_icons, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -824,6 +826,7 @@ fn verify_folder(
             item.name = [
                 HYBRID_LIB,
                 SURFACE_LIB,
+                canonical::LIB,
                 delivery::LIB,
                 sounds::LIB,
                 widgets::LIB,
@@ -947,7 +950,7 @@ fn verify_folder(
                 sizes.plan += len;
                 continue;
             }
-            name if [delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+            name if [canonical::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
                 || library::is_library(name) =>
             {
                 item.require_stored("zip -0")?;
@@ -1409,12 +1412,19 @@ fn verify_folder(
 
     // Cryptographic signature, alignment, badging, extractNativeLibs, and cleartext policy.
     let (badge, tree) = tools.inspect()?;
+    let icons = match (&expected.manifest, &options.app_dir) {
+        (Some(manifest), Some(app)) => Some(manifest.launcher_icons(app)?),
+        _ => None,
+    };
+    let aliased = native_views::app_icon::check(&tree, icons.as_ref(), &entries, &dex_classes)?;
+    let activity = aliased.is_none().then_some(HYBRID_ACTIVITY);
+    let tree = aliased.unwrap_or(tree);
     launchable(
         &badge,
         &expected.package,
         expected.min_sdk,
         TARGET_SDK,
-        HYBRID_ACTIVITY,
+        activity,
     )?;
     if let Some(manifest) = &expected.manifest {
         options.apk_version(manifest)?.verify(&tree)?;
@@ -1457,6 +1467,7 @@ fn verify_folder(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
+    canonical::check(expected.manifest.as_ref(), &entries, tools)?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }

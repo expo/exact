@@ -1001,7 +1001,7 @@
       "x-ios-impact": "native-binary"
     },
     "alternate_icons": {
-      "description": "Named iOS Home Screen icons. Supply a 1024x1024 PNG for each set and the primary icon. Names are unique ignoring case. AppIcon is reserved.",
+      "description": "Named icons for iOS and Android beside the app's own. Supply a 1024x1024 PNG for each set and the primary icon. Names are unique ignoring case. AppIcon is reserved.",
       "type": "array",
       "items": {
         "type": "object",
