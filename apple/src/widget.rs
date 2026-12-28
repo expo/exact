@@ -1,6 +1,7 @@
 //! What the widget extension reads of a session (LLP 1126.000 D5).
 use crate::Session;
-use exact_plan::{SlotsId, TypeKind, Value};
+#[cfg(any(exact_activities, test))]
+use exact_plan::{SlotsId, Value};
 use std::ffi::c_void;
 
 /// A `time` that ticks: 1 for `relative`, 2 for `timer` and 3 for `countdown`, with its instant
@@ -32,7 +33,7 @@ pub unsafe extern "C" fn exact_widget_time(raw: *mut c_void, node: u32, unix_ms:
 fn activity_state(
     plan: &exact_plan::Plan,
     text: &[u8],
-) -> Option<Result<(SlotsId, exact_plan::Value), String>> {
+) -> Option<Result<(SlotsId, Value), String>> {
     use exact_js_value::{from_json_text, Shape};
     let mut slots = plan.slots.iter();
     let index = slots.position(|slot| plan.str(slot.name) == "snapshot_state")?;
@@ -85,27 +86,15 @@ pub unsafe extern "C" fn exact_widget_choose(
 ) -> bool {
     let session = &mut *raw.cast::<Session>();
     let text = crate::captured_session::read(bytes, len);
+    let loaded = session.engine().ok();
+    let defaults = loaded.and_then(|loaded| loaded.engine.slot_by_name("snapshot_configuration"));
+    let defaults = defaults.cloned();
     crate::watch_state::settle(session, |plan| {
-        let choices: Vec<_> = text?.split('\0').collect();
-        let mut slots = plan.slots.iter();
-        let index = slots.position(|slot| plan.str(slot.name) == "snapshot_configuration");
-        let id = SlotsId(index.ok_or("the plan has no choices")? as u32);
-        let fields = &plan.type_(plan.slot(id).ty).fields;
-        let fields = fields.iter().map(|field| {
-            // The first member is the default.
-            let field = plan.field(field);
-            let mut choices = choices.chunks_exact(2);
-            let chosen = choices.find(|choice| choice[0] == plan.str(field.name));
-            if plan.type_(field.ty).kind == TypeKind::Option {
-                return chosen.map_or(Value::NONE, |row| Value::some(Value::str(row[1])));
-            }
-            let offered = plan.type_(field.ty).fields.iter();
-            let mut offered = offered.map(|member| plan.str(plan.field(member).name));
-            let default = offered.next().unwrap_or_default();
-            let chosen = chosen.and_then(|choice| offered.find(|value| *value == choice[1]));
-            Value::str(chosen.unwrap_or(default))
-        });
-        Ok(vec![(id, Value::Record(fields.collect()))])
+        Ok(vec![exact_plan_observe::restore_choices(
+            plan,
+            defaults.as_ref(),
+            text?,
+        )?])
     })
 }
 

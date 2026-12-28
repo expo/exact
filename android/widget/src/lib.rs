@@ -90,11 +90,14 @@ fn alignment(stored: u32, direction: u32) -> u32 {
 }
 
 /// Lay out `plan` in a box of `size`, whose texts have `font` points unless they say otherwise,
-/// with the `props` that the app saved or else those of `preview`. Gives [`FIELDS`] texts for each
-/// box, in the order that they are drawn, which `WidgetItem` in `widget/WidgetViews.kt` reads.
+/// with the `props` that the app saved or else those of `preview`, and with the person's `choices`,
+/// if the widget has some, as [`exact_plan_observe::restore_choices`] reads them. Gives [`FIELDS`]
+/// texts for each box, in the order that they are drawn, which `WidgetItem` in
+/// `widget/WidgetViews.kt` reads.
 pub fn frame(
     plan: &[u8],
     props: Option<&str>,
+    choices: Option<&str>,
     size: Viewport,
     moment: Moment,
     lines: impl Lines,
@@ -114,9 +117,18 @@ pub fn frame(
     };
     turn(engine.set_time(moment.unix_ms - engine.now_ms(), moment.offset))?;
     engine.open("/").map_err(|e| format!("{e:?}"))?;
+    let mut states = Vec::new();
     if let Some(props) = props {
         let props = exact_plan_observe::restore_snapshot(engine.plan(), props.as_bytes())?;
-        turn(engine.settle_root_state(vec![props]))?;
+        states.push(props);
+    }
+    if let Some(choices) = choices {
+        let defaults = engine.slot_by_name("snapshot_configuration");
+        let choices = exact_plan_observe::restore_choices(engine.plan(), defaults, choices)?;
+        states.push(choices);
+    }
+    if !states.is_empty() {
+        turn(engine.settle_root_state(states))?;
     }
     let mut scene = Snapshot::default();
     while let Some(revision) = engine.take_revision()? {

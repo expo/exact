@@ -2,7 +2,7 @@
 # sources this file before the resources of Android libraries, which it adds the widgets' to.
 # The APK of an app without one holds nothing of them (P9).
 
-has_widgets=0 widget_pictures=0
+has_widgets=0 widget_pictures=0 widget_choices=0
 if [ -f "$app_dir/app.json" ]; then
     # With a reason to leave the widgets out, the tool warns of it and does not check what they draw.
     no_widgets=""
@@ -31,11 +31,11 @@ widget_resources() {
     # With libraries, their archive has these resources too.
     [ -f "$nv_stage/src/resources.zip" ] ||
         "$build_tools/aapt2" compile --dir "$EXACT_ANDROID_WIDGETS" -o "$stage/widgets.zip"
-    python3 -I - "$stage/AndroidManifest.xml" "$nv_stage/widgets/receivers.xml" <<'PYEOF'
+    python3 -I - "$stage/AndroidManifest.xml" "$nv_stage/widgets/components.xml" <<'PYEOF'
 from pathlib import Path
 import sys
-manifest, receivers = map(Path, sys.argv[1:])
+manifest, components = map(Path, sys.argv[1:])
 end = "</application>"
-manifest.write_text(manifest.read_text().replace(end, receivers.read_text() + end))
+manifest.write_text(manifest.read_text().replace(end, components.read_text() + end))
 PYEOF
 }

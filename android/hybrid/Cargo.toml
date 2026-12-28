@@ -85,7 +85,7 @@ exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
 [target.'cfg(exact_app_secrets)'.dependencies]
 exact-grants = { path = "../../grants" }
 
-[target.'cfg(any(exact_root_settings, exact_widget_values))'.dependencies]
+[target.'cfg(any(exact_root_settings, exact_widget_values, not(exact_core_product)))'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
