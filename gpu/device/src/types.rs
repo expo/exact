@@ -106,11 +106,15 @@ impl Capabilities {
         self.0 & (1 << capability as u32) != 0
     }
 }
-variants!(Format { Rgba8Unorm=0, Rgba8UnormSrgb=1, Bgra8Unorm=2, Bgra8UnormSrgb=3, Depth32Float=4, R8Unorm=5, Rgba16Float=6, Rg16Float=7, R32Uint=8, R32Float=9, Astc4x4Unorm=10, Astc4x4UnormSrgb=11, Astc8x8Unorm=12, Astc8x8UnormSrgb=13, Bc7RgbaUnorm=14, Bc7RgbaUnormSrgb=15, Bc4RUnorm=16, Bc5RgUnorm=17, #[native_only = "wasm32"] R64Uint=18 });
+variants!(Format { Rgba8Unorm=0, Rgba8UnormSrgb=1, Bgra8Unorm=2, Bgra8UnormSrgb=3, Depth32Float=4, R8Unorm=5, Rgba16Float=6, Rg16Float=7, R32Uint=8, R32Float=9, Astc4x4Unorm=10, Astc4x4UnormSrgb=11, Astc8x8Unorm=12, Astc8x8UnormSrgb=13, Bc7RgbaUnorm=14, Bc7RgbaUnormSrgb=15, Bc4RUnorm=16, Bc5RgUnorm=17, #[native_only = "wasm32"] R64Uint=18, Depth16Unorm=19 });
 impl Format {
+    pub const fn is_depth(&self) -> bool {
+        matches!(self, Self::Depth32Float | Self::Depth16Unorm)
+    }
     pub fn bytes_per_pixel(&self) -> u32 {
         match self {
             Self::R8Unorm => 1,
+            Self::Depth16Unorm => 2,
             #[cfg(not(target_arch = "wasm32"))]
             Self::R64Uint => 8,
             Self::Rgba16Float => 8,
@@ -188,7 +192,7 @@ variants!(BlendOp { Add=0, Subtract=1, ReverseSubtract=2, Min=3, Max=4 });
 variants!(AddressMode { ClampToEdge=0, Repeat=1, MirrorRepeat=2 });
 variants!(Filter { Nearest=0, Linear=1 });
 variants!(Stages { Vertex=0, Fragment=1, VertexFragment=2, Compute=3 });
-variants!(BindingKind { Uniform=0, StorageRead=1, Texture=2, Sampler=3, DepthTexture=4, ComparisonSampler=5, TextureArray=6, StorageReadWrite=7, StorageTextureWriteRgba16Float=8, StorageTextureWriteR32Float=9, StorageTextureWriteRgba8Unorm=10, TextureUnfilterable=11, TextureUint=12, TextureHeap=13, StorageTextureWriteR32Uint=14, StorageTextureWriteRg16Float=15, StorageTextureWriteR8Unorm=16, Texture3d=17, Texture3dUnfilterable=18, StorageTexture3dWriteRgba16Float=19, StorageTexture3dWriteR32Float=20, StorageTexture3dWriteRgba8Unorm=21, StorageTextureArrayWriteRgba16Float=22, StorageTextureArrayWriteR32Float=23, StorageTextureArrayWriteRgba8Unorm=24, TextureArrayUnfilterable=30, #[native_only = "wasm32"] StorageTextureAtomicR64Uint=25, #[native_only = "wasm32"] TextureHeap8=29 });
+variants!(BindingKind { Uniform=0, StorageRead=1, Texture=2, Sampler=3, DepthTexture=4, ComparisonSampler=5, TextureArray=6, StorageReadWrite=7, StorageTextureWriteRgba16Float=8, StorageTextureWriteR32Float=9, StorageTextureWriteRgba8Unorm=10, TextureUnfilterable=11, TextureUint=12, TextureHeap=13, StorageTextureWriteR32Uint=14, StorageTextureWriteRg16Float=15, StorageTextureWriteR8Unorm=16, Texture3d=17, Texture3dUnfilterable=18, StorageTexture3dWriteRgba16Float=19, StorageTexture3dWriteR32Float=20, StorageTexture3dWriteRgba8Unorm=21, StorageTextureArrayWriteRgba16Float=22, StorageTextureArrayWriteR32Float=23, StorageTextureArrayWriteRgba8Unorm=24, TextureArrayUnfilterable=30, #[native_only = "wasm32"] StorageTextureAtomicR64Uint=25, #[native_only = "wasm32"] StorageTextureAtomicR32Uint=26, #[native_only = "wasm32"] TextureHeap8=29 });
 variants!(ColorLoad { Load=0, Clear(value: [Scalar;4])=1 });
 variants!(DepthLoad { Load=0, Clear(value: Scalar)=1 });
 variants!(Store { Store=0, Discard=1 });

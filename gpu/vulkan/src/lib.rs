@@ -62,6 +62,8 @@ mod render;
 mod resources;
 mod slots;
 mod sparse;
+mod sparse_buffer;
+pub use sparse_buffer::BufferPageUpdate;
 mod thread_join;
 mod timestamps;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
@@ -560,6 +562,22 @@ impl<M: Mode> GraphicsQueue<M> {
         self.cx.visibility.into()
     }
 
+    /// Whether compute can use atomic operations on R32Uint storage textures.
+    pub fn supports_image_atomic32(&self) -> bool {
+        self.formats
+            .optimal(vk::Format::R32_UINT)
+            .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC)
+    }
+
+    /// Query sparse geometry for the format and usages used at creation.
+    pub fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> Result<Size, AtlasFallback> {
+        self.cx.atlas_tile_size(format, usage)
+    }
+
     /// Sparse Depth32Float tile geometry, in pixels, before allocating an image.
     /// The extent, page budget, opaque mip tail or metadata can still require
     /// dense storage. The result of create_depth_atlas is authoritative.
@@ -657,8 +675,7 @@ impl<M: Mode> GraphicsQueue<M> {
         let mut stamp = self.replay_state.stamp(self.generation());
         PreparedCommands::checked(frame, move |device: &mut Self, id, frame| {
             device.heed();
-            // Sparse depth residency cannot change acceptance. Preflight
-            // forbids copies into sparse depth and depth uploads are invalid.
+            // Atlas changes invalidate the stamp before another replay can write.
             let mut changes = device.table.unchanged();
             match stamp.check(&device.replay_state, device.generation(), || {
                 changes = device.check(frame)?;
@@ -822,7 +839,10 @@ impl<M: Mode> GraphicsQueue<M> {
                 false,
             )
         };
-        if !matches!(work, encode::Work::Atlas { .. }) {
+        if !matches!(
+            work,
+            encode::Work::Atlas { .. } | encode::Work::BufferPages { .. }
+        ) {
             self.settle();
         }
         lap!(self.cx, Completion);
@@ -836,7 +856,8 @@ impl<M: Mode> GraphicsQueue<M> {
             };
         }
         let (serial, sparse_wait) = match work {
-            encode::Work::Atlas { serial, wait, .. } => (serial, wait),
+            encode::Work::Atlas { serial, wait, .. }
+            | encode::Work::BufferPages { serial, wait, .. } => (serial, wait),
             _ => (self.reserve_submission().map_err(unavailable)?, None),
         };
         let mut batch = if self.surfaces.is_empty() && shown {

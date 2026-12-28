@@ -734,11 +734,11 @@ fn malformed_texture_copies_are_refused_by_name() {
     );
     // A depth texture copies whole or not at all, after a write that must
     // not run.
-    let depth = TextureDesc {
-        format: Format::Depth32Float,
+    let depth = |format| TextureDesc {
+        format,
         ..texture(both)
     };
-    let frame = |c: Command| Frame {
+    let frame = |src, dst, c: Command| Frame {
         commands: vec![
             CreateBuffer(
                 Handle::new(0, 1),
@@ -755,8 +755,8 @@ fn malformed_texture_copies_are_refused_by_name() {
                     length: 4,
                 },
             },
-            CreateTexture(Handle::new(0, 1), depth.clone()),
-            CreateTexture(Handle::new(1, 1), depth.clone()),
+            CreateTexture(Handle::new(0, 1), depth(src)),
+            CreateTexture(Handle::new(1, 1), depth(dst)),
             c,
         ],
         bytes: vec![7; 4],
@@ -771,10 +771,23 @@ fn malformed_texture_copies_are_refused_by_name() {
     if let CopyTexture { y, .. } = &mut entire {
         *y = 0;
     }
-    validate(&frame(entire), &table).unwrap();
-    for partial in [copy(0, region(0, 1), 1, 0), copy(0, region(1, 2), 1, 0)] {
-        refusal(&frame(partial), &table, 4, "depth copy region");
+    for format in [Format::Depth32Float, Format::Depth16Unorm] {
+        validate(&frame(format, format, entire.clone()), &table).unwrap();
+        for partial in [copy(0, region(0, 1), 1, 0), copy(0, region(1, 2), 1, 0)] {
+            refusal(
+                &frame(format, format, partial),
+                &table,
+                4,
+                "depth copy region",
+            );
+        }
     }
+    refusal(
+        &frame(Format::Depth16Unorm, Format::Depth32Float, entire),
+        &table,
+        4,
+        "copy textures",
+    );
 }
 #[test]
 fn zero_size_buffer_binding_is_refused() {
