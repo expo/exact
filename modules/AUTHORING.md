@@ -3934,6 +3934,15 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
+For a folder hierarchy on iOS, copy [the outline module](../apps/apple-list/outline/modules/outline/)
+into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
+`app.json`. The [example](../apps/apple-list/outline/app.contract) imports
+`Folder` and `folder-outline`. Give each folder a unique, nonempty ID. Use
+`parent=""` for roots and a parent ID for each child. Keep up to 32 folders
+and 32 expanded IDs. Toggle only the ID the view sends so reopening a folder
+restores its expanded descendants. On another host, supply a provider or
+use a keyed loop for each known level.
+
 On Android, each prop arrives as a `String`. A number is its digits, such as
 `3` or `0.5`, a boolean is `true` or `false`, and a record or a list is JSON
 text. A prop that is `none` is missing from the map. Convert each one to its
