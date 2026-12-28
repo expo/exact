@@ -373,13 +373,18 @@ fn build_outlet(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node> {
     inner
 }
 
-/// Find the page directly below the first sheet, even after a push inside it.
+/// Find the page below the first declared modal group, including pushes inside it.
 /// Appending true makes the end of a stack without a sheet the slice boundary.
 fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
     let sheets: Vec<_> = routes
         .rows
         .iter()
-        .filter(|row| row.presentation.as_deref() == Some("modal"))
+        .filter(|row| {
+            matches!(
+                row.presentation.as_deref(),
+                Some("modal" | "fullscreen" | "inspector")
+            )
+        })
         .map(|row| Expr::Str(row.name.clone(), span))
         .collect();
     if sheets.is_empty() {

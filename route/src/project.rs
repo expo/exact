@@ -357,6 +357,7 @@ impl ActiveSplitLayout {
 /// Derive active split column rectangles and placeholder placement from projected visits
 /// (`LLP 1212.003` D1). Shared by pre-flush layout constraints, native `empty=` `Entry`
 /// projection, and host multi-pane frame publication so all three agree identically.
+/// A modal group leaves the underlying columns in place even without an `empty=` detail.
 #[allow(clippy::too_many_arguments)]
 pub fn active_split_layout(
     router: &Router,

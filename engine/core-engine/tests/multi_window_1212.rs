@@ -353,6 +353,49 @@ fn adaptive_split_reprojects_columns_across_min_widths_and_foldable_without_visi
 }
 
 #[test]
+fn fullscreen_keeps_the_split_columns() {
+    check_presented_split("fullscreen", true);
+}
+
+#[test]
+fn inspector_keeps_the_split_columns() {
+    check_presented_split("inspector", true);
+}
+
+#[test]
+fn modal_keeps_the_split_columns_without_an_empty_detail() {
+    check_presented_split("modal", false);
+}
+
+fn check_presented_split(presentation: &str, empty: bool) {
+    let source = SPLIT_AND_WINDOW_APP.replace("modal Compose", &format!("{presentation} Compose"));
+    let source = if !empty {
+        source.replace(" empty=NoFolder", "")
+    } else {
+        source
+    };
+    let plan = contract::compile(&source).expect("compiles");
+    let mut engine = CoreEngine::new(plan, 1, host(1024.)).unwrap();
+    engine.open("/").unwrap();
+    let mut live = exact_scene::Snapshot::default();
+    apply_entries(&mut live, &take_and_ack(&mut engine));
+    let before = sorted_entries(&live);
+    let columns = engine.column_rects();
+    assert_eq!(before.len(), 1 + usize::from(empty));
+    assert_eq!(columns.len(), 2);
+    let node = find_node(&mut engine, "open-modal");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_entries(&mut live, &take_and_ack(&mut engine));
+    assert_eq!(columns, engine.column_rects(), "{presentation}");
+    let after = sorted_entries(&live);
+    assert_eq!(after.len(), before.len() + 1, "{presentation}");
+    for entry in before {
+        assert!(after.contains(&entry));
+    }
+}
+
+#[test]
 fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_atomic() {
     let plan = contract::compile(SPLIT_AND_WINDOW_APP).expect("compiles");
     let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
@@ -425,12 +468,19 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert!(win_b.take_window_intents().is_empty());
 
     // Atomic `Event::DismissModal` removes a 2-level modal stack in ONE turn.
-    let detail = sorted_entries(&live_a)
-        .into_iter()
-        .find(|e| e.visit & exact_route::PLACEHOLDER_VISIT_BIT != 0)
-        .expect("empty detail before presentation");
-    assert_eq!(detail.column, 1);
-    assert_ne!(detail.node, 0);
+    let before = sorted_entries(&live_a);
+    let check_columns = |live: &exact_scene::Snapshot| {
+        for entry in &before {
+            assert!(sorted_entries(live).contains(entry));
+            let expected = if entry.column == 0 { 240.0 } else { 784.0 };
+            assert_eq!(live.item(entry.node).unwrap().node.width, expected);
+        }
+    };
+    assert_eq!(before.len(), 2);
+    assert!(before
+        .iter()
+        .any(|entry| entry.column == 1 && entry.visit & exact_route::PLACEHOLDER_VISIT_BIT != 0));
+    check_columns(&live_a);
     let modal_btn = find_node(&mut win_a, "open-modal");
     assert_eq!(
         win_a.post(Event::Press { node: modal_btn }),
@@ -439,7 +489,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert_eq!(win_a.run(), Verdict::Accepted);
     let rev_modal = take_and_ack(&mut win_a);
     apply_entries(&mut live_a, &rev_modal);
-    assert!(sorted_entries(&live_a).contains(&detail));
+    check_columns(&live_a);
     let modal_root = sorted_entries(&live_a)
         .iter()
         .find(|e| e.modal_group != 0)
@@ -454,7 +504,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     let rev_deep = take_and_ack(&mut win_a);
     apply_entries(&mut live_a, &rev_deep);
     assert_eq!(sorted_entries(&live_a).len(), 4);
-    assert!(sorted_entries(&live_a).contains(&detail));
+    check_columns(&live_a);
     assert_eq!(
         win_a.post(Event::DismissModal {
             modal_root_visit: modal_root
@@ -472,7 +522,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
     assert_eq!(real_after.len(), 1);
     assert_eq!(real_after[0].modal_group, 0);
     assert_eq!(after.len(), 2);
-    assert!(after.contains(&detail));
+    check_columns(&live_a);
 }
 
 #[test]
