@@ -761,6 +761,9 @@ impl SwiftHooks {
         {
             out.push_str(include_str!("../../../scroll/StatusBar.swift"));
         }
+        let resizes = self.scroll
+            && self.owner.element_scroll
+            && (self.owner.resize_end || self.owner.reloadable);
         let universal = self.universal_readers();
         let mut scroll = swift(self.scroll_touch, "SceneTapScroll", "UIScrollView");
         if self.scroll && !self.canvas && (self.owner.sibling_scrolls || self.owner.reloadable) {
@@ -779,16 +782,18 @@ impl SwiftHooks {
                 self.owner.scroll_phase,
                 include_str!("../../../scroll/ScrollPhase.swift"),
             );
+            // `ResizeScroll.swift` brings the same fallback into this file.
+            out.when(
+                self.owner.scroll_phase && !resizes,
+                "private func endRevealActive(_: some UIScrollView) -> Bool { false }\n",
+            );
             scroll = "GeometryScroll";
         }
         if self.snap {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
-        if self.scroll
-            && self.owner.element_scroll
-            && (self.owner.resize_end || self.owner.reloadable)
-        {
+        if resizes {
             let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
             out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
             scroll = "ResizeScroll";
