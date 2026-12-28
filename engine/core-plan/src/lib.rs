@@ -1221,6 +1221,7 @@ impl Links {
                             || host == AdmissionHost::Gtk
                             || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
                     }
+                    "command.canOpenURL" | "command.openURL.reply" => uikit && cfg!(any(not(exact_core_product), exact_url_results)),
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))
@@ -1376,11 +1377,11 @@ pub use exact_core::vm::{Admission, Counts};
 pub use style_selection::{
     binds_focus_or_link, grid_binding, grid_guard_in_scope, grid_style_links, grid_template_id,
     grid_templates, grid_track_count, measures_typography, needs_offset_bases, needs_paint_order,
-    paragraph_context_menu, paragraph_menu_veto, position_choices, reads_runs, selectable_group,
-    selectable_text, selection_binding, style_operand, suppress_focus_ring, text_context_menu,
-    typography_style, unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
-    uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
-    OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
+    paragraph_context_menu, paragraph_menu_veto, paragraph_readers, position_choices, reads_runs,
+    selectable_group, selectable_text, selection_binding, style_operand, suppress_focus_ring,
+    text_context_menu, typography_style, unread_rows, unread_style, unsupported_blocks,
+    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
+    OffsetLink, StyleOptOuts, OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,

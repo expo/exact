@@ -55,6 +55,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "sheet-stops",
     "spotlight",
     "title",
+    "url-result",
 ];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {

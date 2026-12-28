@@ -1477,3 +1477,14 @@ fn device_push_entitlement_tracks_the_signing_environment() {
             .contains(&format!("<string>{expected}</string>")));
     }
 }
+
+#[test]
+fn activity_press_parameters_keep_reflection_in_release() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let mut own = Selected::of(&BuildAction::Link);
+    own.activity_presses = true;
+    let flags = super::macos_release_swift_flags(own.has_intent_parameters());
+    assert!(!flags
+        .iter()
+        .any(|flag| flag == "-disable-reflection-metadata"));
+}

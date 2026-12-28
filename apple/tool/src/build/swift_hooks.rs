@@ -613,6 +613,8 @@ pub(super) struct SwiftHooks {
     pub auth: Option<String>,
     /// Declared `BGTaskScheduler` tasks registered before any scene opens (`background.rs`).
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
+    /// Each activity with buttons, and the app source that a press runs.
+    pub activity_presses: Vec<(String, String)>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
@@ -959,6 +961,10 @@ struct HistoryPop {
             out.when(
                 self.pointer_events,
                 "    if hasPointer(view) { return false }\n",
+            );
+            out.when(
+                self.selected_labels,
+                "    if showsSelection(view) { return false }\n",
             );
             out.when(controls, "    if view is InlineLabel { return false }\n");
             let interactive = swift(menu_interactions, "!hasMenuInteraction(view)", "true");
