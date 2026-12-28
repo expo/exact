@@ -19,7 +19,7 @@ nothing.
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| `copyText` | Not with account operations | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Plain and module apps](#copy-text) | Yes |
+| `copyText` | Not with account operations | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
@@ -489,11 +489,13 @@ need to list `@exact/clipboard`.
 The web refuses `copyText` alongside account operations. iOS refuses it with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
-plain views, text fields, HTTP requests, context menus, a status item and
-`local/*` modules. `exact check linux` refuses it beside a `collection`,
-`app.ts`, Rust queries, reminders, motion, `openWindow`, `exactPage()`, live
-activities, signed updates, games, and controls such as `select` or a
-checkbox.
+plain views, text fields, HTTP requests, context menus, a status item,
+`local/*` modules and `app.ts`. With `app.ts` it can have no HTTP requests or
+remote images. It can also have a device-local `collection`, but then no HTTP
+requests, remote images or `local/*` modules. `exact check linux` refuses
+`copyText` beside an account collection, Rust queries, reminders, motion,
+`openWindow`, `exactPage()`, live activities, signed updates and games.
+Without a collection it also refuses controls such as `select` or a checkbox.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the

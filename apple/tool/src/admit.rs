@@ -842,6 +842,7 @@ pub fn check_ios_product(
     for (site, name) in styles {
         let action = touch_action_refusal(plan, site, name);
         let touch_binding = action.as_ref().map(|&(id, _)| id);
+        let style = name.replace('_', "-");
         let binding = touch_binding.or_else(|| style_binding(plan, site, name));
         refusals.push(IosAdmissionRefusal {
             nodes: binding.map(|_| NodesId(site)).into_iter().collect(),
@@ -849,7 +850,8 @@ pub fn check_ios_product(
             key: Some(format!("host.ios.node.{site}.style.{name}")),
             message: match action {
                 Some((_, message)) => message,
-                None => format!("UIKit cannot present {name} on plan node {site}"),
+                None if binding.is_some() => format!("UIKit cannot present `{style}` here"),
+                None => format!("UIKit cannot present `{style}` on plan node {site}"),
             },
             guidance: Some(match name {
                 _ if touch_binding.is_some() => TOUCH_ACTION_HINT.into(),
@@ -863,7 +865,8 @@ pub fn check_ios_product(
                     transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
                 }
                 "transform_origin" => SCALE_ORIGIN_HINT.into(),
-                _ => format!("remove {name} from this node"),
+                "overflow_wrap" => WRAP_HINT.into(),
+                _ => format!("remove `{style}` from this node"),
             }),
             ..Default::default()
         });
