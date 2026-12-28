@@ -388,6 +388,7 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
         ("pointer", "string", false),
         ("differentiateWithoutColor", "bool", true),
         ("showBorders", "bool", true),
+        ("prefersReducedResourceUsage", "bool", true),
         ("prefersReducedMotion", "bool", true),
         ("prefersReducedTransparency", "bool", true),
         ("prefersContrast", "string", true),
@@ -409,6 +410,11 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
         assert_eq!(color, name == "differentiateWithoutColor", "{name}");
         let borders = crate::selection::show_borders(&plan);
         assert_eq!(borders, name == "showBorders", "{name}");
+        assert_eq!(
+            crate::selection::resource_usage(&plan),
+            name == "prefersReducedResourceUsage",
+            "{name}"
+        );
     }
 }
 

@@ -129,10 +129,12 @@ impl Manifest {
 
     /// Whether the app lets a module run at each start of the process.
     pub fn runs_at_launch(&self) -> bool {
-        let grants = self.json["grants"].as_array();
-        grants.is_some_and(|grants| {
-            (grants.iter()).any(|grant| grant == exact_module_schema::local::LAUNCH)
-        })
+        exact_module_schema::local::approves(&self.json, exact_module_schema::local::LAUNCH)
+    }
+
+    /// Whether the app lets a Swift provider open a route from a Spotlight selection.
+    pub fn maps_spotlight(&self) -> bool {
+        exact_module_schema::local::approves(&self.json, exact_module_schema::local::SPOTLIGHT)
     }
 
     /// Check standalone features before dispatch to a linker or desktop packager.
@@ -155,7 +157,8 @@ impl Manifest {
                             || m.json["widgets"].get(0).is_some()
                             || m.json["live_activities"].get(0).is_some()
                             || m.json.pointer("/host/ios/widgetBundle").is_some()
-                            || m.runs_at_launch()))
+                            || m.runs_at_launch()
+                            || m.maps_spotlight()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
             }

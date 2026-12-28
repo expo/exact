@@ -879,3 +879,36 @@ fn sdk_binary_aliases_and_bytes_enter_the_provider_receipt() {
         assert!(record().is_err());
     }
 }
+
+#[test]
+fn shared_swift_package_tracks_migrations_and_pins_on_both_hosts() {
+    let app = App::new();
+    let record = |target| release_for(&app.0, target, "shop", &["local/scanner"]).unwrap();
+    app.file("modules/scanner/apple/Words.swift", "import Lexicon");
+    app.file(
+        "modules/scanner/apple/SDK/Lexicon/Package.swift",
+        "// package",
+    );
+    let migration = "modules/scanner/apple/SDK/Lexicon/Sources/Migration.swift";
+    app.file(migration, "let version = 1");
+    let pin = |rev| {
+        app.file(
+            "modules/Package.resolved",
+            &format!(r#"{{"pins":[{{"identity":"vendor","state":{{"revision":"{rev}"}}}}]}}"#),
+        )
+    };
+    pin("abc");
+    let ios = record(Target::Ios);
+    let mac = record(Target::Macos);
+    app.file(migration, "let version = 2");
+    assert!(ios.check(&record(Target::Ios)).is_err());
+    assert!(mac.check(&record(Target::Macos)).is_err());
+    app.file(migration, "let version = 1");
+    pin("xyz");
+    assert!(ios.check(&record(Target::Ios)).is_err());
+    assert!(mac.check(&record(Target::Macos)).is_err());
+    pin("abc");
+    app.file("modules/scanner/ios/Scanner.swift", "struct Phone {}");
+    assert!(ios.check(&record(Target::Ios)).is_err());
+    mac.check(&record(Target::Macos)).unwrap();
+}
