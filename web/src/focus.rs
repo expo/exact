@@ -280,8 +280,20 @@ pub(crate) fn runtime(
     }
     if select_text {
         let claim = choose(claims, "r._claim=true;", "");
+        // WebKit places a caret on release after focus has selected the text.
+        // A drag can end outside the mount, so clear the request on the next press too.
         script.push_str(&format!(
-            "function selectTextById(id,key){{focusById(id,key,node=>{{{claim}node.select?.();}});}}\n"
+            "let selectedOnPress;
+for(const type of ['mousedown','mouseup'])r.addEventListener(type,e=>{{
+  const node=selectedOnPress?.deref();
+  selectedOnPress=null;
+  if(type==='mouseup'&&!e.button&&node?.contains(e.target)&&node.matches(':focus'))e.preventDefault();
+}},true);
+function selectTextById(id,key){{focusById(id,key,node=>{{
+  {claim}node.select?.();
+  if(node.select&&node.matches(':active'))selectedOnPress=new WeakRef(node);
+}});}}
+"
         ));
     }
     script.push_if(development, "function warnFocus(id,reason){console.warn('Focus target '+id+' is '+reason+'. Use a visible, unique id inside the mount.');}\n");
