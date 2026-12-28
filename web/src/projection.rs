@@ -499,6 +499,9 @@ pub(crate) fn project_plan<'p>(
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });
+    let visit = optional(page.cold.queued, || {
+        crate::control::large_presses::visit(plan, runner).unwrap_or_default()
+    });
     let recorder = optional(page.cold.picks.is_some(), || {
         crate::control::large_presses::recorder(plan, page.cold)
     });
@@ -508,6 +511,7 @@ pub(crate) fn project_plan<'p>(
         &page.media,
         &page.cold_unread,
         &pressed,
+        &visit,
         &recorder,
         active,
         page.activation_module,

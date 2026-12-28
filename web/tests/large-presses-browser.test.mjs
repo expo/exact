@@ -349,6 +349,48 @@ const asking = source => source.replace('component App:', `source load() -> stri
 
 component App:
   resource note = load() as shape string else empty()`) + nodes(1250);
+// A press moves to another visit. The image, whose action scrolls, and the menu, whose action opens
+// a dialog, run no command before the presses.
+const trips = `routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+
+component App:
+  state n = 0
+  state draft = ""
+  derive from = searchParam(top(nav), "from")
+  action add:
+    n = n + 1
+  action go:
+    nav = push(nav, "/other")
+  action home:
+    nav = push(nav, "/")
+  action look:
+    n = n + 10
+    focus("field")
+  action edit(value: string):
+    draft = value
+  action seen:
+    scrollIntoView("field")
+  action ask:
+    showModal("question")
+  view:
+    column:
+      dialog id="question" aria-label="Question":
+        text "Sure?"
+      image "/none.png" alt="" load=seen width=10 height=10
+      button "Add" press=add contextmenu=ask testId="menu"
+      button "Add" press=add testId="add"
+      button "Look" press=look testId="look"
+      button "Go" press=go testId="go"
+      button "Home" press=home testId="home"
+      if top(nav).name == "home":
+        button "Open" press=go testId="open"
+      input id="field" value=draft input=edit testId="draft" aria-label="Draft"
+      input aria-label="Free" testId="free"
+      text \`\${top(nav).name}\${from} \${n}\` testId="at"
+`;
 // Four pages share this script, which stands in one file.
 const shared = `routes nav:
   tab home "/" render=build
@@ -408,7 +450,7 @@ beforeAll(async () => {
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     range: rangeOnly + filler, kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
     form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
-    commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
+    trips: trips + filler, commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
   })]) {
     const app = join(work, 'app-' + name);
     mkdirSync(app);
@@ -610,6 +652,41 @@ for (const engine of engines) {
       .not.toEqual(['1 0 none', true]);
   }, 60000);
 }
+
+const place = () => document.readyState === 'complete' && [
+  document.querySelector('[data-testid=at]').textContent, navigation.currentEntry.getState().router.stack.length,
+  document.activeElement.dataset.testid ?? null, window.focused ?? 0];
+// Counts how often the field takes the focus.
+const watch = page => page.evaluate(() => {
+  window.focused = 0;
+  document.querySelector('[data-testid=draft]').addEventListener('focus', () => { focused++; });
+});
+for (const engine of engines) test(`${engine}: an early press moves to another page or to a field`, async () => {
+  const run = async (html, early, options) => (await visit(engine, html, early, [], place, options))[0];
+  const {trips} = pages;
+  expect(await run(trips, ['add', 'go'])).toEqual(['other 1', 2, 'go', 0]);
+  expect((await run(trips, ['open'])).slice(0, 2)).toEqual(['other 0', 2]);
+  // A press on the button in the condition counts only as the first one.
+  expect((await run(trips, ['go', 'open'])).slice(0, 2)).toEqual(['other 0', 2]);
+  // The visit of a reload is the one that the document shows, unless visits were made before it.
+  expect((await run(trips, ['add', 'go'], {before: ['add']})).slice(0, 2)).toEqual(['other 1', 2]);
+  const deep = {before: ['go', 'home']};
+  expect((await run(trips, ['add', 'go'], deep)).slice(0, 2)).toEqual(['home 1', 3]);
+  const stale = once(trips, '(here||', '(1||');
+  expect((await run(stale, ['add', 'go'], deep)).slice(0, 2), 'a stale move').toEqual(['other 1', 4]);
+  // The address names another visit than the document.
+  for (const [query, name] of [['?from=mail', 'homemail 0'], ['#field', 'home 0']]) {
+    expect((await run(trips, ['go'], {query})).slice(0, 2), query).toEqual([name, 1]);
+    expect((await run(stale, ['go'], {query})).slice(0, 2), query).toEqual(['other 0', 2]);
+  }
+  expect(await run(trips, [watch, 'look'])).toEqual(['home 10', 1, 'draft', 1]);
+  expect(await run(trips, [watch, 'look', 'look'])).toEqual(['home 20', 1, 'draft', 1]);
+  // A person who has moved on keeps the focus, and the rest of the action still runs.
+  const on = [watch, 'look', page => page.getByTestId('free').click()];
+  expect(await run(trips, on)).toEqual(['home 10', 1, 'free', 0]);
+  const taken = once(trips, 'own===document.body||n.contains(own)?aim:()=>{}', 'aim');
+  expect(await run(taken, on), 'a focus that is taken').toEqual(['home 10', 1, 'draft', 1]);
+}, 120000);
 
 // What a person does with the keyboard, and what the page shows of it.
 const keys = (on, ...keys) => ({on, keys});

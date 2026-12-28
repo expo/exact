@@ -40,9 +40,14 @@ pub(crate) struct Presses {
     pub(crate) kept: BTreeSet<usize>,
     /// Those of them that a loop, a condition or a component holds.
     held: BTreeSet<usize>,
+    /// Those that count only on the visit that the document shows: the action, or a loop or a
+    /// condition around the button, uses the route.
+    routed: BTreeSet<usize>,
     waiting: BTreeMap<usize, &'static str>,
     /// The start changes no loop and no condition, so each element stays what it is.
     still: bool,
+    /// An action of a kept press moves the focus.
+    focuses: bool,
 }
 
 pub(crate) fn presses<'a>(plan: &'a Plan) -> &'a Presses {
@@ -53,15 +58,13 @@ fn sort(plan: &Plan) -> Presses {
     use EventKind::{Change, Input, Press, Submit};
     // The browser can put a value into a field that the start then delivers as an edit.
     let around = others(plan, &[Press, Submit]);
-    let commands = around.iter().any(|i| match i.op {
-        Opcode::Send => !fetched(plan, StrId(i.args[1] as u32)),
-        op => op == Opcode::Command,
-    });
-    let placement = active::placement(plan).collect();
-    let still = settled(plan, placement, &stores(&around));
+    let commands = intrudes(plan);
+    let placement: Vec<_> = active::placement(plan).collect();
+    let trip = routes(plan, placement.clone());
+    let settles = settled(plan, placement, &stores(&around));
     let moving = stores(&others(plan, &[Press, Submit, Input, Change]));
     let mut presses = Presses {
-        still,
+        still: settles && !trip,
         ..Presses::default()
     };
     for (site, node) in plan.nodes.iter().enumerate() {
@@ -71,6 +74,8 @@ fn sort(plan: &Plan) -> Presses {
             continue;
         };
         let tag = crate::projection::nodes::plan_element(plan, &node).map(|(tag, _)| tag);
+        let codes = codes(plan, handler);
+        let held = held(plan, &node);
         let why = if !tag.is_ok_and(|tag| tag == "button" || tag == "label") {
             "it is not a button or label element"
         } else if node.handlers.len > 1 {
@@ -78,21 +83,90 @@ fn sort(plan: &Plan) -> Presses {
         } else if own_control(plan, NodesId(site as u32)) {
             "a control in it has an action of its own"
         } else if commands {
-            "another action of the app runs a command, which can reach any part of the page"
-        } else if !settled(plan, codes(plan, handler), &moving) {
+            "another action of the app can run a command, which can open a dialog or change a field, before this press"
+        } else if !settled(plan, codes.clone(), &moving) {
             "its action needs more than the state that the page shows"
-        } else if !still && held(plan, &node) {
+        } else if !settles && held {
             "it is in a loop, a condition or a component, and a loop or condition of the app needs more than the state that the page shows"
         } else {
             presses.kept.insert(site);
-            if held(plan, &node) {
+            if held {
                 presses.held.insert(site);
             }
+            if held && trip || routes(plan, codes.clone()) {
+                presses.routed.insert(site);
+            }
+            let mut steps = active::walk(plan, codes).into_iter();
+            presses.focuses |= steps.any(|i| i.op == Opcode::Command);
             continue;
         };
         presses.waiting.insert(site, why);
     }
     presses
+}
+
+/// Whether an action that is no press can run a command, or call a module, that closes a button
+/// or changes a field while the kept presses run. The start runs them in one task, together with
+/// the media events of the document and the edits. So a timer, a key or a pointer comes later.
+fn intrudes(plan: &Plan) -> bool {
+    let events = plan.handlers.iter().filter(|h| !later(h.event));
+    let actions = events.map(|h| h.action);
+    let actions = actions.chain(plan.module_events.iter().map(|e| e.action));
+    let codes = actions.flat_map(|action| bodies(plan, action)).collect();
+    active::walk(plan, codes).iter().any(|i| match i.op {
+        Opcode::Send => !fetched(plan, StrId(i.args[1] as u32)),
+        Opcode::Command => !matches!(
+            plan.str(StrId(i.args[0] as u32)),
+            "focus"
+                | "blur"
+                | "selectText"
+                | "scrollIntoView"
+                | "scrollBy"
+                | "copyText"
+                | "haptic"
+                | "preventDefault"
+                | "stopPropagation"
+        ),
+        _ => false,
+    })
+}
+
+/// Whether only a later act of a person sends this event. A press and a submit are kept in turn.
+fn later(event: EventKind) -> bool {
+    use EventKind::*;
+    matches!(
+        event,
+        Press
+            | Submit
+            | Key
+            | Keyup
+            | Keycapture
+            | Dblclick
+            | Contextmenu
+            | Longpress
+            | Hover
+            | Pointerdown
+            | Pointermove
+            | Pointerup
+            | Pointercancel
+            | Wheel
+            | Copy
+            | Cut
+            | Paste
+            | Dragenter
+            | Dragleave
+            | Drop
+    )
+}
+
+/// Whether this code reads or sets the route.
+fn routes(plan: &Plan, codes: Vec<Code>) -> bool {
+    let mut found = false;
+    active::view_inputs(plan, codes, true, |op, id| {
+        found |=
+            matches!(op, Opcode::LoadSlot | Opcode::StoreSlot) && plan.router == Some(SlotsId(id));
+    });
+    found
 }
 
 /// How a large page keeps an early choice of this control, unless the start can give its element
@@ -180,8 +254,9 @@ fn bodies(plan: &Plan, action: ActionsId) -> Vec<Code> {
 }
 
 /// Whether this code does the same once the script has run as it would have done at the press. It
-/// only computes, sets state and sends requests to declared sources, from values that the start
-/// of the script does not replace.
+/// only computes, sets state, moves the focus and sends requests to declared sources, from values
+/// that the start of the script does not replace. The route is one of them on the visit that the
+/// document shows (`Presses::routed`).
 fn settled(plan: &Plan, codes: Vec<Code>, moving: &BTreeSet<u32>) -> bool {
     use Opcode as O;
     let mut settled = active::walk(plan, codes.clone())
@@ -230,16 +305,18 @@ fn declared(plan: &Plan, source: StrId) -> bool {
     fetched(plan, source) && !crate::admission::auth::declared(plan)
 }
 
-/// Whether an instruction with this first operand computes, sets state or sends a request, and
-/// reads only states that the start leaves alone. The start replaces a stored state, the
-/// language and the route. It also gives each resource a new placeholder, so an answer or a
-/// pending flag does not count.
+/// Whether an instruction with this first operand computes, sets state, moves the focus or sends a
+/// request, and reads only the route and states that the start leaves alone. The start replaces a
+/// stored state and the language. It also gives each resource a new placeholder, so an answer or
+/// a pending flag does not count.
 fn stays(plan: &Plan, op: Opcode, id: u32) -> bool {
     use Opcode as O;
     match op {
-        O::Call => Stdlib::from_wire(id as u8).is_some_and(exact_core_eval::calls::pure),
+        O::Call => Stdlib::from_wire(id as u8)
+            .is_some_and(|call| exact_core_eval::calls::pure(call) || moves(call)),
+        O::Command => matches!(plan.str(StrId(id)), "focus" | "selectText"),
         O::LoadSlot => {
-            let chosen = [plan.router, plan.locale, plan.format].contains(&Some(SlotsId(id)));
+            let chosen = [plan.locale, plan.format].contains(&Some(SlotsId(id)));
             !chosen && !plan.slots[id as usize].persist
         }
         O::LoadParam | O::LoadItem | O::LoadIndex | O::LoadBound => true,
@@ -247,6 +324,48 @@ fn stays(plan: &Plan, op: Opcode, id: u32) -> bool {
         O::Refresh => declared(plan, plan.resource(ResourcesId(id)).source),
         op => crate::bindings::keeps(op, id.into()),
     }
+}
+
+/// Whether this call reads its router, or gives the next one, and does nothing else.
+fn moves(call: Stdlib) -> bool {
+    use Stdlib::*;
+    matches!(
+        call,
+        Top | Stack
+            | Depth
+            | Params
+            | Fragment
+            | SearchParam
+            | Push
+            | Replace
+            | Go
+            | Open
+            | Back
+            | Select
+    )
+}
+
+/// The router that the history restores, if it does.
+pub(super) const RESTORED: &str =
+    "(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router";
+
+/// The visit that a document outside admission shows, for the presses that use the route: its
+/// address, and the number that the router gives to the next visit. The history restores another
+/// router if a visit was made in between.
+pub(crate) fn visit(plan: &Plan, runner: &exact_core_engine::DevStyleSnapshot) -> Option<String> {
+    use exact_plan::Value;
+    if presses(plan).routed.is_empty() {
+        return None;
+    }
+    let tab = crate::routes::split::selected_tab(plan, runner)?;
+    let (Value::Record(router), Value::Record(top)) = (tab.router, tab.stack.last()?) else {
+        return None;
+    };
+    let (next, url) = (router.get(2)?.as_number()?, top.get(2)?.as_str()?);
+    let url = crate::sanitize::escape_inline_script(&serde_json::to_string(url).ok()?);
+    Some(format!(
+        "q.at=({RESTORED}??{{next:{next}}}).next==={next}&&{url};"
+    ))
 }
 
 /// Selects what a press belongs to: a button, or something inside one that takes the press itself.
@@ -301,8 +420,9 @@ pub(crate) fn forget(cold: ColdControls) -> &'static str {
 /// the button, and the start can have given its element to another one if a loop or a condition
 /// changes. The number in a key (`k`) names the place in the source. After a press has run, a
 /// button in a loop or a condition can stand for something else or be gone, so its press counts
-/// only if it is the first. The browser has already run a button's own command, so this calls
-/// the action and does not click again.
+/// only if it is the first. A press that uses the route counts only on the visit that the document
+/// showed. The browser has already run a button's own command, so this calls the action and does
+/// not click again. A person who has moved the focus since a press keeps it.
 pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     let media = cold.logged("if(e.call){e(refused);continue;}");
     let presses = presses(plan);
@@ -311,6 +431,22 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     let first = optional(held, || {
         format!("&&!(ran&&/^({})$/.test(at))", places(&presses.held))
     });
+    let (here, visit) = if presses.routed.is_empty() {
+        ("", String::new())
+    } else {
+        (
+            ",here=log.at===location.pathname+location.search+location.hash",
+            format!("&&(here||!/^({})$/.test(at))", places(&presses.routed)),
+        )
+    };
+    let (aim, run) = pick(
+        presses.focuses,
+        (
+            ",aim=focusById,own=document.activeElement",
+            "focusById=own===document.body||n.contains(own)?aim:()=>{};try{n.onclick(e);}finally{focusById=aim;}",
+        ),
+    );
+    let run = if run.is_empty() { "n.onclick(e);" } else { run };
     let same = pick(!presses.still || cold.routed, "&&at===site(k)");
     let button = choose(cold.labelled, ":is(button:enabled,label)", "button:enabled");
     let open = match cold.inert {
@@ -334,7 +470,7 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
         "if(rest.sent){controlRelease(rest.sent);rest.sent=null;}",
     );
     format!(
-        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}){{{ran}{release}n.onclick(e);}}}}{last}}}"
+        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1]{here}{aim};{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}{visit}){{{ran}{release}{run}}}}}{last}}}"
     )
 }
 
@@ -577,9 +713,12 @@ component Put:
       text `${m} ${kept}`
 "#;
 
-    /// The page with an action that runs a command as soon as an image has loaded.
+    /// The page with an action that opens a dialog as soon as an image has loaded.
     fn commanded(source: &str) -> String {
-        source.replace("seen = kept\n", "seen = kept\n    focus(\"add\")\n")
+        let dialog = "      dialog id=\"ask\" aria-label=\"Ask\":\n        text \"Sure?\"\n";
+        source
+            .replace("seen = kept\n", "seen = kept\n    showModal(\"ask\")\n")
+            .replace("    column:\n", &format!("    column:\n{dialog}"))
     }
 
     /// Lines of text that compression cannot halve.
@@ -761,12 +900,24 @@ component App:
             lines(report),
             ["press=copy", "press=more"].map(|t| line(&source, t))
         );
-        // A command can open a dialog in front of a button or change a field.
-        let command = commanded(&source);
-        let (html, built) = publish(&command);
-        let report = &built.result["control_needs"]["index.html"]["early_presses"];
-        assert_eq!(report["kept"], false);
-        assert!(!html["index.html"].contains("function drain("));
+        // A command can open a dialog in front of a button or change a field, unless it moves the
+        // focus or runs only when a person acts again.
+        for (command, kept) in [
+            (commanded(&source), false),
+            (
+                source.replace("seen = kept\n", "seen = kept\n    focus(\"add\")\n"),
+                true,
+            ),
+            (
+                commanded(&source).replace("load=loaded", "contextmenu=loaded"),
+                true,
+            ),
+        ] {
+            let (html, built) = publish(&command);
+            let report = &built.result["control_needs"]["index.html"]["early_presses"];
+            assert_eq!(report["kept"], kept);
+            assert_eq!(html["index.html"].contains("function drain("), kept);
+        }
     }
 
     /// The page as it is written if its size counts as large, or as small.
@@ -901,7 +1052,7 @@ component App:
     }
 
     #[test]
-    fn a_button_that_uses_the_route_waits_for_the_script() {
+    fn a_button_that_uses_the_route_counts_on_the_visit_that_the_page_shows() {
         let source = r#"routes nav:
   tab home "/"
   notfound
@@ -915,20 +1066,34 @@ component App:
     nav = select(nav, "home")
   action keep:
     tabs = nav.tabs.length
+  action leave:
+    nav = reset(nav, "/")
   view:
     column:
       button "Add" press=add
       button "Home" press=home
       button "Keep" press=keep
+      button "Leave" press=leave
       text `${n} ${tabs}`
+      if top(nav).name == "home":
+        button "Here" press=add
 "#;
         let source = source.to_owned() + &text(600);
-        let (_, built) = publish(&source);
+        let (files, built) = publish(&source);
         let report = &built.result["control_needs"]["index.html"]["early_presses"];
-        assert_eq!(
-            lines(report),
-            ["press=home", "press=keep"].map(|t| line(&source, t))
-        );
+        assert_eq!(lines(report), [line(&source, "press=leave")]);
+        let html = &files["index.html"];
+        assert!(html.contains(".next===1&&\"/\";"));
+        let sites = |at: &str| {
+            let (_, sites) = html.split_once(at).unwrap();
+            sites.split_once(')').unwrap().0.split('|').count()
+        };
+        assert_eq!((sites("/^n?("), sites("(here||!/^(")), (4, 3));
+        // A page without such a button names no visit.
+        let plain = source.replace("nav = select(nav, \"home\")", "n = 0");
+        let plain = plain.replace("tabs = nav.tabs.length", "tabs = 1");
+        let plain = plain.replace("if top(nav).name == \"home\"", "if n < 9");
+        assert!(!publish(&plain).0["index.html"].contains("q.at="));
     }
 
     #[test]
