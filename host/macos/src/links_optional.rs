@@ -1145,8 +1145,10 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 typealias MacTitleCell = NSButtonCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }
 "#);
+    swift_sources!(swift; button_face && selected.button_shape => [include_str!("../swift/ButtonShape.swift")]
+        else "typealias MacShapedCell = MacTitleCell\n");
     swift_sources!(swift; button_face && selected.shrinking_titles => [include_str!("../swift/ButtonFit.swift")]
-        else r#"@inline(__always) func newMacButtonCell() -> NSButtonCell { MacTitleCell(textCell: "") }
+        else r#"@inline(__always) func newMacButtonCell() -> NSButtonCell { MacShapedCell(textCell: "") }
 @inline(__always) func shrinkMacTitle(_: MacButtonFace, _: Snapshot, _: UInt32) {}
 "#);
     if selected.material && selected.native_hints {

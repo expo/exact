@@ -598,6 +598,8 @@ final class MacButtonFace: SceneBitmapView {
   override func isAccessibilityElement() -> Bool { false }
 }
 
+@inline(__always) private func macButtonFocus<T>(_: T) -> Bool { false }
+
 @MainActor @inline(__always) private func drawMacButtonCell<T: SceneBitmapView>(_ face: T) {
   guard let face = face as? MacButtonFace else { return }
   face.cell.draw(withFrame: face.bounds, in: face)
@@ -636,6 +638,7 @@ class SceneControlView: MacInterestControl {
   override var focusRingMaskBounds: NSRect { bounds }
 
   override func drawFocusRingMask() {
+    if let face, macButtonFocus(face) { return }
     if face?.faceSpec.circle == true {
       NSBezierPath(ovalIn: bounds).fill()
       return

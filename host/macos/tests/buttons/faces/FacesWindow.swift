@@ -66,13 +66,19 @@ extension ExactMacAppDelegate {
       expect(contrast >= 4.5, "\(state) has a label with contrast \(contrast)")
     }
     /// The face draws as the system button does, at the size that button wants.
-    var destructive = true
+    var stepIndex = 0
     func check(
       _ name: String, title: NSAttributedString? = nil, bezel: NSColor? = nil,
       size: NSControl.ControlSize = .regular, pressed: Bool = false, fits: Bool = true
     ) {
       let view = face(name)
       let box = control(name)
+      let destructive = stepIndex == 0
+      let shaped = name == "known" && stepIndex < 2
+      if #available(macOS 26.0, *) {
+        reference.borderShape =
+          shaped ? (stepIndex == 0 ? .capsule : .roundedRectangle) : .automatic
+      }
       reference.hasDestructiveAction = name == "app" && destructive
       if name == "app" {
         let probe = NSButton()
@@ -88,7 +94,7 @@ extension ExactMacAppDelegate {
       reference.title = view.cell.title
       if let title { reference.attributedTitle = title }
       reference.bezelColor = box.isDisabled ? nil : bezel
-      reference.isEnabled = !box.isDisabled || bezel == nil
+      reference.isEnabled = !box.isDisabled || (bezel == nil && !shaped)
       reference.highlight(pressed)
       reference.frame = NSRect(origin: NSPoint(x: -400, y: 0), size: view.bounds.size)
       window.layoutIfNeeded()
@@ -111,6 +117,17 @@ extension ExactMacAppDelegate {
       let image = view.layer!.contents as! CGImage
       let drawn = image.dataProvider!.data! as Data
       box.setPressed(false)
+      if #available(macOS 26.0, *), shaped {
+        expect(view.bounds.size == CGSize(width: 96, height: 32))
+        let focus = macDrawBitmap(box.bounds.size, 2) { _ in box.drawFocusRingMask() }!
+        let mask = macDrawBitmap(box.bounds.size, 2) { _ in reference.drawFocusRingMask() }!
+        expect(focus.dataProvider!.data! as Data == mask.dataProvider!.data! as Data, "focus mask")
+        if stepIndex == 0 {
+          reference.borderShape = .automatic
+          expect(drawn != native(), "capsule kept the default outline")
+          reference.borderShape = .capsule
+        }
+      }
       expect(drawn == native(), "\(state) differs from the system's button")
       if let bezel, title == nil, !pressed, !box.isDisabled { checkInk(image, bezel, state) }
     }
@@ -210,6 +227,14 @@ extension ExactMacAppDelegate {
       }
     }
     let app: [UInt32] = [0x0b6b3a, 0x7fe0a8]
+    let beforeReturn = control("plain").accessibilityLabel()
+    let enter = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false,
+      keyCode: 36)!
+    expect(!window.performKeyEquivalent(with: enter), "Return took a default action")
+    expect(control("plain").accessibilityLabel() == beforeReturn, "Return pressed Delete")
     let steps: [[UInt32]] = [[0xfde047, 0x7a1fa2], [0x7a1fa2, 0xfde047], app]
     for (step, around) in steps.enumerated() {
       reference.controlSize = step == 0 ? .small : .regular
@@ -249,6 +274,7 @@ extension ExactMacAppDelegate {
           check("prominent", bezel: near, pressed: pressed)
           check("filled", bezel: near, pressed: pressed)
           check("app", bezel: own, pressed: pressed)
+          if #available(macOS 26.0, *) { check("known", pressed: pressed, fits: false) }
           check("inner", bezel: own, pressed: pressed)
         }
         check("bordered")
@@ -264,11 +290,12 @@ extension ExactMacAppDelegate {
         press("lock")
         check("prominent", bezel: near)
         check("app", bezel: own)
+        if #available(macOS 26.0, *) { check("known", fits: false) }
         press("lock")
         check("prominent", bezel: near)
         capture("step\(step)-\(dark ? "dark" : "light")")
       }
-      destructive = false
+      stepIndex += 1
       press("recolour")
     }
     window.appearance = NSAppearance(named: .aqua)

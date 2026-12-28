@@ -89,6 +89,15 @@ On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
 
+Use `button "Known" buttonStyle="bordered" -exact-corner-style="capsule" press=mark` for a capsule with native press and focus feedback. A plain or borderless button has no bezel to reshape.
+
+| `-exact-corner-style` on a bordered or prominent button | iOS | macOS 26 or later | Earlier macOS |
+| --- | --- | --- | --- |
+| Omitted or `dynamic` | System corners | Automatic | System push bezel |
+| `small`, `medium`, `large` | Named size | Rounded rectangle | System push bezel |
+| `capsule` | Capsule | Capsule | System push bezel |
+| `circle` with one symbol | Circle | Circle | Circle |
+
 On iOS and macOS, `-exact-corner-style="circle"` gives a native button with a single symbol a natural size that is as wide as it is high:
 
 ```contract

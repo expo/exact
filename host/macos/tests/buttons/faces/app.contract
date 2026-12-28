@@ -12,6 +12,7 @@ component App:
   view:
     column width=1000 height=800 padding=16 gap=8 align-items="flex-start":
       row gap=8:
+        button "Known" press=grade testId="known" disabled=off width=96 height=32 buttonStyle="bordered" -exact-corner-style=(step == 0 ? "capsule" : step == 1 ? "medium" : "dynamic")
         button "Grade" testId="grade" press=grade
         button "Recolour" testId="recolour" press=recolour
         button "Lock" testId="lock" press=lock

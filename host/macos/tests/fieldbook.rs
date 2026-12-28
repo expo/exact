@@ -1001,8 +1001,21 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
             "component App:\n  view:\n    button \"Go\" {attr}\n"
         ));
         check_accent(&links, false, attr);
+        assert!(!links.contains("button.borderShape"));
+        assert!(!links.contains("button.hasDestructiveAction"));
         assert!(!links.contains("NSGlassEffectView"));
     }
+    let shaped = emit(
+        r#"component App:
+  view:
+    button "Known" buttonStyle="bordered" -exact-corner-style="capsule"
+"#,
+    );
+    assert!(shaped.contains("button.borderShape"));
+    assert!(!shaped.contains("button.hasDestructiveAction"));
+    let destructive = emit("component App:\n  view:\n    button \"Delete\" destructive=true\n");
+    assert!(destructive.contains("button.hasDestructiveAction"));
+    assert!(!destructive.contains("button.borderShape"));
     for (name, bezel) in [
         ("filled", "accent"),
         ("bordered-prominent", "accent"),

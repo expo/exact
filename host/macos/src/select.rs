@@ -538,6 +538,9 @@ selection_flags! {
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
         shrinking_titles: true from exact_core_plan::shrinking_titles(plan),
+        button_shape: true derived(base.button_face && plan.nodes.iter().any(|node|
+            exact_core_plan::button(plan, &node) && exact_core_plan::node_bindings(plan, &node)
+                .any(|b| b.written && b.is_style(StyleId::ControlCornerStyle)))),
         button_accent: true derived(base.button_face && uses_button(plan, "push-accent")),
         button_tint: true derived(base.button_face
             && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent"))
