@@ -36,6 +36,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-defer-system-gestures" => Some(
             "iOS only. The active controller asks the system to defer gestures on these edges. Use `none` to cancel an ancestor's request.",
         ),
+        "navigationFullSizeContent" => Some(
+            "Android only. Write `navigationFullSizeContent=\"true\"` beside `navigationKey` on the page of a sheet whose route line has `modal` and `detents`. At a stop as tall as the window, such as `large`, the sheet starts at the top of the screen, and the page starts below the status bar. iOS, macOS and the web accept it without effect.",
+        ),
         "-exact-type-select" => Some(
             "On a macOS workspace table's selection button, `-exact-type-select=w.reading` supplies the string AppKit matches when typing. The cell text and accessible name stay unchanged. An empty or omitted reading uses column text.",
         ),

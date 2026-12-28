@@ -10,7 +10,7 @@ pub(crate) use cell::value_row;
 pub(crate) mod count;
 mod inputs;
 mod inset;
-pub(crate) use inset::{list_space, section_bottoms, sheet, CARD_INSET};
+pub(crate) use inset::{list_space, section_margins, sheet, CARD_INSET};
 use inset::{look, Look};
 mod lines;
 mod messages;
@@ -593,16 +593,9 @@ fn section(
             .and_then(|label| messages::conditional_label(label, spaces, declaration_arms))
     };
     let header = conditional(headers, None);
-    if !plain && list.windowed && header.is_some() {
-        return err(
-            "lower-grouped-list",
-            "in a `virtualized` list, put a `text` in every case of the `header` or remove `virtualized`",
-            headers[0].span(),
-        );
-    }
     // `list_space` puts the extra space above the first bare card on the list,
     // outside the scope of a loop or condition that supplies the first section.
-    if list.look.compact && position.is_none() && header.is_some() {
+    if !list.windowed && list.look.compact && position.is_none() && header.is_some() {
         return err(
             "lower-grouped-list",
             "in a `compact` list that starts with a loop or condition, put a `text` in every case of the `header` or remove `compact`",
@@ -673,6 +666,13 @@ fn section(
             attr(side, value, span)
         };
         let header_shown = if header.is_some() && !fixed_top {
+            if footer_shown.is_some() {
+                return err(
+                    "lower-grouped-list",
+                    "when a `virtualized` section has both a conditional `header` and a conditional `footer`, set `margin-top` or `margin-bottom` on the `section` so adjacent slots can share the gap",
+                    span,
+                );
+            }
             Some(shown(&headers[0], "header", "top")?)
         } else {
             None
