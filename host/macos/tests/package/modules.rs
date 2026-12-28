@@ -545,7 +545,7 @@ pub(super) fn check_app_modules(cache: &Path) {
         app.join("app.json"),
         r#"{
         "app":{"id":"org.example.launchparts","name":"LaunchParts"},
-        "modules":["sample-panel","later-panel"],
+        "modules":["sample-panel","route-panel"],
         "launch":["reader","gate"],
         "host":{"macos":{"resources":[{"from":"sample","to":"Resources/Example/data.txt"}]}}
     }"#,

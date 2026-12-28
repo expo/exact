@@ -994,7 +994,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             || (account.is_none() && bytes.is_empty())
             || !has_kept_declared(&self.plan)
         {
-            return self.open_with_seed(url, None);
+            let canonical = self.open_with_seed(url, None)?;
+            // A window may restore a selection even if no resource declares `keep`.
+            #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+            if let Some(key) =
+                account.filter(|key| !key.is_empty() && self.plan.has_restoration_state())
+            {
+                self.kept.get_or_insert_with(Default::default).image =
+                    KeptImage::for_account(key.to_owned());
+            }
+            return Ok(canonical);
         }
         // A refused first frame retries without stored answers. An account still
         // needs its own empty image for subsequent writes.
@@ -1012,10 +1021,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         // Retain unchanged resources without marking the image dirty at open.
         if let Some(image) = image {
-            self.kept = Some(Box::new(KeptStore {
-                image,
-                ..KeptStore::default()
-            }));
+            self.kept.get_or_insert_with(Default::default).image = image;
         }
         Ok(canonical)
     }
@@ -1190,6 +1196,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_live_reads)]
         session.show_feeds(self.window_page().hidden, self.window_page().has_focus);
         self.session = Some(session);
+        #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+        self.remember_window_defaults();
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
             self.drag_owner = Some(drag::Owner::default());

@@ -1170,7 +1170,20 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
     let covered = r"next: \.presentedViewController";
     assert_eq!(source.matches(covered).count(), 1);
     let own_only = source.replace(covered, "next: { _ in nil }");
-    for (name, source, passes) in [("sdk", &source, true), ("own", &own_only, false)] {
+    let strong = source.replace(
+        "weak var scene: UIWindowScene?",
+        "var scene: UIWindowScene?",
+    );
+    let reserved = source.replace(
+        "perform(scene)",
+        "host.requests[call.requestId]?.presenting = true\n      perform(scene)",
+    );
+    for (name, source, passes) in [
+        ("sdk", &source, true),
+        ("own", &own_only, false),
+        ("strong", &strong, false),
+        ("reserved", &reserved, false),
+    ] {
         fs::write(dir.path().join("ExactSDK.swift"), source).unwrap();
         output(
             swift()

@@ -5909,9 +5909,9 @@ provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.
 
-This grant adds no launch code. A stopped app still needs
-[PushKit registration at launch](https://developer.apple.com/documentation/pushkit/pkpushregistry)
-and a host that reports the call to CallKit. Exact 3 refuses `device.calls-push`.
+To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
+It uses `app.launch` and `device.calls-push` to register with PushKit before
+the first window opens. Keep `device.calls` on the transport.
 
 ### Continue audio playback on iOS
 

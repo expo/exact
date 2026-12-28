@@ -831,3 +831,20 @@ fn system_audio_needs_only_its_mac_purpose() {
     app.file("app.json", &doc.to_string());
     assert!(release().unwrap_err().contains(name));
 }
+
+#[test]
+fn ios_calls_push_requires_a_selected_transport_and_receiver() {
+    let doc = serde_json::json!({"grants":["media.microphone","device.calls","device.calls-push"]});
+    let mut selected = BTreeSet::new();
+    for name in ["media.microphone", "device.calls", "device.calls-push"] {
+        assert!(check_ios_background(&doc, &selected).is_err());
+        selected.insert(GrantSpec::Capability { name: name.into() });
+    }
+    check_ios_background(&doc, &selected).unwrap();
+    let missing = serde_json::json!({"grants":["device.calls-push"]});
+    let error = check_ios_background(&missing, &selected).unwrap_err();
+    assert!(
+        error.contains("app.json") && error.contains("device.calls "),
+        "{error}"
+    );
+}

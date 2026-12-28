@@ -107,6 +107,7 @@ class PackHost(unittest.TestCase):
             pack.stage_module_guide(root, tracked)
             guide = root / "examples/modules/AUTHORING.md"
             self.assertTrue(guide.is_file())
+            self.assertTrue((guide.parent / "packages/calls/README.md").is_file())
             for doc in (root / "examples").rglob("*.md"):
                 for ref in re.findall(r"\]\(((?:\.\./|schema/)[^)]+)\)", doc.read_text(encoding="utf-8")):
                     self.assertTrue((doc.parent / ref.split("#")[0]).exists(), (doc, ref))
@@ -214,7 +215,7 @@ class PackHost(unittest.TestCase):
             (kit / "recipe").write_text("a" * 64)
             pack.stage_android(core, kit, "expected")
             self.assertEqual((core / "bin/android/contract").read_text(), "contract")
-            for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
+            for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh", "android/hybrid/host-sources.sh",
                          "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
                          "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh", "android/hybrid/icons.sh",
                          "android/hybrid/consumer_rules.py",
