@@ -1462,3 +1462,39 @@ fn account_archive_folders_distinguish_stream_rows_and_readers_on_both_hosts() {
     });
     assert_eq!(distinct, [choices.len(); 2], "{paths:?}");
 }
+
+#[test]
+fn password_products_select_a_native_sheet_and_no_callback_scheme() {
+    let app = account_app(true);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["auth"] = serde_json::from_str(include_str!(
+        "../../../../contract/tests/fixtures/account/password-auth.json"
+    ))
+    .unwrap();
+    manifest["auth"]["tokenRequest"] = serde_json::json!({
+        "format":"json", "usernameField":"email", "subjectField":"user.id", "headers":{"apikey":"public-key"}
+    });
+    fs::write(&path, manifest.to_string()).unwrap();
+    let plan = collection(app.path()).unwrap();
+    for (ios, field) in [
+        (true, "isSecureTextEntry = true"),
+        (false, "NSSecureTextField"),
+    ] {
+        let account = select_for(app.path(), &plan, ios).unwrap().unwrap();
+        assert_eq!(account.callback_scheme(), None);
+        let (line, grant) = account.record.split_once('\n').unwrap();
+        assert_eq!(grant, "auth.access_token");
+        let json = line.strip_prefix("password ").unwrap();
+        let config: exact_auth_oauth::AuthConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.grant, exact_auth_oauth::Grant::Password);
+        assert_eq!(
+            serde_json::to_value(config.token_request).unwrap(),
+            manifest["auth"]["tokenRequest"]
+        );
+        let swift = hooks(&account.record, false, &mut String::new(), ios);
+        assert!(swift.contains(field));
+        assert!(!swift.contains("startAuthSignIn("));
+    }
+}
