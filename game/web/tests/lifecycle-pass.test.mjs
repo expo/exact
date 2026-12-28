@@ -96,7 +96,7 @@ const seeds = [
   ['storedRefusals', 'pages', 'report(String(keeper.error))', 'options.onError?.(String(keeper.error))', /reaches its sink|sink reports each/],
   ['storedRefusals', 'pages', 'if (keeper.holding) report(keeper.holding);', '', /reaches its sink/],
   ['storedRefusals', 'pages', 'report(started.storeError)', 'options.onError?.(started.storeError)', /reaches its sink|sink reports each/],
-  ['storedRefusals', 'store', 'await storage.putRefused(config.save, identityOf(storedBlob.subarray(4)), storedBlob);', '', /a load refusal is kept aside before the fresh world/],
+  ['storedRefusals', 'store', 'await storage.putRefused(config.save, identityOf(storedBlob), storedBlob);', '', /a load refusal is kept aside before the fresh world/],
   ['storedRefusals', 'store', 'if (holding) report(holding);', 'if (holding) throw Error(holding);', /cannot be kept still opens/],
   ['storedRefusals', 'store', "const forget = () => enqueue(() => write(null, settings(), config.save, true));", "const forget = () => enqueue(async () => { await write(null, settings(), config.save, true); await storage.dropRefused(config.save); });", /leaves the kept copy/],
   ['fatalRejections', 'host', 'reason?.reported || ', ''],
