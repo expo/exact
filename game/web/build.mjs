@@ -249,7 +249,7 @@ export function withoutTimestamps(source) {
 export function withoutCompute(source, checkRing = true) {
   const out = withoutFlag(source, 'computeCommands', 'COMPUTE');
   if (checkRing) assert(!/createComputePipelineAsync|beginComputePass|dispatchWorkgroups|BufferReadback|CreateTextureViewMip|StorageReadWrite|STORAGE_BINDING/.test(out), 'a compute gate was not removed; fix: guard compute code behind computeCommands');
-  else assert(!/STORAGE_BINDING|commandReaders\[3[1-9]\]/.test(out), 'a compute reader gate was not removed; fix: guard compute readers behind computeCommands');
+  else assert(!/STORAGE_BINDING|commandReaders\[3[1-9]\]|texture-formats-tier1/.test(out), 'a compute gate was not removed; fix: guard compute readers and storage formats behind computeCommands');
   return out;
 }
 /** Declares gates before authored seams, retaining each deletion-equivalent variant. */
@@ -258,7 +258,7 @@ export function gateSeams(sources, game, sound, assets, bridge = false, warmup =
   for (const id of ['./worker.mjs', './ring/ring.mjs']) {
     if (!warmup && sources[id]) sources[id] = withoutWarmup(sources[id]);
   }
-  const bare = { sound: {}, assets: {}, embed: {}, gamepad: {}, osText: {}, timestamps: {} }, names = ['./host.mjs', './worker.mjs'], osText = !!game.osText;
+  const bare = { sound: {}, assets: {}, embed: {}, gamepad: {}, osText: {}, timestamps: {}, compute: {} }, names = ['./host.mjs', './worker.mjs'], osText = !!game.osText;
   for (const name of names) {
     bare.sound[name] = soundGate(withoutGate(sources[name], 'SOUND'), false, assets, !!game.embed, bridge, !!game.gamepad, osText);
     bare.assets[name] = soundGate(withoutAssets(sources[name]), sound, false, !!game.embed, bridge, !!game.gamepad, osText);
@@ -266,12 +266,12 @@ export function gateSeams(sources, game, sound, assets, bridge = false, warmup =
     bare.gamepad[name] = soundGate(withoutGate(sources[name], 'GAMEPAD'), sound, assets, !!game.embed, bridge, false, osText);
     bare.osText[name] = soundGate(withoutGate(sources[name], 'OS_TEXT'), sound, assets, !!game.embed, bridge, !!game.gamepad, false);
     bare.timestamps[name] = soundGate(withoutTimestamps(sources[name]), sound, assets, !!game.embed, bridge, !!game.gamepad, osText);
+    bare.compute[name] = soundGate(withoutCompute(sources[name], false), sound, assets, !!game.embed, bridge, !!game.gamepad, osText);
     sources[name] = soundGate(sources[name], sound, assets, !!game.embed, bridge, !!game.gamepad, osText);
   }
   for (const variant of [sources, ...Object.values(bare)]) pageSeams(variant, game);
   for (const kind of Object.keys(bare)) for (const name of names) bare[kind][name] = [sources[name], bare[kind][name]];
   if ('./ring/ring.mjs' in sources) bare.timestamps['./ring/ring.mjs'] = [sources['./ring/ring.mjs'], withoutTimestamps(sources['./ring/ring.mjs'])];
-  bare.compute = {};
   if ('./ring/ring.mjs' in sources) bare.compute['./ring/ring.mjs'] = [sources['./ring/ring.mjs'], withoutCompute(sources['./ring/ring.mjs'])];
   if ('./ring/command-reader.mjs' in sources) bare.compute['./ring/command-reader.mjs'] = [sources['./ring/command-reader.mjs'], withoutCompute(sources['./ring/command-reader.mjs'], false)];
   return bare;

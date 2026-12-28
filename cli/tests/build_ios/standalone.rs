@@ -330,6 +330,17 @@ fn a_module_launch_links_with_the_sdk_unless_it_needs_background_tasks() {
     );
     let packed = mobile(&probe, &args, false);
     assert_eq!(packed["result"]["module_link"], true, "{packed}");
+    let spotlight = mobile(
+        &fixtures.join("spotlight"),
+        &args.replace(" --plan", ""),
+        false,
+    );
+    assert_eq!(spotlight["exit_code"], 1, "{spotlight}");
+    let message = spotlight["findings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("app.spotlight needs a standalone iOS"),
+        "{message}"
+    );
 }
 
 #[test]

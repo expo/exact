@@ -585,8 +585,8 @@ impl Native {
         #[cfg(feature = "providers")] views: &views::Registry,
     ) -> Result<Self, String> {
         let applying: LazyCell<Rc<Cell<bool>>> = LazyCell::default();
-        let edit =
-            (c.kind == Kind::Field).then(|| FieldEdit::new(c.target, serial.clone(), tx.clone()));
+        let edit = (c.kind == Kind::Field)
+            .then(|| FieldEdit::new(c.target, serial.clone(), tx.clone(), mounts));
         let target = c.target;
         let motion = tx.clone();
         #[cfg(feature = "context-menus")]
@@ -660,7 +660,6 @@ impl Native {
                 let field = hints::new();
                 let editor = edit.as_ref().unwrap();
                 let observe = editor.observe(tx.clone(), field.upcast_ref(), applying.clone());
-                let changed = editor.changed(applying.clone());
                 field.connect_preedit_changed(move |_, text| observe(text));
                 let (weak, writes) = (Rc::downgrade(editor), applying.clone());
                 field.buffer().connect_insert_text(move |b, at, text| {
@@ -672,11 +671,7 @@ impl Native {
                     b.stop_signal_emission_by_name("insert-text");
                     b.insert(at, &text[..fits]);
                 });
-                field.buffer().connect_changed(move |b| {
-                    fields::keep_language(b);
-                    let (start, end) = b.bounds();
-                    changed(b.text(&start, &end, true).into());
-                });
+                editor.watch_buffer(&field.buffer(), applying.clone());
                 ScrolledWindow::builder()
                     .child(&field)
                     .has_frame(true)

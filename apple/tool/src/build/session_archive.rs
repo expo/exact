@@ -29,6 +29,7 @@ pub(super) struct SessionArchive {
     pub app_secrets: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub search_tokens: bool,
     pub keyboard_context: bool,
     pub suggestions: bool,
     pub inset_clip: bool,
@@ -112,6 +113,7 @@ impl SessionArchive {
             app_secrets: false,
             select_control: crate::selection::select_control(plan, false, false),
             live_options: exact_core_plan::select_mounts(plan).next().is_some(),
+            search_tokens: exact_core_plan::search_tokens(plan),
             keyboard_context: crate::selection::keyboard_context(plan),
             suggestions: crate::selection::suggestions(plan),
             inset_clip: exact_core_plan::inset::inset_clip(plan),
@@ -275,6 +277,7 @@ impl SessionArchive {
             (self.pointer_samples, "-samples", "exact_pointer_samples"),
             (self.context_events, "-context", "exact_context_events"),
             (self.select_control, "-select", "exact_select_control"),
+            (self.search_tokens, "-tokens", "exact_search_tokens"),
             (self.live_options, "-live-options", "exact_live_options"),
             (
                 self.keyboard_context,

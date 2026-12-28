@@ -372,6 +372,7 @@ fn every_page_continues_its_colour_and_only_a_bar_follows_it() {
         let painted = sheets || pages;
         assert_eq!(output.contains("func applyFitSheetGround"), painted);
         assert_eq!(output.contains("func routeGround(_ host"), painted);
+        assert_eq!(output.contains("func sheetMaterial("), sheets);
         assert_eq!(output.contains("func stackGround(_ host"), pages);
         assert_eq!(output.contains("func syncClock(_ screen"), pages);
         assert_eq!(output.contains("class ClockScreen: LaunchScreen"), pages);

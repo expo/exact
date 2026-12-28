@@ -150,6 +150,28 @@ fn swift_dispatch_preserves_underscores_in_argument_types() {
 }
 
 #[test]
+fn swift_byte_argument_uses_a_call_label_for_a_keyword() {
+    let bindings = meter_bindings("module:\n  async echo(self: bytes) -> bytes\n");
+    assert!(
+        bindings.contains("LocalMeter_EchoArgs(self: try await"),
+        "{bindings}"
+    );
+}
+
+#[test]
+fn swift_checks_cancellation_between_the_bytes_and_the_provider() {
+    let bindings = meter_bindings("module:\n  async store(image: bytes) -> string\n");
+    let (_, after) = bindings
+        .split_once("try await ExactByteLayout.argument(")
+        .unwrap_or_else(|| panic!("{bindings}"));
+    let (before, _) = after.split_once("provider.store(").unwrap();
+    assert!(
+        before.contains("try Swift.Task.checkCancellation()"),
+        "{bindings}"
+    );
+}
+
+#[test]
 fn swift_checks_cancellation_before_encoding_a_task_record_with_bytes() {
     let bindings =
         meter_bindings("type Task = { payload: bytes }\nmodule:\n  async read() -> Task\n");
@@ -561,12 +583,14 @@ typealias SceneNativeEvent = ExactNativeAction
       let reply = try await LocalOneInvoke(module, "report", context, input)
       try checkRecord(reply, Data(report.utf8))
     }
-    let echo = try await LocalOneInvoke(module, "echo", context, Data(#"{"value":"YWJj"}"#.utf8))
+    let echo = try await LocalOneInvoke(module, "echo", context, Data(#"{"value":"YWJj","extra":1}"#.utf8))
     precondition(String(decoding: echo, as: UTF8.self) == #""YWJj""#)
-    do {
-      _ = try await LocalOneInvoke(module, "echo", context, Data(#"{"value":"AB=="}"#.utf8))
-      fatalError("noncanonical base64 was accepted")
-    } catch {}
+    for invalid in [#"{"value":"AB=="}"#, #"{"value":null}"#, "{}"] {
+      do {
+        _ = try await LocalOneInvoke(module, "echo", context, Data(invalid.utf8))
+        fatalError("invalid bytes were accepted")
+      } catch ModuleCallError.declaredRefusal {}
+    }
     let sdk = ExactSDKHost(anchor: host)
     let owner = module.context
     let request = CallContext(sessionId: 1, generation: 7, owner: 1, requestId: 2, origin: .userGesture, userActivation: true, foreground: true)
