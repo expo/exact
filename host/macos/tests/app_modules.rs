@@ -296,3 +296,18 @@ fn review_undo() -> exact_apple_tool::Result<()> {
         ],
     )
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs TipKit in an AppKit window"]
+fn inline_tip() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-alerts/inline-tip"),
+        &["InlineTip"],
+        &[
+            "modules/inline-tip/apple/Lesson.swift",
+            "modules/inline-tip/macos/Tip.swift",
+            "Check.swift",
+        ],
+    )
+}

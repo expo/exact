@@ -1,0 +1,5 @@
+module:
+  view inline-tip:
+    prop lesson: string
+    event browse()
+    event dismissed()

@@ -1,0 +1,17 @@
+use inline-tip from "local/inline-tip"
+
+component App:
+  state retired = false persist
+  state opened = 0
+  action retire:
+    retired = true
+  action browse:
+    retired = true
+    opened = opened + 1
+  view:
+    column:
+      text "Collection" testId="collection"
+      if !retired:
+        inline-tip(lesson="browse-decks", browse=browse, dismissed=retire, width="100%", min-height=1)
+      button "Add" press=browse
+      text `Opened ${opened}` testId="opened"
