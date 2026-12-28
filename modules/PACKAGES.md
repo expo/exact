@@ -159,8 +159,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
-`contract-ts-press`. Streams, views, `getSupportedFormats` and `exitReasons`
-also stay in Contract. On iOS,
+`contract-ts-press`. Use a Contract resource for streams and reads such as
+`getSupportedFormats` and `exitReasons`. Importing one in `app.ts` reports
+`contract-module-kind`. Views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
@@ -976,8 +977,9 @@ test "The network returns within one frame":
 
 On Android 11 and later, `exitReasons()` gives the system's records of how the
 app's earlier processes ended: at most 16, newest first. They are ready at
-launch. On Android 10 the list is empty. The call sends nothing anywhere and
-needs no permission.
+launch. The list is empty on Android 10 or if the activity manager is
+unavailable. A missing record proves nothing about how a process ended.
+The call sends nothing anywhere and needs no permission.
 
 The system keeps a record for several launches, so remember which ones the app
 has handled. This app counts the crashes since the person last pressed Done:
@@ -1013,12 +1015,14 @@ component App:
 | `"native-crash"` | Native code crashed |
 | `"not-responding"` | The app did not respond, and the system or the person closed it |
 | `"memory"` | The device ran out of memory, or the app used too much |
-| `"system"` | The system ended it for another reason, such as a changed permission |
-| `"user"` | The person swiped the app away or stopped it in Settings. Before Android 14, an update of the app also counts here. |
+| `"system"` | Android changed a permission, stopped the user account running the app (`REASON_USER_STOPPED`) or ended the process for another system reason |
+| `"user"` | Android recorded `REASON_USER_REQUESTED`, for example when a swipe removed the task or a force stop ended the app. Before Android 14, an update or a component state change can also count here. |
 | `"other"` | The app ended itself, or the reason is unknown |
 
-Some devices cannot report a lack of memory. They give `"system"` with the
-detail `"SIGKILL"`.
+The [Android reason codes](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_USER_REQUESTED)
+cannot distinguish a force stop in Settings from `am force-stop`. A swipe
+that leaves the process running produces no exit record. Some devices
+cannot report a lack of memory. They give `"system"` with the detail `"SIGKILL"`.
 
 An app that also runs on other platforms reads the records in a component
 that [only Android shows](#call-a-package-on-some-platforms-only). `exact

@@ -4,7 +4,7 @@
 //! The TypeScript walk matches the bake's `usedPackages`
 //! (`js/bake/src/typescript.mjs`).
 
-use super::{Loader, Package};
+use super::{uses::contract_only, Loader, Package};
 #[cfg(feature = "ts-imports")]
 use crate::resolve::lexical;
 use crate::resolve::{resolve_view_in, resolve_within_in, Origin, Resolved};
@@ -439,7 +439,7 @@ impl Loader<'_, '_> {
         if let Some(member) = names.iter().chain(members).find(|n| {
             file.modules
                 .iter()
-                .any(|m| m.declared == **n && m.kind == contract_syntax::ModuleKind::Source)
+                .any(|m| m.declared == **n && contract_only(m).is_some())
         }) {
             return Err(vec![locate(member, super::name_error(
                 "contract-module-kind",
@@ -480,7 +480,7 @@ impl Loader<'_, '_> {
             if linked || !name.starts_with("local/") || !module.declared.contains('.') {
                 // A whole-module import brings in only what TypeScript can call.
                 let callable = linked
-                    || module.kind != contract_syntax::ModuleKind::Source
+                    || contract_only(module).is_none()
                         && !unread.contains(module.declared.as_str())
                         && !presses.contains(module.declared.as_str());
                 module.imported |= all && callable || names.contains(&module.declared);
