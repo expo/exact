@@ -307,7 +307,7 @@ pub(super) fn add_sources(
                         reason += r#". For a fixed caption, use `text "24" aria-hidden=true` and keep the full name on the column."#;
                     }
                     let reads = schema.views.iter().any(|view| view.name == "reading-text");
-                    if slug == "reading-text" && reads && target != Target::Web {
+                    if slug == "reading-text" && reads && !matches!(target, Target::Web | Target::Ios | Target::Macos) {
                         reason += ". `exact module install` has one for iOS, macOS and the web. On this host, show the sentence in a `text` without its readings.";
                     }
                     if slug == "scenes" && schema.operations.iter().any(|op| op.name == "requestScene") {

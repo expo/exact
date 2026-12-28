@@ -105,9 +105,9 @@ final class Sentence: LocalReadingText_ReadingText {
     // TextKit reserves the horizontal advance of ruby but uses the base font for line height.
     let room = document.readings.isEmpty ? 0 : ceil((font.ascender - font.descender) * props.scale)
     paragraph.lineSpacing = room
-    paragraph.paragraphSpacing = room
     page.inset(room)
     let storage = page.storage
+    if replace { page.clearSelection() }
     storage.beginEditing()
     if replace { storage.mutableString.setString(document.text) }
     storage.setAttributes(
@@ -177,16 +177,14 @@ final class Sentence: LocalReadingText_ReadingText {
     context.fillPath()
   }
 
-  func activate(at point: CGPoint) {
-    guard let document else { return }
+  func span(at point: CGPoint) -> String? {
+    guard let document else { return nil }
     for span in document.spans {
       var hit = false
       boxes(span) { hit = hit || $0.contains(point) }
-      if hit {
-        try? emitActivated(span.id)
-        return
-      }
+      if hit { return span.id }
     }
+    return nil
   }
 }
 

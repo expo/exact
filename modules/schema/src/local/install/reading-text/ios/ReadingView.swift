@@ -30,14 +30,27 @@ final class ReadingView: UIView, UIGestureRecognizerDelegate {
     text.addGestureRecognizer(tap)
   }
 
+  func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    text.selectedRange.length == 0
+  }
+
+  func gestureRecognizer(
+    _ recognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer
+  ) -> Bool {
+    guard let tap = other as? UITapGestureRecognizer else { return false }
+    return tap.view === text && tap.numberOfTapsRequired > 1
+  }
+
   func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer,
     shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
   ) -> Bool { other is UITapGestureRecognizer }
 
   @objc private func tapped(_ tap: UITapGestureRecognizer) {
-    sentence?.activate(at: tap.location(in: self))
+    if let id = sentence?.span(at: tap.location(in: self)) { try? sentence?.emitActivated(id) }
   }
+
+  func clearSelection() { text.selectedTextRange = nil }
 
   func inset(_ room: CGFloat) {
     text.textContainerInset = UIEdgeInsets(top: room, left: 0, bottom: 0, right: 0)

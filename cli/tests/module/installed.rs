@@ -318,7 +318,7 @@ fn install_readings_and_name_the_plain_text_on_unsupported_hosts() {
         );
     }
 
-    // The advice belongs to the installed package, on a host other than the web.
+    // Only hosts without an installable provider need a plain sentence.
     let advised = |host: &str| {
         let out = exact_cli::run(&["check".into(), host.into()], app);
         let missing = format!("needs a {host} implementation");
@@ -329,8 +329,12 @@ fn install_readings_and_name_the_plain_text_on_unsupported_hosts() {
     };
     assert!(advised("android"));
     let modules = app.join("modules");
-    fs::rename(modules.join("reading-text/web"), app.join("removed-web")).unwrap();
-    assert!(!advised("web"));
+    for folder in ["apple", "ios", "macos", "web"] {
+        fs::rename(modules.join("reading-text").join(folder), app.join(folder)).unwrap();
+    }
+    for host in ["web", "ios", "macos"] {
+        assert!(!advised(host), "{host}");
+    }
     fs::rename(modules.join("reading-text"), modules.join("story")).unwrap();
     for file in ["app.json", "app.contract"] {
         let source = fs::read_to_string(app.join(file)).unwrap();

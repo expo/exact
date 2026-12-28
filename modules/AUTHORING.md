@@ -1118,7 +1118,8 @@ component App:
   `end` count UTF-16 code units from the start of the base. A span covers
   whole characters and overlaps no other. A click or tap sends its ID to
   `activated`. On the web, Enter and Space do too. A drag selects text and
-  sends nothing.
+  sends nothing. On iOS and macOS, a double tap or double click selects
+  a word. Selecting text or dismissing a selection sends no action.
 
 Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A change to `runs` replaces the text

@@ -2,14 +2,37 @@ import AppKit
 
 final class ReadingTextView: NSTextView {
   weak var sentence: Sentence?
+  private var selectedDuringClick = false
+  private weak var pending: Timer?
+
+  override func setSelectedRanges(
+    _ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool
+  ) {
+    if stillSelecting && ranges.contains(where: { $0.rangeValue.length > 0 }) {
+      selectedDuringClick = true
+    }
+    super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+  }
+
+  func cancelClick() { pending?.invalidate() }
 
   override func mouseDown(with event: NSEvent) {
+    if event.clickCount > 1 { cancelClick() } else { pending?.fire() }
+    selectedDuringClick = selectedRange().length > 0
     let point = convert(event.locationInWindow, from: nil)
     super.mouseDown(with: event)
-    guard event.clickCount == 1, selectedRange().length == 0,
-      event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
+    guard event.clickCount == 1, !selectedDuringClick, selectedRange().length == 0,
+      event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+      let id = sentence?.span(at: point)
     else { return }
-    sentence?.activate(at: point)
+    // AppKit sends the first click before it knows whether the reader is selecting a word.
+    pending = Timer.scheduledTimer(withTimeInterval: NSEvent.doubleClickInterval, repeats: false) {
+      [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.window != nil else { return }
+        try? self.sentence?.emitActivated(id)
+      }
+    }
   }
 }
 
@@ -42,6 +65,11 @@ final class ReadingView: NSView {
     let manager = text.textLayoutManager!
     manager.ensureLayout(for: manager.documentRange)
     return manager.usageBoundsForTextContainer.maxY + origin.y
+  }
+
+  func clearSelection() {
+    text.cancelClick()
+    text.setSelectedRange(NSRange(0..<0))
   }
 
   func inset(_ room: CGFloat) {
