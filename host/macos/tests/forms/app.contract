@@ -1,0 +1,12 @@
+use import-bar from "local/import-bar"
+
+component App:
+  state known = false
+  state fraction = 0.0
+  action cancel:
+    known = false
+  view:
+    row:
+      text "Status"
+      import-bar(label="Import", known=known, fraction=fraction, flex=1, height=32)
+      button "Cancel" press=cancel
