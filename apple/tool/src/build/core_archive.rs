@@ -353,6 +353,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_event_facts"),
+        (true, "exact_destructive_button"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
         (true, "exact_access_focus"),
@@ -597,6 +598,7 @@ pub struct CoreArchivePlan {
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
+    pub destructive_button: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub date_picker: bool,
@@ -790,6 +792,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     let mac = plan.appkit_host;
     cfgs([
         (plan.select_control, "exact_select_control"),
+        (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
         (plan.uikit.access_focus, "exact_access_focus"),

@@ -356,6 +356,7 @@ pub(super) struct SwiftHooks {
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
+    pub destructive_button: bool,
     pub radio_segments: bool,
     pub field: bool,
     pub header_search: bool,

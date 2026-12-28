@@ -66,12 +66,20 @@ extension ExactMacAppDelegate {
       expect(contrast >= 4.5, "\(state) has a label with contrast \(contrast)")
     }
     /// The face draws as the system button does, at the size that button wants.
+    var destructive = true
     func check(
       _ name: String, title: NSAttributedString? = nil, bezel: NSColor? = nil,
       size: NSControl.ControlSize = .regular, pressed: Bool = false, fits: Bool = true
     ) {
       let view = face(name)
       let box = control(name)
+      reference.hasDestructiveAction = name == "app" && destructive
+      if name == "app" {
+        let probe = NSButton()
+        probe.cell = view.cell
+        expect(probe.hasDestructiveAction == destructive, "wrong destructive role")
+        expect(window.defaultButtonCell !== view.cell)
+      }
       reference.controlSize = size
       reference.font = .systemFont(ofSize: NSFont.systemFontSize(for: size))
       if title != nil { reference.font = view.cell.font }
@@ -260,6 +268,7 @@ extension ExactMacAppDelegate {
         check("prominent", bezel: near)
         capture("step\(step)-\(dark ? "dark" : "light")")
       }
+      destructive = false
       press("recolour")
     }
     window.appearance = NSAppearance(named: .aqua)

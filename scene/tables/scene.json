@@ -5102,9 +5102,9 @@
           "u32",
           [
             0,
-            127
+            255
           ],
-          "authored presence bits: 0..3 top/right/bottom/left inset, 4 image_padding, 5 corner_radius, 6 tinted"
+          "authored presence bits: 0..3 top/right/bottom/left inset, 4 image_padding, 5 corner_radius, 6 tinted, 7 destructive"
         ],
         [
           "image_padding",

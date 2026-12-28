@@ -1113,6 +1113,19 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         @MainActor "macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool)" =>
             "face.applyAccent(accent, disabled: disabled)";
     }
+    if selected.archive_plan.destructive_button {
+        swift.push_str(r#"@MainActor func macButtonRole(_ face: MacButtonFace, _ snapshot: Snapshot, _ id: UInt32) {
+  let row: ExactSceneButtonFace? = snapshot.row(id, .buttonface)
+  let button = NSButton()
+  button.cell = face.cell
+  let destructive = (row?.flags ?? 0) & 128 != 0
+  if button.hasDestructiveAction != destructive {
+    button.hasDestructiveAction = destructive
+    face.invalidateDisplay()
+  }
+}
+"#);
+    }
     let tint = button_face && selected.button_tint;
     swift_sources!(swift; tint => [include_str!("../swift/ButtonTint.swift")]
         else "@inline(__always) func tintMacButton(_: MacButtonFace, _: Snapshot, _: UInt32) {}\n");

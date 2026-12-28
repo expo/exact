@@ -507,6 +507,13 @@ pub(super) fn button_face_row(
 ) -> Option<exact_scene::ButtonFace> {
     use exact_core::style_ir::{FlexDirection, StylePropId as P};
     let mut face = exact_scene::ButtonFace::default();
+    #[cfg(any(not(exact_core_product), exact_destructive_button))]
+    if matches!(
+        set.and_then(|s| s.get(PropId::Destructive as u16)),
+        Some(Value::Bool(true))
+    ) {
+        face.flags |= 1 << 7;
+    }
     [face.style, face.control_size] = computed_style.map_or([0, 0], |s| s.button_configuration());
     if face.style == 0 {
         face.style = style_index(set, PropId::ButtonStyle, exact_schema::BUTTON_STYLES);

@@ -36,6 +36,8 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 
 ## Buttons
 
+Write `button "Delete" destructive=true press=remove` to mark a destructive action. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. An authored color or tint keeps the role.
+
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
 A default button that is wider than its caption centers it. On the web, iOS, macOS and Android, `text-align` on the button moves the caption to a side: `button "Continue" press=next width="100%" text-align="start"`. A symbol beside the caption moves with it, except on macOS, where it stays at the button's edge.

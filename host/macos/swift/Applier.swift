@@ -1186,6 +1186,7 @@ extension SessionView {
           stack?.show(face, snapshot, &fonts)
           if stack == nil { showLanguage(face, snapshot, owner) }
           shrinkMacTitle(face, snapshot, id)
+          macButtonRole(face, snapshot, id)
           tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
@@ -1307,3 +1308,5 @@ struct MacUpdateFonts {
 
 private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
+
+@inline(__always) private func macButtonRole<T>(_: T, _: Snapshot, _: UInt32) {}
