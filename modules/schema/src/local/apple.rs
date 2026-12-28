@@ -844,10 +844,10 @@ pub fn apple_provider(
             sources.extend(paths.iter().map(|path| folder.join(path)));
         }
         (schema, folder, sources.into_iter().collect())
-    } else if target == Target::Ios && id == SCANNER_PROVIDER {
+    } else if matches!(target, Target::Ios | Target::Macos) && id == SCANNER_PROVIDER {
         let schema = scanner::linked(plan)?;
         let folder = root.join("modules/packages/barcode-scanner");
-        let sources = scanner::sources(&schema);
+        let sources = scanner::sources(&schema, target);
         let sources = sources.into_iter().map(|name| folder.join(name)).collect();
         (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)

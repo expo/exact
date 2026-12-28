@@ -2,7 +2,12 @@ import AVFoundation
 import CoreImage
 import ExactAppModules
 import ExactModules
-import UIKit
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
 
 /// Runs the scanner view over pictures from a file. The first failed check ends the run.
 private func check(_ ok: Bool, _ message: String) {
@@ -39,7 +44,16 @@ struct Scanning {
     let picture = CIImage(
       contentsOf: URL(filePath: #filePath).deletingLastPathComponent()
         .appending(path: "tickets.png"))!
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+    let frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+    #if os(macOS)
+      _ = NSApplication.shared
+      let panel = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+      panel.isReleasedWhenClosed = false
+      let window = panel.contentView!
+      panel.orderFront(nil)
+    #else
+      let window = UIWindow(frame: frame)
+    #endif
     scanner.view.frame = CGRect(x: 0, y: 0, width: 160, height: 240)
 
     try scanner.setProps([:])
@@ -96,14 +110,21 @@ struct Scanning {
     camera.report?("environment", .started)
     camera.report?("environment", .failed("Late"))
     camera.report?("user", .started)
+    #if os(macOS)
+      let expected = ["start user", "mirror true", "follow user"]
+    #else
+      let expected = ["start user", "follow user"]
+    #endif
     check(
-      camera.calls == ["start user", "follow user"] && events.isEmpty,
+      camera.calls == expected && events.isEmpty,
       "a late report of the earlier camera counted")
     scanner.view.frame.size.width = 160
     camera.show(picture, mirrored: true)
     check(
       events.count == 1 && corners(events[0].value) == clockwise,
       "the corners of a mirrored code do not run clockwise from the top left")
+    let reflected = events[0].value["boundingBox"] as! [String: Double]
+    check(abs(reflected["x"]! + reflected["width"]! / 2 - 80) < 3, "wrong mirrored bounds")
     check(values() == ["ticket 43"], "the mirrored picture reported the wrong code")
     scanner.view.frame.size.width = 320
     try scanner.setProps([:])
@@ -219,15 +240,29 @@ struct Scanning {
     try await until("a refused permission was silent") { !events.isEmpty }
     check(!camera.running && values() == ["denied"], "a refused permission ran the camera")
     scanner.view.removeFromSuperview()
-    (ScannerCamera.allows, ScannerCamera.cameras) = (true, [])
+    ScannerCamera.cameras = []
+    #if os(iOS)
+      ScannerCamera.allows = true
+    #endif
     window.addSubview(scanner.view)
     try await until("a missing camera was silent") { !events.isEmpty }
     check(values() == ["missing"], "a missing camera had the wrong reason")
 
+    ScannerCamera.allows = true
     ScannerCamera.cameras = FacingMode.allCases
     scanner.view.removeFromSuperview()
     window.addSubview(scanner.view)
     try await until("the camera did not start before destroy") { camera.running }
+    #if os(macOS)
+      check(scanner.view.layer is AVCaptureVideoPreviewLayer, "the preview is not the view's layer")
+      panel.orderOut(nil)
+      check(!camera.running, "a hidden window kept scanning")
+      panel.orderFront(nil)
+      try await until("showing the window did not resume scanning") { camera.running }
+      panel.close()
+      camera.show(picture)
+      check(!camera.running && events.isEmpty, "a closed window delivered a code")
+    #endif
     scanner.destroy()
     check(!camera.running, "destroy left the camera running")
     print("passed")

@@ -12,10 +12,13 @@ fn scanner_asks_when_active_and_reports_a_refusal() -> Result<()> {
     )
 }
 
-/// The plan of an app in `tests`, with its calls bound to the iOS provider.
 fn plan(app: &Path) -> exact_plan::Plan {
+    plan_for(app, "ios")
+}
+
+fn plan_for(app: &Path, target: &str) -> exact_plan::Plan {
     let source = app.join("app.contract");
-    let built = contract::compile_path_for_build(&source, Default::default(), Some("ios"));
+    let built = contract::compile_path_for_build(&source, Default::default(), Some(target));
     built.unwrap().compiled.0.unwrap().0
 }
 
@@ -38,7 +41,20 @@ fn barcode_scanner_links_its_provider_and_purpose_only_when_placed() {
     assert!(packages.calls && !packages.views && packages.purposes.is_empty());
     let hello = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     assert!(!local::ios(&hello, &dir).unwrap().selected());
-    assert!(local::macos(&placed, &dir).is_err());
+    let mac = |app: &Path| local::macos(&plan_for(app, "macos"), app).unwrap();
+    let scanner = mac(&dir);
+    assert!(scanner.calls && scanner.views);
+    assert_eq!(
+        scanner.purposes["NSCameraUsageDescription"],
+        "Scan the code on a ticket."
+    );
+    assert!(scanner
+        .entitlements
+        .contains("com.apple.security.device.camera"));
+    let names = mac(&listing);
+    assert!(
+        names.calls && !names.views && names.purposes.is_empty() && names.entitlements.is_empty()
+    );
     placed.views[0].extension = placed.views[0].tag;
     assert!(local::ios(&placed, &dir)
         .err()
@@ -50,7 +66,7 @@ fn barcode_scanner_links_its_provider_and_purpose_only_when_placed() {
 const SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         "BarcodeScanner.swift",
-        "active && picture.window != nil ?",
+        "active && picture.onScreen ?",
         "active ?",
         "the camera ran outside a window",
     ),
@@ -168,23 +184,40 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
 #[test]
 #[ignore = "runs the scanner view on an owned iOS simulator"]
 fn scanner_reports_the_codes_of_a_picture_once() -> Result<()> {
+    scan_picture(false)
+}
+
+#[test]
+#[ignore = "runs an AppKit camera over a file"]
+fn mac_scanner_stops_delivering_codes_when_the_window_closes() -> Result<()> {
+    scan_picture(true)
+}
+
+fn scan_picture(mac: bool) -> Result<()> {
+    let (sdk_name, triple) = if mac {
+        ("macosx", "arm64-apple-macos14")
+    } else {
+        ("iphonesimulator", "arm64-apple-ios17.0-simulator")
+    };
     let package = repo_root().join("modules/packages/barcode-scanner");
     let temp = tempfile::tempdir()?;
     let out = temp.path();
-    let sdk = run(
-        "xcrun",
-        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
-    )?;
+    let sdk = run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
     let attach = |app: &str, out: &Path| -> Result<()> {
         let app = package.join("tests").join(app);
-        local::ios(&plan(&app), &app)?.attach(
+        let provider = if mac {
+            local::macos(&plan_for(&app, "macos"), &app)?
+        } else {
+            local::ios(&plan(&app), &app)?
+        };
+        provider.attach(
             &local::Build {
                 out,
                 cache: out,
                 resources: out,
                 sdk: &sdk,
-                sdk_name: "iphonesimulator",
-                triple: "arm64-apple-ios17.0-simulator",
+                sdk_name,
+                triple,
                 has_exact_modules: false,
             },
             &mut vec![],
@@ -219,12 +252,9 @@ fn scanner_reports_the_codes_of_a_picture_once() -> Result<()> {
             fs::write(dir.join(file), text)?;
         }
         let probe = dir.join("probe");
-        let mut args = strings(&["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"]);
+        let mut args = strings(&["--sdk", sdk_name, "swiftc", "-parse-as-library"]);
         args.extend(strings(&["-swift-version", "6", "-target"]));
-        args.extend(strings(&[
-            "arm64-apple-ios17.0-simulator",
-            "-lExactAppModules",
-        ]));
+        args.extend(strings(&[triple, "-lExactAppModules"]));
         args.push("-lExactModules".into());
         let text = |path: &Path| path.display().to_string();
         args.extend(["-I".into(), text(out), "-L".into(), text(out)]);
@@ -233,6 +263,11 @@ fn scanner_reports_the_codes_of_a_picture_once() -> Result<()> {
         run_swift(&args, out)?;
         Ok(probe)
     };
+    if mac {
+        let probe = compile("pass", None)?;
+        assert_eq!(run(probe.to_str().unwrap(), &[])?, "passed");
+        return Ok(());
+    }
     let mut device = Simulator::named(&format!("barcode-scanner-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         let answer = |probe: &Path| -> Result<String> {

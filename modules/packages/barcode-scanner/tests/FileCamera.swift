@@ -1,6 +1,12 @@
 import CoreGraphics
 import CoreImage
-import UIKit
+import ExactAppModules
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
 
 /// Stands in for the camera. A picture is an image, drawn over the view point for pixel.
 @MainActor final class ScannerCamera {
@@ -23,13 +29,15 @@ import UIKit
 
   init(preview: CALayer) { Self.last = self }
 
+  static func hasCamera() -> Bool { !cameras.isEmpty }
+
   static func allowed() async -> Bool {
     while asking { try? await Task.sleep(for: .milliseconds(10)) }
     return allows
   }
 
   @MainActor func observeDirections(
-    in view: UIView, change: @escaping @MainActor ([String], [String]) -> Void
+    in view: ExactNativeView, change: @escaping @MainActor ([String], [String]) -> Void
   ) -> NSObject? {
     guard tracksDirections else { return nil }
     directions = change

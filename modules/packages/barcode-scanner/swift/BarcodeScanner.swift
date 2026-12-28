@@ -1,6 +1,11 @@
 import AVFoundation
 import ExactAppModules
-import UIKit
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
 
 final class ExactBarcodeScannerModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
@@ -57,7 +62,7 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   }
 
   private func sync() {
-    let wanted = active && picture.window != nil ? facing : nil
+    let wanted = active && picture.onScreen ? facing : nil
     guard wanted != running else {
       if current != nil { camera.set(formats: sightings.formats, torch: torch) }
       return
@@ -70,6 +75,12 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
     start += 1
     guard let wanted else { return camera.stop() }
     Task { [weak self, start] in
+      #if os(macOS)
+        guard ScannerCamera.hasCamera() else {
+          guard let self, start == self.start else { return }
+          return refuse(.missing, "This Mac has no camera. Connect a camera to scan a code.")
+        }
+      #endif
       let allowed = await ScannerCamera.allowed()
       guard let self, start == self.start else { return }
       guard allowed else {
@@ -95,10 +106,15 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
       }
       guard coordinator == nil else { return }
       // A device that lacks this camera uses the other one.
-      let cameras = ([wanted] + FacingMode.allCases).lazy.compactMap(ScannerCamera.id)
-      guard let id = cameras.first else {
+      let cameras = ([wanted] + FacingMode.allCases).lazy.compactMap { direction in
+        ScannerCamera.id(direction).map { (direction, $0) }
+      }
+      guard let (direction, id) = cameras.first else {
         return refuse(.missing, "This device has no camera.")
       }
+      #if os(macOS)
+        mirrored = direction == .user
+      #endif
       select(id)
     }
   }
@@ -137,27 +153,66 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
 }
 
 private final class Picture: ExactNativeView {
-  override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-  var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
   var moved: (() -> Void)?
 
-  override func didMoveToWindow() {
-    super.didMoveToWindow()
-    moved?()
-  }
+  #if os(macOS)
+    let preview = AVCaptureVideoPreviewLayer()
+    private var visibility: NSKeyValueObservation?
+    private var minimized: NSKeyValueObservation?
+    var onScreen: Bool {
+      window?.isVisible == true && window?.isMiniaturized == false && !isHiddenOrHasHiddenAncestor
+    }
+    override var isFlipped: Bool { true }
 
-  @available(iOS, deprecated: 17, message: "ScannerCamera follows the rotation.")
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    if #available(iOS 17, *) { return }
-    guard let connection = preview.connection, connection.isVideoOrientationSupported else {
-      return
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      // A window can retain its content view after closing or being ordered out.
+      func watch(_ key: KeyPath<NSWindow, Bool>) -> NSKeyValueObservation? {
+        window?.observe(key) { [weak self] _, _ in
+          MainActor.assumeIsolated { self?.moved?() }
+        }
+      }
+      visibility = watch(\.isVisible)
+      minimized = watch(\.isMiniaturized)
+      if layer !== preview {
+        layer = preview
+        wantsLayer = true
+      }
+      moved?()
     }
-    switch window?.windowScene?.interfaceOrientation {
-    case .landscapeLeft: connection.videoOrientation = .landscapeLeft
-    case .landscapeRight: connection.videoOrientation = .landscapeRight
-    case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
-    default: connection.videoOrientation = .portrait
+
+    override func viewDidHide() {
+      super.viewDidHide()
+      moved?()
     }
-  }
+
+    override func viewDidUnhide() {
+      super.viewDidUnhide()
+      moved?()
+    }
+  #else
+    var onScreen: Bool { window != nil }
+    override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+    var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      moved?()
+    }
+
+    @available(iOS, deprecated: 17, message: "ScannerCamera follows the rotation.")
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      if #available(iOS 17, *) { return }
+      guard let connection = preview.connection, connection.isVideoOrientationSupported else {
+        return
+      }
+      switch window?.windowScene?.interfaceOrientation {
+      case .landscapeLeft: connection.videoOrientation = .landscapeLeft
+      case .landscapeRight: connection.videoOrientation = .landscapeRight
+      case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
+      default: connection.videoOrientation = .portrait
+      }
+    }
+  #endif
 }
