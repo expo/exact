@@ -48,7 +48,7 @@ fn private_imports_keep_the_simulator_graph_in_the_product() {
 fn seeded_provider_imports_transitive_system_headers() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    let package = app.join("SDK/Lexicon");
+    let package = app.join("apple/SDK/Lexicon");
     let write = |path: &str, text: &str| {
         let path = package.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -140,7 +140,7 @@ public func number() -> Int32 { packageVersion() }",
         lock: app.join("Package.resolved"),
         ..Default::default()
     };
-    packages.graph.select(app).unwrap();
+
     for (sdk_name, triple, excluded) in [
         ("macosx", "arm64-apple-macos14.0", "PhoneHeaders"),
         (
@@ -162,6 +162,13 @@ public func number() -> Int32 { packageVersion() }",
             has_exact_modules: false,
         };
         fs::create_dir(&out).unwrap();
+        let platform = if sdk_name == "macosx" {
+            Target::Macos
+        } else {
+            Target::Ios
+        };
+        packages.graph = Default::default();
+        packages.graph.select(&app.join(platform.as_str())).unwrap();
         header("spelling");
         if sdk_name == "macosx" {
             write("Package.swift", &lexicon.replace(".v13", ".v15"));
@@ -177,11 +184,6 @@ public func number() -> Int32 { packageVersion() }",
             write("Package.swift", lexicon);
         }
         let mut sources = vec![];
-        let platform = if sdk_name == "macosx" {
-            Target::Macos
-        } else {
-            Target::Ios
-        };
         packages.prepare_editor(app, platform).unwrap();
         let links = packages.attach(&ctx, &mut sources).unwrap();
         let entries = editor_commands(

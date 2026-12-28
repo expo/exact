@@ -64,7 +64,7 @@ impl Graph {
         let path = self.packages.get(&key)
             .filter(|path| path.file_name() == Some(OsStr::new(name)))
             .ok_or_else(|| format!(
-                "host.ios.widgetBundle.product names `{name}`. Use the exact name of a library under ios/SDK/ in a provider the app uses."
+                "host.ios.widgetBundle.product names `{name}`. Use the exact name of a library under apple/SDK/ or ios/SDK/ in a provider the app uses."
             ))?;
         Ok(Self {
             extension: true,
@@ -78,6 +78,25 @@ impl Graph {
     }
 
     pub(super) fn select(&mut self, provider: &Path) -> Result<(), String> {
+        self.select_packages(provider)?;
+        let shared = provider.with_file_name("apple");
+        if provider.ends_with("ios") || provider.ends_with("macos") {
+            self.select_packages(&shared)?;
+        }
+        for dir in [provider, &shared] {
+            for entry in fs::read_dir(dir).into_iter().flatten() {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                let name = path.file_name().unwrap().to_string_lossy();
+                if name.ends_with(".metal") && !name.starts_with('.') {
+                    reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
+                    self.shaders.insert(path);
+                }
+            }
+        }
+        self.resources(&provider.join("Resources"))
+    }
+
+    fn select_packages(&mut self, provider: &Path) -> Result<(), String> {
         for package in entries(&provider.join("SDK"))? {
             let manifest = package.join("Package.swift");
             let name = package.file_name().unwrap().to_string_lossy();
@@ -89,17 +108,7 @@ impl Graph {
                 format!("{} needs SDK/<LibraryName>/Package.swift", provider.display()));
             unique(&mut self.packages, &package, "Swift package")?;
         }
-        for dir in [provider, &provider.with_file_name("apple")] {
-            for entry in fs::read_dir(dir).into_iter().flatten() {
-                let path = entry.map_err(|e| e.to_string())?.path();
-                let name = path.file_name().unwrap().to_string_lossy();
-                if name.ends_with(".metal") && !name.starts_with('.') {
-                    reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
-                    self.shaders.insert(path);
-                }
-            }
-        }
-        self.resources(&provider.join("Resources"))
+        Ok(())
     }
 
     /// Compile the library that `makeDefaultLibrary()` opens.
@@ -852,4 +861,22 @@ targets:[.binaryTarget(name:"Tiles",path:"Tiles.xcframework"),
         }
     }
     Ok(())
+}
+
+#[test]
+fn shared_and_destination_products_must_be_distinct() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for dir in ["apple", "ios"] {
+        let package = root.join(dir).join("SDK/Lexicon");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("Package.swift"), "").unwrap();
+    }
+    let mut graph = Graph::default();
+    graph.select(&root.join("macos")).unwrap();
+    assert!(graph.has_packages());
+    let error = Graph::default().select(&root.join("ios")).unwrap_err();
+    for dir in ["apple", "ios"] {
+        assert!(error.contains(&format!("{dir}/SDK/Lexicon")), "{error}");
+    }
 }
