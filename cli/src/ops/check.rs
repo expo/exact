@@ -998,9 +998,31 @@ fn check_report(
             } else {
                 contract::target_links(host, &plan)
             };
-            let admission = links.admit_on(admission_host, &plan, |id, key| {
+            let mut admission = links.admit_on(admission_host, &plan, |id, key| {
                 sites.entry(key.to_owned()).or_default().insert(id);
             });
+            if host == "ios" {
+                if let (Ok(adm), Some((manifest, _))) = (&mut admission, map.admitted_manifest()) {
+                    match exact_apple_tool::build::lower_app_intents(manifest, &plan, true, app_dir)
+                    {
+                        Ok(None) => {}
+                        result => {
+                            adm.missing.remove("table.tools");
+                            if let Err((index, why)) = result {
+                                let mut finding = Diagnostic::new(ids::CHECK_FINDING, why);
+                                finding.range = admit::refusal_ranges(
+                                    &ctx,
+                                    Some("table.tools"),
+                                    &Default::default(),
+                                )
+                                .into_iter()
+                                .nth(index);
+                                findings.push(finding);
+                            }
+                        }
+                    }
+                }
+            }
             match admission {
                 Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, sites)),
                 Err(err) => findings.push(Diagnostic::new(ids::CHECK_FINDING, err.to_string())),

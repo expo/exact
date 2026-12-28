@@ -514,7 +514,7 @@ def stage_android(core, directory, commit):
             shutil.copyfile(library, dest / library.name)
     for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
                  "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
-                 "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
+                 "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh", "android/hybrid/icons.sh",
                  "android/hybrid/provider-flags.sh",
                  "android/hybrid/consumer_rules.py",
                  "android/hybrid/rust-modules.sh", "android/hybrid/rust-queries.sh",

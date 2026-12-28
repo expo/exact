@@ -1302,3 +1302,61 @@ fn resident_session_boots_a_split_reader() {
         Session::boot::<true>(&plan.encode(), 1, 667., 375., 17., Box::new(Measured)).unwrap();
     presented(&mut session);
 }
+
+#[test]
+fn app_intent_returns_the_count_it_presents_once() {
+    let mut plan = contract::compile(
+        r#"component App:
+  state count = 0
+  state last = ""
+  tool addNote writes additive "Add a note by title." = addNote
+    returns count
+  action addNote(title: string):
+    count = count + 1
+    last = title
+    haptic("success")
+  view:
+    main:
+      text `${count} ${last}`
+"#,
+    )
+    .unwrap();
+    let tool = plan.tools.pop().unwrap();
+    let result = tool.returns.unwrap().0;
+    let mut session =
+        Session::boot::<true>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
+    presented(&mut session);
+    let mut ignored = 0.;
+    assert!(!unsafe {
+        core_product::exact_session_tool(
+            &mut session,
+            tool.action.0,
+            u32::MAX,
+            ptr::null(),
+            0,
+            &mut ignored,
+        )
+    });
+    assert!(!session.error.is_empty());
+    for (n, title) in [(1, "First"), (2, "Été")] {
+        let mut answer = 0.;
+        assert!(unsafe {
+            core_product::exact_session_tool(
+                &mut session,
+                tool.action.0,
+                result,
+                title.as_ptr(),
+                title.len(),
+                &mut answer,
+            )
+        });
+        assert!(session.error.is_empty());
+        session
+            .engine()
+            .unwrap()
+            .engine
+            .take_haptics(|_| panic!("tool played a haptic"));
+        assert_eq!(answer, n as f64);
+        assert_eq!(drawn(&presented(&mut session)), format!("{n} {title}"));
+    }
+}
