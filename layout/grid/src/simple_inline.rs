@@ -18,6 +18,7 @@ use support::{
     search_cells, simple_item_geometry, solve_childless_item, widths_read, Cell, ItemNat,
     PlacedGridItem, Placer, PrebuiltGuard,
 };
+use support::{has_equal_columns, holds_empty_tiles, is_square_tile, tiles_fill_rows};
 
 const MAX_SIMPLE_COLS: usize = 32;
 const MAX_SIMPLE_ITEMS: usize = 4096;
@@ -157,6 +158,8 @@ pub(crate) struct ItemSolvers {
     leaf: bool,
     /// Whether a column can take its size from an item. An item with a ratio then reads its row.
     sizes_columns: bool,
+    /// Whether the caller declines a row that is higher than the column of a square tile in it.
+    admits_tiles: bool,
     default_align: [(AlignSelf, bool); 2],
 }
 
@@ -167,6 +170,7 @@ impl ItemSolvers {
             flex: cold.has_builtin(Solver::Flex),
             leaf: cold.has_builtin_leaf(),
             sizes_columns,
+            admits_tiles: false,
             default_align: default_item_alignment(parent),
         }
     }
@@ -200,7 +204,7 @@ impl ItemSolvers {
                     .is_some_and(|src| is_simple_leaf(style, src.as_ref()))
         } else {
             solver
-                && (!style.uses_ratio() || style.display == Display::Block)
+                && (!style.uses_ratio() || matches!(style.display, Display::Block | Display::Flex))
                 && !childless_needs_tracks(style)
         };
         (supported && non_scrolling_overflow(style)).then_some((has_kids, is_leaf))
@@ -222,6 +226,7 @@ impl ItemSolvers {
             || style.has_intrinsic_bounds(1)
             || (self.sizes_columns || style.size[0].is_auto())
                 && row_dependent_ratio(style, calc).ok()?.is_some()
+                && !(self.admits_tiles && is_square_tile(style))
             || info.hints.intrinsic_depends_on_block != 0
                 && stretches_a_ratio(tree, arena, node, false)
         {
@@ -343,6 +348,7 @@ fn try_answer_cold_grid_intrinsic(
     };
     let mut placer = Placer::new(s, ncols, kids.len());
     let mut item_len = 0usize;
+    let mut empty_tiles = false;
     for &ch in kids {
         let cinfo = ctx.tree.node_info(ch);
         let cs = cinfo.style;
@@ -356,12 +362,19 @@ fn try_answer_cold_grid_intrinsic(
             || cs.grid_container.projected_subgrid
             || cs.uses_intrinsic_keyword(0)
             || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
-            || row_dependent_ratio(cs, calc).ok()?.is_some()
             || matches!(
                 item_alignment(s, cs, 0).0,
                 AlignSelf::Baseline | AlignSelf::LastBaseline
             )
         {
+            return None;
+        }
+        if row_dependent_ratio(cs, calc).ok()?.is_some() {
+            // An empty tile is as wide as its row is high: not at all.
+            empty_tiles = holds_empty_tiles(ctx.tree, ctx.node, s, kids, input);
+            if empty_tiles {
+                break;
+            }
             return None;
         }
         let Cell::At(_, col_start, col_end) = placer.next(&cs.grid_item)? else {
@@ -385,7 +398,7 @@ fn try_answer_cold_grid_intrinsic(
             break;
         }
     }
-    if item_len == 0 {
+    if item_len == 0 && !empty_tiles {
         return None;
     }
     let out = widths(cols)?;
@@ -501,7 +514,8 @@ pub(crate) fn try_answer_cold_grid(
         return None;
     };
     let [col_gap, row_gap] = geom.simple_gaps(s, calc)?;
-    let solvers = ItemSolvers::new(cold, s, any_auto_min_col || any_auto_col);
+    let mut solvers = ItemSolvers::new(cold, s, any_auto_min_col || any_auto_col);
+    solvers.admits_tiles = any_auto_min_col && has_equal_columns(s);
 
     // 2. Scan and place items in sparse row order (validating eligibility in one pass).
     let mut items_buf = SmallBuf::<PlacedGridItem, 4>::with_capacity(kids.len());
@@ -638,6 +652,22 @@ pub(crate) fn try_answer_cold_grid(
         }
     }
 
+    let is_tile = |it: &PlacedGridItem| is_square_tile(tree.style(it.node));
+    if solvers.admits_tiles && cols.iter().any(|col| col.base != cols[0].base) {
+        // A row of squares is as high as its widest column, and gives each column that width. A
+        // square that holds one column leaves the others another share.
+        if tiles_fill_rows(tree, items, ncols) {
+            let widest = cols.iter().map(|col| col.base).max()?;
+            init_simple_cols(columns, Some(basis_x), calc, cols)?;
+            for col in cols.iter_mut() {
+                col.base = widest;
+            }
+            inner_x = finalize_simple_tracks(cols, col_gap, &geom, 0).0;
+        } else if items.iter().any(is_tile) {
+            return None;
+        }
+    }
+
     // 3. Initialize and verify row tracks.
     let nrows = s.grid.rows.len().max(max_row + 1);
     let fills = geom.row_that_fills(s);
@@ -685,6 +715,20 @@ pub(crate) fn try_answer_cold_grid(
         }
         let (c0, c1) = (usize::from(it.col_start), usize::from(it.col_end));
         let (area_x, col_w) = col_span_area_x(cols, geom.start[0], c0, c1);
+        let empty = !it.has_kids && !it.is_leaf;
+        if solvers.admits_tiles && nat_suffices && empty && is_square_tile(cs) {
+            it.nat_size = [col_w; 2];
+            it.nat_proof = HeightProof::Definite;
+            it.nat = ItemNat::Childless {
+                padding: LayoutSides::default(),
+                baseline: None,
+                fixed_x: None,
+                fitted: false,
+            };
+            row_track.base = row_track.base.max(col_w);
+            row_track.limit = row_track.limit.max(Some(col_w));
+            continue;
+        }
         let mut mgeo = simple_item_geometry(
             (&geom, s),
             (cs, it.is_leaf),
@@ -763,11 +807,15 @@ pub(crate) fn try_answer_cold_grid(
     // 5. Finalize row heights and positions (matching `AxisSizing`).
     let (inner_y, fill) = finalize_simple_tracks(rows, row_gap, &geom, 1);
     if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
-        if geom.shrinks_rows(
-            inner_y,
-            last.start + i64::from(last.base.raw()) - first.start,
-            false,
-        ) {
+        let content = last.start + i64::from(last.base.raw()) - first.start;
+        // A higher row, or one sized again in less height, would give a tile another width.
+        let wider = |it: &PlacedGridItem| {
+            rows[usize::from(it.row)].base > cols[usize::from(it.col_start)].base && is_tile(it)
+        };
+        let tiles_change = solvers.admits_tiles
+            && info.hints.intrinsic_depends_on_block != 0
+            && (content > i64::from(inner_y.raw()) || items.iter().any(wider));
+        if tiles_change || geom.shrinks_rows(inner_y, content, false) {
             return None;
         }
     }
