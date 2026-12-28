@@ -406,7 +406,7 @@ fn apple_collection_preflight_selects_the_standalone_product() {
     let source = include_bytes!("../../../apps/notes/release/app.contract").as_slice();
     let manifest = include_bytes!("../../../apps/notes/release/app.json").as_slice();
     let unsigned = include_bytes!("../../../apps/notes/fixtures/local/app.json").as_slice();
-    // A placeholder leaves the collection as the one finding.
+    // Give the field a visible hint so only the collection determines admission.
     let local = include_str!("../../../apps/notes/fixtures/local/app.contract").replace(
         "aria-label=\"New note\"",
         "placeholder=\"New note\" aria-label=\"New note\"",
@@ -423,7 +423,9 @@ fn apple_collection_preflight_selects_the_standalone_product() {
         assert!(files[0].1[range.start..].starts_with(b"collection notes"));
         out
     };
-    let out = refused(&local_app);
+    let (supported, _) = super::run("exact check ios", &local_app);
+    assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
+    let out = refused(&[local_app[0], account[1]]);
     ios_repair(
         &out,
         &[

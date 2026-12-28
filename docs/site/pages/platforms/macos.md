@@ -1093,6 +1093,214 @@ A response of `.OK` confirms only the destination. Copy the ZIP to `panel.url` o
 
 Return `false` on `.cancel`. If the destination is missing or the write fails, throw an error so Contract sees `failed(copied)`. Keep the prepared ZIP in both cases so the user can retry.
 
+## Preview a document
+
+On macOS, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
+
+```json app.json
+{
+  "app": { "id": "org.example.library", "name": "Library" },
+  "packages": ["local/preview"],
+  "assets": ["assets/documents"]
+}
+```
+
+```contract modules/preview/module.contract
+module:
+  present preview(id: string) -> boolean
+  async togglePreview(id: string) -> boolean
+  async followPreview(id: string) -> boolean
+```
+
+The [selection of the list](../interactions.md#long-and-grouped-lists) is the key of one row. The arrow keys change it, and `follow` then gives the new ID to an open preview. `keydown` is on the list, so Space in the search field types a space.
+
+```contract app.contract
+use followPreview, preview, togglePreview from "local/preview"
+
+type Document = { id: string, title: string }
+
+component App:
+  state documents: Document[100] = [
+    Document(id="budget", title="Budget"),
+    Document(id="minutes", title="Minutes"),
+    Document(id="letter", title="Letter"),
+  ]
+  state query = ""
+  state selected: string? = none
+  derive shown = documents.filter(d => d.title.toLowerCase().includes(query.toLowerCase()))
+  derive chosen = selected ?? ""
+  mutation opened as shape bool
+  mutation panel as shape bool
+  task follow key=chosen:
+    change(followSelection)
+  action followSelection:
+    if chosen != "":
+      send panel = followPreview(id=chosen)
+  action pressed(key: string):
+    if key == " " && chosen != "":
+      send panel = togglePreview(id=chosen)
+  action open:
+    send opened = preview(id=chosen)
+  view:
+    column padding=24 gap=12:
+      input bind=query placeholder="Search" aria-label="Search" testId="search"
+      list virtualized=true bind=selected keydown=pressed height=240:
+        for d in shown key=d.id:
+          button d.title height=48 background-color=(selected == some(d.id) ? "-exact-fill" : "transparent") testId=d.id
+      button "Preview" press=open disabled=(chosen == "" || pending(opened)) testId="preview"
+      if failed(opened) || failed(panel):
+        text "This document cannot be shown." role="alert" testId="failed"
+```
+
+Put `budget.txt`, `minutes.txt` and `letter.txt` in `assets/documents`. To show files from another place, such as a folder of your app, change this function. An error that it throws sets `failed(opened)` or `failed(panel)`.
+
+```swift modules/preview/apple/Documents.swift
+import ExactModules
+import Foundation
+
+func documentFile(_ id: String) throws -> URL {
+  guard
+    let file = Bundle.main.url(
+      forResource: id, withExtension: "txt", subdirectory: "assets/documents")
+  else { throw ModuleCallError.declaredRefusal(reason: "No document has the ID \(id).") }
+  return file
+}
+```
+
+An app has one preview panel. It [looks for its controller](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel/updatecontroller()) among the responders of the active window, so the module adds one after the window. It takes it out when the window closes and in `destroy()`.
+
+```swift modules/preview/macos/Preview.swift
+import ExactAppModules
+import ExactModules
+import QuickLookUI
+
+final class PreviewModule: ExactModule {
+  private var control: PreviewControl?
+
+  func preview(context: CallContext, args: LocalPreview_PreviewArgs) async throws -> Bool {
+    try show(args.id, context)
+    return true
+  }
+
+  func togglePreview(
+    context: CallContext, args: LocalPreview_TogglePreviewArgs
+  ) async throws -> Bool {
+    if let panel = control?.panel {
+      panel.orderOut(nil)
+      return false
+    }
+    try show(args.id, context)
+    return true
+  }
+
+  func followPreview(
+    context: CallContext, args: LocalPreview_FollowPreviewArgs
+  ) async throws -> Bool {
+    guard let control, let panel = control.panel else { return false }
+    control.file = try documentFile(args.id)
+    panel.reloadData()
+    return true
+  }
+
+  override func destroy() {
+    control?.remove()
+    control = nil
+  }
+
+  private func show(_ id: String, _ call: CallContext) throws {
+    let file = try documentFile(id)
+    let control = try control ?? PreviewControl(self.context.window(call))
+    self.control = control
+    control.file = file
+    let panel = QLPreviewPanel.shared()!
+    panel.updateController()
+    panel.reloadData()
+    panel.makeKeyAndOrderFront(nil)
+  }
+}
+
+/// Quick Look asks the responders of the active window, from the focused view outwards, for one
+/// that controls its panel. This one comes after the window.
+private final class PreviewControl: NSResponder, @MainActor QLPreviewPanelDataSource,
+  @MainActor QLPreviewPanelDelegate
+{
+  var file: URL?
+  private weak var window: NSWindow?
+
+  init(_ window: NSWindow) {
+    self.window = window
+    super.init()
+    nextResponder = window.nextResponder
+    window.nextResponder = self
+    // A window that closes takes the panel from this controller before `destroy()` runs.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(remove), name: NSWindow.willCloseNotification, object: window)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  /// The panel while it shows a document of this window.
+  var panel: QLPreviewPanel? {
+    guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(),
+      panel.isVisible, panel.currentController as? PreviewControl === self
+    else { return nil }
+    return panel
+  }
+
+  /// A window does not retain its next responder, so take this one out before it goes.
+  @objc func remove() {
+    let open = panel
+    let chain = window.map { sequence(first: $0 as NSResponder, next: \.nextResponder) }
+    chain?.first { $0.nextResponder === self }?.nextResponder = nextResponder
+    open?.updateController()
+    open?.orderOut(nil)
+  }
+
+  override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+  override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    MainActor.assumeIsolated {
+      panel.dataSource = self
+      panel.delegate = self
+    }
+  }
+
+  override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    MainActor.assumeIsolated {
+      panel.dataSource = nil
+      panel.delegate = nil
+    }
+  }
+
+  func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { file == nil ? 0 : 1 }
+
+  func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+    file as NSURL?
+  }
+
+  /// The panel has the keys. Its Up and Down belong to the list, as if the window had them.
+  func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+    guard event.type == .keyDown, let window,
+      event.specialKey == .upArrow || event.specialKey == .downArrow,
+      let key = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: event.modifierFlags,
+        timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil,
+        characters: event.characters ?? "",
+        charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+        isARepeat: event.isARepeat, keyCode: event.keyCode)
+    else { return false }
+    window.sendEvent(key)
+    return true
+  }
+}
+```
+
+While the panel is open it has the keys. `previewPanel(_:handle:)` makes a new event with the app window's number for each Up and Down, because the event it gets belongs to the panel. Space and Escape close the panel without a call to the delegate, and the list still has the focus.
+
+On macOS, `preview` answers as soon as the panel is open. On iOS it answers when the person closes the preview.
+
+For iOS, add [`modules/preview/ios/Preview.swift`](ios.md#preview-a-document).
+
 ## Export several files
 
 A module can ask for one folder and write several files into it. It returns an outcome for each file, so a name that is taken stops only that file.
