@@ -607,7 +607,7 @@ class ExactCanvasView(
     private fun drawPage(canvas: Canvas) {
         // A blur's recording starts from the ground.
         val ground = if (isGround && !scene.backdrops.recording) themeState.surfaceArgb(isDarkMode) else 0
-        if (CANONICAL && scene.canonical.draw(this, canvas, ground)) return
+        if (UNIFORM && scene.uniform.draw(this, canvas, ground)) return
         if (drawPbFrame != null) {
             primitives.drawGround(canvas, 0, width, height, ground)
         } else {
@@ -622,7 +622,7 @@ class ExactCanvasView(
     }
 
     private fun drawDialog(canvas: Canvas, root: SceneNode) {
-        if (CANONICAL && scene.canonical.draw(this, canvas, 0)) return
+        if (UNIFORM && scene.uniform.draw(this, canvas, 0)) return
         val save = canvas.save()
         val colX = scene.columnOf(root.id)?.colX ?: 0f
         val x = -((root.shownX + scene.transforms.dx(root)) * density + colX * density)
@@ -713,7 +713,7 @@ class ExactCanvasView(
         }
         if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
-        if (!CANONICAL && !(NATIVE_CONTROLS && (node.isPressable || node.nativeControl)) && !holdsExit && !(APP_SURFACES && hasSurface(node)) &&
+        if (!UNIFORM && !(NATIVE_CONTROLS && (node.isPressable || node.nativeControl)) && !holdsExit && !(APP_SURFACES && hasSurface(node)) &&
             tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
         if (nativeViewsEnabled && gt != null && gt.opacity <= 0f && (isOverlayLeaf || hasNativeViewDescendant)) return
 

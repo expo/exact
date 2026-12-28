@@ -1497,7 +1497,6 @@ dependencies = [
  "base64",
  "contract",
  "contract-types",
- "exact-canonical-text",
  "exact-collection-door",
  "exact-core",
  "exact-core-engine",
@@ -1531,6 +1530,7 @@ dependencies = [
  "exact-store-file-host",
  "exact-svg-parse",
  "exact-text-android",
+ "exact-uniform-text",
  "exact-vector",
  "getrandom 0.4.4",
  "libc",
@@ -1844,7 +1844,6 @@ dependencies = [
  "core-foundation",
  "core-foundation-sys",
  "exact-apple-keychain",
- "exact-canonical-text",
  "exact-canvas",
  "exact-core",
  "exact-core-engine",
@@ -1875,6 +1874,7 @@ dependencies = [
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
+ "exact-uniform-text",
  "libc",
  "serde_json",
  "sha2 0.10.9",
@@ -2101,30 +2101,6 @@ name = "exact-builtins-parity"
 version = "0.1.0"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "exact-canonical"
-version = "0.1.0"
-dependencies = [
- "base64",
- "exact-canonical-text",
- "exact-gpu-device",
- "exact-layout",
- "exact-painted",
- "exact-scene",
- "exact-vector",
-]
-
-[[package]]
-name = "exact-canonical-text"
-version = "0.1.0"
-dependencies = [
- "exact-layout",
- "exact-text",
- "exact-text-tables",
- "harfrust",
- "skrifa",
 ]
 
 [[package]]
@@ -4739,6 +4715,30 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "exact-uniform"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "exact-gpu-device",
+ "exact-layout",
+ "exact-painted",
+ "exact-scene",
+ "exact-uniform-text",
+ "exact-vector",
+]
+
+[[package]]
+name = "exact-uniform-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-text",
+ "exact-text-tables",
+ "harfrust",
+ "skrifa",
 ]
 
 [[package]]

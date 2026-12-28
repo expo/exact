@@ -183,6 +183,8 @@ pub use queries::{
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
+#[cfg(any(not(exact_core_product), exact_inset_clip, exact_vector_clips))]
+pub mod inset;
 mod kinds;
 mod mounts;
 mod regions;

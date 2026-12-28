@@ -995,3 +995,37 @@ fn a_flexible_row_under_items_that_span_it_follows_edits() {
     ];
     assert_fresh(page, &edits);
 }
+
+/// The rows are higher than the grid may be. They shrink once the box in the second row is as wide
+/// as that row is high, although its width stays 0. An edit of a box deeper in the row does the same.
+#[test]
+fn rows_above_a_maximum_height_follow_what_reads_them() {
+    let square = |width| BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        ..sized(width, LengthValue::Auto)
+    };
+    let mut s = style(Display::Grid);
+    s.max_size[1] = px(100.);
+    s.grid.rows = vec![GridTrackSize::MinMax(Box::new((
+        GridTrackSize::Length(px(20.)),
+        GridTrackSize::Length(px(60.)),
+    )))];
+    let line = |height| node(sized(LengthValue::Auto, px(height)), vec![]);
+    for deep in [false, true] {
+        let mut row = node(square(px(0.)), vec![]);
+        if deep {
+            row = node(style(Display::Flex), vec![row]);
+        }
+        let row = node(style(Display::Flex), vec![row]);
+        let grid = node(s.clone(), vec![line(10.), row, line(70.)]);
+        let root = node(style(Display::Block), vec![grid]);
+        let k = 4 + usize::from(deep);
+        assert_fresh(
+            root,
+            &[
+                Edit::Style(k, square(LengthValue::Auto)),
+                Edit::Style(k, square(px(0.))),
+            ],
+        );
+    }
+}

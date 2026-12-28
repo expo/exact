@@ -1124,7 +1124,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some(), host)
+            if let Some(reason) = selected::style_refusal::<
+                SELECT,
+                { cfg!(any(not(exact_core_product), exact_vector_clips)) },
+            >(p, &n, &b, rule.is_some(), host)
             {
                 mark(location, reason, true);
             }

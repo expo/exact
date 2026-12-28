@@ -617,6 +617,7 @@ fn main() {
         "vector_images",
         "sdui",
         "text_language",
+        "inset_clip",
         "box_edges",
         "scroll_clip",
         "hover_look",
@@ -696,6 +697,9 @@ fn main() {
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
+    if !optional::named("inset_clip") {
+        omit(&mut table, &["tables"], "inset_clip");
+    }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");
     }

@@ -4766,7 +4766,7 @@ WebKit lays out the first page. No navigation observer is needed.
 
 If two views compete, use `navigationScroll` to name a Contract scroller.
 That choice takes precedence. See
-[Duo Lab’s hosted page](../apps/duo-lab/modules/guide-list/ios/GuideList.swift).
+[Duo Lab’s hosted page](https://github.com/expo/exact/blob/main/apps/duo-lab/modules/guide-list/ios/GuideList.swift).
 
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
