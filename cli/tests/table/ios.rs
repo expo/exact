@@ -292,6 +292,43 @@ fn multi_touch_worlds_are_refused_by_name_where_they_do_not_run() {
 }
 
 #[test]
+fn a_game_canvas_refuses_arguments_on_each_host_with_games() {
+    let manifest =
+        br#"{"app":{"id":"org.exact.game","name":"Game"},"worlds":{"world":"chronobounce"}}"#;
+    let plain = r#"type Hud = {
+  score: number, combo: number, bestStreak: number, shotsLeft: number, chimesRemaining: number,
+  aimDeg: number, shardsCarried: number, inFlight: bool, won: bool, note: string,
+}
+component App:
+  resource hud = exactSurface("world") as shape Hud
+  view:
+    canvas surface=world() width="100%" height="100%":
+      text hud.note
+"#;
+    let passing = plain.replace("world()", "world(seed=7)");
+    let web_only = plain
+        .replace("component App:\n", "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page\n")
+        .replace("    canvas surface=world() width=\"100%\" height=\"100%\":\n      text hud.note\n", "    column:\n      if page.platform == \"web\":\n        canvas surface=world(seed=7) height=80\n      else:\n        canvas surface=world() height=80\n      text hud.note\n");
+    let why = "surface \"world\" is a game, which takes no arguments. Write surface=world(), and send each value with postMessage(text, \"world\").";
+    for host in ["ios", "macos", "android", "linux", "web"] {
+        let check = |source: &str| {
+            let files: super::Files =
+                &[("app.json", manifest), ("app.contract", source.as_bytes())];
+            let (out, _) = run(&format!("exact check {host}"), files);
+            let messages: Vec<_> = out.findings.into_iter().map(|f| f.message).collect();
+            (out.exit_code, messages)
+        };
+        assert_eq!(check(plain).0, 0, "{host}: {:?}", check(plain).1);
+        assert_eq!(check(&passing), (1, vec![why.to_owned()]), "{host}");
+        // A game on Linux reads no page.
+        if host != "linux" {
+            let (code, messages) = check(&web_only);
+            assert_eq!(code == 1, host == "web", "{host}: {messages:?}");
+        }
+    }
+}
+
+#[test]
 fn ios_accepts_intersection_list_edges_and_offsets() {
     let source = r#"component App:
   state count = 10

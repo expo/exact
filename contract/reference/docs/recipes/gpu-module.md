@@ -345,6 +345,12 @@ For `canvas surface=term(focused=true)`, declare `Arg::boolean("focused")` in `A
 `args.boolean("focused")?` in `Surface::args`. In a stage test, pass
 `Args::default().with_boolean("focused", true)`.
 
+The `canvas` of a game under `worlds` takes no arguments. Write `surface=garden()` and send each value
+with `postMessage(text, "garden")`, which the game reads as a command. On the web, a game that
+[`web_worlds` mounts](../../../../web/AUTHORING.md#mount-a-built-game) takes literal arguments as its start
+options. If the app also runs on iOS, macOS or Android, put that `canvas` under
+`if page.platform == "web":` and one without arguments in the `else:`.
+
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
 `Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
 small events such as a new title or an ended session.
@@ -357,6 +363,7 @@ small events such as a new title or an ended session.
 | `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key. |
+| `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
 
@@ -545,8 +552,20 @@ that `device` makes everything again.
   canvas ends the surface and raises `error=` once. To start again after an error, remove
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
-  values. A press gives it physical keys while the page has focus. The soft keyboard and
-  text composition are unavailable. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+  values. A press gives it physical keys while the page has focus. Use `Pointer`, `Pinch` and
+  `Wheel` for gestures.
+- To type into a drawer, add `inputmode="text"` to its `canvas`, as in
+  [the terminal](../../../../apps/surface-terminal). Tap the canvas to open the software keyboard.
+  The page makes room as it does for a field. A drag or pinch leaves the keyboard closed.
+  The drawer owns its document and cursor. Handle `Input::Edit(edit)` in `Surface::input`.
+  - `Edit::Compose { text, marked: [start, end] }` replaces the previous draft. Underline
+    the marked part of `text`. The offsets count UTF-16 units and exclude the end.
+  - `Edit::Commit(text)` clears the draft and inserts the string once. An empty string
+    cancels the draft. Enter and the editor action send `"\n"`.
+  - `Edit::Delete { before, after, code_points }` removes text on either side of the cursor
+    or draft. Count Unicode scalar values when `code_points` is true and UTF-16 units otherwise.
+  Losing focus, leaving the page or setting `inputmode="none"` ends the editor and cancels
+  any unfinished draft.
 - Back, a hidden window, and a page, dialog or sheet over the canvas end each contact with
   `Cancel`. A key that is down when the focus leaves the surface ends then too.
 - Give the canvas an `aria-label`. TalkBack reads that name and the latest `cx.describe`
@@ -568,6 +587,7 @@ that `device` makes everything again.
 | `surface "terminal" has no drawer. …` | Add the canvas's name to `surfaces`. |
 | `"terminal" is in "surfaces" and in "worlds". Keep one.` | Remove one of the two keys. |
 | `surface "garden" raises no error. …` | Remove `error=`. Only a canvas under `surfaces` raises it. |
+| `surface "garden" is a game, which takes no arguments. …` | Remove the arguments and send the values with `postMessage`. |
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |

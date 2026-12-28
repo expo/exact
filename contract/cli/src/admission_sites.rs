@@ -38,7 +38,6 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let Some(id) = node.bindings.iter().find(shared) else {
                 continue;
             };
-            let text = node.node_type == NodeType::Text as u8;
             let message = if target == "ios" {
                 let page = |parent| {
                     exact_core_plan::node_bindings(plan, &plan.node(parent))
@@ -56,11 +55,14 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 "macOS shows a `sharedElement` in its new place at once."
             };
             let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-            let mut message = message.to_string();
-            if text {
-                message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
-            }
-            uses.push((site, message));
+            let instead = if node.node_type == NodeType::Text as u8 {
+                " To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`."
+            } else if node.node_type == NodeType::Image as u8 {
+                " To grow a picture on one screen, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`."
+            } else {
+                ""
+            };
+            uses.push((site, format!("{message}{instead}")));
         }
     }
     let reader = match target {
@@ -1075,6 +1077,20 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
+            ));
+        }
+        if let Some((span, name, font)) = sites.decoration_font.as_ref().filter(|_| target != "web")
+        {
+            let keep = match target {
+                "ios" | "macos" | "android" => {
+                    format!("`{font}` from the declaration to keep its colours")
+                }
+                _ => "`decorations` to keep the plain field".into(),
+            };
+            errors.push(refusal(
+                "lower-decoration-style",
+                *span,
+                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove {keep}, or target web."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {

@@ -158,8 +158,10 @@ extension SessionView: UIContextMenuInteractionDelegate {
   ) -> UITargetedPreview? {
     guard let link = interaction as? LinkMenu, let scene = snapshot,
       let preview = configuration.identifier as? LinkMenu.PreviewID, preview.matches(link, scene),
-      let view = link.view, let target = linkPreviewTarget(view)
+      let view = link.view
     else { return nil }
+    if let row = rowPreview(self, link, scene, preview) { return row }
+    guard let target = linkPreviewTarget(view) else { return nil }
     let plain = UIPreviewParameters()
     plain.backgroundColor = .clear
     let parameters = linkLiftParameters(scene, link.id, view) ?? plain
@@ -182,3 +184,7 @@ extension SessionView: UIContextMenuInteractionDelegate {
     return configuration
   }
 }
+
+private func rowPreview(_: some UIView, _: LinkMenu, _: Snapshot, _: LinkMenu.PreviewID)
+  -> UITargetedPreview?
+{ nil }
