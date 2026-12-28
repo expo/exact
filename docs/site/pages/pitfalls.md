@@ -82,7 +82,7 @@ component App:
 
 ### A full-width box is wider than its parent
 
-Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. So is a button with its own background or border, but a native button includes its padding. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
+Padding is added to a `width` of `100%`. A box with `padding=20` is 340 wide in a parent of 300. So is a text field, and a button with its own background or border, but a native button includes its padding. Add `box-sizing="border-box"`. The compiler warns with `lower-width-padding`.
 
 ### A scroll area doesn't scroll
 
