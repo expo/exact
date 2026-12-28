@@ -287,13 +287,19 @@ impl Model {
         for c in controls {
             let Some(port) = &c.port else { continue };
             let top = self.offsets.entry(c.target).or_default();
-            *top = top.clamp(0., (port.extent.1 - c.rect.h).max(0) as f64);
+
             let previous = old
                 .controls
                 .iter()
                 .find(|prev| prev.target == c.target)
-                .and_then(|c| c.port.as_ref()?.program.as_ref());
-            if let Some(previous) = previous {
+                .and_then(|c| c.port.as_ref());
+            if let (Some(before), Some(after)) =
+                (previous.and_then(|p| p.rows.as_ref()), port.rows.as_ref())
+            {
+                *top += after.shift - before.shift;
+            }
+            *top = top.clamp(0., (port.extent.1 - c.rect.h).max(0) as f64);
+            if let Some(previous) = previous.and_then(|p| p.program.as_ref()) {
                 if port
                     .program
                     .as_ref()
@@ -484,7 +490,12 @@ impl Model {
     fn shown_top(&self, c: &Control) -> i32 {
         let Some(port) = &c.port else { return 0 };
         let top = self.top(c.target);
-        match port.rows.filter(|_| port.program.is_none()) {
+        match port
+            .rows
+            .as_ref()
+            .filter(|_| port.program.is_none())
+            .map(|rows| rows.bounds)
+        {
             Some((first, last)) => top.clamp(first, last.saturating_sub(c.rect.h).max(first)),
             None => top,
         }

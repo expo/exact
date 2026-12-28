@@ -919,7 +919,13 @@ impl<
             return Ok(());
         }
         self.engine
-            .prepare_list_viewports_at(|node| self.scroll.get(&node).map(|&at| at.into()))
+            .prepare_list_viewports_at(|node| {
+                // Only a saved position beyond the old end needs restoring. A smaller
+                // offset after measurement can be the same row under a shorter prefix.
+                let at = *self.scroll.get(&node)?;
+                let old = &self.snapshot.item(node)?.node;
+                (at > scroll_limit(&self.snapshot, old)).then_some(at.into())
+            })
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
         // and metadata. A fallback takes a fresh companion in the same turn.
@@ -966,18 +972,21 @@ impl<
             let held = &self.companion.nodes;
             self.typed
                 .retain(|node, _| held.get(node).is_some_and(|m| m.value.is_none()));
-            let mounted = |node: u32| self.snapshot.item(node).is_some();
-            self.scroll.retain(|&node, _| mounted(node));
-            #[cfg(feature = "pointing")]
-            self.across.retain(|&node, _| mounted(node));
-            #[cfg(feature = "list-seek")]
-            if self.native_aim.is_none() {
-                for (&node, offset) in &mut self.scroll {
+            self.scroll.retain(|&node, offset| {
+                let Some(item) = self.snapshot.item(node) else {
+                    return false;
+                };
+                if self.native_aim.is_none() && *offset <= scroll_limit(&self.snapshot, &item.node)
+                {
                     if let Some(top) = self.engine.display_list_offset(node) {
                         *offset = top as f32;
                     }
                 }
-            }
+                true
+            });
+            #[cfg(feature = "pointing")]
+            self.across
+                .retain(|&node, _| self.snapshot.item(node).is_some());
             self.stale = true;
         } else {
             #[cfg(feature = "artwork")]

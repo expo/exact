@@ -74,6 +74,12 @@ pub(super) fn follow_page(port: &ScrolledWindow, tx: &Sender<Action>) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct MountedRows {
+    pub bounds: (i32, i32),
+    pub shift: f64,
+}
+
 // Each unmounted prefix or suffix is one spacer. At the real document
 // edges keep the list's own padding available for scrolling.
 pub(super) fn mounted_rows(scene: &exact_scene::Snapshot, children: &[u32]) -> Option<(i32, i32)> {
@@ -131,7 +137,7 @@ impl NewRow {
 
 #[derive(Default)]
 struct Rows {
-    bounds: Cell<Option<(i32, i32)>>,
+    bounds: Cell<Option<MountedRows>>,
     local: Cell<bool>,
     joins_press: Cell<bool>,
     history: RefCell<Option<History>>,
@@ -190,7 +196,8 @@ impl Rows {
             .bounds
             .get()
             .filter(|_| !self.local.get())
-            .map_or(0, |(top, bottom)| {
+            .map_or(0, |rows| {
+                let (top, bottom) = rows.bounds;
                 let y = axis.value() as i32;
                 let last = (bottom - axis.page_size() as i32).max(top);
                 y - y.clamp(top, last)
@@ -394,7 +401,21 @@ impl Scroll {
         let axis = self.window.vadjustment();
         self.rows.local.set(false);
         self.rows.joins_press.set(port.joins_press);
-        self.rows.bounds.set(port.rows);
+        let next = port.rows.as_deref().copied();
+        let old = self.rows.bounds.replace(next);
+        if let Some((old, next)) = old.zip(next).filter(|(a, b)| a.shift != b.shift) {
+            // The clip can move while a refill is in flight. Keep that movement and
+            // apply the change above the reader once, even across skipped revisions.
+            let upper = f64::from(port.extent.1).max(axis.page_size());
+            axis.configure(
+                axis.value() + (next.shift - old.shift),
+                axis.lower(),
+                upper,
+                axis.step_increment(),
+                axis.page_increment(),
+                axis.page_size(),
+            );
+        }
         self.rows.place(&axis, &self.document);
         self.across.set(port.across);
         let y = axis.value();
