@@ -1387,3 +1387,31 @@ test('a row that is a link underlines nothing, shows its focus and takes a press
     expect(await page.evaluate('window.pressed')).toBe('badge');
   });
 });
+
+test('a static card drops and regains the name of its optional heading', async () => {
+  await routed('static', async () => {
+    for (const shown of [true, false, true]) {
+      await fixtureReady(page, 'heading', `!!document.querySelector('[data-testid=static] header')===${shown}`);
+      expect(await page.evaluate(`(()=>{
+        const list=document.querySelector('[data-testid=static]');
+        return list.querySelector('[role=list]').getAttribute('aria-labelledby')===(list.querySelector('header')?.id??null);
+      })()`)).toBe(true);
+      await page.evaluate("document.querySelector('[data-testid=toggle]').click()");
+    }
+  });
+});
+
+test('the opening inset moves the next slot even when the ordinary height stays fixed', async () => {
+  // The 8 px heading exactly replaces a later card's top margin. Only the first slot changes height.
+  await navigate(page, 'fixed-false');
+  for (const shown of [true, false, true]) {
+    await fixtureReady(page, 'heading', `!!document.querySelector('[data-testid=short] header')===${shown}`);
+    await page.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+    expect(await page.evaluate(`(()=>{
+      const [first,next]=document.querySelectorAll('[data-testid=short] [data-section-pos]');
+      const box=n=>n.getBoundingClientRect();
+      return [box(first).height,box(next).top-box(first).top];
+    })()`)).toEqual(shown ? [82, 82] : [98, 98]);
+    await page.evaluate("document.querySelector('[data-testid=toggle]').click()");
+  }
+});

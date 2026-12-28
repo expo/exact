@@ -67,6 +67,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   const space=bottom=>Math.max(state.sectionGap,bottom);
   /*section-headers{*/
   // Store the height at an ordinary position and the extra space at the opening separately.
+  let opening=0;
   function heading(key,slot,height){
     const header=slot.firstElementChild.firstElementChild,inset=state.sectionBare-state.sectionHeader;
     const lack=[0];
@@ -98,7 +99,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   }
   const lacking=key=>heights.has(key)&&heights.lacks?.get(key)?.[0]||0;
   function edge(i){
-    /*section-headers{*/if(state.sectionHeader>=0)return i?lacking(rows[0]?.key):0;/*}else{*//*}section-headers*/
+    /*section-headers{*/if(state.sectionHeader>=0)return i?opening:0;/*}else{*//*}section-headers*/
     return i===rows.length?-lacking(rows.at(-1)?.key):0;
   }
   const label=/*section-headers{*/state.sectionHeader>=0?'header':/*}else{*//*}section-headers*/'footer';
@@ -174,7 +175,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   }
   state.offsetAt=i=>i*pitch+deviationAt(Math.min(i,rows.length))/*section-gaps{*/+edge(i)/*}else{*//*}section-gaps*/;
   state.rowAt=y=>{
-    /*section-headers{*/if(state.sectionHeader>=0)y-=edge(1);/*}else{*//*}section-headers*/
+    /*section-headers{*/if(state.sectionHeader>=0)y-=opening;/*}else{*//*}section-headers*/
     let i=0;
     for(let step=2**Math.floor(Math.log2(rows.length||1));step>=1;step/=2){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
@@ -249,7 +250,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     if(rerendered)for(const [key,[,shed]] of heights.lacks??[]){
       const i=state.keys.get(key),height=pending.get(key)??heights.get(key);
       if(shed==null||i===undefined||height===undefined||labelled(next[i],next))continue;
-      // The rest is known only while the footer alone has changed.
+      // The rest is known only while the label alone has changed.
       const known=heights.seen?.get(key);
       if(contentOf(next[i],known).bare!==known?.bare)continue;
       pending.set(key,height-shed);
@@ -268,6 +269,12 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }
     pending.clear();/*row-content{*/
     for(const key of recheck)changed=verify(key,next,rendered)||changed;/*}else{*//*}row-content*/
+    /*section-headers{*/if(state.sectionHeader>=0){
+      // Commit the opening inset with the index. It can change even when the ordinary height is unchanged.
+      const inset=lacking(rows[0]?.key);
+      changed||=inset!==opening;
+      opening=inset;
+    }/*}else{*//*}section-headers*/
     return changed;
   };
   state.restore=(offset,d,placing)=>{

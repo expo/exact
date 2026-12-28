@@ -613,7 +613,7 @@ pub(crate) struct SectionGap {
     bare: f64,
     margin: exact_plan::Code,
     /// The top margin after the first position when the header is absent.
-    following: Option<f64>,
+    pub following: Option<f64>,
 }
 
 impl SectionGap {

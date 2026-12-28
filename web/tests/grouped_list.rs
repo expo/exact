@@ -321,6 +321,55 @@ theme
         }
         emit(format!("footer-margin-{development}"), margins);
         std::fs::remove_file(design).unwrap();
+        emit(
+            format!("static-{development}"),
+            r#"routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  action follow(url: string):
+    nav = replace(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link "Details" href="/detail"
+      if top(nav).name == "home":
+        button "Toggle" press=toggle testId="toggle"
+        list listStyle="grouped" testId="static":
+          section:
+            header:
+              if shown:
+                text "Title"
+            row:
+              text "Unchanged"
+      else:
+        text "Details"
+"#
+            .into(),
+        );
+        emit(
+            format!("fixed-{development}"),
+            r#"component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      list listStyle="grouped" testId="short" virtualized=true estimated-item-height=80 height=240:
+        for i in range(12) key=i:
+          section:
+            header height=8 padding=0:
+              if shown && i == 0:
+                text "Title"
+            row height=56:
+              text "Unchanged"
+"#
+            .into(),
+        );
         for kind in ["whole", "window"] {
             // Only a virtualized list scrolls to a row by key.
             let (window, jump) = if kind == "window" {
