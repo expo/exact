@@ -103,6 +103,76 @@ func workerTextFrame(
 }
 "#]);
     }
+    swift_sources!(swift; selected.sized_field || selected.sized_select => [r#"
+func macFormSize(_ snapshot: Snapshot, _ id: UInt32) -> UInt32 {
+  let row: ExactSceneButtonFace? = snapshot.row(id, .buttonface)
+  return row?.control_size ?? 0
+}
+"#]);
+    swift_sources!(swift; selected.sized_field => [r#"@MainActor func macFieldFont(
+  _ field: NSTextField, _ snapshot: Snapshot, _ id: UInt32, _ font: NSFont
+) -> NSFont {
+  let raw = macFormSize(snapshot, id)
+  let size = macControlSize(raw)
+  if field.controlSize != size { field.controlSize = size }
+  guard raw != 0, snapshot.font(id) == nil else { return font }
+  return NSFontManager.shared.convert(font, toSize: NSFont.systemFontSize(for: size))
+}
+"#]);
+    if selected.form_controls && selected.native_hints {
+        swift_sources!(swift; selected.sized_select => [r#"
+class MacMenuView: SceneSelectView {
+  override func updateChoices(_ snapshot: Snapshot) {
+    let raw = macFormSize(snapshot, nodeId)
+    let size = macControlSize(raw)
+    if popup.controlSize != size { popup.controlSize = size }
+    let explicit = raw == 0 ? nil : snapshot.font(nodeId)
+    let points = explicit.map { CGFloat($0) } ?? NSFont.systemFontSize(for: size)
+    if popup.font?.pointSize != points { popup.font = .systemFont(ofSize: points) }
+    super.updateChoices(snapshot)
+  }
+}
+"#] else "typealias MacMenuView = SceneSelectView\n");
+    }
+    if selected.styled_measure && !selected.origin {
+        swift.push_str(
+            r#"
+@_cdecl("exact_mac_control_metrics")
+func macControlMetrics(
+  _ kind: UInt32, _ size: UInt32, _ inset: UnsafeMutablePointer<Float>,
+  _ height: UnsafeMutablePointer<Float>, _ font: UnsafeMutablePointer<Float>
+) {
+"#,
+        );
+        use exact_schema::text::ControlSample;
+        for (enabled, kind, samples) in [
+            (
+                selected.sized_button,
+                ControlSample::Button,
+                "macButtonSamples",
+            ),
+            (
+                selected.sized_field,
+                ControlSample::Field,
+                "macFieldSamples",
+            ),
+            (
+                selected.sized_select,
+                ControlSample::Select,
+                "macSelectSamples",
+            ),
+        ] {
+            if enabled {
+                writeln!(
+                    swift,
+                    "  if kind == {} {{ {samples}[Int(size - 1)].write(inset, height, font) }}",
+                    kind as u32
+                )
+                .unwrap();
+            }
+        }
+        swift.push_str("}\n");
+    }
     let vectors = selected.vectors || selected.template_icons;
     updates::emit(&mut swift, delivery, ibex, framed, vectors);
     if delivery && selected.archive_plan.mac_table {
@@ -623,7 +693,10 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
     }
     swift.push_str("func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? {\n");
     swift_sources!(swift; selected.archive_plan.switch_control => ["  _ = macSwitchSize\n"]);
-    swift_sources!(swift; selected.field => ["  _ = macFieldBorder\n"]);
+    swift_sources!(swift; selected.sized_field => ["  _ = macFieldSamples\n"];
+            selected.sized_select => ["  _ = macSelectSamples\n"];
+            selected.sized_button => ["  _ = macButtonSamples\n"];
+            selected.field => ["  _ = macFieldBorder\n"]);
     swift.push_str("  return ");
     if worker_fonts {
         header.push_str("void *exact_worker_create_mac_fonts(const uint8_t *, size_t, uint64_t, float, float, float, void *, ExactWorkerCtxDrop, ExactWorkerStyledMeasure, void *);\n");
@@ -1062,7 +1135,9 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
             "    (field as? any MacSingleLine)?.changeEditable(editable)\n",
         ),
         r#"    field.isEditable = editable
-    if field.font != font { field.font = font }
+"#,
+        optional(selected.sized_field, "    let font = macFieldFont(field, snapshot, id, font)\n"),
+        r#"    if field.font != font { field.font = font }
     field.applyMacAlignment(alignment)
     applyMacFieldBox(field, node, snapshot, dark)
     field.textColor = color

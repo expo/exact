@@ -362,9 +362,7 @@ pub(super) fn plist_options(
 }
 
 /// The rows of the world table: a package for each of `worlds`, a type for each of `surfaces`.
-pub(super) fn worlds(
-    manifest: &serde_json::Value,
-) -> Result<std::collections::BTreeMap<String, String>> {
+pub fn worlds(manifest: &serde_json::Value) -> Result<std::collections::BTreeMap<String, String>> {
     let mut rows = world_packages(manifest)?;
     contract::surfaces::declare(manifest, &mut rows)?;
     Ok(rows)

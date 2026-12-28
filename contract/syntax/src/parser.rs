@@ -604,6 +604,10 @@ impl Parser<'_> {
                     self.first_refused = true;
                 }
                 self.hidden.extend(word(k, name));
+                // The name can be what was refused, and most apps use this one.
+                if k == "routes" {
+                    self.hidden.extend(word(k, &TokenKind::Ident("nav".into())));
+                }
             }
             _ => {}
         }

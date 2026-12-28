@@ -36,6 +36,13 @@ import QuartzCore
   import UIKit
   public typealias ExactNativeView = UIView
 
+  /// Claim a touch at its start to keep ancestor layout pans out of recognition.
+  /// UIKit keeps the decision when the contact crosses the view's edge.
+  @MainActor
+  public protocol ExactTouchOwner: AnyObject {
+    func claims(_ touch: UITouch) -> Bool
+  }
+
   /// Loaded modules can decorate any projected route in the session. A full projection,
   /// subtitle refresh or Dynamic Type refresh of a styled title can repeat the callback.
   /// Dismissing search can repeat the callback when it restores a styled page.

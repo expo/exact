@@ -4,7 +4,7 @@
 @font-face{font-family:sans;src:url(../../../fonts/explain-sans/ExplainSans-Medium.ttf);font-weight:500}
 @font-face{font-family:sans;src:url(../../../fonts/explain-sans/ExplainSans-SemiBold.ttf);font-weight:600}
 @font-face{font-family:sans;src:url(../../../fonts/explain-sans/ExplainSans-Bold.ttf);font-weight:700}
-@font-face{font-family:italic;src:url(../../../fonts/explain-sans/ExplainSans-Italic.ttf);font-weight:100 500}
+@font-face{font-family:italic;src:url(../../../fonts/explain-sans/ExplainSans-VariableItalic.ttf);font-weight:400 700}
 @font-face{font-family:mono;src:url(../../../fonts/exchequer-mono/ExchequerMono-Regular.ttf);font-weight:400}
 @font-face{font-family:mono;src:url(../../../fonts/exchequer-mono/ExchequerMono-Bold.ttf);font-weight:700}
 @font-face{font-family:title;src:url(../../../fonts/extra/Extra-Regular.ttf);font-weight:100 900}
@@ -16,5 +16,5 @@ const latin=["Hamburgefonstiv","AVATAR Tough Wave, Type.","office waffle fjord",
 const texts={sans:latin,title:latin,italic:latin,mono:["Hamburgefonstiv","let x = [1, 234];","Łódź │ ┼ █"],backup:["Łódź","İstanbul","Привет,","Ελληνικά","→"]};
 const faces=[[400,14],[400,16],[400,17],[500,13],[600,17],[700,34],[300,24],[900,12],[450,15.5]];
 (async()=>{await Promise.all(Object.keys(texts).flatMap(f=>faces.map(([w,s])=>document.fonts.load(`${w} ${s}px ${f}`))));
-const rows=[];for(const f in texts)for(const [w,s] of faces.filter(([w])=>f!="italic"||w<=500))for(const t of texts[f]){const e=document.createElement('span');e.dataset.family=e.style.fontFamily=f;e.style.fontWeight=w;e.style.fontSize=s+'px';e.textContent=t;document.body.append(e);const b=e.getBoundingClientRect();rows.push([f,w,s,b.width,b.height,t].join('\t'));e.remove()}
+const rows=[];for(const f in texts)for(const [w,s] of faces)for(const t of texts[f]){const e=document.createElement('span');e.dataset.family=e.style.fontFamily=f;e.style.fontWeight=w;e.style.fontSize=s+'px';e.textContent=t;document.body.append(e);const b=e.getBoundingClientRect();rows.push([f,w,s,b.width,b.height,t].join('\t'));e.remove()}
 document.getElementById('out').textContent='ROWS\n'+rows.join('\n')+'\nEND';document.title='done'})()</script>
