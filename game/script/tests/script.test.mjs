@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, drive } from '../play.mjs';
 import { chance, gameOf, Play, unplain } from '../runtime.mjs';
-import { make } from '../new.mjs';
+import { make, stageSources } from '../new.mjs';
 import { told } from '../tool.mjs';
 import { facesOf } from '../touch.mjs';
 
@@ -39,7 +39,6 @@ test.each([
   ['reads the clock', { update: '(s, g) => { s.x += g.move.x; s.at = performance.now(); }' }, /ended differently \(s\.at/],
   ['changes the state while drawing', { draw: "(ctx, s) => { s.x += 1; ctx.fillStyle = '#fff'; ctx.fillRect(s.x, 0, 9, 9); }" }, /draw\(\) changes the state/],
   ['shows nothing', { draw: '() => {}' }, /one flat colour/],
-  ['never reads a control it names', { controls: "{ jump: ['KeyJ'] }" }, /names "jump", and update\(\) never asks/],
   ['cuts its text', { draw: "(ctx, s) => { ctx.fillStyle = '#fff'; ctx.font = '20px sans-serif'; ctx.fillText('a long line of words', 90, 40); }" }, /cut off at the right edge/],
   ['draws text over text', { draw: "(ctx, s) => { ctx.fillStyle = '#fff'; ctx.font = '20px sans-serif'; ctx.fillText('score', 10, 40); ctx.fillText('lives', 12, 42); }" }, /"lives" at 12,42 is drawn over "score", at tick 0/],
 ])('check finds a game that %s', async (_, parts, said) => {
@@ -52,11 +51,21 @@ test('a control that changes nothing is noted, and one that matters only on the 
   expect(said.notes.filter(note => note.startsWith('control'))).toEqual([expect.stringMatching(/^control "jump" changed nothing/)]);
 });
 
+test('a control this run never asked for is noted, since a later part may read it', async () => {
+  const said = await check(...write({ controls: "{ throw: ['KeyT'] }", update: "(s, g) => { s.x += g.move.x; if (s.x > 1e6) g.down('throw'); }" }));
+  expect(said.problems).toEqual([]);
+  expect(said.notes).toContainEqual(expect.stringMatching(/^controls names "throw", and nothing asked for it in this run/));
+});
+
 test.each([
   ['NaN', { update: '(s, g) => { s.x += g.nothing; }' }, /s\.x is NaN at tick/],
   ['a class instance', { start: '() => ({ x: 0, at: new URL("http://a/") })' }, /s\.at is a URL instance/],
   ['an undeclared control', { update: "(s, g) => { g.down('jump'); }" }, /control "jump", which it does not declare; fix: add it/],
   ['a misspelled part', { updte: '() => {}' }, /no part named "updte"/],
+  ['a sound with no loudness', { update: "(s, g) => { g.sound('hit', { volume: s.x / 0 * 0 }); }" }, /the sound "hit" has volume NaN; fix: give it a number/],
+  ['a sound with a note that is none', { update: "(s, g) => { g.sound({ notes: ['C5', 'H5'] }); }" }, /"H5" is not a note/],
+  ['a tune with no tempo', { update: "(s, g) => { g.music({ tempo: 0, lead: 'C4' }); }" }, /a tune has tempo 0/],
+  ['a place on the last picture in update', { update: '(s, g) => { s.x = g.project([0, 0, 0]).x; }' }, /pass the camera too, as g\.project/],
   ['a document', { draw: '() => { document.body.append(1); }' }, /reads document\.body/],
 ])('check refuses %s', async (_, parts, said) => {
   await expect(check(...write(parts))).rejects.toThrow(said);
@@ -67,6 +76,29 @@ test('a new game refuses a name it cannot use and a folder that holds something'
   await expect(make(join(dir, 'My Game'))).rejects.toThrow(/"My Game" cannot name a game; fix: name the folder in lowercase/);
   const full = join(dir, 'full'); mkdirSync(full); writeFileSync(join(full, 'mine.txt'), 'keep');
   await expect(make(full)).rejects.toThrow(/is not empty/);
+});
+
+test('update may ask where a place is through a camera it names, and the run repeats', async () => {
+  expect(await problems({ update: '(s, g) => { s.x = 20 + g.move.x + g.project([0, 0, 0], { at: [0, 0, 9 + g.tick % 3], look: [1, 0, 0] }).x / 9; }' })).toEqual([]);
+});
+
+test('dev serves a game that makes a path beside its export, and names the line of one that fails', async () => {
+  const served = async parts => {
+    const [dir] = write(parts), child = Bun.spawn(['bun', join(import.meta.dir, '../tool.mjs'), 'dev', '0', '--dir', dir], { stdout: 'pipe' });
+    try {
+      const { value } = await child.stdout.getReader().read();
+      return await (await fetch(/http\S+/.exec(new TextDecoder().decode(value))[0])).text();
+    } finally { child.kill(); await child.exited; }
+  };
+  const [sound, broken] = await Promise.all([served({ top: "const SHIP = new Path2D('M0 0L9 5Z');" }), served({ top: '\nnone.x = 1;' })]);
+  expect(sound).toContain('exactGame');
+  expect(broken).toMatch(/none is not defined[^]*game\.js:2:\d+\n    none\.x = 1;/);
+});
+
+test('the stage is old when a file it is built from is newer', () => {
+  const root = join(import.meta.dir, '../../..'), named = stageSources(root);
+  for (const name of ['game/3d/src/effects.rs', 'game/3d/src/patterns/squares.wgsl', 'game/web/build.mjs', 'game/script/stage/src/lib.rs', 'game/Cargo.lock']) expect(named).toContain(name);
+  expect(named.filter(name => /\/dist\/|^game\/starter/.test(name))).toEqual([]);
 });
 
 test('an error names the line of the game it came from', async () => {

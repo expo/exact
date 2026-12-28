@@ -1,5 +1,5 @@
 // A canvas on the CPU, so a game is seen where there is no browser, window or GPU.
-import { createCanvas, DOMMatrix, Image, ImageData, Path2D } from '@napi-rs/canvas';
+const { createCanvas, DOMMatrix, Image, ImageData, Path2D } = await import('@napi-rs/canvas').catch(() => { throw Error(`the canvas that draws the pictures is not here for ${process.platform} on ${process.arch}; fix: run bun install${import.meta.dir.endsWith('.engine') ? ' --cwd .engine, once, in the game\'s folder' : ' in the engine'}`); });
 
 /** What a drawing may name besides its context. A page has these already. */
 export function lend(refuse) {

@@ -191,7 +191,7 @@ export function render(scene, stock, width, height, tall = 1) {
   const shade = (thing, tint) => {
     const { finish, look } = thing;
     for (let c = 0; c < 3; c++) { base[c] = thing.base[c] * (tint >>> c * 8 & 255) / 255; out[c] = 0; }
-    if (look === LIGHT) { for (let c = 0; c < 3; c++) out[c] = base[c] * (thing.glow || 1 / unit); return; }
+    if (look === LIGHT) { for (let c = 0; c < 3; c++) out[c] = base[c] * thing.glow; return; }
     const pattern = PATTERNS[look], ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
     if (pattern) { const shown = ay > ax && ay > az ? pattern(px, pz, apart) : ax > az ? pattern(pz, py, apart) : pattern(px, py, apart); for (let c = 0; c < 3; c++) base[c] *= shown; }
     metallic = finish.metallic; rough = Math.max(0.045, finish.roughness) ** 2; facing = Math.max(1e-4, nx * vx + ny * vy + nz * vz);

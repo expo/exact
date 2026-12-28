@@ -4,29 +4,15 @@ import { boxesOf } from '../blocks.mjs';
 import { layer } from '../canvas.mjs';
 import { render, stockOf } from '../raster.mjs';
 import { chance } from '../runtime.mjs';
-import { LOOKS, Scene, shapeBytes, shapesOf, SHAPES, STOCK, WORDS } from '../scene.mjs';
+import { PUFF, Scene, shapeBytes, shapesOf, SHAPES, WORDS } from '../scene.mjs';
 import { collide } from '../solid.mjs';
+import { stockBytes } from './stock.mjs';
 import { projected, rayOf, rotate, spun, turned, viewOf } from '../view.mjs';
 
 const pen = layer(1, 1).getContext('2d'), taken = (body, shapes) => new Scene(shapes, pen).take(body);
 const floats = (scene, nth, part = scene.moving) => [...part.floats.subarray(nth * WORDS + 3, (nth + 1) * WORDS)].map(n => Math.round(n * 1000) / 1000 + 0);
 
-/** A stage's own numbers in small: one flat light, plain finishes, and a cube for every shape. */
-const stock = (() => {
-  const light = { sun: [0, -1, 0], sunColour: [1, 1, 1], sunLux: 3, fill: [0, 0, -1], fillColour: [1, 1, 1], fillLux: 0, zenith: [0.1, 0.1, 0.1], horizon: [0.1, 0.1, 0.1], ground: [0.1, 0.1, 0.1], disc: 0, ambient: 1, fog: [0, 0, 0], rim: [0, 0, 0], rimStrength: 0, dusk: [0, 0, 0], duskStrength: 0, haze: [1, 1, 1], exposure: 0, contrast: 1, saturation: 1, lift: 0, gain: 1 };
-  const words = [], real = new Float32Array(1), bits = new Uint32Array(real.buffer), f32 = n => { real[0] = n; words.push(bits[0]); };
-  for (let shape = 0; shape < STOCK; shape++) {
-    words.push(24, 36);
-    for (const axis of [0, 1, 2]) for (const side of [-1, 1]) for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      const point = [0, 0, 0];
-      point[axis] = side / 2; point[(axis + 1) % 3] = a / 2; point[(axis + 2) % 3] = b / 2;
-      point.forEach(f32); [0, 1, 2].forEach(k => f32(k === axis ? side : 0));
-    }
-    for (let face = 0; face < 6; face++) words.push(...[0, 1, 2, 0, 2, 3].map(n => face * 4 + n));
-  }
-  const table = JSON.stringify({ lights: Array(5).fill(light), finishes: Array(LOOKS.length * 2).fill({ base: [0.5, 0.5, 0.5], metallic: 0, roughness: 1 }), shapes: Array(STOCK).fill('cube') });
-  return stockOf(new Uint8Array([...new TextEncoder().encode(`${table}\n`), ...new Uint8Array(Uint32Array.from(words).buffer)]));
-})();
+const stock = stockOf(stockBytes);
 const picture = (scene, w = 80, h = 60) => { const { bytes, seen } = render(scene, stock, w, h); return { seen, at: (x, y) => [...bytes.subarray((y * w + x) * 4, (y * w + x) * 4 + 3)] }; };
 
 test('an object is placed by at, turn and size, inside its groups', () => {
@@ -91,8 +77,30 @@ test.each([
   ['an unknown look', w => w.box({ look: 'gras' }), /no look "gras"; fix: use "grass"/],
   ['a place that is not three numbers', w => w.box({ at: [1, NaN, 2] }), /box at is \[1,null,2\]/],
   ['a colour CSS does not know', w => w.box({ color: 'blurple' }), /color is "blurple"/],
+  ['a glow that is no number', w => w.box({ glow: NaN }), /w\.box glow is NaN; fix: give one number/],
+  ['a group whose size is no number', w => w.group({ size: Infinity }, () => {}), /w\.group size is Infinity/],
+  ['a lamp that reaches everywhere', w => w.lamp({ at: [0, 1, 0], reach: Infinity }), /w\.lamp reach is Infinity/],
+  ['fog without an end', w => w.light('day', { fog: Infinity }), /fog is Infinity; fix: .* leave it out for none/],
+  ['a sun from nowhere', w => w.light('day', { from: [0, 0, 0] }), /from is \[0,0,0\]; fix: give the way to the sun/],
 ])('a scene refuses %s', (_, body, said) => {
   expect(() => taken(body)).toThrow(said);
+});
+
+test('what shrinks past nothing is nothing, which the renderer takes', () => {
+  const scene = taken(w => { w.puff({ size: -0.1, glow: -1 }); w.box({ glow: -2 }); w.group({ size: -1 }, () => w.puff({ size: 3 })); w.lamp({ at: [0, 1, 0], power: -1, reach: -1 }); });
+  expect([0, 1, 2].map(n => [scene.moving.floats[n * WORDS + 2], floats(scene, n).at(-1)])).toEqual([[0, 0], [0, 1], [0, 0]]);
+  expect(scene.lamps[0]).toMatchObject({ power: 0, reach: 0 });
+});
+
+test('a box that moves for g.collide can be drawn as it is', () => {
+  const lift = { at: [1, 2, 3], size: [2, 1, 2], v: [0.02, 0, 0] };
+  expect(floats(taken(w => w.box(lift)), 0).slice(0, 3)).toEqual(lift.at);
+});
+
+test('an unlit look is as bright as its glow, and dark with none', () => {
+  const lit = glow => picture(taken(w => { w.camera({ at: [0, 0, 3], look: [0, 0, 0] }); w.sphere({ look: 'light', color: '#f00', glow }); })).at(40, 30)[0];
+  expect(lit(undefined)).toBe(lit(1));
+  expect(lit(0)).toBeLessThan(lit(1) / 4);
 });
 
 test('a place and the ray through it agree', () => {
@@ -147,7 +155,10 @@ test('a game\'s own shapes are checked and packed with their colours', () => {
   expect(made.corners[0]).toEqual({ at: [0, 0, 0], normal: [0, 0, 1], colour: 0xff0000ff });
   expect(new Uint32Array(shapeBytes([made]).buffer).slice(0, 3)).toEqual(Uint32Array.of(1, 4, 6));
   expect(() => shapesOf({ kite: { ...kite, faces: [[0, 1, 9]] } }, pen)).toThrow(/shapes\.kite faces\[0\] is \[0,1,9\]/);
-  expect(() => shapesOf({ box: kite }, pen)).toThrow(/every scene has/);
+  for (const name of ['box', 'puff']) expect(() => shapesOf({ [name]: kite }, pen)).toThrow(/every scene has/);
+  const many = count => shapesOf(Object.fromEntries(Array.from({ length: count }, (_, i) => [`tile${i}`, kite])), pen);
+  expect(taken(w => w.tile235(), many(236)).moving.words[0]).toBe(PUFF - 1);
+  expect(() => many(237)).toThrow(/has 237 shapes; fix: keep to 236/);
 });
 
 test('a ball comes to rest on boxes, stops at walls, and slides along a turned one', () => {

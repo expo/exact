@@ -17,6 +17,8 @@ export const WORDS = 13;
 /** What a game may set of a light's air, in the order its bytes hold. */
 const AIR = ['sky', 'horizon', 'ground', 'sun', 'from'];
 const OPTIONS = ['at', 'size', 'turn', 'color', 'look', 'glow', 'from', 'to'];
+/** The words of a scene that are no shape. */
+const VERBS = ['light', 'puff', 'camera', 'lamp', 'group', 'fixed', 'blocks'];
 
 const refuse = (what, fix) => { throw new GameError(`${what}; fix: ${fix}`); };
 const near = (name, names) => names.find(known => known.startsWith(name.slice(0, 3))) ?? names.find(known => known.includes(name));
@@ -30,6 +32,8 @@ const three = (value, name) => {
   if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) refuse(`${name} is ${JSON.stringify(value)}`, `give three numbers, as ${name.split(' ').pop()}: [0, 1, 0]`);
   return value;
 };
+/** A number that may run below 0, as one that shrinks does, and then counts as 0. */
+const least = (value, name) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : refuse(`${name} is ${typeof value === 'number' ? value : JSON.stringify(value)}`, 'give one number from 0 up');
 const sized = (value, name) => typeof value === 'number' && Number.isFinite(value) ? [value, value, value] : three(value, name);
 
 /** The shape nearest a torus's own thickness, lying flat, and the turn that brings its thin side back to where its size has it. */
@@ -102,12 +106,13 @@ export class Scene {
   #words() {
     const scene = this, w = {};
     const add = (name, shape) => (options = {}) => {
-      for (const key in options) if (!OPTIONS.includes(key)) refuse(`w.${name} has no option "${key}"`, `use ${OPTIONS.join(', ')}`);
+      // `v` is how fast a box for g.collide moves, so the same box can be drawn.
+      for (const key in options) if (!OPTIONS.includes(key) && key !== 'v') refuse(`w.${name} has no option "${key}"`, `use ${OPTIONS.join(', ')}`);
       const look = options.look === undefined ? 0 : pick('look', options.look, LOOKS), hoop = ['torus', 'ring'].includes(name) && hoopOf(name, options);
       const [at, spin, size] = scene.#place(name, hoop ? { ...options, size: hoop.size } : options), turn = hoop?.turn ? multiply(spin, hoop.turn) : spin;
       let colour = scene.#colour(options.color ?? (look === GLASS ? '#b4dcf5' : look === LIGHT ? '#fff4dc' : scene.tinted.has(name) ? '#fff' : undefined));
       if (look === GLASS && colour >>> 24 === 255) colour = (colour & 0xffffff | 90 << 24) >>> 0;
-      scene.part.add(hoop ? hoop.shape : shape < SHAPES.length ? shape : shape - SHAPES.length + STOCK, look + (seenThrough(colour) ? SEEN_THROUGH : 0), colour, options.glow ?? (look === LIGHT ? 1 : 0), at, turn, size);
+      scene.part.add(hoop ? hoop.shape : shape < SHAPES.length ? shape : shape - SHAPES.length + STOCK, look + (seenThrough(colour) ? SEEN_THROUGH : 0), colour, least(options.glow ?? (look === LIGHT ? 1 : 0), `w.${name} glow`), at, turn, size);
     };
     scene.shapes.forEach((name, shape) => { w[name] = add(name, shape); });
     return Object.assign(w, {
@@ -115,16 +120,15 @@ export class Scene {
         scene.light = pick('light', name, LIGHTS); scene.air = {};
         for (const [key, value] of Object.entries(options)) {
           if (['sky', 'horizon', 'ground', 'sun'].includes(key)) scene.air[key] = scene.linear(value);
-          else if (key === 'from') scene.air.from = unit(three(value, 'w.light from'));
-          else if (key === 'fog') scene.air.fog = value > 0 ? value : refuse(`w.light fog is ${value}`, 'give the metres at which things are lost in it, such as fog: 80');
+          else if (key === 'from') scene.air.from = Math.hypot(...three(value, 'w.light from')) > 0 ? unit(value) : refuse('w.light from is [0,0,0]', 'give the way to the sun, such as from: [1, 1, 0.4]');
+          else if (key === 'fog') scene.air.fog = value > 0 && Number.isFinite(value) ? value : refuse(`w.light fog is ${value}`, 'give the metres at which things are lost in it, such as fog: 80, or leave it out for none');
           else refuse(`w.light has no option "${key}"`, 'use sky, horizon, ground, sun, from and fog');
         }
       },
       puff: (options = {}) => {
         for (const key in options) if (!['at', 'size', 'color', 'glow'].includes(key)) refuse(`w.puff has no option "${key}"`, 'use at, size, color and glow');
         const { color = '#ffffff80', glow = 0, size = 1 } = options;
-        if (typeof size !== 'number') refuse(`w.puff size is ${JSON.stringify(size)}`, 'a puff is round: give one number');
-        scene.part.add(PUFF, 0, scene.#colour(color), glow, ...scene.#place('puff', options));
+        scene.part.add(PUFF, 0, scene.#colour(color), least(glow, 'w.puff glow'), ...scene.#place('puff', { ...options, size: least(size, 'w.puff size') }));
       },
       camera: options => {
         for (const key in options) if (!['at', 'look', 'up', 'fov'].includes(key)) refuse(`w.camera has no option "${key}"`, 'use at, look, up and fov');
@@ -134,13 +138,12 @@ export class Scene {
       },
       lamp: ({ at, color = '#ffd9a0', power = 1, reach = 8 }) => {
         const [place] = scene.#place('lamp', { at });
-        scene.lamps.push({ at: place, colour: scene.linear(color), power, reach });
+        scene.lamps.push({ at: place, colour: scene.linear(color), power: least(power, 'w.lamp power'), reach: least(reach, 'w.lamp reach') });
       },
       group: ({ at = [0, 0, 0], turn, size = 1 }, body) => {
-        const before = scene.frame;
-        if (typeof size !== 'number') refuse('a group has one size for every way', 'write size: 1.5');
+        const before = scene.frame, grow = least(size, 'w.group size');
         const [place, spin] = scene.#place('group', { at, turn });
-        scene.frame = { at: place, turn: spin, size: before.size * size };
+        scene.frame = { at: place, turn: spin, size: before.size * grow };
         try { body(); } finally { scene.frame = before; }
       },
       fixed: (name, version, body) => {
@@ -199,9 +202,9 @@ export class Scene {
 /** A game's own shapes, checked: `{ points: [[x, y, z], …], faces: [[a, b, c, …], …], colors, smooth }`, with a colour for each face or each point. */
 export function shapesOf(said = {}, pen) {
   const reader = new Scene([], pen), names = Object.keys(said);
-  if (names.length + SHAPES.length > 255) refuse(`the game has ${names.length} shapes`, `keep to ${255 - SHAPES.length}, and place one many times`);
+  if (names.length > PUFF - STOCK) refuse(`the game has ${names.length} shapes`, `keep to ${PUFF - STOCK}, and place one many times`);
   return names.map(name => {
-    if (SHAPES.includes(name) || ['light', 'camera', 'lamp', 'group', 'fixed', 'blocks'].includes(name)) refuse(`shapes names "${name}", which every scene has`, 'choose another name');
+    if (SHAPES.includes(name) || VERBS.includes(name)) refuse(`shapes names "${name}", which every scene has`, 'choose another name');
     const { points, faces, colors, smooth = false } = typeof said[name] === 'function' ? said[name]() : said[name];
     if (!points?.length || !faces?.length) refuse(`the shape "${name}" has no points or no faces`, 'write { points: [[x, y, z], …], faces: [[0, 1, 2], …] }, each face counterclockwise from outside');
     points.forEach((point, i) => three(point, `shapes.${name} points[${i}]`));

@@ -46,6 +46,8 @@ export function open(game, { seed = (Date.now() % 1e9) | 1, stand } = {}) {
     set(a * scale, b * scale, c * scale, d * scale, e * scale, f * scale);
   };
   if (!art) ctx.resetTransform = () => set(scale, 0, 0, scale, 0, 0);
+  const got = ctx.getTransform.bind(ctx);
+  if (!art) ctx.getTransform = () => new DOMMatrix().scaleSelf(1 / scale).multiplySelf(got());
   const fit = () => {
     play.size = [width, height] = sized();
     if (art && (art.width !== width || art.height !== height)) { art.width = width; art.height = height; }
@@ -63,59 +65,75 @@ export function open(game, { seed = (Date.now() % 1e9) | 1, stand } = {}) {
   let using = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys', pointer = null, turn = { x: 0, y: 0 };
   // A press shorter than a tick still reaches one.
   const brief = new Set();
+  const free = code => !known.has(code) && !play.asked.has(code);
   addEventListener('keydown', event => {
     audio.open();
-    if (event.metaKey || event.ctrlKey) return;
+    // Control begins a shortcut of the browser's, unless the game has it as a key.
+    if (event.metaKey || (event.ctrlKey && free('ControlLeft') && free('ControlRight'))) return;
     if (paused) { event.preventDefault(); return event.repeat ? undefined : pause(false); }
     if (free(event.code)) {
       if (event.code === 'KeyP' || event.code === 'Escape') return pause(true);
       if (event.code === 'KeyM') return audio.mute();
     }
-    if (known.has(event.code) || play.asked.has(event.code)) event.preventDefault();
+    if (!free(event.code)) event.preventDefault();
     using = 'keys';
     if (!event.repeat) { keys.add(event.code); brief.add(event.code); }
   });
   addEventListener('keyup', event => keys.delete(event.code));
-  addEventListener('blur', () => { keys.clear(); buttons.clear(); sticks['g.move'] = sticks['g.aim'] = null; });
+  addEventListener('blur', () => { keys.clear(); buttons.clear(); sticks['g.move'] = sticks['g.aim'] = null; if (pointer) pointer.down = false; });
   // P or Escape pauses and M mutes, unless the game reads that key itself.
-  const free = code => !known.has(code) && !play.asked.has(code), veil = document.createElement('div');
+  const veil = document.createElement('div');
   veil.textContent = 'Paused';
   veil.style.cssText = 'position:fixed;inset:0;display:none;place-items:center;background:#0009;color:#fff;font:600 32px system-ui;pointer-events:none;z-index:2';
   document.body.append(veil);
   let paused = false;
   function pause(on) {
-    paused = on; veil.style.display = on ? 'grid' : 'none'; keys.clear(); last = undefined;
+    paused = on; veil.style.display = on ? 'grid' : 'none'; keys.clear(); brief.clear(); last = undefined;
+    turn = { x: 0, y: 0 }; if (pointer) pointer.screen = undefined;
     if (on) audio.rest(); else audio.wake();
   }
   // A view turns with a locked mouse, or a finger dragged across the picture.
   const looks = game.mouse === 'look', turned = (x, y) => { turn = { x: turn.x + x, y: turn.y + y }; };
   addEventListener('contextmenu', event => event.preventDefault());
-  addEventListener('wheel', event => brief.add(event.deltaY < 0 ? 'wheel:up' : 'wheel:down'), { passive: true });
+  addEventListener('wheel', event => { if (!paused) brief.add(event.deltaY < 0 ? 'wheel:up' : 'wheel:down'); }, { passive: true });
   const at = event => { const box = canvas.getBoundingClientRect(); return { x: (event.clientX - box.left) * width / box.width, y: (event.clientY - box.top) * height / box.height }; };
-  let tapped = false;
+  let tapped = false, spent = 0;
+  // A browser sends pointerdown for a mouse's first button and pointerup for its last. The others come with a move, so
+  // every event tells which are down. Those in `spent` ended a pause, and count again once they were let go.
+  const mouse = event => {
+    if (event.pointerType === 'touch') return;
+    spent &= event.buttons;
+    for (const [bit, code] of [[1, 'mouse:0'], [4, 'mouse:1'], [2, 'mouse:2']]) {
+      if (!(event.buttons & ~spent & bit)) keys.delete(code);
+      else if (!keys.has(code)) { keys.add(code); brief.add(code); if (bit === 1) tapped = true; }
+    }
+  };
   document.addEventListener('pointerdown', event => {
     if (event.target !== canvas && event.target !== document.body && !stand) return;
     if (![canvas, document.body].includes(event.target) && event.target.tagName !== 'CANVAS') return;
     audio.open(); canvas.focus();
     if (looks && event.pointerType === 'mouse' && !document.pointerLockElement) canvas.requestPointerLock()?.catch?.(() => {});
-    if (paused) return pause(false);
-    if (event.pointerType === 'touch') touch();
-    else { using = 'keys'; keys.add(`mouse:${event.button}`); brief.add(`mouse:${event.button}`); }
-    if (event.button === 0) { pointer = { ...at(event), down: true, id: event.pointerId, screen: [event.clientX, event.clientY] }; tapped = true; }
+    if (paused) { spent = event.buttons; return pause(false); }
+    const touched = event.pointerType === 'touch';
+    if (touched) { touch(); tapped = true; } else { using = 'keys'; mouse(event); }
+    pointer = { ...at(event), down: touched || keys.has('mouse:0'), id: event.pointerId, screen: [event.clientX, event.clientY] };
     event.preventDefault();
   });
   document.addEventListener('pointermove', event => {
-    if (document.pointerLockElement) return turned(event.movementX, event.movementY);
-    if (pointer?.down && pointer.id !== event.pointerId) return;
-    const { screen, down = false } = pointer ?? {};
-    if (looks && down && screen) turned(event.clientX - screen[0], event.clientY - screen[1]);
+    // A finger on a stick or a button points at nothing.
+    if (paused || [...faces.values()].includes(event.target)) return;
+    mouse(event);
+    const { screen, down: was = false, id } = pointer ?? {}, down = event.pointerType === 'touch' ? was : keys.has('mouse:0');
+    if (document.pointerLockElement) { if (pointer) pointer.down = down; return turned(event.movementX, event.movementY); }
+    if (was && id !== event.pointerId) return;
+    if (looks && was && screen) turned(event.clientX - screen[0], event.clientY - screen[1]);
     pointer = { ...at(event), down, id: event.pointerId, screen: [event.clientX, event.clientY] };
   });
   // A browser gives the mouse back on Escape without a key press.
   document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !paused && free('Escape')) pause(true); });
   for (const name of ['pointerup', 'pointercancel']) document.addEventListener(name, event => {
-    keys.delete(`mouse:${event.button}`);
-    if (pointer?.down && pointer.id === event.pointerId && event.button <= 0) pointer = { ...pointer, down: false };
+    mouse(event);
+    if (pointer?.id === event.pointerId) pointer.down = false;
   });
 
   // Fingers get sticks and buttons from the first touch on, where `facesOf` puts them.
@@ -183,6 +201,13 @@ export function open(game, { seed = (Date.now() % 1e9) | 1, stand } = {}) {
     note.style.cssText = 'position:fixed;inset:auto 0 0 0;margin:0;padding:16px;background:#300d;color:#fcc;font:13px ui-monospace,monospace;white-space:pre-wrap;max-height:60dvh;overflow:auto';
     document.body.append(note); console.error(error);
   }
+  let wrote = 0;
+  const keep = () => {
+    const text = JSON.stringify(play.saved);
+    if (text === kept) return;
+    kept = text;
+    try { localStorage.setItem(store, text); } catch { /* unsaved */ }
+  };
   const frame = now => {
     if (failed) return;
     requestAnimationFrame(frame);
@@ -196,13 +221,14 @@ export function open(game, { seed = (Date.now() % 1e9) | 1, stand } = {}) {
         sent += 1; shown = play.tick;
         stage.show(play.pose(scene), tall).then(() => { sent -= 1; }, fail);
       }
-      if (stand) { pen.save(); set(1, 0, 0, 1, 0, 0); pen.clearRect(0, 0, canvas.width, canvas.height); pen.restore(); ctx.resetTransform(); }
+      if (stand) { set(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.resetTransform(); if (art) pen.clearRect(0, 0, width, height); }
       play.draw(pen);
       if (art) { ctx.imageSmoothingEnabled = false; ctx.drawImage(art, 0, 0, canvas.width, canvas.height); }
     } catch (error) { return fail(error); }
-    if (play.tick % 30 === 0) { const text = JSON.stringify(play.saved); if (text !== kept) { kept = text; try { localStorage.setItem(store, text); } catch { /* unsaved */ } } }
+    if (now - wrote > 500) { wrote = now; keep(); }
   };
-  document.addEventListener('visibilitychange', () => { last = undefined; if (document.hidden) audio.rest(); else if (!paused) audio.wake(); });
+  document.addEventListener('visibilitychange', () => { last = undefined; if (document.hidden) { keep(); audio.rest(); } else if (!paused) audio.wake(); });
+  addEventListener('pagehide', keep);
   canvas.focus();
   requestAnimationFrame(frame);
   return play;

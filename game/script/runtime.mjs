@@ -127,7 +127,10 @@ export class Play {
         return way ? { ...way, on } : { x: far ? x / far : 1, y: far ? y / far : 0, on: play.pointer.down };
       },
       get saved() { return play.saved; },
-      project: place => projected(play.view, place, ...play.size),
+      project: (place, camera) => {
+        if (!camera && play.deciding) refuse('update() asks g.project for a place on the last picture, and a run played again draws none', 'pass the camera too, as g.project([x, y, z], { at, look, fov }) with what scene() gives w.camera');
+        return projected(camera ? viewOf(camera) : play.view, place, ...play.size);
+      },
       ray: (camera, at = play.pointer) => rayOf(viewOf(camera), at, ...play.size),
       ground: (camera, high = 0, at = play.pointer) => {
         const view = viewOf(camera), way = rayOf(view, at, ...play.size), far = (high - view.at[1]) / way[1];
@@ -157,11 +160,17 @@ export class Play {
     try { return body(); } finally { Math.random = own; }
   }
 
+  /** Runs what decides the state, which may read only what a run repeats. */
+  #decide(body) {
+    this.deciding = true;
+    try { return this.#run(this.random, body); } finally { this.deciding = false; }
+  }
+
   restart() {
     this.restarting = false;
     this.tick = 0;
     this.started = -Infinity;
-    this.state = this.#run(this.random, () => this.game.start(this.g));
+    this.state = this.#decide(() => this.game.start(this.g));
     if (this.state === null || typeof this.state !== 'object') refuse('start() returned no state', 'return an object, such as { player: { x: 0, y: 0 }, score: 0 }');
   }
 
@@ -178,7 +187,7 @@ export class Play {
     const moved = now.down || now.x !== this.pointer.x || now.y !== this.pointer.y, far = aim && Math.hypot(aim.x, aim.y);
     this.aim = far ? { way: { x: aim.x / far, y: aim.y / far }, on: true } : { way: moved ? null : this.aim.way, on: false };
     this.pointer = { x: now.x, y: now.y, down: now.down, pressed: now.down && !was, released: !now.down && was };
-    this.#run(this.random, () => this.game.update(this.state, this.g));
+    this.#decide(() => this.game.update(this.state, this.g));
     this.tick += 1;
     if (this.restarting) this.restart();
   }
@@ -197,7 +206,7 @@ export class Play {
     try { this.#show(() => this.game.draw?.(ctx, this.state, this.g)); } finally { ctx.restore(); }
   }
 
-  /** Collects the game's 3D picture. Its camera is the one `g.project` then uses. */
+  /** Collects the game's 3D picture. Its camera is the one `g.project` then uses in `draw`. */
   pose(scene) {
     this.#show(() => scene.take(w => this.game.scene(w, this.state, this.g)));
     this.view = scene.view;

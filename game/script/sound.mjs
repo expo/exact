@@ -32,7 +32,12 @@ export function soundOf(sound, { pitch: by = 1, volume = 1 } = {}) {
   const made = typeof sound === 'string' ? SOUNDS[sound] : sound;
   if (!made) throw Error(`there is no sound "${sound}"; fix: use ${Object.keys(SOUNDS).join(', ')}, or describe one as { wave: 'square', from: 220, to: 560, time: 0.2 }`);
   if (!WAVES.includes(made.wave ?? 'square')) throw Error(`there is no wave "${made.wave}"; fix: use ${WAVES.join(', ')}`);
-  return { wave: 'square', from: 440, time: 0.15, noise: 0, ...made, to: made.to ?? made.from ?? 440, by, volume: (made.volume ?? 0.35) * volume };
+  const whole = { wave: 'square', from: 440, time: 0.15, noise: 0, jump: 0, ...made, to: made.to ?? made.from ?? 440, by, volume: (made.volume ?? 0.35) * volume };
+  // The page's audio stops at a number like these, so a run with no sound refuses them too.
+  for (const [name, value] of Object.entries({ from: whole.from, to: whole.to, time: whole.time, noise: whole.noise, jump: whole.jump, pitch: by, volume: whole.volume })) if (!Number.isFinite(value)) throw Error(`the sound ${JSON.stringify(sound)} has ${name} ${value}; fix: give it a number`);
+  if (whole.time <= 0) throw Error(`the sound ${JSON.stringify(sound)} has time ${whole.time}; fix: give its length in seconds, such as 0.2`);
+  whole.notes?.forEach(pitch);
+  return whole;
 }
 
 /** A lasting sound, with its pitch, loudness and roughness now. */
@@ -48,6 +53,7 @@ export function humOf({ wave = 'sawtooth', from = 110, volume = 0.3, noise = 0, 
 export function tuneOf(tune) {
   const { tempo = 120, volume = 1, ...parts } = tune;
   const known = ['lead', 'harmony', 'bass', 'drums'];
+  if (!(tempo > 0 && tempo < 1000) || !Number.isFinite(volume)) throw Error(`a tune has tempo ${tempo} and volume ${volume}; fix: give beats a minute, such as tempo: 120, and a loudness, such as volume: 1`);
   for (const name of Object.keys(parts)) if (!known.includes(name)) throw Error(`a tune has no part "${name}"; fix: use tempo, volume, ${known.join(', ')}`);
   const steps = Object.entries(parts).map(([name, text]) => {
     const row = name === 'drums' ? text.replace(/\s/g, '').split('') : text.trim().split(/\s+/);

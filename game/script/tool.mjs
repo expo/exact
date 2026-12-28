@@ -1,5 +1,5 @@
 // The commands of a script game's folder: check, play, dev. Each says what it saw and names its fix.
-import { existsSync, readFileSync, watch } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, watch } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const USAGE = `usage: ./game check                    play it for 40 seconds, report what is wrong, write shots/check.png and dist/index.html
@@ -18,7 +18,9 @@ export function told(error, dir) {
   const parts = error?.errors ?? [error];
   for (const part of parts) {
     if (part?.position) { said.push(`  ${part.position.file.replace(`${dir}/`, '')}:${part.position.line}:${part.position.column}  ${part.message}`, `    ${part.position.lineText.trim()}`); continue; }
-    for (const [, file, line, column] of String(part?.stack ?? '').matchAll(/\(?((?:\/|[A-Z]:)[^():\n]+):(\d+):(\d+)\)?/g)) if (file.startsWith(`${dir}/`) && !file.startsWith(`${dir}/.engine/`) && existsSync(file)) {
+    // Bun leaves a column of 1 out of a stack, and keeps the line beside it.
+    const own = part?.sourceURL && part.line ? `\n${part.sourceURL}:${part.line}:${part.column ?? 1}` : '', stack = String(part?.stack ?? '');
+    for (const [, file, line, column] of (/:\d+:\d+/.test(stack) ? stack : stack + own).matchAll(/\(?((?:\/|[A-Z]:)[^():\n]+):(\d+):(\d+)\)?/g)) if (file.startsWith(`${dir}/`) && !file.startsWith(`${dir}/.engine/`) && existsSync(file)) {
       said.push(`  at ${file.slice(dir.length + 1)}:${line}:${column}`, `    ${readFileSync(file, 'utf8').split('\n')[line - 1]?.trim().slice(0, 200)}`);
       if (said.length > 6) break;
     }
@@ -48,11 +50,11 @@ const COMMANDS = {
     return made.failed ? 1 : 0;
   },
   async dev(dir, [port = '4173']) {
-    const { pageOf } = await import('./ship.mjs'), file = fileOf(dir), open = new Set();
+    const { load } = await import('./play.mjs'), { pageOf } = await import('./ship.mjs'), file = fileOf(dir), open = new Set();
     const tail = '<script>new EventSource("/changes").onmessage=()=>location.reload()</script>';
     const server = Bun.serve({ port: +port, idleTimeout: 0, async fetch(request) {
       if (new URL(request.url).pathname === '/changes') return new Response(new ReadableStream({ start(stream) { open.add(stream); }, cancel(stream) { open.delete(stream); } }), { headers: { 'content-type': 'text/event-stream' } });
-      try { const scene = !!(await import(`${file}?${Date.now()}`)).default?.scene; return new Response(await pageOf(file, 'Game', { minify: false, tail, scene }), { headers: { 'content-type': 'text/html' } }); } catch (error) { return new Response(`<pre>${Bun.escapeHTML(told(error, dir))}</pre>${tail}`, { headers: { 'content-type': 'text/html' } }); }
+      try { const scene = !!(await load(`${file}?${Date.now()}`)).scene; return new Response(await pageOf(file, 'Game', { minify: false, tail, scene }), { headers: { 'content-type': 'text/html' } }); } catch (error) { return new Response(`<pre>${Bun.escapeHTML(told(error, dir))}</pre>${tail}`, { headers: { 'content-type': 'text/html' } }); }
     } });
     let timer;
     watch(dir, { recursive: true }, (_, name) => { if (!/\.(js|ts|json)$/.test(name ?? '') || /^(dist|shots)/.test(name)) return; clearTimeout(timer); timer = setTimeout(() => { for (const stream of open) try { stream.enqueue('data: 1\n\n'); } catch { open.delete(stream); } }, 60); });
@@ -62,7 +64,8 @@ const COMMANDS = {
 };
 
 export async function main(argv) {
-  const at = argv.indexOf('--dir'), dir = resolve(at >= 0 ? argv[at + 1] : '.'), [command = 'check', ...rest] = at >= 0 ? argv.toSpliced(at, 2) : argv;
+  // Errors name files by their real path, which a linked folder such as /tmp hides.
+  const at = argv.indexOf('--dir'), said = resolve(at >= 0 ? argv[at + 1] : '.'), dir = existsSync(said) ? realpathSync(said) : said, [command = 'check', ...rest] = at >= 0 ? argv.toSpliced(at, 2) : argv;
   if (!Object.hasOwn(COMMANDS, command)) { console.log(USAGE); return command === 'help' ? 0 : 2; }
   try { return await COMMANDS[command](dir, rest); } catch (error) { console.log(told(error, dir)); return 1; }
 }

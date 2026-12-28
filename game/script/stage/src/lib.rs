@@ -127,6 +127,26 @@ fn puff(rig: &Lighting, prop: &Prop) -> Emitter3D {
         .world_space(false)
 }
 
+/// A solid: its finish, in the colour its game gave or the finish's own, which is also
+/// the colour it glows in.
+fn solid(prop: &Prop, light: u8, finishes: &[Material]) -> Solid {
+    let [r, g, b, a] = prop.colour;
+    let given = [linear(r), linear(g), linear(b)];
+    let mut solid = Solid::new(shapes::id(prop.shape), shapes::material(prop.look));
+    if a > 0 {
+        let unlit = prop.look % SEEN_THROUGH == LIGHT;
+        let [r, g, b] = if unlit { [0.0; 3] } else { given };
+        solid = solid.base([r, g, b, f32::from(a) / 255.0]);
+    }
+    if prop.glow > 0.0 {
+        let unit = powf(2.0, -lighting(light).0.exposure) * prop.glow;
+        let [r, g, b, _] = finishes[usize::from(prop.look)].base;
+        let colour = if a > 0 { given } else { [r, g, b] };
+        solid = solid.emissive(colour.map(|channel| channel * unit));
+    }
+    solid
+}
+
 /// Seconds no session reaches, so a puff never ages.
 const FOREVER: f32 = 1.0e8;
 
@@ -171,6 +191,7 @@ impl Game for Stage {
     }
 
     fn present(read: &Read, present: &mut Present, _: &Settings) {
+        let finishes = finishes();
         present.global(|out| {
             lit(&out.resource::<Shot>(read)).present_with_atmosphere(out);
         });
@@ -181,19 +202,7 @@ impl Game for Stage {
                 return;
             }
             let light = out.resource::<Shot>(read).light;
-            let [r, g, b, a] = prop.colour;
-            let colour = [linear(r), linear(g), linear(b)];
-            let mut solid = Solid::new(shapes::id(prop.shape), shapes::material(prop.look));
-            let unlit = prop.look % SEEN_THROUGH == LIGHT;
-            if a > 0 {
-                let [r, g, b] = if unlit { [0.0; 3] } else { colour };
-                solid = solid.base([r, g, b, f32::from(a) / 255.0]);
-            }
-            if prop.glow > 0.0 {
-                let unit = powf(2.0, -lighting(light).0.exposure) * prop.glow;
-                solid = solid.emissive(colour.map(|channel| channel * unit));
-            }
-            out.look(solid);
+            out.look(solid(prop, light, &finishes));
         });
         present.each::<Bulb>(read, |_, bulb, out| {
             let unit = powf(2.0, -lighting(out.resource::<Shot>(read).light).0.exposure);
@@ -340,4 +349,29 @@ exact_game_web::export!(Stage, presentation = prepare);
 #[cfg(target_arch = "wasm32")]
 exact_game_web::calls! {
     scene(s) -> u32 = send(s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_solid_glows_in_its_own_colour_or_its_finishs() {
+        let finishes = finishes();
+        let glowing = |colour| {
+            let prop = Prop {
+                set: 0,
+                nth: 0,
+                shape: 0,
+                look: 3,
+                colour,
+                glow: 2.0,
+                size: 0.0,
+            };
+            solid(&prop, 0, &finishes).emissive.unwrap()
+        };
+        let unit = 2.0 * powf(2.0, -lighting(0).0.exposure);
+        assert_eq!(glowing([0; 4]), [0.75 * unit; 3]);
+        assert_eq!(glowing([255, 0, 0, 255]), [unit, 0.0, 0.0]);
+    }
 }

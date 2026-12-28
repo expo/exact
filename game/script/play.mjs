@@ -129,7 +129,7 @@ export async function check(dir, file) {
   // A game may read one way of a stick, or use a control on a screen this run never showed.
   const still = moves.every(name => idle.includes(name)) ? [] : moves.filter(name => !play.asked.has(name));
   for (const name of idle) if (name !== 'start' && !still.includes(name)) notes.push(`control "${name}" changed nothing, alone or on the move, at ${moments.length} moments of the run; if it needs something first, show that it works with ./game play`);
-  for (const name of game.named) if (!asked.includes(name)) problems.push(`controls names "${name}", and update() never asks for it with g.down or g.pressed`);
+  for (const name of game.named) if (!asked.includes(name)) notes.push(`controls names "${name}", and nothing asked for it in this run; if a later part of the game reads it, show that it works with ./game play`);
   for (const text of watch.found.values()) problems.push(text);
   const tick = spent / ticks;
   if (tick > 4) problems.push(`a tick takes ${tick.toFixed(1)} ms of its 16.7`);

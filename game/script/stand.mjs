@@ -13,9 +13,12 @@ export async function stand(canvas, shapes, { open, worker, wasm, stock }) {
     const [module, own, none] = await Promise.all([unpack(wasm).then(bytes => held(bytes, 'application/wasm')), held(shapeBytes(shapes), 'application/octet-stream'), held('{}', 'application/json')]);
     globalThis.exactStage = URL.createObjectURL(new Blob([worker.replace('exact:wasm', module).replace('exact:shapes', own).replaceAll('exact:refusals', none)], { type: 'text/javascript' }));
     const stage = await open(canvas, { held: true, onError: error => console.error(error), maxPixelRatio: 2 });
-    let drawn;
-    // A stage that fails leaves the game to the CPU's picture.
-    return { show: (scene, tall) => drawn?.show(scene, tall) ?? stage.show(scene.bytes(tall)).catch(async error => { console.error(error); drawn ??= await byHand(canvas, shapes, stock); }) };
+    let fallen;
+    // A stage that fails leaves the game to the CPU's picture, once for all the pictures that waited on it.
+    return { show: async (scene, tall) => {
+      if (!fallen) try { return await stage.show(scene.bytes(tall)); } catch (error) { console.error(error); fallen ??= byHand(canvas, shapes, stock); }
+      return (await fallen).show(scene, tall);
+    } };
   } catch (error) { console.error(error); }
   return byHand(canvas, shapes, stock);
 }

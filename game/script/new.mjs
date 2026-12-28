@@ -6,11 +6,18 @@ import { basename, dirname, join } from 'node:path';
 const HERE = import.meta.dir, STAGE = ['host.mjs', 'worker.mjs', 'fixture.wasm', 'stock.bin'];
 const refuse = (what, fix) => { throw Error(`${what}; fix: ${fix}`); };
 
+/** The engine's files that the 3D stage may be built from: a change in one makes the stage old. */
+export function stageSources(root) {
+  const listed = Bun.spawnSync(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ':(glob)game/**/src/**', ':(glob)game/web/*.*', 'game/script/stage', 'game/Cargo.lock', 'gpu/device'], { cwd: root });
+  if (listed.exitCode !== 0) refuse(`${root} is no Git checkout of the engine`, 'make the game from one');
+  return listed.stdout.toString().split('\0').filter(name => name && !/^game\/(starter|fixtures|trials|bench)\//.test(name) && existsSync(join(root, name)));
+}
+
 /** Builds the 3D stage where this checkout has none newer than its sources. */
 function stage() {
-  const at = join(HERE, 'stage/web/dist'), root = join(HERE, '../..'), newest = dir => Math.max(...readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile() && !entry.parentPath.startsWith(at)).map(entry => statSync(join(entry.parentPath, entry.name)).mtimeMs));
-  if (STAGE.every(name => existsSync(join(at, name))) && Math.min(...STAGE.map(name => statSync(join(at, name)).mtimeMs)) >= newest(join(HERE, 'stage'))) return at;
-  console.log('building the 3D stage, once for this checkout');
+  const at = join(HERE, 'stage/web/dist'), root = join(HERE, '../..'), made = file => statSync(file).mtimeMs;
+  if (STAGE.every(name => existsSync(join(at, name))) && Math.min(...STAGE.map(name => made(join(at, name)))) >= Math.max(...stageSources(root).map(name => made(join(root, name))))) return at;
+  console.log('building the 3D stage, once for each change of the engine');
   const run = (...command) => { const child = Bun.spawnSync(command, { cwd: root, stdout: 'pipe', stderr: 'inherit' }); if (child.exitCode !== 0) refuse('the 3D stage did not build', `run ${command.join(' ')} in the engine and read what it says`); return child.stdout; };
   run('bun', 'game/web/build.mjs', '--game', 'stage', '--toolchain', 'stable');
   writeFileSync(join(at, 'stock.bin'), run('cargo', 'run', '-q', '--release', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-stage', '--example', 'stock'));
@@ -27,6 +34,8 @@ export async function kit(to) {
   }
   for (const name of STAGE) copy(join(dist, name), `stage/web/dist/${name}`);
   for (const name of readdirSync(dirname(canvas)).filter(name => name.startsWith('canvas'))) copy(join(dirname(canvas), name), `node_modules/@napi-rs/${name}`);
+  // The canvas is this machine's. Another kind of machine gets its own from this.
+  writeFileSync(join(to, 'package.json'), `${JSON.stringify({ private: true, dependencies: { '@napi-rs/canvas': JSON.parse(readFileSync(join(canvas, 'package.json'), 'utf8')).version } })}\n`);
   return to;
 }
 
