@@ -74,7 +74,7 @@ fun library(expect: (Boolean, String) -> Unit) {
         app.contentResolver.declaredSize = null
         app.contentResolver.stream = { throw java.io.FileNotFoundException() }
         expect(refusal("9") == "NotFound", "deleted before the read")
-        expect(copy.parentFile!!.list()!!.size == 1, "no partial copies")
+        expect(copy.parentFile?.list()?.size == 1, "no partial copies")
         host.service!!.close()
         expect(!copy.exists(), "library cleanup")
     } finally {
