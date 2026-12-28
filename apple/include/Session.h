@@ -50,6 +50,7 @@ uint32_t exact_session_take_window_intent(void *, const uint8_t **, size_t *, co
 uint32_t exact_session_take_host_commands(void *, void *, void (*)(void *, uint32_t, uint32_t));
 uint32_t exact_session_acknowledge_host_commands(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t));
 uint8_t exact_session_app_scheme(void *);
+uint64_t exact_session_restoration_ticket(void *);
 const uint8_t *exact_session_export_nav(void *, size_t *);
 bool exact_session_restore_nav(void *, const uint8_t *, size_t);
 bool exact_session_run(void *);
