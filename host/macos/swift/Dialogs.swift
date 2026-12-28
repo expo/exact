@@ -236,6 +236,19 @@ final class MacDialogHost {
     return false
   }
 
+  /// The button outside every popover that opened the one with this node.
+  private func popoverButton(_ id: UInt32, _ snapshot: Snapshot) -> (UInt32, UInt32)? {
+    var button: (id: UInt32, generation: UInt32)?
+    for popover in stack.reversed().compactMap({ openPopovers[$0.node] }) {
+      var at = Int64(button?.id ?? id)
+      while at >= 0, UInt32(at) != popover.dialog { at = snapshot.parent(UInt32(at)) }
+      if at >= 0, let invoker = popover.invoker, let generation = popover.invokerGeneration {
+        button = (invoker, generation)
+      }
+    }
+    return button
+  }
+
   /// AppKit owns placement of presented sheets, popovers and prompt fields.
   func isExternallyHostedDialog(_ dialogId: UInt32) -> Bool {
     openSheets[dialogId] != nil || openPopovers[dialogId] != nil || hostsPrompt(dialogId)
@@ -363,7 +376,6 @@ final class MacDialogHost {
       if opening.kind == 3 {
         // The scene applier skips externally hosted views.
         nativePopovers.resize(id, to: node.frame.size)
-        if revision.dialogs.contains(where: { $0.node == id }) { opening.movePopover?(snapshot) }
         continue
       }
       guard let sheet = openSheets[id], let surface = opening.surface else { continue }
@@ -410,6 +422,7 @@ final class MacDialogHost {
   @MainActor func handleInvokerOrPart(
     _ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String
   ) -> Bool {
+    rememberPickerMenu(host, buttonId) { popoverButton(buttonId, snapshot) }
     let row: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
     let inv = row?.command == 0 ? nil : row
     let part: ExactSceneDialogPart? = snapshot.row(buttonId, .dialogpart)
@@ -632,7 +645,7 @@ final class MacDialogHost {
           openBackgroundOverlays[dialogId], nativePopovers.panel(dialogId))
       } else if let invoker, item == nil {
         opening.movePopover = macPopoverMovement(
-          snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
+          host, snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
           nativePopovers.panel(dialogId))
       }
       host.resnapDescendants(dialogId, in: snapshot)
@@ -707,6 +720,16 @@ final class MacDialogHost {
       sheetWin.contentView?.needsLayout = true
       if let content { refreshSheetSubtreeDisplay(content) }
     }
+  }
+
+  // AppKit also starts tracking when the app presents its own popover on the button.
+  func statusPopover(_ id: UInt32, from invoker: Int) -> MacDialogOpening? {
+    guard openPopovers[id]?.invoker == UInt32(exactly: invoker) else { return nil }
+    return stack.last { $0.node == id && !$0.hiding }
+  }
+
+  func allowStatusReopen(_ id: UInt32) {
+    if lastDismissal?.popover.dialog == id { lastDismissal = nil }
   }
 
   func popoverClosedByPlatform(_ dialogId: UInt32) {

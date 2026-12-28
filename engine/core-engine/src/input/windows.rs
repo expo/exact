@@ -11,7 +11,12 @@ pub(crate) struct WindowCommit {
 
 /// What an action asked of its windows, in the order of its calls.
 pub(super) enum Asked {
-    Open(String, Option<String>, bool),
+    Open(
+        String,
+        Option<String>,
+        bool,
+        exact_engine_api::WindowPlacement,
+    ),
     /// Closes the window that the action ran in.
     Close,
 }
@@ -83,7 +88,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (target_id, reuse) =
                     Self::window_target(session, &self.window, url, reuse_override)
                         .unwrap_or((None, reuse_override.unwrap_or(false)));
-                asked.push(Asked::Open(url.to_owned(), target_id, reuse));
+                asked.push(Asked::Open(
+                    url.to_owned(),
+                    target_id,
+                    reuse,
+                    Default::default(),
+                ));
             }
         }
         if offset_only {

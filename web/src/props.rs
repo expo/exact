@@ -143,10 +143,14 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
+        P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
+        P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
+        P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
+        P::KeyboardContext => NotYet("Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
@@ -530,6 +534,11 @@ fn unprinted(id: PropId, tag: &str) -> bool {
     inert(id) || id == PropId::Rows && tag == "option"
 }
 
+/// HTML has no `rel` on a button. The compiler accepts one there only with `role="tab"`.
+fn search_tab(id: PropId, tag: &str, rel: &str) -> bool {
+    id == PropId::Rel && tag == "button" && exact_core_plan::rel_search(rel)
+}
+
 pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
@@ -546,7 +555,10 @@ pub(crate) fn attribute(
     if id == PropId::Dataset {
         return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
-    if unprinted(id, tag) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
+    if unprinted(id, tag)
+        || id == PropId::ScrollDocument && value.as_bool() == Some(false)
+        || value.as_str().is_some_and(|rel| search_tab(id, tag, rel))
+    {
         return Ok(String::new());
     }
     let (name, printer) = row(id, tag, namespace)?;
@@ -654,7 +666,10 @@ fn expression(
     tag: &str,
     namespace: &str,
 ) -> Result<String, String> {
-    if unprinted(id, tag) || id == PropId::ScrollDocument && value == "false" {
+    if unprinted(id, tag)
+        || id == PropId::ScrollDocument && value == "false"
+        || serde_json::from_str::<String>(value).is_ok_and(|rel| search_tab(id, tag, &rel))
+    {
         return Ok("...{}".into());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {

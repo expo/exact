@@ -5,7 +5,7 @@ use super::*;
 pub(super) const ACCENT_READER: &str = ".with_accent_roles(";
 
 /// One plus the colour role that a declaration keeps.
-fn colour_role(declaration: &Declaration) -> Option<u8> {
+pub(super) fn colour_role(declaration: &Declaration) -> Option<u8> {
     use paint::PaintValue::{AccentRole, Role};
     match declaration {
         Declaration::Set(StyleValue::ColorRole(role)) => Some(*role),
@@ -81,8 +81,16 @@ pub(super) fn style_entries<const EMIT: bool>(
     };
     let mut arms = BTreeSet::new();
     let mut accents = BTreeSet::new();
-    let follows =
+    let accented =
         styles.paint.is_some_and(|paint| paint.keeps_accent_roles()) && plan_uses_accent_color(p);
+    let follows = |role: &u8| {
+        accented
+            && if terminal_surface {
+                style::terminal_pair(p, *role).is_some()
+            } else {
+                style::accent_pair(p, *role).is_some()
+            }
+    };
     let mut theme_inputs = false;
     let mut metric_inputs = false;
     let mut open_values = BTreeSet::new();
@@ -212,7 +220,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         };
         let mut render_one = |d: Declaration| -> Option<String> {
             body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
-            if let Some(role) = colour_role(&d).filter(|_| follows) {
+            if let Some(role) = colour_role(&d).filter(follows) {
                 accents.insert(accent_arm(p, role)?);
             }
             let expr = match d {
@@ -724,7 +732,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let row = &p.theme[usize::from(ink) - 1];
         for text in slices(p, row) {
             let declared = parse_fn(p, &INK, &Value::str(text))?;
-            if let Some(role) = colour_role(&declared).filter(|_| follows) {
+            if let Some(role) = colour_role(&declared).filter(follows) {
                 accents.insert(accent_arm(p, role)?);
             }
             let value = match declared {

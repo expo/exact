@@ -115,6 +115,8 @@ pub use host_commands::{
     scroll_delta, EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition,
     ShareRequest, TextRange, TextReplacement, NO_DOCUMENT_SCROLLER,
 };
+#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+mod content_box;
 #[cfg(exact_live_reads)]
 mod feeds;
 mod input;
@@ -137,6 +139,11 @@ mod native;
 pub mod orientation;
 #[cfg(not(exact_core_no_std))]
 mod origin_hooks;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(exact_point_reads, not(exact_core_product))
+))]
+mod point_reads;
 mod publication;
 mod publish;
 #[cfg(all(

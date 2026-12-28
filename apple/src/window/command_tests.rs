@@ -11,6 +11,8 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
             opener: [12, 4],
             file_only: false,
         },
+        HostCommand::ShareTicket(0x1_0000_0002),
+        HostCommand::Share(None),
         HostCommand::Share(Some(Box::new(exact_core_engine::ShareRequest {
             origin: None,
             title: String::new(),
@@ -40,6 +42,9 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (107, 23),
         (108, 12),
         (109, 4),
+        (110, 2),
+        (111, 1),
+        (15, 0),
         (53, 0),
         (12, b'X' as u32),
         (83, 0xe9),
@@ -112,15 +117,22 @@ fn kinds_in_source() -> Vec<u32> {
         "unsafe fn",
     );
     let mut found = kinds(include_str!("share.rs"));
+    found.extend(kinds(between(
+        include_str!("../window.rs"),
+        "let encode_url =",
+        "let first = match command {",
+    )));
     for (source, arm) in [
         (window, "\n        HostCommand::"),
         (worker, "\n                WindowUpdate::"),
     ] {
         for arm in source.split(arm).skip(1) {
             let kinds = kinds(arm);
-            // Two arms pass on the words of others. No Apple build admits `then=` of `motion`.
+            // Delegated commands and unreachable arms define no words here.
             let passes = arm.contains("share::encode") || arm.starts_with("Host(");
+            let passes = passes || arm.contains("encode_url(");
             let passes = passes || arm.starts_with("AwaitMotion(");
+            let passes = passes || arm.starts_with("StillTransitions");
             assert_ne!(passes, !kinds.is_empty(), "no kind was read in {arm}");
             found.extend(kinds);
         }
@@ -133,6 +145,16 @@ fn an_opened_url_keeps_each_scalar_between_its_start_and_open_words() {
     let commands = [
         HostCommand::OpenUrl("a:é".into()),
         HostCommand::OpenUrl(String::new()),
+        HostCommand::UrlResult {
+            id: 3,
+            url: "a".into(),
+            query: true,
+        },
+        HostCommand::UrlResult {
+            id: 4,
+            url: "b".into(),
+            query: false,
+        },
         HostCommand::Blur,
     ];
     assert!(commands.into_iter().flat_map(host_command_wire).eq([
@@ -142,6 +164,12 @@ fn an_opened_url_keeps_each_scalar_between_its_start_and_open_words() {
         (58, u32::from('é')),
         (59, 0),
         (57, 0),
+        (59, 0),
+        (57, 3),
+        (58, u32::from('a')),
+        (59, 1),
+        (57, 4),
+        (58, u32::from('b')),
         (59, 0),
         (3, 0),
     ]));

@@ -428,6 +428,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
             url: "/folders/1/notes/2".into(),
             target_id: Some("exact:entity:note:/folders/1/notes/2".into()),
             reuse: true,
+            placement: Default::default(),
             issued_epoch: 0,
         }]
     );
@@ -449,6 +450,7 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
             url: "/folders/1/notes/2".into(),
             target_id: None,
             reuse: false,
+            placement: Default::default(),
             issued_epoch: 0,
         }]
     );
@@ -545,6 +547,10 @@ component Home
         text "Reuse"
       link href="/notes/42" window="auto" testId="lnk-auto"
         text "Auto"
+      link href="/notes/42" window="tab" testId="lnk-tab"
+        text "Tab"
+      link href="/notes/42" window="separate" testId="lnk-separate"
+        text "Separate"
       link href="/notes/42" window="new" testId="lnk-new"
         text "New"
       link href="https://example.com/docs" target="_blank" testId="lnk-blank"
@@ -579,6 +585,17 @@ component NotFound
             engine.take_window_intents()
         };
 
+    use exact_engine_api::WindowPlacement;
+    for (id, expected) in [
+        ("lnk-tab", WindowPlacement::Tab),
+        ("lnk-separate", WindowPlacement::Separate),
+        ("lnk-new", WindowPlacement::Automatic),
+    ] {
+        let intents = send_nav(&mut engine, &live, id, "/notes/42");
+        assert!(
+            matches!(intents.as_slice(), [WindowIntent::Open {placement, reuse:false, target_id:None, ..}] if *placement == expected)
+        );
+    }
     let reuse = send_nav(&mut engine, &live, "lnk-reuse", "/notes/42");
     assert_eq!(reuse.len(), 1);
     assert!(matches!(
@@ -1174,16 +1191,13 @@ fn unnamed_windows_restore_independent_values() {
 fn restore_requires_a_root_value_and_one_storage_policy() {
     let plan = contract::compile(LIBRARY).unwrap();
     let path = std::path::Path::new("app.contract");
-    for target in ["macos", "ios"] {
+    for target in ["macos", "ios", "web", "android", "linux"] {
         contract::check_plan_target(&plan, target, None, path).unwrap();
     }
-    for target in ["linux", "windows", "web", "android"] {
-        let errors = contract::check_plan_target(&plan, target, None, path).unwrap_err();
-        assert!(
-            errors[0].message.contains("`restore`")
-                && errors[0].message.contains("ordinary `state`")
-        );
-    }
+    let errors = contract::check_plan_target(&plan, "windows", None, path).unwrap_err();
+    assert!(
+        errors[0].message.contains("`restore`") && errors[0].message.contains("ordinary `state`")
+    );
     let child = LIBRARY.replace(
         "component Home:",
         "component Home:\n  state local = 0 restore",
@@ -1196,6 +1210,7 @@ fn restore_requires_a_root_value_and_one_storage_policy() {
         "false persist restore",
         "false restore persist",
         "[[1]] restore",
+        "false persist window",
     ] {
         let source = format!(
             "component App:\n  state value = {declaration}\n  view:\n    text \"Library\"\n"
@@ -1351,4 +1366,68 @@ fn a_window_without_routes_validates_every_value_before_the_turn() {
         new.slot_by_name("marks"),
         Some(&Value::list(vec![Value::Number(2.)]))
     );
+}
+
+#[test]
+fn restored_reader_tracks_the_existing_call_until_its_answer() {
+    use exact_engine_api::Calls;
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    std::fs::create_dir_all(root.join("modules/reader/ios")).unwrap();
+    std::fs::write(root.join("modules/reader/ios/Reader.swift"), "").unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.reader","name":"Reader"},"packages":["local/reader"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("modules/reader/module.contract"),
+        "module:\n  read lookup(id: string) -> number\n",
+    )
+    .unwrap();
+    let path = root.join("app.contract");
+    std::fs::write(
+        &path,
+        r#"use lookup from "local/reader"
+routes nav:
+  home "/" Home
+  article "/articles/:id" Reader restore=position
+  note "/notes/:id" Reader restore=position
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Reader:
+  props:
+    id: string
+  resource position = lookup(id=id) as shape number else empty()
+  view:
+    text position.toString()
+"#,
+    )
+    .unwrap();
+    let app = ExactApp::new(contract::compile_path(&path).unwrap());
+    for url in ["/articles/a", "/notes/b"] {
+        let mut engine = CoreEngine::new(app.plan(), 1, host(390.)).unwrap();
+        engine.open(url).unwrap();
+        take_and_ack(&mut engine);
+        let saved = engine.export_nav_snapshot().unwrap();
+        let mut restored = CoreEngine::new(app.plan(), 2, host(390.)).unwrap();
+        restored.open("/").unwrap();
+        take_and_ack(&mut restored);
+        assert_eq!(restored.restoration_ticket(), 0);
+        restored.restore_nav_snapshot(&saved).unwrap();
+        take_and_ack(&mut restored);
+        let [call] = restored.take_calls().try_into().ok().expect("one lookup");
+        assert_ne!(restored.restoration_ticket(), 0);
+        assert_eq!(restored.restoration_ticket(), call.capability.ticket());
+        let reply = Reply::Called(Ok(exact_plan::Value::Number(42.).to_bytes()));
+        assert_eq!(restored.deliver(&call.capability, reply), Verdict::Accepted);
+        take_and_ack(&mut restored);
+        assert_eq!(restored.restoration_ticket(), 0);
+        assert!(restored.take_calls().is_empty());
+    }
 }

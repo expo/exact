@@ -75,12 +75,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
-    let activity = options.userActivities.first
+    let activities = options.userActivities
+    let spotlight = spotlightActivity(activities)
+    let activity = spotlight == nil ? activities.first : nil
     guard let scene = scene as? UIWindowScene else { return }
     let controller = makeWindowScreen(scene)
     let url =
       options.urlContexts.first?.url.absoluteString ?? quickActionLocation(controller, options)
-      ?? reminderLocation(scene, options) ?? activity.flatMap(activityLocation)
+      ?? reminderLocation(scene, options) ?? spotlightLaunch(spotlight)
+      ?? activity.flatMap(activityLocation)
     let restorable = supportsWindowRestoration(controller)
     let incoming: String?
     if restorable {
@@ -134,6 +137,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     guard let controller = window?.rootViewController as? ScreenController else { return }
     controller.sessions.forEach { $0.syncWindowAuthFence() }
+    if continueSpotlight(controller, userActivity) { return }
     if let target = activityLocation(userActivity) {
       let reusedSameURL =
         (userActivity.userInfo?["reuse"] as? Bool) == true
@@ -145,11 +149,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     guard let screen = window?.rootViewController as? ScreenController else { return }
     refreshWallClock(screen)
     screen.sessions.forEach { $0.syncWindowAuthFence() }
+    resumeRestoration(screen, scene)
     observeLaunchForeground(screen)
     receiveSharedText(screen, foreground: true)
     askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
+    suspendRestoration(window?.rootViewController as? ScreenController)
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -243,6 +249,13 @@ private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat?
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
 @MainActor private func askForMicrophone(_: some UIViewController) {}
+@inline(__always) private func spotlightActivity<T>(_: T) -> NSUserActivity? { nil }
+@inline(__always) private func spotlightLaunch<T>(_: T) -> String? { nil }
+@inline(__always) private func continueSpotlight(_: some UIViewController, _: NSUserActivity)
+  -> Bool
+{
+  false
+}
 @MainActor private func reminderLocation<T>(_: some UIScene, _: T) -> String? { nil }
 @MainActor private func quickActionLocation(
   _: some UIViewController, _: UIScene.ConnectionOptions
@@ -592,6 +605,8 @@ private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 @inline(__always) private func sceneLocation<T: UIViewController>(
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
+@MainActor private func resumeRestoration(_: some UIViewController, _: UIScene) {}
+@MainActor private func suspendRestoration<T: UIViewController>(_: T?) {}
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }
 
 @inline(__always) private func freshWindowLocation<T: UIViewController>(_: T) -> String {

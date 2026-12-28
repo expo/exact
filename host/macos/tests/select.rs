@@ -104,6 +104,36 @@ fn macos_field_submit_links_on_every_archive_piece() {
 }
 
 #[test]
+fn a_slider_and_a_field_link_their_own_suggestions() {
+    let config = MacosAppConfig::defaults_for("Level");
+    for (marks, fields) in [(false, false), (true, false), (false, true), (true, true)] {
+        let list = |used| if used { r#" list="levels""# } else { "" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      input type="range" aria-label="Level"{}
+      input aria-label="Name"{}
+      datalist id="levels":
+        option value="0"
+        option value="100"
+"#,
+            list(marks),
+            list(fields)
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, links) = emit_links(&selected);
+        assert_eq!(
+            header.contains("exact_snapshot_suggestion"),
+            marks || fields
+        );
+        assert_eq!(links.contains("func sliderMarkCount("), marks);
+        assert_eq!(links.contains("class MacSuggestions:"), fields);
+    }
+}
+
+#[test]
 fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let (plan, _) = compile_app_plan(&app).unwrap();
@@ -335,22 +365,31 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
         "component App:\n  action send:\n    share(text=\"Hi\", html=\"<b>Hi</b>\")\n  view:\n    button \"Send\" press=send\n",
     )
     .unwrap();
+    let sent = contract::compile(
+        "component App:\n  mutation outcome as shape string\n  action send:\n    send outcome = share(url=\"https://example.org/\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    admit_plan(&sent, app.path(), false).unwrap();
+    let links = exact_core_link::emit_uikit(&sent, true, true, true, true).unwrap();
+    assert!(links.contains("exact_core_plan::CALL_SENDS"));
     let chosen = contract::compile(include_str!("mail/share.contract")).unwrap();
     let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
-        for (plan, expected, html, anchor, preview) in [
-            (&plan, true, false, false, false),
-            (&plain, false, false, false, false),
-            (&rich, true, true, false, false),
-            (&chosen, true, true, false, true),
-            (&toolbar, true, false, true, false),
+        for (plan, expected, html, anchor, preview, answers) in [
+            (&plan, true, false, false, false, false),
+            (&plain, false, false, false, false, false),
+            (&rich, true, true, false, false, false),
+            (&sent, true, false, false, false, true),
+            (&chosen, true, true, false, true, true),
+            (&toolbar, true, false, true, false, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             assert_eq!(selected.archive_plan.share_html, html);
             assert_eq!(selected.archive_plan.share_preview, preview);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
+            assert_eq!(swift.contains("didFailToShareItems"), answers);
             assert_eq!(swift.contains("registerDataRepresentation"), html);
             assert_eq!(swift.contains("if kind == 105"), preview);
             assert_eq!(swift.contains("toolbar.delegate is MacToolbarHost"), anchor);
@@ -365,19 +404,22 @@ fn linear_background_uses_native_paint_and_refuses_unrepresented_stops() {
         ("linear-gradient(to top, rgba(0,0,0,0.8) 0%, transparent 50%)", true,true),
         ("linear-gradient(30deg, light-dark(red, blue), white, black)",true,true),
         ("none",true,false),
-        ("linear-gradient(red 5px, green)",false,false),
+        ("linear-gradient(red 5px, green)",true,true),
+        ("linear-gradient(AccentColor, green)",false,false),
         ("linear-gradient(red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue)",false,false),
-        ("conic-gradient(red, green)",false,false),
+        ("conic-gradient(red, green)",true,true),
         ("radial-gradient(red, green)",true,true),
         ("linear-gradient(red, green), linear-gradient(red, blue)",true,true),
-        ("radial-gradient(red, green), conic-gradient(red, blue)",false,false),
+        ("radial-gradient(red, green), repeating-linear-gradient(red, blue 9%)",true,true),
     ] {
         let source = format!("component App:\n  view:\n    view width=120 height=60 background-image=\"{css}\"\n");
         let plan = contract::compile(&source).unwrap();
         let report = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web).admit_appkit(&plan).unwrap();
         assert_eq!(report.missing.is_empty(),accepted,"{css}: {:?}",report.missing);
         if !accepted { continue; }
-        let layers = css.starts_with("radial") || css.matches("-gradient(").count() > 1;
+        let layers = selected && !css.starts_with("linear")
+            || css.contains("px")
+            || css.matches("-gradient(").count() > 1;
         for release in [false,true] {
             let features = select_for_plan(&plan,&config,release);
             let (_,links) = emit_links(&features);
@@ -446,6 +488,17 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             true,
             false,
         ),
+        (
+            "article user-select=\"text\":\n      text \"First\"\n      text \"Last\"",
+            true,
+            false,
+        ),
+        (
+            r#"article user-select="text":
+      text "[Read](https://example.org)" markup="markdown" data-markdown-links="true""#,
+            true,
+            true,
+        ),
         (r#"text "Read" user-select="none""#, false, false),
         (r#"text "Read" user-select="text""#, true, false),
         (r#"text "Read" tabindex=0 user-select="none""#, false, false),
@@ -469,6 +522,11 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             );
             assert_eq!(links.contains("text.enabledTextCheckingTypes = 0"), on);
             assert_eq!(links.contains("func replaceParagraph("), on, "{view}");
+            assert_eq!(
+                links.contains("func accessibilitySharedTextUIElements("),
+                view.starts_with("article "),
+                "{view}"
+            );
             assert_eq!(links.contains("struct ParagraphLinks:"), on, "{view}");
             assert_eq!(
                 links.contains("SceneTable.paragraphlinks"),
@@ -1232,5 +1290,36 @@ fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
                 assert_eq!(links.contains(name), decorated, "{name}");
             }
         }
+    }
+}
+
+#[test]
+fn article_readers_skip_unsupported_paragraphs() {
+    use exact_core_plan::{selectable_text, AdmissionHost};
+    for (body, expected) in [
+        ("text \"Read\"", true),
+        ("scroll height=30:\n        text \"Read\"", true),
+        ("text:\n        text \"Read\" font-weight=700", true),
+        (
+            "text:\n        time datetime=0 format=\"date-medium\":\n          text \"Unknown\"",
+            false,
+        ),
+        ("text:\n        text \"Read\" user-select=\"none\"", false),
+        ("text \"Read\" overflow-wrap=\"anywhere\"", false),
+        ("text \"Read\" user-select=\"none\"", false),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    article user-select=\"text\":\n      {body}\n");
+        let plan = contract::compile(&source).unwrap();
+        let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+        let selected = (0..plan.nodes.len()).any(|i| {
+            selectable_text::<{ u32::MAX }>(
+                &plan,
+                exact_plan::NodesId(i as u32),
+                AdmissionHost::AppKit,
+            )
+        });
+        assert!(report.missing.is_empty(), "{body} {:?}", report.missing);
+        assert_eq!(selected, expected, "{body}");
     }
 }

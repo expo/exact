@@ -23,6 +23,11 @@ fn properties() -> impl Iterator<Item = PropId> {
     let invokers = opens_invokers() || env::var_os("CARGO_CFG_EXACT_INVOKERS").is_some();
     PropId::ALL
         .into_iter()
+        .filter(|&id| {
+            id != PropId::ListRotor
+                || opens_any_plan()
+                || env::var_os("CARGO_CFG_EXACT_LIST_ROTORS").is_some()
+        })
         .filter(|&id| id != PropId::AccessibilityAction || accessibility_actions())
         .filter(move |&id| interest || id != PropId::Interestfor)
         .filter(move |&id| {
@@ -98,13 +103,14 @@ macro_rules! admission {
         field_events { $($field:literal,)* }
     ) => {
         fn styles() -> Vec<StyleId> {
-            let [inline, grid_rows, order, text_fit, face_options, text_limit, decoration_ink] = product::style_readers();
+            let [inline, grid_rows, order, text_fit, face_options, text_limit, numerals, decoration_ink] = product::style_readers();
             StyleId::ALL.into_iter()
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| order || *id != StyleId::Order)
                 .filter(|id| text_fit || *id != StyleId::Fit)
                 .filter(|id| face_options || !FACE_OPTIONS.contains(id))
                 .filter(|id| text_limit || *id != StyleId::MaxTextSize)
+                .filter(|id| numerals || *id != StyleId::ContentTransition)
                 .filter(|id| decoration_ink || *id != StyleId::TextDecorationColor)
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
@@ -201,6 +207,7 @@ macro_rules! admission {
                 && (text_fit || $key != "style.fit")
                 && (face_options || !matches!($key, "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"))
                 && (text_limit || $key != "style.max_text_size")
+                && (styles.contains(&StyleId::ContentTransition) || $key != "style.content_transition")
                 && (decoration_ink || $key != "style.text_decoration_color")
                 && (image_nodes || $key != "node.Image")
                 && (vectors && !host_tool || $key != "style.transform")
@@ -238,6 +245,7 @@ macro_rules! admission {
             let readers = |out: &mut String| {
                 $($(if match PropId::$reader {
                     PropId::Maxlength => field_length,
+                    PropId::KeyboardContext => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() || env::var_os("CARGO_CFG_EXACT_KEYBOARD_CONTEXT").is_some(),
                     PropId::KeyboardAccessory => accessory,
                     PropId::WritingSuggestions => writing,
                     _ => true,
@@ -337,8 +345,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
+    println!("cargo:rustc-check-cfg=cfg(exact_access_disabled)");
+    println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
+    println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
@@ -396,22 +407,28 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
+    println!("cargo:rustc-check-cfg=cfg(exact_keyboard_context)");
     println!("cargo:rustc-check-cfg=cfg(exact_keyboard_accessory)");
     println!("cargo:rustc-check-cfg=cfg(exact_writing_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_capture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_show_file)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_url_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_point_reads)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_scroll)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
@@ -436,6 +453,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_pins)");
+    if opens_any_plan() {
+        println!("cargo:rustc-cfg=exact_list_pins");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_selection");
@@ -493,6 +514,12 @@ fn main() {
         }
         let id = PropId::ALL.into_iter().find(|p| p.name() == prop);
         let id = id.expect("a state's property is in the kernel schema") as u16;
+        if id == PropId::AccessibilityDisabled as u16
+            && !opens_any_plan()
+            && env::var_os("CARGO_CFG_EXACT_ACCESS_DISABLED").is_none()
+        {
+            continue;
+        }
         let word = state["word"].as_str().unwrap_or_default();
         if id == PropId::AccessibilityAction as u16 {
             assert!(exact_schema::AccessibilityAction::from_name(word).is_some());

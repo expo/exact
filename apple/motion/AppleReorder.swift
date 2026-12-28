@@ -7,12 +7,13 @@ extension GestureSessionHost {
     let list: UInt32
     let generation: UInt32
     let owner: UInt32
+    let allowsCopy: Bool
     let key: String
     weak var view: AnyObject?
 
     static func == (a: Grip, b: Grip) -> Bool {
       a.list == b.list && a.generation == b.generation && a.owner == b.owner
-        && a.view === b.view && a.key.utf8.elementsEqual(b.key.utf8)
+        && a.allowsCopy == b.allowsCopy && a.view === b.view && a.key.utf8.elementsEqual(b.key.utf8)
     }
   }
 
@@ -34,7 +35,9 @@ extension GestureSessionHost {
           guard let ctx, let out else { return false }
           let p = ctx.assumingMemoryBound(to: Mounted.self)
           return MainActor.assumeIsolated {
-            guard p.pointee.host.views[id] != nil else { return false }
+            let host = p.pointee.host
+            if let tile = measureTile(host, id, out) { return tile }
+            guard host.views[id] != nil else { return false }
             p.pointee.lists.insert(id)
             return p.pointee.host.measureReorder(id, out)
           }
@@ -63,7 +66,8 @@ extension GestureSessionHost {
         exact_snapshot_side_text(scene.raw, table, UInt64(grip.row_node), $0)
       }
       mounted.enabled[id] = Grip(
-        list: grip.parent_list, generation: generation, owner: node.generation, key: key, view: view
+        list: grip.parent_list, generation: generation, owner: node.generation,
+        allowsCopy: grip.flags & 2 != 0, key: key, view: view
       )
     }
     return (mounted, live)
@@ -161,10 +165,11 @@ extension GestureSessionHost {
       layer.shadowOpacity = Float(0.22 * v[7])
       layer.shadowRadius = 12 * v[7]
     }
-    var offsets: [UInt32: Double] = [:]
+    var offsets: [UInt32: CGPoint] = [:]
     let active = withUnsafeMutablePointer(to: &offsets) { ptr in
-      exact_gesture_reorder_sibling_offsets(raw, now, ptr) { ctx, row, dy in
-        ctx?.assumingMemoryBound(to: [UInt32: Double].self).pointee[UInt32(row)] = dy
+      exact_gesture_reorder_sibling_offsets(raw, now, ptr) { ctx, row, dx, dy in
+        ctx?.assumingMemoryBound(to: [UInt32: CGPoint].self).pointee[UInt32(row)] = CGPoint(
+          x: dx, y: dy)
       }
     }
     var hidden: [UInt32] = []
@@ -175,6 +180,11 @@ extension GestureSessionHost {
     preview.updateRows(sv, hidden, offsets)
     return lifted || moving || (active && !offsets.isEmpty)
   }
+}
+
+@MainActor @inline(__always)
+private func measureTile(_: some AnyObject, _: UInt32, _: UnsafeMutablePointer<Double>) -> Bool? {
+  nil
 }
 
 /// An app whose drop takes several keys has `ReorderSelection.swift` in place of this.
@@ -195,21 +205,24 @@ private func selectedRows(_: GestureSessionHost, on _: some CALayer, in _: Sessi
     overlay = nil
   }
 
-  func updateRows(_ host: SessionView, _ hidden: [UInt32], _ offsets: [UInt32: Double]) {
+  func updateRows(_ host: SessionView, _ hidden: [UInt32], _ offsets: [UInt32: CGPoint]) {
     let key = "exact.reorder"
     var next: Set<CALayer> = []
-    func apply(_ id: UInt32, offset: CGFloat?) {
-      let path = offset == nil ? "opacity" : "position.y"
+    func apply(_ id: UInt32, offset: CGPoint?) {
+      let vertical = offset?.x == 0
+      let path = offset == nil ? "opacity" : (vertical ? "position.y" : "position")
       for case let layer? in [host.views[id]?.layer, host.reorderPaintLayer(id)] {
         next.insert(layer)
         if let old = layer.animation(forKey: key) as? CABasicAnimation, old.keyPath == path,
-          old.toValue as? CGFloat == (offset ?? 0)
+          offset == nil
+            || (vertical
+              ? (old.toValue as? CGFloat) == offset?.y : (old.toValue as? CGPoint) == offset)
         {
           continue
         }
         let effect = CABasicAnimation(keyPath: path)
         effect.isAdditive = offset != nil
-        effect.fromValue = offset ?? 0
+        effect.fromValue = offset.map { vertical ? $0.y as Any : $0 as Any } ?? 0
         effect.toValue = effect.fromValue
         effect.duration = 1
         effect.speed = 0
@@ -219,7 +232,9 @@ private func selectedRows(_: GestureSessionHost, on _: some CALayer, in _: Sessi
       }
     }
     for id in hidden { apply(id, offset: nil) }
-    for (id, offset) in offsets where abs(offset) > 0.01 { apply(id, offset: offset) }
+    for (id, offset) in offsets where abs(offset.x) > 0.01 || abs(offset.y) > 0.01 {
+      apply(id, offset: offset)
+    }
     for layer in displaced where !next.contains(layer) { layer.removeAnimation(forKey: key) }
     displaced = next
   }

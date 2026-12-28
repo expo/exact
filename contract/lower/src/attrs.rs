@@ -126,10 +126,12 @@ fn result_arms(
 }
 
 mod appearance;
+mod checks;
 use appearance::slider_thumbless;
 use appearance::supplied_appearance;
 use appearance::THUMBLESS;
 pub(super) use appearance::*;
+pub(super) use checks::{check_layout_pan, check_owner_clearance};
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
 // the literal fallback alone for `??` and for a match that clears the row.
@@ -429,26 +431,36 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "delete" if tag == "list" => {
-                if let Some(own) = siblings.iter().find(|a| a.name == "aria-selected") {
-                    return err(
-                        "lower-attr-tag",
-                        "The `bind` of this list says which rows are selected. Remove `aria-selected`.",
-                        own.span,
-                    );
-                }
-                let held = self.holds_selection(a, siblings, scope)?;
-                let (held, _) = self.typed_code(&held, scope, locals)?;
-                bindings.push(prop_row(
-                    exact_kernel_style::PropId::AccessibilitySelected,
-                    held,
-                    crate::IMPLIED,
-                ));
+                bindings.push(self.selection_binding(a, siblings, scope, locals)?);
                 return self.handler(tag, "delete", None, a, scope, locals, handlers);
             }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
             "-exact-sizing-titles" => {
                 self.sizing_titles = Some((a.clone(), false));
                 return Ok(());
+            }
+            "toolbarPlacement"
+                if tag == "column"
+                    && self.cx.shortcut_platform == Some("ios")
+                    && !siblings.iter().any(|attr| attr.name == "position")
+                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar") =>
+            {
+                // The sidebar occupies no space in the tab outlet.
+                let mut position = a.clone();
+                position.name = "position".into();
+                position.value = Expr::Str("absolute".into(), a.span);
+                self.attr(
+                    tag,
+                    control,
+                    (&position, siblings),
+                    scope,
+                    locals,
+                    bindings,
+                    handlers,
+                    surface,
+                    surface_instance,
+                    font,
+                )?;
             }
             "navigationTabAccessory" => {
                 // Bind `navigationTabAccessory=true` (or dynamic bool expression) onto the carried
@@ -512,11 +524,13 @@ impl Lowerer<'_> {
                 let sentinel = match &a.value {
                     Expr::Str(s, _) if s == "auto" => "_exact_auto",
                     Expr::Str(s, _) if s == "reuse" => "_exact_reuse",
+                    Expr::Str(s, _) if s == "tab" => "_exact_tab",
+                    Expr::Str(s, _) if s == "separate" => "_exact_separate",
                     Expr::Str(s, _) if s == "new" => "_exact_new",
                     _ => {
                         return err(
                             "lower-attr-value",
-                            "`window` on `link` accepts \"auto\", \"reuse\", or \"new\"",
+                            "`window` on `link` accepts \"auto\", \"reuse\", \"new\", \"tab\", or \"separate\"",
                             a.span,
                         );
                     }
@@ -535,6 +549,11 @@ impl Lowerer<'_> {
         // HTML's names: an `optgroup`'s heading, and an `option`'s state that CSS calls `:checked`.
         // A field's `placeholder` is a text, and an image's is a picture.
         let own = match (tag, a.name.as_str()) {
+            // Field actions use the same sparse row as a selection menu (LLP 1253.001 D1).
+            ("button", "commandfor") if crate::menus::scan_text(siblings) => return Ok(()),
+            ("button", _) if crate::menus::editor_placement(a)? => {
+                Some(exact_kernel_style::PropId::MenuPlacement)
+            }
             ("optgroup", "label") => Some(exact_kernel_style::PropId::AccessibilityLabel),
             ("option", "selected") => Some(exact_kernel_style::PropId::Checked),
             ("image", "placeholder") => Some(exact_kernel_style::PropId::ImagePlaceholder),
@@ -854,6 +873,18 @@ impl Lowerer<'_> {
                         };
                         Some(vec![Attr { value, ..a.clone() }])
                     }
+                    _ if *rows == [StyleId::LineHeight] => {
+                        let mut attr = a.clone();
+                        result_arms(&mut attr.value, false, &mut |value| {
+                            if let Expr::Str(word, _) = value {
+                                if let Some(room) = line_room(word) {
+                                    *word = format!("-exact-gap({room})");
+                                }
+                            }
+                            Ok(())
+                        })?;
+                        Some(vec![attr])
+                    }
                     _ if *rows == [StyleId::ControlSize] => Some(vec![control_size(a)?]),
                     _ => None,
                 };
@@ -939,6 +970,22 @@ impl Lowerer<'_> {
                     asm.number(f64::from(mask));
                     bindings.push(prop_row(prop, self.b.code(asm), a.written));
                     return Ok(());
+                }
+                if prop == PropId::KeyboardContext {
+                    if !matches!(tag, "input" | "textarea") {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-keyboard-context` belongs on an `input` or `textarea`",
+                            a.span,
+                        );
+                    }
+                    if !matches!(&a.value, Expr::Str(value, _) if !value.trim().is_empty()) {
+                        return err(
+                            "lower-attr-value",
+                            r#"`-exact-keyboard-context` needs a nonempty literal role such as "word""#,
+                            a.span,
+                        );
+                    }
                 }
                 if prop == PropId::KeyboardAccessory {
                     if tag != "textarea" {
@@ -1062,6 +1109,11 @@ impl Lowerer<'_> {
                             AccessibilityAction::Escape => &mut sites.escape_action,
                         }
                         .get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::ListRotor {
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_rotors.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::AccessibilityInputLabels {
@@ -1322,6 +1374,32 @@ impl Lowerer<'_> {
             tags::AttrTarget::Handler(event) => {
                 self.handler(tag, event, control, a, scope, locals, handlers)?;
             }
+            tags::AttrTarget::DataTransfer if siblings.iter().any(|a| a.name == "reorderFor") => {
+                let guide = r#"on a reorder grip, use dataTransfer=DataTransfer(effectAllowed="copyMove") or remove dataTransfer to move only"#;
+                let Expr::Call(name, fields, _) = &a.value else {
+                    return err("lower-attr-value", guide, a.span);
+                };
+                let [Expr::NamedArg(key, value, _)] = fields.as_slice() else {
+                    return err("lower-attr-value", guide, a.span);
+                };
+                if name != "DataTransfer"
+                    || key != "effectAllowed"
+                    || !matches!(&**value, Expr::Str(s, _) if s == "copyMove")
+                {
+                    return err("lower-attr-value", guide, a.span);
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.reorder_copy = Some(a.span);
+                }
+                let mut asm = Asm::new();
+                let mut depth = locals;
+                expr::compile(self, &mut asm, value, scope, &mut depth)?;
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::TransferEffect,
+                    self.b.code(asm),
+                    a.written,
+                ));
+            }
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
             // `check_required_row` has read it, before the row's other attributes.
             tags::AttrTarget::RequiredLayout => {}
@@ -1335,102 +1413,17 @@ impl Lowerer<'_> {
     }
 }
 
-pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError> {
-    if let Some(a) = expanded
-        .iter()
-        .find(|a| a.name == "-exact-additional-safe-area")
+/// Only a natural line plus a pixel length denotes space between lines.
+/// Other properties keep their usual interpretation of `lh`.
+fn line_room(word: &str) -> Option<&str> {
+    let (name, terms) = word.trim().strip_suffix(')')?.split_once('(')?;
+    let mut parts = terms.split_ascii_whitespace();
+    if !name.eq_ignore_ascii_case("calc")
+        || !parts.next()?.eq_ignore_ascii_case("1lh")
+        || parts.next()? != "+"
     {
-        if expanded.iter().any(|b| {
-            matches!(
-                b.name.as_str(),
-                "navigationBack" | "-exact-safe-area" | "-exact-safe-area-padding"
-            ) || (b.name == "role" && matches!(&b.value, Expr::Str(role, _) if role=="tabpanel"))
-        }) {
-            return err(
-                "lower-attr-value",
-                "Use additional safe area on a route or descendant without safe-area padding",
-                a.span,
-            );
-        }
+        return None;
     }
-    if let Some(a) = expanded
-        .iter()
-        .find(|a| a.name == "-exact-safe-area-padding")
-    {
-        if expanded.iter().any(|b| {
-            matches!(
-                b.name.as_str(),
-                "navigationKey" | "navigationBack" | "-exact-safe-area" | "-exact-safe-area-ignore"
-            ) || (b.name == "role" && matches!(&b.value, Expr::Str(role, _) if role=="tabpanel"))
-        }) {
-            return err(
-                "lower-attr-value",
-                "Reserve space on a descendant box and put the edge opt-out on its child",
-                a.span,
-            );
-        }
-    }
-    if let Some(a) = expanded
-        .iter()
-        .find(|a| a.name == "-exact-directional-layout-margins")
-    {
-        if expanded.iter().any(|b| b.name == "-exact-layout-margins") {
-            return err(
-                "lower-attr-value",
-                "Choose either physical or directional layout margins on a view",
-                a.span,
-            );
-        }
-    }
-    if let Some(a) = expanded
-        .iter()
-        .find(|a| a.name == "-exact-safe-area-ignore")
-    {
-        let (_, aligned) = values::safe_area_ignore(&a.value)?;
-        if (aligned && expanded.iter().any(|b| b.name == "navigationKey"))
-            || expanded
-                .iter()
-                .any(|b| matches!(b.name.as_str(), "navigationBack" | "-exact-safe-area"))
-        {
-            return err(
-                "lower-attr-value",
-                "Use one safe-area property on a route or descendant. Only descendants can align",
-                a.span,
-            );
-        }
-    }
-    // @ref LLP 1123 D4 — the opt-out is a content owner's: a route or a
-    // tab panel, whose host clears its chrome. On any other box it would
-    // turn nothing off.
-    if let Some(a) = expanded.iter().find(|a| a.name == "-exact-safe-area") {
-        let owner = expanded.iter().any(|b| {
-            b.name == "navigationKey"
-                || (b.name == "role"
-                    && matches!(&b.value, contract_syntax::Expr::Str(r, _) if r == "tabpanel"))
-        });
-        if !owner {
-            return err(
-                    "lower-attr-value",
-                    format!("`{}` turns off a content owner's clearance of its chrome, so it goes on a route (a box with `navigationKey`) or a `tabpanel`; elsewhere pad with `var(--exact-safe-area-inset-*)`", a.name),
-                    a.span,
-                );
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
-    let has = |name| attrs.iter().any(|a| a.name == name);
-    if has("pan") && !has("gesture") {
-        return Ok(());
-    }
-    for (name, id) in [
-        ("pancancel", "lower-layout-pan-cancel"),
-        (crate::dataset::PAN_START, "lower-layout-pan-start"),
-    ] {
-        if let Some(a) = attrs.iter().find(|a| a.name == name) {
-            return err(id, format!("`{name}` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element."), a.span);
-        }
-    }
-    Ok(())
+    let room = parts.next()?;
+    (parts.next().is_none() && room.to_ascii_lowercase().ends_with("px")).then_some(room)
 }

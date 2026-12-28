@@ -68,6 +68,8 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
+        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
         ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` without insets to follow the animated view, or give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
@@ -84,9 +86,9 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),
         ("value.style.fit", TEXT_FIT_HINT),
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
-        ("value.style.background_image", r#"Use one to four literal linear or radial gradients on a view, with percentage stops, as in background-image="linear-gradient(white, black)"."#),
+        ("value.style.background_image", r#"Use one to four literal gradients on a view, as in background-image="linear-gradient(white, black)". Keep stops within 16777216px of the start. On Android, use only linear and radial gradients with percentage stops."#),
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
-        ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on Android on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
+        ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
         ("value.style.symbol_effect", r#"Use `-exact-symbol-effect="replace"` on a symbol image or omit the effect."#),
         ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
@@ -117,10 +119,11 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
+        ("value.prop.navigationDetent-stops", "in every branch, name one or more stops of the route's `detents` line, spelled as there and each once, such as `medium large` with `detents=\"120 medium large\"`. Add a missing stop to that line, which can hold 32. If the value is computed, choose between literal lists"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
         ("navigationDetent.page-height", "A modal page with `navigationDetent=\"fit-content\"` measures its children. Remove the page's `height` or full-height `min-height`, or choose `navigationDetent=\"large\"`. If the route declares `detents`, those apply and the page needs no `navigationDetent`."),
-        ("prop.navigationDetent", "set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel, or declare `detents` on a modal route. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
+        ("prop.navigationDetent", "declare the heights of a sheet route on its line, as in `modal detents=\"120 medium large\"`. On iOS, Android and the web its page can then choose among them with `navigationDetent`. Otherwise set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
         ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet, an adaptive panel with explicit heights or a keyed sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {
@@ -265,8 +268,7 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
-/// iOS presents a list and its items, and says which button is selected (LLP 1172.015 E2).
-pub const OWN_SET_REPAIR: &str = "On iOS, write `role=\"list\"` on the outer element and `role=\"listitem\"` on each item, with a `button` in it that has `aria-selected`.";
+pub const OWN_SET_REPAIR: &str = "On iOS, use a plain `row` inside `role=\"grid\"` or `role=\"treegrid\"` and put `role=\"gridcell\"` on each cell.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -298,14 +300,26 @@ pub struct UnkeptStep {
     pub repair: &'static str,
 }
 
-/// The pickers offer every day, and count minutes from the hour.
+/// macOS offers every day. Both platforms count minutes from the hour.
 pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
+    picker_step(plan, node, false)
+}
+
+fn picker_step(plan: &Plan, node: &NodesRow, ios: bool) -> Option<UnkeptStep> {
     let ids = node.bindings.iter();
     let binding = ids
         .filter(|&id| plan.binding(id).is_prop(PropId::Step))
         .last()?;
     let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
     match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
+        // The scene carries whole days exactly through 2^24.
+        Kind::Date if ios => (!matches!(step, Some(1..=16_777_216))).then_some(UnkeptStep {
+            binding,
+            key: "date-step",
+            reason: "calendars need a fixed step in whole days",
+            repair:
+                "Set `step` to a whole number from 1 to 16777216, or omit it to offer every day.",
+        }),
         Kind::Date => unkept_date_step(plan, node).map(|binding| UnkeptStep {
             binding,
             key: "date-step",
@@ -516,6 +530,10 @@ pub fn picture_refusal(plan: &Plan) -> Option<(&'static str, &'static str)> {
     Some(("command.requestPictureInPicture", repair))
 }
 
+pub fn reads_audio_level(plan: &Plan) -> Result<bool, &'static str> {
+    exact_core_plan::native_tables::reads_audio_level(plan, modules::reads_level)
+}
+
 pub(crate) fn playback(
     plan: &Plan,
     manifest: &serde_json::Value,
@@ -546,8 +564,7 @@ pub(crate) fn playback(
         "command.fastSeek",
         "Give fastSeek the id of a video or an audio.",
     ));
-    let audio_level = exact_core_plan::native_tables::reads_audio_level(plan, modules::reads_level)
-        .map_err(|repair| ("module.playbackLevel", repair))?;
+    let audio_level = reads_audio_level(plan).map_err(|repair| ("module.playbackLevel", repair))?;
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let part = unlinked_video_part(plan);
@@ -621,13 +638,12 @@ pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
 }
 
 /// Run UIKit presentation checks even when shared engine admission already refused the plan.
-/// Return the keys in `apple.permissions` that no selected provider writes to `Info.plist`.
 pub fn check_ios_plan(
     plan: &Plan,
     app_dir: &Path,
     is_origin: bool,
     check_links: bool,
-) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
+) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
     check_ios_product(plan, app_dir, is_origin, false, check_links, false)
 }
 
@@ -648,7 +664,7 @@ pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, Stri
         let value = value.map_or(String::new(), |v| format!("=\"{v}\""));
         let wrap = (name == "overflow_wrap").then_some(WRAP_HINT);
         let fix = wrap.unwrap_or("Remove the style.");
-        let mut text = format!("The iOS development app cannot present `{style}{value}`. {fix}");
+        let mut text = format!("The iOS development app and a build with `--host-pack` cannot present `{style}{value}`. {fix}");
         if !standalone.contains(&(site, name)) {
             text += &format!(" A standalone app presents it. {STANDALONE_BUILD}");
         }
@@ -676,12 +692,19 @@ pub fn unplaced_tabs(
         .collect()
 }
 
-/// The names of row images that a menu does not read.
-pub fn unread_menu_images(plan: &Plan) -> Vec<(AdmissionSite, String)> {
-    let text = "An iOS menu names a row by its text and does not read the `alt` or `aria-label` of the row's image. Write `alt=\"\"` on the image, or put the whole name in an `aria-label` on the row.";
-    popovers::unread_image_names(plan, inactive_site)
+/// The parts of an authored menu that UIKit cannot display.
+pub fn menu_warnings(plan: &Plan) -> Vec<(AdmissionSite, String)> {
+    popovers::unread_menu_bindings(plan, inactive_site)
         .into_iter()
-        .map(|(image, name)| (NodeBinding(image, name), text.to_owned()))
+        .map(|(node, binding)| {
+            let value = plan.binding(binding);
+            let warning = if value.is_prop(PropId::PositionAnchor) {
+                "On iOS only a page button can open a menu at its `position-anchor`. Open this menu with `popovertarget` on a page button or omit `position-anchor`."
+            } else {
+                "UIKit chooses the side of a menu. Omit `position-area` or use a popover without `role=\"menu\"` to request a side on iOS."
+            };
+            (NodeBinding(node, binding), warning.to_owned())
+        })
         .collect()
 }
 
@@ -754,10 +777,23 @@ fn paste_refusals(
     })
 }
 
+pub(crate) fn keyboard_context_refusal(plan: &Plan) -> Option<IosAdmissionRefusal> {
+    let mut nodes = selection::unsupported_keyboard_contexts(plan);
+    nodes.retain(|&id| !inactive_site(plan, id));
+    (!nodes.is_empty()).then(|| IosAdmissionRefusal {
+        key: Some("host.ios.keyboard-context".into()),
+        message: "Use `-exact-keyboard-context` on a text input or textarea outside alert prompts and system search bars.".into(),
+        guidance: Some("Remove `-exact-keyboard-context` here or move the editor into the page.".into()),
+        nodes,
+        ..Default::default()
+    })
+}
+
 const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `macos` / `web`";
 
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
+    refusals.extend(keyboard_context_refusal(plan));
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {
@@ -778,6 +814,15 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let date_picker = selection::date_picker(plan, canvas, false);
     let bridge = exact_apple_stamp::gesture::needs_gesture_bridge(plan);
     let popovers = popovers::inspect(plan, inactive_site);
+    if !popovers.invalid_previews.is_empty() {
+        refusals.push(IosAdmissionRefusal {
+            key: Some("host.ios.context-preview".into()),
+            message: popovers::PREVIEW_MESSAGE.into(),
+            guidance: Some(popovers::PREVIEW_GUIDANCE.into()),
+            nodes: popovers.invalid_previews,
+            ..Default::default()
+        });
+    }
     if popovers.invalid_command || !popovers.refused.is_empty() {
         refusals.push(IosAdmissionRefusal {
             key: Some("host.ios.unpresented-popover".into()),
@@ -787,7 +832,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             ..Default::default()
         });
     }
-    let drags = contract::drags::refusals(plan);
+    let drags = contract::drags::uikit_refusals(plan);
     let faded: Vec<_> = link::progressive_blur_bindings(plan).collect();
     for (idx, node) in plan.nodes.iter().enumerate() {
         let node_id = NodesId(idx as u32);
@@ -883,7 +928,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     presented
                 })
             });
-            if let Some(step) = unkept_step(plan, &node).filter(|_| type_ok) {
+            if let Some(step) = picker_step(plan, &node, true).filter(|_| type_ok) {
                 if !inactive_site(plan, node_id) {
                     refusals.push(IosAdmissionRefusal {
                         key: Some(format!("host.ios.{}", step.key)),
@@ -966,12 +1011,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),
                                 "Replace `p` with `text` and keep its contents.",
                             );
-                        } else if let Role::Tree
-                        | Role::Treeitem
-                        | Role::Treegrid
-                        | Role::Row
-                        | Role::Gridcell = role
-                        {
+                        } else if role == Role::Row {
                             refuse(
                                 key,
                                 format!("UIKit cannot present `role=\"{name}\"`."),
@@ -1066,6 +1106,7 @@ pub(crate) fn check_product(
     }
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
+            packages.warn_short_purposes();
             return Ok((scene.bar_menus, packages));
         }
         Ok(_) => {}

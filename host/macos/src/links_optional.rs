@@ -312,6 +312,13 @@ let macKeyFlags = SceneFlag.fieldKey
     crate::links_desktop::emit_spoken_details(selected, swift);
     crate::links_desktop::emit_disclosures(selected, swift);
     crate::links_desktop::emit_spinbuttons(selected, swift);
+    if selected.archive_plan.mac_meter {
+        header.push_str(
+            "bool exact_snapshot_meter(const void *, uint32_t, float *, float *, float *);\n",
+        );
+        header.push_str("bool exact_revision_meter(const void *, size_t, uint32_t *);\n");
+        swift.push_str(include_str!("../swift/Meter.swift"));
+    }
     crate::links_desktop::emit_button_spinner(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
@@ -340,6 +347,10 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    swift_sources!(swift; selected.archive_plan.mac_access_sets => [
+        &format!("private let macTreeExpanded: UInt32 = {}, macTreeCollapsed: UInt32 = {}\n", exact_scene::state::EXPANDED, exact_scene::state::COLLAPSED),
+        include_str!("../swift/AccessSets.swift")
+    ] else include_str!("../swift/NoAccessSets.swift"));
     swift_sources!(swift; selected.archive_plan.mac_key_groups => [
         &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
         r#"/// The engine marks a toolbar with `aria-orientation="vertical"`.
@@ -577,6 +588,11 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
         "@inline(__always) @MainActor func initMacOptionalHosts(_ host: SessionView) {\n",
     );
     swift_sources! { swift;
+        selected.module_launch => [r#"  if host.isPrimaryWindow, let app = NSApp.delegate {
+    AppModuleHost.move(from: app, to: host)
+    AppModuleHost.attached(to: host)?.forEachModule { $0.context.displayView = host }
+  }
+"#];
         selected.has_menu_host() => ["  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n"];
         selected.has_menu_host() && selected.pad_buttons => ["  hearPads(mh)\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
@@ -594,6 +610,23 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
 }
 
 fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    if selected.scroll && selected.archive_plan.scroll_zoom {
+        exact_apple_tool::build::scroll_zoom::emit(false, header, swift);
+        swift.push_str(include_str!("../swift/ScrollZoom.swift"));
+        if selected.native_hints {
+            *swift += exact_apple_tool::build::scroll_zoom::DOUBLE_TAP;
+        }
+        if selected.archive_plan.images {
+            *swift += "@MainActor func zoomSource(_ child: NSView) -> String? { (child as? SceneImageView)?.photoSource }\n";
+            *swift += "@MainActor func zoomSize(_ child: NSView) -> CGSize { (child as? SceneImageView)?.photoSize ?? child.bounds.size }\n";
+        }
+        swift.push_str(include_str!("../swift/ScrollZoomApply.swift"));
+    }
+    let paint_margin = selected.scroll && selected.archive_plan.scroll_clip;
+    if paint_margin {
+        exact_apple_tool::build::scroll_clip::emit(false, header, swift);
+        swift.push_str(include_str!("../swift/ScrollPaint.swift"));
+    }
     let active = selected.scroll && selected.worker_engine && !selected.origin;
     bindings! { header, swift, "exact_worker_";
         active, "void", "scroll_active", "void *, bool" => "let setAppScrollActive";
@@ -761,7 +794,9 @@ struct MacSectionHeaders {
     radius: CGFloat(paint.top_left_x),
     border: NSEdgeInsets(
       top: CGFloat(paint.top), left: CGFloat(paint.left),
-      bottom: CGFloat(paint.bottom), right: CGFloat(paint.right)))
+      bottom: CGFloat(paint.bottom), right: CGFloat(paint.right))"#,
+        optional(paint_margin, ", margin: scrollPaintMargin(snapshot, id)"),
+        r#")
   // A content-derived name could visit every mounted row on each scroll.
   let label: ExactSceneLabel? = snapshot.row(id, .label)
   scroll.syncAccessibility(label: label == nil ? "" : snapshot.name(id), identifier: testId ?? "", hidden: axHidden)
@@ -1183,6 +1218,13 @@ typealias MacTitleCell = NSButtonCell
         );
     }
 
+    swift_sources!(swift;
+        selected.numerals => [
+            include_str!("../../../apple/numerals/NumericText.swift"),
+            include_str!("../swift/Numerals.swift")
+        ];
+        selected.numerals && selected.tier2 => [include_str!("../swift/GlyphNumerals.swift")]
+    );
     if selected.text_labels {
         swift.push_str(
             "func macName(_ stored: @autoclosure () -> String?) -> String? { stored() }\n",

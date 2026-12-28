@@ -777,8 +777,32 @@ impl Lowerer<'_> {
         ))
     }
 
+    /// The state of a list that its `delete` or its menu reads: whether a row is selected.
+    pub(super) fn selection_binding(
+        &mut self,
+        reader: &Attr,
+        attrs: &[Attr],
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<exact_plan::BindingsRow, LowerError> {
+        if let Some(own) = attrs.iter().find(|a| a.name == "aria-selected") {
+            return err(
+                "lower-attr-tag",
+                "The `bind` of this list says which rows are selected. Remove `aria-selected`.",
+                own.span,
+            );
+        }
+        let held = self.holds_selection(reader, attrs, scope)?;
+        let (held, _) = self.typed_code(&held, scope, locals)?;
+        Ok(super::prop_row(
+            exact_kernel_style::PropId::AccessibilitySelected,
+            held,
+            crate::IMPLIED,
+        ))
+    }
+
     /// Whether the list's `bind` names a row, which its `delete` needs.
-    pub(super) fn holds_selection(
+    fn holds_selection(
         &self,
         delete: &Attr,
         attrs: &[Attr],
@@ -863,7 +887,7 @@ impl Lowerer<'_> {
         if let Some(reorder) = reorder.filter(|_| !virtualized && !grouped) {
             if tag != "list" || !tile_grid(self, attrs, children) {
                 return err("lower-reorder-collection",
-                    "Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. \
+                    "Use `reorderdrop` on a vertical `list virtualized=true` or, on iOS, Android and web, a `list` with a wrapping flex row or grid columns. \
                      Give the list an `id` and one direct `for` keyed by a string. \
                      Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. \
                      Put borders with varying widths or styles on a child. \
@@ -1157,7 +1181,7 @@ impl Lowerer<'_> {
             }
         }
         if let Some(reorder) = literal(attrs, "reorderdrop").filter(|_| row) {
-            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on Android or web", reorder.span);
+            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on iOS, Android or web", reorder.span);
         }
         for gap in attrs
             .iter()

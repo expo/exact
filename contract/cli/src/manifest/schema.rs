@@ -109,6 +109,22 @@ impl super::Manifest {
         })
     }
 
+    fn declared_android_minimum(config: &Value) -> Result<u32, String> {
+        let surfaces = config["surfaces"].as_object();
+        let world = config.pointer("/worlds/world").is_some()
+            || surfaces.is_some_and(|rows| !rows.is_empty());
+        Self::android_minimum(config, world, None)
+    }
+
+    /// The manifest check and the generated permission dialog must agree on
+    /// which permissions the package can ask for on a supported phone.
+    pub fn requires_android_permission(config: &Value, package: &str, permission: &str) -> bool {
+        use exact_module_schema::local::bluetooth;
+        package != bluetooth::PACKAGE_ID
+            || !bluetooth::LEGACY.contains(&permission)
+            || !Self::declared_android_minimum(config).is_ok_and(|sdk| sdk >= 31)
+    }
+
     /// Locate the authored JSON token even if the same text occurs elsewhere in the manifest.
     pub fn android_minimum_span(bytes: &[u8]) -> Option<contract_syntax::Span> {
         use serde_json::value::RawValue;
@@ -187,10 +203,7 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
         }
     }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
-        let surfaces = value["surfaces"].as_object();
-        let world = value.pointer("/worlds/world").is_some()
-            || surfaces.is_some_and(|rows| !rows.is_empty());
-        if let Err(why) = super::Manifest::android_minimum(value, world, None) {
+        if let Err(why) = super::Manifest::declared_android_minimum(value) {
             issues.add("manifest-value", super::Manifest::ANDROID_MINIMUM, why);
         }
     }
@@ -935,4 +948,29 @@ fn a_permission_in_the_wrong_shape_names_the_other_key() {
     // The usage text is still required.
     let blank = serde_json::json!({ (name): " " });
     assert_eq!(errors(manifest(&blank, &named)).len(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn mac_package_errors_identify_the_invalid_entry() {
+    for (document, pointer) in [
+        (
+            serde_json::json!([{"name":"Lesson","type":"test.lesson","extension":".lesson"}]),
+            "/host/macos/document/0/extension",
+        ),
+        (serde_json::json!([]), "/host/macos/document"),
+    ] {
+        let manifest = serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "host": {"macos": {"document": document}}
+        });
+        let mut errors = Vec::new();
+        check(
+            &manifest,
+            &mut Issues::new(std::path::Path::new("app.json"), &mut errors),
+        );
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].pointer, pointer);
+        assert_eq!(errors[0].code, "manifest-value");
+    }
 }

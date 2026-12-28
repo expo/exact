@@ -92,9 +92,10 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The menu that a `select` opens (`PopupMenu`, or `ListPopupWindow` when an option has a second line)
 - The calendar of a date input (`DatePickerDialog`)
 - The clock of a time input (`TimePickerDialog`), in 12 or 24 hours as the phone is set. A date with a time opens the calendar and then the clock
+- The document picker of a file input (`ACTION_OPEN_DOCUMENT`), which needs no permission
 - Pickers that a package opens, such as the photo picker
 - Web views and video
-- The share sheet
+- The share sheet, and the app that `showFile` opens
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
 A [run-time dial](../forma.md#let-a-person-change-a-dial) recolours the canvas, text fields and an open sheet. To change the colour behind the system bars too, set `viewport-fit="cover"` and give the root a background that follows the dial. With the default `auto`, that area keeps the system colour. Android's own colours stay in alerts, in the menus and pickers of the list above, and in the handles and highlight of a text selection.
@@ -109,6 +110,8 @@ A `manual` popover stays open on an outside tap or Back. Give it a button with `
 
 If a `dialog` has a `popover` attribute, `showModal()` and `command="show-modal"` still open it as a modal dialog. The page dims and receives no touches until the dialog closes.
 
+A dialog closes the way it opened, as in a browser. Opened as a popover, it stays open on `close(id)`, `command="close"` and `command="request-close"`, and its `cancel` and `close` actions do not run. Hide it with `popovertargetaction="hide"` or `command="hide-popover"`. Those two do nothing to a dialog that `showModal()` or `command="show-modal"` opened.
+
 Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list with that name, as it does for a native popup menu. A `role="alertdialog"` popover uses a modal native alert. Its default allows Back only.
 
 ## Known limits
@@ -119,7 +122,7 @@ An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact che
 
 `exact check android` refuses these, which other platforms accept:
 
-- `input type="file"`. To open and save files, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
+- A `webkitdirectory` or computed `accept` on `input type="file"`. The input gives the app copies. To edit a document in place, save one or open a folder, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.
 - A `transition` that animates `opacity`, `rotate`, `scale` or `translate` with an easing Android cannot play (`steps()`, `step-start`, `step-end` or `linear()`), or beside another entry Android cannot play (such as `color`). One such entry stops the whole list. See [Motion](../motion.md#animate-a-change-with-transition).
 - `transform-origin` on a box that slides, turns or has a `gesture`. Use it on a box that only scales.

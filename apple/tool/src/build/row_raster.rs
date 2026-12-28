@@ -117,7 +117,7 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
         // The painter cuts lines at their end only.
         out.when(hooks.middle_ellipsis, " && !cutsMiddle(row.overflow)");
         // It draws no small capitals and tightens no line.
-        out.when(hooks.face_options, " && row.numeric <= 1");
+        out.when(hooks.face_options || hooks.numerals, " && row.numeric <= 1");
         // It also stacks lines without room between them.
         out.when(hooks.line_room, " && row.line_height >= 0");
         out.push_str(
@@ -252,6 +252,10 @@ impl SwiftHooks {
         sources.swift(true, "motion/GestureEvents");
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+            sources.swift(
+                reloadable || exact_core_plan::lists::uses_tile_reorder(plan),
+                "motion/ReorderTiles",
+            );
             let group = reloadable || exact_core_plan::lists::lifts_selections(plan);
             sources.swift(group, "motion/ReorderSelection");
         } else {
@@ -297,6 +301,7 @@ impl SwiftHooks {
             && !self.press_detail
             && !exact_core_plan::shared_elements(plan)
             && !exact_core_plan::lists::uses_selection(plan)
+            && !exact_core_plan::lists::uses_pins(plan)
             && enabled(
                 app_dir,
                 "EXACT_APPLE_ROW_RASTER",

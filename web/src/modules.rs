@@ -9,7 +9,7 @@ use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
-    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_TEXT, WRITE_URL,
+    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
 };
 use exact_module_schema::local::{
     device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
@@ -99,6 +99,8 @@ pub(crate) struct Modules {
     pub(crate) file_input: bool,
     /// An action can share files, and the app has a module to supply them.
     pub(crate) shares_files: bool,
+    /// Whether `showFile` runs.
+    pub(crate) shows_file: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
     file_paste: bool,
@@ -366,7 +368,8 @@ impl Modules {
                         let source = std::str::from_utf8(bytes).unwrap();
                         let source = select_template(source, "markup", html || link);
                         let source = select_template(&source, "html", html);
-                        select_template(&source, "link", link).into_bytes()
+                        let source = select_template(&source, "link", link);
+                        select_template(&source, "image", calls(WRITE_IMAGE)).into_bytes()
                     } else {
                         bytes.to_vec()
                     };
@@ -419,12 +422,14 @@ impl Modules {
             });
 
         let shares_files = trusted && crate::outbound::shares_files(plan);
+        let shows_file = trusted && crate::outbound::shows_file(plan);
         let saves_file = trusted && crate::commands::saves_file(plan);
 
         let account = crate::admission::auth::declared(plan);
         let mut account_named = false;
         let needs_app = if account {
             shares_files
+                || shows_file
                 || saves_file
                 || trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
         } else {
@@ -454,12 +459,12 @@ impl Modules {
             }
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
-            if file_picker || shares_files || saves_file || !names.is_empty() {
+            if file_picker || shares_files || shows_file || saves_file || !names.is_empty() {
                 account_named = account;
                 let handlers: Vec<_> = [
                     (file_picker, "pickFiles"),
                     (saves_file, "saveFile"),
-                    (shares_files, "shareFiles"),
+                    (shares_files || shows_file, "shareFiles"),
                 ]
                 .into_iter()
                 .filter_map(|(used, name)| used.then_some(name))
@@ -603,6 +608,7 @@ impl Modules {
             file_picker: file_picker && app_sources,
             file_input,
             shares_files: shares_files && app_sources,
+            shows_file: shows_file && app_sources,
             file_drop,
             file_paste,
             loaders,
@@ -1090,6 +1096,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         let urls = &mut configs.entry(extension.clone()).or_default()["images"];
         urls[&name] = crate::assets::url_for(plan, &name).as_ref().into();
     }
+    if copies_pictures(plan) && !plan.facts.asset_urls.is_empty() {
+        let urls = plan.facts.asset_urls.iter();
+        let urls: Value = urls
+            .filter(|(name, _)| crate::assets::picture(name).is_some())
+            .map(|(name, url)| (name.clone(), format!("/{url}")))
+            .collect();
+        configs.entry("clipboard".into()).or_default()["images"] = urls;
+    }
     let configs = crate::sanitize::escape_inline_script(
         &serde_json::to_string(&configs).unwrap_or_else(|_| "{}".into()),
     );
@@ -1236,6 +1250,12 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     } else {
         extension
     }
+}
+
+/// Whether the app copies pictures by their address.
+pub(crate) fn copies_pictures(plan: &Plan) -> bool {
+    let mut rows = plan.modules.iter();
+    rows.any(|m| plan.str(m.package) == CLIPBOARD && plan.str(m.declared) == WRITE_IMAGE)
 }
 
 /// The page's name for the module of an operation.

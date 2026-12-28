@@ -27,18 +27,16 @@ impl CoreLayoutDriver {
         }
     }
 
-    pub(super) fn collect_button_caption(
-        &self,
+    pub(super) fn collect_button_caption<'a>(
+        &'a self,
         owner: &NodeMeta,
         label: &mut String,
         first_caption_font: &mut Option<exact_core::layout_seam::FontSize>,
         symbol: &mut Option<SlotId>,
         custom_caption: &mut bool,
-    ) {
-        let Some(children) = &owner.captions else {
-            return;
-        };
-        for &child in children.iter() {
+    ) -> Option<&'a ComputedStyle> {
+        let mut first = None;
+        for &child in owner.captions.as_ref()?.iter() {
             let Some(meta) = self.nodes.find(&slot_key(child)) else {
                 continue;
             };
@@ -64,6 +62,7 @@ impl CoreLayoutDriver {
                     *first_caption_font = Some(font_size(meta.kind, &meta.style));
                 }
                 if !text.is_empty() {
+                    first.get_or_insert(&*meta.style);
                     if !label.is_empty() {
                         label.push(' ');
                     }
@@ -77,8 +76,16 @@ impl CoreLayoutDriver {
                 }
                 *symbol = Some(child);
             }
-            self.collect_button_caption(meta, label, first_caption_font, symbol, custom_caption);
+            let nested = self.collect_button_caption(
+                meta,
+                label,
+                first_caption_font,
+                symbol,
+                custom_caption,
+            );
+            first = first.or(nested);
         }
+        first
     }
 
     pub(super) fn captions_mut(&mut self, holder: SlotId) -> Result<&mut Vec<SlotId>, CoreFault> {

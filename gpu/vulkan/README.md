@@ -1,6 +1,6 @@
 # Vulkan executor
 
-The executor implements the device interface over one Vulkan 1.1 or later graphics queue. The device profile selects dynamic rendering or cached render passes, second- or first-generation barriers and copies, sized bindings where available, and timeline semaphores or fences. The corpus and its development counters share one test executable. Cargo bakes and embeds the shaders when compiling the executable. Running it needs the system Vulkan loader, a driver and the platform runtime libraries.
+The executor implements the device interface over one Vulkan 1.1 or later graphics queue. The device profile selects dynamic rendering or cached render passes, second- or first-generation barriers and copies, sized bindings where available, and timeline semaphores or, on Android and where there are none, fences. The corpus and its development counters share one test executable. Cargo bakes and embeds the shaders when compiling the executable. Running it needs the system Vulkan loader, a driver and the platform runtime libraries.
 
 ## Linux software driver
 
@@ -86,7 +86,7 @@ The surface sweep runs seven WSI profiles for each API profile. The tests of the
 for profile in full vulkan11; do
   # The Vulkan 1.1 profile cannot draw the indirect fixture, which says so by failing.
   skip=
-  [ "$profile" = vulkan11 ] && skip='--skip indirect_arguments_match_the_equivalent_direct_draw'
+  [ "$profile" = vulkan11 ] && skip='--skip indirect_arguments_match_the_equivalent_direct_draw --skip counted_draws_stop_at_the_count_and_at_the_maximum'
   EXACT_VULKAN_PROFILE=$profile EXACT_VULKAN_VALIDATION=1 cargo test --offline --release --manifest-path gpu/vulkan/Cargo.toml --features corpus --lib -- --include-ignored $skip --nocapture --test-threads=1 || exit 1
   for wsi in immediate persistent held-front suboptimal unchanged-extent fenced android; do
     LP_NUM_THREADS=2 EXACT_VULKAN_WSI=$wsi EXACT_VULKAN_PROFILE=$profile cargo test --offline --release --manifest-path gpu/vulkan/Cargo.toml --features corpus,surface-tests --lib -- --include-ignored surfaces:: surface_boundary:: --skip whole_presentation_walk --skip presentation_subtree --skip continuing_native_results_in_one_host_call --nocapture --test-threads=1 || exit 1

@@ -122,6 +122,14 @@ pub type Node = u32;
 #[cfg(any(exact_native, not(any(exact_core_no_std, exact_core_product))))]
 pub const MAX_NATIVE_KEY_BYTES: usize = 256;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowPlacement {
+    #[default]
+    Automatic,
+    Tab,
+    Separate,
+}
+
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
 /// Never stored in `scene/tables/scene.json` so whole-snapshot replay cannot double-fire it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +139,8 @@ pub enum WindowIntent {
         url: String,
         target_id: Option<String>,
         reuse: bool,
+        #[serde(default)]
+        placement: WindowPlacement,
         issued_epoch: u64,
     },
     /// Closes this window. An action asks with `close()`. A sign-out in another window asks the
@@ -296,10 +306,16 @@ pub enum FieldAction {
     /// The node and generation of the element that takes the focus, if there is one.
     Blur(Option<(Node, u32)>),
     Submit,
+    /// The formats at the caret or across the selection of a Markdown field.
+    #[cfg(feature = "contact-input")]
+    Formats(Box<MarkdownSelection>),
     Control(ControlEdit),
     /// The pointer over a shown element.
     #[cfg(feature = "contact-input")]
     Contact(Box<Contact>),
+    /// What a person has selected in a paragraph.
+    #[cfg(feature = "contact-input")]
+    Select(Box<TextSelection>),
     Choose(Box<FieldChoice>),
     /// The session's Picked metadata, an empty string when the copy failed, or None when the
     /// person cancelled. Only the presenting window can resolve the handles.
@@ -317,6 +333,30 @@ pub enum FieldAction {
         inside: bool,
         ratio: f64,
     },
+    /// An element has another size, which the engine reads from its layout.
+    #[cfg(feature = "intersect-input")]
+    Resize,
+}
+
+/// The part of a paragraph that is selected. An empty one has no text and no lines.
+#[cfg(feature = "contact-input")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TextSelection {
+    pub text: String,
+    /// UTF-16 units of the paragraph's text before it.
+    pub start: u32,
+    /// Its box in each line, in layout pixels from the corner of the viewport.
+    pub lines: Vec<[f32; 4]>,
+}
+
+/// What a Markdown field says of its selection. Its editor keeps the offsets.
+#[cfg(feature = "contact-input")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkdownSelection {
+    pub formats: String,
+    pub mixed: bool,
+    pub link: String,
+    pub unavailable: String,
 }
 
 /// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.

@@ -194,6 +194,8 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
         "StateWordsKt",
         "DescriptionKt",
         "TimePickerKt",
+        "FileInputHost",
+        "ShowPickerKt",
         "SurfaceKeyboard",
     ] {
         let rule = format!("-keep class exact.android.{class}");
@@ -202,9 +204,10 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
 }
 
 #[test]
-fn only_apps_with_a_date_or_a_select_ship_its_picker() {
+fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
     let (none, date): (&[_], &[_]) = (&[], &["ExactPickerHost"]);
+    let files: &[_] = &["FileInputHost"];
     let (time, menu): (&[_], &[_]) = (&["ExactPickerHost", "TimePickerKt"], &["SelectHost"]);
     for (control, picker) in [
         ("text \"Hello\"", none),
@@ -212,6 +215,7 @@ fn only_apps_with_a_date_or_a_select_ship_its_picker() {
         ("input type=\"date\" aria-label=\"Date\"", date),
         ("input type=\"time\" aria-label=\"Time\"", time),
         ("input type=\"datetime-local\" aria-label=\"At\"", time),
+        ("input type=\"file\" aria-label=\"Import\"", files),
         (select, menu),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
@@ -219,11 +223,12 @@ fn only_apps_with_a_date_or_a_select_ship_its_picker() {
             let dex = classes.iter().map(|c| format!("exact.android.{c}"));
             verify(&plan, false, &dex.collect(), "").is_ok()
         };
-        for present in [none, date, time, menu] {
+        for present in [none, date, time, files, menu] {
             assert_eq!(ships(present), picker == present, "{control}, {present:?}");
         }
         for stub in [
             "ExactPickerHostStubKt",
+            "FilePickerStubKt",
             "TimePickerStubKt",
             "SelectMenuStubKt",
         ] {
@@ -337,29 +342,32 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
 }
 
 #[test]
-fn only_an_app_that_saves_a_canvas_has_the_encoder() {
-    for saves in [false, true] {
-        let command = if saves {
-            r#"captureScreenshot("ink", "app:/tmp/a.png")"#
-        } else {
-            r#"focus("ink")"#
-        };
+fn a_command_ships_its_class_and_no_other_app_does() {
+    let commands = [
+        (
+            r#"captureScreenshot("ink", "app:/tmp/a.png")"#,
+            "CanvasCaptures",
+            "CanvasCaptureStubKt",
+        ),
+        (r#"showPicker("day")"#, "ShowPickerKt", "ShowPickerStubKt"),
+    ];
+    for (source, _, _) in commands.into_iter().chain([(r#"focus("day")"#, "", "")]) {
         let plan = contract::compile(&format!(
-            "component App:\n  action go:\n    {command}\n  view:\n    column:\n      canvas id=\"ink\" width=100 height=50\n      button \"Go\" press=go\n"
+            "component App:\n  action go:\n    {source}\n  view:\n    column:\n      canvas id=\"ink\" width=100 height=50\n      input id=\"day\" type=\"date\" aria-label=\"Day\"\n      button \"Go\" press=go\n"
         ))
         .unwrap();
-        for (class, right) in [
-            (None, !saves),
-            (Some("CanvasCaptures"), saves),
-            (Some("CanvasCaptureStubKt"), false),
-        ] {
-            let classes = class.map(|class| format!("exact.android.{class}"));
-            let verified = verify(&plan, false, &classes.into_iter().collect(), "");
-            assert_eq!(
-                verified.is_ok(),
-                right,
-                "saves={saves} {class:?}: {verified:?}"
-            );
+        let ships = |classes: &[&str]| {
+            let dex = ["ExactPickerHost"].iter().chain(classes);
+            let dex = dex.map(|class| format!("exact.android.{class}")).collect();
+            verify(&plan, false, &dex, "").is_ok()
+        };
+        let own = commands.iter().find(|(command, ..)| *command == source);
+        assert_eq!(ships(&[]), own.is_none(), "{source}");
+        for (command, class, stub) in commands {
+            assert_eq!(ships(&[class]), command == source, "{source} {class}");
+            let mut classes = vec![stub];
+            classes.extend(own.map(|(_, class, _)| *class));
+            assert!(!ships(&classes), "{source} {stub}");
         }
     }
 }
@@ -480,6 +488,15 @@ fn seeded_viewport_bridges_match_their_fields() {
         (
             "ScreenTurnNative",
             &["orientationType: string", "orientationAngle: number"],
+        ),
+        (
+            "PointersNative",
+            &[
+                "pointer: string",
+                "hover: string",
+                "anyPointer: string[]",
+                "anyHover: string",
+            ],
         ),
     ] {
         let dex = [format!("exact.android.{class}")].into();
@@ -636,5 +653,41 @@ fn only_a_picture_app_has_the_png_provider_in_dex() {
         assert_eq!(verify(&plan, false, &classes, symbol).is_ok(), !pictures);
         classes.insert("exact.modules.exact_share.SharedPngs".into());
         assert_eq!(verify(&plan, false, &classes, symbol).is_ok(), pictures);
+    }
+}
+
+#[test]
+fn only_an_app_that_shows_a_file_has_the_viewer_and_its_provider() {
+    for (command, shows) in [
+        (r#"openURL("app-settings:")"#, false),
+        (r#"showFile("app:/data/plan.pdf")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        let symbol = "00000100 T Java_exact_android_OpenUrlNative_take";
+        let bridge = "exact.android.OpenUrlNative";
+        let host = "exact.android.ShowFileKt";
+        let provider = "exact.modules.exact_share.ShownFiles";
+        for (classes, right) in [
+            (vec![bridge], !shows),
+            (vec![bridge, host], false),
+            (vec![bridge, provider], false),
+            (vec![bridge, host, provider], shows),
+            (vec![host, provider], false),
+            (
+                vec![bridge, host, provider, "exact.android.ShowFileStubKt"],
+                false,
+            ),
+        ] {
+            let dex = classes.iter().map(|class| class.to_string()).collect();
+            let verified = verify(&plan, false, &dex, symbol);
+            assert_eq!(
+                verified.is_ok(),
+                right,
+                "{command} {classes:?}: {verified:?}"
+            );
+        }
     }
 }

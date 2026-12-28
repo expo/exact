@@ -501,17 +501,16 @@ The Contract compiler accepts every function in the table above, while individua
 Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
-  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
-  wired into the core evaluator. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS, macOS, Android and Linux.
-  `frame`, `measure` and `langOf` answer on every host. On the web, iOS, macOS, Android
-  and Linux, `langOf` reads the nearest
+  `querySelectorAll` and `sharedFiles` are not yet wired into the core evaluator.
+  `elementFromPoint` and `elementsFromPoint` answer on Android and Linux. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS, macOS, Android and Linux.
+  `frame`, `measure` and `langOf` answer on the web, iOS, macOS, Android, Linux and
+  Windows. There, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text).
-  `exact check windows` and `contract build --target tvos` refuse `lang`. Omit it in
-  [platform-specific files](../../../docs/site/pages/contract.md#use-another-file-on-one-platform).
-  On Windows, `langOf` gives the page's language.
+  `contract build --target tvos` refuses `lang`. Omit it in a
+  [file for tvOS](../../../docs/site/pages/contract.md#use-another-file-on-one-platform).
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber`, `formatDay`
   and `relativeTime` use the selected table on every host.
-- **Static web compiler (`web/`)** — For expressions that run in the browser,
+- **Static web compiler (`web/`):** For expressions that run in the browser,
   the compiler refuses `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support every style, including an optional
@@ -615,7 +614,9 @@ The [WAI-ARIA attributes](https://www.w3.org/TR/wai-aria-1.2/) below accept the 
 
 Positions are whole numbers from 1 to 2,147,483,647. Sizes are whole numbers from 0 to the same limit, or `-1` for an unknown size. Contract refuses an invalid literal. The web omits a computed value while it is out of range.
 
-A role expression can have several results. At least one must allow the attribute. Android passes these attributes to the screen reader, except `aria-readonly`. Linux passes them on, except the row and column numbers, and [some only in a window that the app draws](../../../docs/site/pages/accessibility.md#states). iOS and macOS accept them on supported roles and leave them out of the accessibility tree. `exact check` warns about each one that a host leaves out. Windows refuses them by name.
+A role expression can have several results. At least one must allow the attribute. Android passes these attributes to the screen reader, except `aria-readonly`. Linux passes them on, except the row and column numbers, and [some only in a window that the app draws](../../../docs/site/pages/accessibility.md#states). iOS accepts them on supported roles and leaves them out of the accessibility tree, and Windows refuses all nine by name.
+
+macOS passes on known `aria-rowcount` and `aria-colcount` totals on a `table` or `grid`, `aria-rowindex` on a `row`, and `aria-posinset` on a `treeitem`. It refuses the counts, the row index and the `treeitem` role in an app with a `collection`, or with `worlds` or `surfaces` in `app.json`. `exact check` warns about each attribute that a host never passes on. It does not warn about counts on a `treegrid` or a row index on a cell, which macOS leaves out.
 
 `aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it, so the box stays a single stop on iOS and Android. iOS, macOS and Android offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
 
@@ -653,7 +654,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `prefer pointer`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer events` for a stream in `event_streams`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `prefer pointer`, `prefer permission.notifications`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer events` for a stream in `event_streams`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -829,9 +830,10 @@ Optional `within N` permits a difference of up to N in each 8-bit channel, from 
 The hostless commands report the test as `unknown`.
 
 `exact test web` also runs these steps. It sends them as the browser's own input, so an
-element that is covered, has `pointer-events: none` or lies outside the viewport fails the
-step. The message names the element that takes the pointer instead. Use `scroll` first to
-bring an element into view. `exact test` and `exact verify` report the test as `unknown`.
+element that is covered or has `pointer-events: none` fails the step. The message names the
+element that takes the pointer instead. `hover`, `dblclick`, `modifiers`, `copy` and `cut`
+first scroll to the element as a person can. Before the other forms, use `scroll` to bring an
+element into view. `exact test` and `exact verify` report the test as `unknown`.
 
 | Form | Rule | Example |
 | --- | --- | --- |

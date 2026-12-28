@@ -378,8 +378,10 @@ fn image_result(kind: NativeEvent, expected: &str) {
 #[test]
 fn field_insets_follow_the_content_box_through_restyle() {
     let manifest = r#"{"name":"Fields","app":{"id":"org.example.fields","name":"Fields"}}"#;
-    let fields = include_str!("../../../apps/apple-fields/app.contract");
-    check_field_insets(compile_app(manifest, fields).unwrap());
+    let fields = include_str!("../../../apps/apple-fields/app.contract")
+        .replace("use Roles from \"./roles.contract\" by platform\n", "")
+        .replace("      Roles(stage=stage)\n", "");
+    check_field_insets(compile_app(manifest, &fields).unwrap());
     let area = fields.replacen("input value=", "textarea value=", 1);
     assert_ne!(fields, area);
     check_field_insets(compile_app(manifest, &area).unwrap());
@@ -565,7 +567,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
   view:
     column:
       button "Resize" press=resize testId="resize"
-      view testId="drawer" width=120 height=(wide ? 80 : 40) scale=1.5 transform-origin="left top" transition="height 200ms linear"
+      view testId="drawer" width=120 height=(wide ? 80 : 40) scale=(wide ? 2 : 1.5) transform-origin="left top" transition="height 200ms linear"
       view testId="panel" width=(wide ? 240 : 180) height=100 scale=0.5 transform-origin="left center" transition="scale 200ms ease-in"
       view testId="badge" width=120 height=80 scale=1.25 transform-origin="75% 10px"
       view testId="default" width=120 height=80 scale=1.25
@@ -605,9 +607,12 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!(initial.transitions, 1 | 32);
     assert_eq!(initial.scale_timing.duration, 0.2);
     assert_eq!(initial.scale_timing.curve, 2);
-    // A height on the way moves the pivot of a scale that stays.
+    // The host applies the new scale to the height shown in each frame.
     let still = row(&snapshot, drawer);
-    assert_eq!((still.tx, still.ty, still.transitions), (30., 10., 8 | 32));
+    assert_eq!(
+        (still.tx, still.ty, still.ty_pct, still.transitions),
+        (30., 0., 25., 8 | 32)
+    );
     let corner = row(&snapshot, badge);
     assert_eq!(corner.transitions, 0);
     assert_eq!((corner.tx, corner.ty), (-7.5, 7.5));
@@ -621,7 +626,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut snapshot);
     assert_eq!(row(&snapshot, panel).tx, -60.);
-    assert_eq!(row(&snapshot, drawer).ty, 20.);
+    assert_eq!(row(&snapshot, drawer).ty_pct, 50.);
 }
 
 include!("native_views/accessibility.rs");
@@ -1329,4 +1334,30 @@ fn markdown_return_mode_tracks_the_live_editor() {
     }
     let (row, _) = snapshot.row::<exact_scene::FieldHints>(smart).unwrap();
     assert_eq!(row.substitutions_off, 1);
+}
+
+#[test]
+fn keyboard_context_follows_the_editor_role() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input aria-label="Word" testId="word" -exact-keyboard-context="word"
+      textarea aria-label="Definition" testId="meaning" -exact-keyboard-context="definition"
+      input aria-label="Other" testId="other"
+"#,
+    )
+    .unwrap();
+    let (_, scene, nodes) = mount(plan, &["word", "meaning", "other"]);
+    for (id, role) in nodes
+        .into_iter()
+        .zip([Some("word"), Some("definition"), None])
+    {
+        assert_eq!(
+            scene
+                .row::<exact_scene::KeyboardContext>(id)
+                .map(|(_, s)| s.as_str()),
+            role
+        );
+    }
 }

@@ -1,23 +1,151 @@
 use super::*;
 use crate::profile::{Features, Path, Profile};
-use exact_gpu_device::{Capabilities, Capability};
+use exact_gpu_device::{
+    AtlasDesc, AtlasFallback, Capabilities, Capability, Format, Size, TextureDesc, TextureUsage,
+};
 
 impl VulkanAdapter {
+    /// Whether a native texture heap can use nonuniform indexing.
+    pub fn supports_texture_heap(&self) -> bool {
+        self.adapter.sampled_indexing
+    }
+
+    /// Whether compute shaders may write R8Unorm and Rg16Float images.
+    /// Image creation still checks the actual format and usage combination.
+    pub fn supports_extended_storage_formats(&self) -> bool {
+        self.adapter.extended_storage
+    }
+
+    /// Plan storage bindings before recording a frame. Recheck after recovery.
+    pub fn storage_limits(&self) -> crate::StorageLimits {
+        crate::StorageLimits::new(
+            &self.adapter.properties.limits,
+            self.adapter.max_buffer_size,
+        )
+    }
+
+    /// Select compatible compute kernels before shader registration.
+    pub fn atomic_capabilities(&self) -> crate::AtomicCapabilities {
+        self.adapter.visibility.into()
+    }
+
+    /// Whether compute can use atomic operations on R32Uint storage textures.
+    /// Sparse residency depends on the format and usages as well.
+    pub fn supports_image_atomic32(&self) -> bool {
+        self.adapter.image_atomic32
+    }
+
+    /// Query geometry for the selected format and usage before device creation.
+    pub fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> std::result::Result<Size, AtlasFallback> {
+        atlas_geometry(
+            &self.instance,
+            self.adapter.physical,
+            self.adapter.sparse_images,
+            format,
+            usage,
+        )
+    }
+
+    /// Sparse Depth32Float tile geometry, in pixels, before allocating an image.
+    /// The extent, page budget, opaque mip tail or metadata can still require
+    /// dense storage. The result of create_depth_atlas is authoritative.
+    pub fn depth_atlas_tile_size(&self) -> Option<exact_gpu_device::Size> {
+        self.adapter.sparse_depth
+    }
+
+    pub fn visibility_reduction(&self) -> crate::VisibilityReduction {
+        self.adapter.visibility
+    }
+
     /// The capabilities this selected physical device supports.
     pub fn supported_capabilities(&self) -> Capabilities {
         self.adapter.profile.supported_capabilities()
     }
 }
 
+impl Context {
+    pub(crate) fn atlas_tile_size(
+        &self,
+        format: Format,
+        usage: TextureUsage,
+    ) -> std::result::Result<Size, AtlasFallback> {
+        atlas_geometry(
+            &self.instance,
+            self.physical,
+            self.sparse_images,
+            format,
+            usage,
+        )
+    }
+}
+
+fn atlas_geometry(
+    instance: &Instance,
+    physical: vk::PhysicalDevice,
+    enabled: bool,
+    format: Format,
+    usage: TextureUsage,
+) -> std::result::Result<Size, AtlasFallback> {
+    if !AtlasDesc::supports(format, usage) {
+        return Err(AtlasFallback::UnsupportedFormat);
+    }
+    if !enabled {
+        return Err(AtlasFallback::UnsupportedDevice);
+    }
+    let desc = TextureDesc {
+        format,
+        usage,
+        ..exact_gpu_device::atlas_texture(Size {
+            width: 1,
+            height: 1,
+        })
+    };
+    // SAFETY: The physical device belongs to this instance. The query uses
+    // the same image type, sample count, tiling and usage as creation.
+    let formats = unsafe {
+        instance
+            .raw
+            .get_physical_device_sparse_image_format_properties(
+                physical,
+                crate::convert::format(format),
+                vk::ImageType::TYPE_2D,
+                vk::SampleCountFlags::TYPE_1,
+                crate::convert::texture_usage(&desc, instance.platform.is_some()),
+                vk::ImageTiling::OPTIMAL,
+            )
+    };
+    if formats.is_empty() {
+        return Err(AtlasFallback::UnsupportedFormat);
+    }
+    let aspect = crate::sparse::aspect(format);
+    crate::sparse::tile_size(&formats, aspect).ok_or(AtlasFallback::UnsupportedLayout)
+}
+
 pub(super) struct Adapter {
     pub physical: vk::PhysicalDevice,
     pub family: u32,
     pub present_fences: bool,
+    /// Whether the driver orders the work of all devices by the priorities of their queues.
+    pub priorities: bool,
+    /// Whether the queue that is opened lets the work of other devices go first.
+    pub yields: bool,
     #[cfg(all(test, feature = "surface-tests"))]
     pub fixed_fifo: bool,
     pub properties: vk::PhysicalDeviceProperties,
     pub driver_id: Option<vk::DriverId>,
     pub profile: Profile,
+    pub rate_2x2: bool,
+    pub visibility: crate::VisibilityReduction,
+    pub sampled_indexing: bool,
+    pub image_atomic32: bool,
+    pub sparse_images: bool,
+    pub sparse_buffer: bool,
+    pub sparse_depth: Option<exact_gpu_device::Size>,
+    pub extended_storage: bool,
     pub max_buffer_size: u64,
     #[cfg(all(test, feature = "corpus"))]
     pub driver: vk::PhysicalDeviceDriverProperties<'static>,
@@ -107,6 +235,22 @@ impl Adapter {
             let mut maintenance1 = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default();
             let mut features = Features::default();
             let mut query = vk::PhysicalDeviceFeatures2::default();
+            let mut rate = vk::PhysicalDeviceFragmentShadingRateFeaturesKHR::default();
+            if api >= vk::API_VERSION_1_2 && has(khr::fragment_shading_rate::NAME) {
+                query = query.push_next(&mut rate);
+            }
+            let mut image_atomic64 = vk::PhysicalDeviceShaderImageAtomicInt64FeaturesEXT::default();
+            if has(ext::shader_image_atomic_int64::NAME) {
+                query = query.push_next(&mut image_atomic64);
+            }
+            let mut atomic64 = vk::PhysicalDeviceShaderAtomicInt64Features::default();
+            if api >= vk::API_VERSION_1_2 || has(khr::shader_atomic_int64::NAME) {
+                query = query.push_next(&mut atomic64);
+            }
+            let mut indexing = vk::PhysicalDeviceDescriptorIndexingFeatures::default();
+            if api >= vk::API_VERSION_1_2 || has(ext::descriptor_indexing::NAME) {
+                query = query.push_next(&mut indexing);
+            }
             if api >= vk::API_VERSION_1_3 || has(khr::dynamic_rendering::NAME) {
                 query = query.push_next(&mut features.rendering);
             }
@@ -151,14 +295,18 @@ impl Adapter {
             }
             #[cfg(test)]
             crate::profile_tests::restrict(&mut profile);
-            if !timeline {
+            // PowerVR's driver keeps a thread for timeline semaphores, which works in every frame.
+            if !timeline || cfg!(target_os = "android") {
                 profile.completion = Path::Legacy;
             }
 
             let mut maintenance3 = vk::PhysicalDeviceMaintenance3Properties::default();
             let mut maintenance4 = vk::PhysicalDeviceMaintenance4Properties::default();
             let mut about = vk::PhysicalDeviceDriverProperties::default();
-            let mut chain = vk::PhysicalDeviceProperties2::default().push_next(&mut maintenance3);
+            let mut subgroups = vk::PhysicalDeviceSubgroupProperties::default();
+            let mut chain = vk::PhysicalDeviceProperties2::default()
+                .push_next(&mut maintenance3)
+                .push_next(&mut subgroups);
             if api >= vk::API_VERSION_1_3 {
                 chain = chain.push_next(&mut maintenance4);
             }
@@ -170,6 +318,7 @@ impl Adapter {
                 chain = chain.push_next(&mut about);
             }
             driver.get_physical_device_properties2(physical, &mut chain);
+            profile.compute_subgroups = compute_subgroups(&subgroups);
             let max_buffer_size = if api >= vk::API_VERSION_1_3 {
                 maintenance4.max_buffer_size
             } else {
@@ -206,14 +355,61 @@ impl Adapter {
                     present_fences = true;
                 }
             }
+            let image = image_atomic64.shader_image_int64_atomics != 0;
+            let format = if image {
+                driver
+                    .get_physical_device_format_properties(physical, vk::Format::R64_UINT)
+                    .optimal_tiling_features
+            } else {
+                vk::FormatFeatureFlags::empty()
+            };
+            let visibility = crate::VisibilityReduction::select(
+                features.core.shader_int64 != 0,
+                atomic64.shader_buffer_int64_atomics != 0,
+                image,
+                format,
+            );
+            let queue = queue_families[family as usize].queue_flags;
+            let sparse_images =
+                crate::sparse::supported(&features.core, &properties.sparse_properties, queue);
+            let sparse_buffer = features.core.sparse_binding != 0
+                && features.core.sparse_residency_buffer != 0
+                && properties.sparse_properties.residency_non_resident_strict != 0
+                && queue.contains(vk::QueueFlags::SPARSE_BINDING);
+            let depth = exact_gpu_device::depth_atlas_texture(Size {
+                width: 1,
+                height: 1,
+            });
             Ok(Self {
                 physical,
                 family,
                 properties,
                 driver_id: (about.driver_id.as_raw() != 0).then_some(about.driver_id),
                 profile,
+                rate_2x2: rate.pipeline_fragment_shading_rate != 0
+                    && rate::supports_2x2(instance, physical),
+                visibility,
+                image_atomic32: driver
+                    .get_physical_device_format_properties(physical, vk::Format::R32_UINT)
+                    .optimal_tiling_features
+                    .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC),
+                sparse_images,
+                sparse_buffer,
+                sparse_depth: atlas_geometry(
+                    instance,
+                    physical,
+                    sparse_images,
+                    depth.format,
+                    depth.usage,
+                )
+                .ok(),
+                extended_storage: features.core.shader_storage_image_extended_formats != 0,
+                sampled_indexing: indexing.shader_sampled_image_array_non_uniform_indexing != 0
+                    && features.core.shader_sampled_image_array_dynamic_indexing != 0,
                 max_buffer_size,
                 present_fences,
+                priorities: has(ext::global_priority::NAME),
+                yields: false,
                 #[cfg(all(test, feature = "surface-tests"))]
                 fixed_fifo,
                 #[cfg(all(test, feature = "corpus"))]
@@ -232,13 +428,15 @@ impl Adapter {
         instance: &Instance,
         requested: Capabilities,
         #[cfg(feature = "runtime-creation")] provider: Option<&dyn VulkanProvider>,
-    ) -> std::result::Result<(ash::Device, vk::Queue), String> {
+    ) -> std::result::Result<(ash::Device, vk::Queue, bool), String> {
         let p = self.profile;
         debug_assert!(p.grant(requested).is_ok(), "granted before ranking");
         let priorities = [1.0];
-        let queues = [vk::DeviceQueueCreateInfo::default()
+        let mut queue = vk::DeviceQueueCreateInfo::default()
             .queue_family_index(self.family)
-            .queue_priorities(&priorities)];
+            .queue_priorities(&priorities);
+        let mut low = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
+            .global_priority(vk::QueueGlobalPriorityKHR::LOW);
         let mut rendering =
             vk::PhysicalDeviceDynamicRenderingFeatures::default().dynamic_rendering(true);
         let mut sync = vk::PhysicalDeviceSynchronization2Features::default().synchronization2(true);
@@ -256,10 +454,53 @@ impl Adapter {
             .storage_buffer16_bit_access(true)
             .uniform_and_storage_buffer16_bit_access(true);
         let mut extensions = p.extensions::<M>();
+        let enable_rate = self.rate_2x2 && instance.rate_entry.is_some();
+        let mut rate = vk::PhysicalDeviceFragmentShadingRateFeaturesKHR::default()
+            .pipeline_fragment_shading_rate(true);
+        if enable_rate {
+            extensions.push(khr::fragment_shading_rate::NAME.as_ptr());
+        }
+        let mut image_atomic64 = vk::PhysicalDeviceShaderImageAtomicInt64FeaturesEXT::default()
+            .shader_image_int64_atomics(true);
+        if self.visibility.supports_image_atomic64() {
+            extensions.push(ext::shader_image_atomic_int64::NAME.as_ptr());
+        }
+        let mut atomic64 = vk::PhysicalDeviceShaderAtomicInt64Features::default()
+            .shader_buffer_int64_atomics(true);
+        if self.visibility.supports_buffer_atomic64() && p.api_version < vk::API_VERSION_1_2 {
+            extensions.push(khr::shader_atomic_int64::NAME.as_ptr());
+        }
+        let program = instance
+            .program
+            .filter(|_| mesh_pipeline::supported(instance, self));
+        let indexed = program
+            .and_then(|p| p.program.storage)
+            .and_then(|s| s.array)
+            .is_some();
+        let mut mesh = vk::PhysicalDeviceMeshShaderFeaturesEXT::default()
+            .mesh_shader(true)
+            .task_shader(program.is_some_and(|p| p.program.task.is_some()));
+        if program.is_some() {
+            extensions.push(ext::mesh_shader::NAME.as_ptr());
+        }
+        let mut indexing = vk::PhysicalDeviceDescriptorIndexingFeatures::default()
+            .shader_sampled_image_array_non_uniform_indexing(self.sampled_indexing)
+            .shader_storage_buffer_array_non_uniform_indexing(indexed);
+        if self.sampled_indexing && p.api_version < vk::API_VERSION_1_2 {
+            extensions.push(ext::descriptor_indexing::NAME.as_ptr());
+        }
+        let counted = requested.has(Capability::MultiDrawIndirectCount);
+        if counted {
+            extensions.push(khr::draw_indirect_count::NAME.as_ptr());
+        }
+        if self.yields {
+            queue = queue.push_next(&mut low);
+            extensions.push(ext::global_priority::NAME.as_ptr());
+        }
+        let queues = [queue];
         let enable_f16 = requested.has(Capability::ShaderF16);
         if enable_f16 && p.api_version < vk::API_VERSION_1_2 {
             extensions.push(khr::shader_float16_int8::NAME.as_ptr());
-            extensions.push(khr::_16bit_storage::NAME.as_ptr());
         }
         let mut maintenance1 = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default()
             .swapchain_maintenance1(true);
@@ -270,8 +511,15 @@ impl Adapter {
             }
         }
         let features = vk::PhysicalDeviceFeatures::default()
+            .sparse_binding(self.sparse_images || self.sparse_buffer)
+            .sparse_residency_image2_d(self.sparse_images)
+            .sparse_residency_buffer(self.sparse_buffer)
+            .shader_int64(self.visibility.supports_buffer_atomic64())
             .robust_buffer_access(true)
+            .shader_sampled_image_array_dynamic_indexing(self.sampled_indexing)
+            .shader_storage_image_extended_formats(self.extended_storage)
             .independent_blend(p.independent_blend)
+            .multi_draw_indirect(counted)
             .draw_indirect_first_instance(p.indirect_first_instance)
             .sampler_anisotropy(p.sampler_anisotropy)
             .full_draw_index_uint32(p.full_draw_index)
@@ -301,6 +549,21 @@ impl Adapter {
             .queue_create_infos(&queues)
             .enabled_extension_names(&extensions)
             .enabled_features(&features);
+        if enable_rate {
+            info = info.push_next(&mut rate);
+        }
+        if self.visibility.supports_image_atomic64() {
+            info = info.push_next(&mut image_atomic64);
+        }
+        if self.visibility.supports_buffer_atomic64() {
+            info = info.push_next(&mut atomic64);
+        }
+        if program.is_some() {
+            info = info.push_next(&mut mesh);
+        }
+        if self.sampled_indexing || indexed {
+            info = info.push_next(&mut indexing);
+        }
         // Vulkan 1.3 requires every device to support `robustImageAccess`.
         #[cfg(test)]
         if matched.features && p.api_version >= vk::API_VERSION_1_3 {
@@ -365,7 +628,7 @@ impl Adapter {
             };
             let raw = create()?;
             let queue = raw.get_device_queue(self.family, 0);
-            (raw, queue)
+            (raw, queue, program.is_some())
         };
         if p.feedback == Path::Extension
             && let Ok(mut log) = instance.diagnostics.lock()
@@ -447,4 +710,35 @@ impl Extensions {
                 .then(|| khr::maintenance5::Device::new(instance, device)),
         }
     }
+}
+
+// A single portable compute profile covers all subgroup capabilities the
+// SPIR-V bake admits. No fixed width or subgroup size control is implied.
+fn compute_subgroups(properties: &vk::PhysicalDeviceSubgroupProperties<'_>) -> bool {
+    use vk::SubgroupFeatureFlags as Ops;
+    properties
+        .supported_stages
+        .contains(vk::ShaderStageFlags::COMPUTE)
+        && properties.supported_operations.contains(
+            Ops::BASIC
+                | Ops::VOTE
+                | Ops::ARITHMETIC
+                | Ops::BALLOT
+                | Ops::SHUFFLE
+                | Ops::SHUFFLE_RELATIVE,
+        )
+}
+
+#[test]
+fn compute_subgroups_require_the_whole_profile_in_compute() {
+    let mut p = vk::PhysicalDeviceSubgroupProperties {
+        supported_operations: vk::SubgroupFeatureFlags::from_raw(63),
+        supported_stages: vk::ShaderStageFlags::FRAGMENT,
+        ..Default::default()
+    };
+    assert!(!compute_subgroups(&p));
+    p.supported_stages = vk::ShaderStageFlags::COMPUTE;
+    assert!(compute_subgroups(&p));
+    p.supported_operations &= !vk::SubgroupFeatureFlags::ARITHMETIC;
+    assert!(!compute_subgroups(&p));
 }

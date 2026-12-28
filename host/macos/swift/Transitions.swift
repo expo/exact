@@ -4,7 +4,7 @@
   private var transition: BackgroundTransition?
   private var generation: UInt32?
 
-  mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {
+  mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode, still: Bool) {
     guard let row: ExactSceneTransform = snapshot.row(node.node, .transform),
       row.transitions & 64 != 0
     else {
@@ -16,7 +16,12 @@
       generation = node.generation
       transition = BackgroundTransition()
     }
-    transition?.configure(row.background_timing)
+    var timing = row.background_timing
+    if still {
+      timing.duration = 0
+      timing.delay = 0
+    }
+    transition?.configure(timing)
   }
 
   mutating func reset() {
@@ -45,6 +50,9 @@
     let size: CGSize
     let position: CGPoint
     let parent: NSView?
+    var wrapperShift = CGPoint.zero
+    /// The content of the list around a row that trades places, and where it stood.
+    var content: (view: NSView, origin: CGPoint)?
     let correction: CGPoint
     let keyframe: MacScaleSample
   }
@@ -69,6 +77,7 @@
       }
       guard hasTransform else { return }
       for row in revision.effects { capture(host, snapshot, row.node) }
+      if MacLayoutViewport.enabled { captureRows(host, snapshot, revision) }
       for removal in revision.removals
       where removal.table == SceneTable.transform.rawValue
         || removal.table == SceneTable.effect.rawValue
@@ -76,6 +85,58 @@
         capture(host, snapshot, UInt32(truncatingIfNeeded: removal.key))
       }
     }
+  }
+
+  private mutating func captureRows(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision)
+  {
+    var crossed = Set<UInt32>()
+    for list in revision.nodes where list.flags & SceneFlag.scrolls != 0 {
+      let next = revision.children.dropFirst(Int(list.children_offset)).prefix(
+        Int(list.children_count))
+      crossed.formUnion(
+        crossingRows(snapshot.children(list.node), next) { snapshot.role($0) == .listitem })
+    }
+
+    // A layout-only wrapper already contributes its movement to the child's
+    // frame. Remove that part on a correction. A mounted wrapper needs the
+    // converse adjustment when two rows trade places.
+    for row in revision.nodes where row.children_count > 0 {
+      let id = row.node
+      guard let old = snapshot.node(id), old.generation == row.generation,
+        old.x != row.x || old.y != row.y, snapshot.role(id) == .listitem,
+        let owner = UInt32(exactly: snapshot.parent(id)), snapshot.role(owner) == .list
+      else { continue }
+      let mounted = host.views[id] != nil
+      guard mounted == crossed.contains(id) else { continue }
+      let sign: CGFloat = mounted ? 1 : -1
+      for child in snapshot.children(id) {
+        capture(host, snapshot, child, layoutOnly: true)
+        guard prior[child] != nil else { continue }
+        // The child stands on the pixel grid, so its wrapper moved it by whole pixels.
+        let (_, _, origin, grid) = host.placement(child, in: snapshot)
+        let x = origin.x + CGFloat(row.x - old.x)
+        let y = origin.y + CGFloat(row.y - old.y)
+        prior[child]?.wrapperShift = CGPoint(
+          x: sign * (grid.snap(origin.x) - grid.snap(x)),
+          y: sign * (grid.snap(origin.y) - grid.snap(y)))
+      }
+    }
+
+    // The list can keep the rows on screen in place by moving its content.
+    for id in crossed {
+      for child in snapshot.children(id) {
+        capture(host, snapshot, child, layoutOnly: true)
+        guard let content = (host.views[id] ?? host.views[child])?.superview else { continue }
+        prior[child]?.content = (content, Self.scrolled(content))
+      }
+    }
+  }
+
+  /// Where the content of a scroll view starts in its visible part.
+  private static func scrolled(_ content: NSView) -> CGPoint {
+    guard let clip = content.enclosingScrollView?.contentView else { return .zero }
+    let start = content.convert(NSPoint.zero, to: clip)
+    return CGPoint(x: start.x - clip.bounds.minX, y: start.y - clip.bounds.minY)
   }
 
   // Placement includes descendants carried by a layout-only parent.
@@ -139,7 +200,7 @@
   ]
   private static let allResetKeys = layoutKeys.union(scaleKeys).union([
     "exact.transform.translation.x", "exact.transform.translation.y", "exact.opacity",
-    MacPose.key,
+    "exact.label", "exact.label.front", MacPose.key,
   ])
 
   /// A change of one factor animates only its own axis. A held scale can
@@ -217,6 +278,7 @@
   func apply(_ host: SessionView, _ snapshot: Snapshot) {
     guard !prior.isEmpty else { return }
     var around = around
+    let still = skipsTransitions(host)
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let time = CACurrentMediaTime()
     for (id, old) in prior {
@@ -242,13 +304,14 @@
         continue
       }
       let now = layer.convertTime(time, from: nil)
+      let heightKey = "exact.layout.bounds.size.height"
       func update(
         _ key: String, _ from: CGFloat, _ to: CGFloat, _ timing: ExactSceneTransitionTiming,
         relativeTo base: CGFloat? = nil, layout: Bool = false, correction: CGFloat? = nil,
         restart: Bool = false, clocked: Bool = false
       ) {
         let name = (layout ? "exact.layout." : "exact.") + key
-        if timing.duration + timing.delay <= 0 {
+        if timing.duration + timing.delay <= 0 || still && (from != to || restart) {
           layer.removeAnimation(forKey: name)
           if key == "opacity" { fadeShadows(nil) }
           return
@@ -258,7 +321,7 @@
         let running = layer.animation(forKey: name)
         if clocked {
           start += (running as? CABasicAnimation).map { MacPose.left($0, at: now) } ?? 0
-        } else if running != nil,
+        } else if running != nil || layout && restart && layer.animation(forKey: heightKey) != nil,
           let live = layer.presentation()?.value(forKeyPath: key) as? NSNumber
         {
           let displayed = CGFloat(live.doubleValue)
@@ -286,26 +349,56 @@
       // One pose holds an angle, a scale and a size that change together.
       let poses = row.transitions & 128 != 0 || row.transitions & 9 == 9
       let boxClock = MacLayoutViewport.enabled ? row.boxTiming : nil
+      var shift = row.transitions & 16 != 0 ? old.wrapperShift : .zero
+      if row.transitions & 16 != 0, let (content, origin) = old.content {
+        let now = Self.scrolled(content)
+        shift.x += origin.x - now.x
+        shift.y += origin.y - now.y
+      }
+      let start = old.shown.offsetBy(dx: shift.x, dy: shift.y)
       let movingBox =
         boxClock.map { $0.duration + $0.delay > 0 } == true && !hidden && !viewportChanged
-        && view.superview === old.parent && showsPlacement(view, from: old.shown, in: snapshot)
+        && view.superview === old.parent && showsPlacement(view, from: start, in: snapshot)
       if let timing = boxClock {
         let whole = row.transitions & 16 != 0
         if !movingBox {
           Self.clearLayout(layer)
           if !whole { around.mirror(view, host) }
+        } else if !whole, !poses, old.size.height == size.height, old.row.factors != row.factors,
+          let height = layer.animation(forKey: heightKey)?.copy() as? CABasicAnimation,
+          let from = height.fromValue as? CGFloat, let to = height.toValue as? CGFloat
+        {
+          // Keep the resize clock and any layout movement. Replace only the scale's share.
+          let key = "exact.layout.position.y"
+          let move = layer.animation(forKey: key) as? CABasicAnimation
+          func adjusted(_ h: CGFloat, _ value: Any?) -> CGFloat {
+            let sample = CGSize(width: size.width, height: h)
+            let before = old.row.offset(sample).y - old.row.offset(size).y
+            let after = row.offset(sample).y - row.offset(size).y
+            return (value as? CGFloat ?? 0) + after - before
+          }
+          height.keyPath = "position.y"
+          height.isAdditive = true
+          height.fromValue = adjusted(from, move?.fromValue)
+          height.toValue = adjusted(to, move?.toValue)
+          layer.add(height, forKey: key)
+          around.mirror(view, host)
         } else if whole || old.size.height != size.height {
           // Layout is the box before the authored transform. Moving an
           // ancestor changes neither these local coordinates nor their clock.
           let before = old.row.offset(old.size)
-          // A pose holds the centre of the box at its size in each frame. Without one, a pivot
-          // that moves with the size takes the clock of the size.
-          let pivots = row.transitions & 32 != 0 && old.row.factors == row.factors
-          let after = poses ? row.offset(size) : pivots ? before : row.offset(old.size)
-          let x = old.position.x - layer.position.x - before.x + after.x
-          let y = old.position.y - layer.position.y - before.y + after.y
-          update(
-            "position.y", y, 0, timing, relativeTo: old.position.y + old.correction.y, layout: true)
+          // Apply the new scale at the old size. A combined pose already follows the size.
+          let after = row.offset(poses ? size : old.size)
+          let x = shift.x + old.position.x - layer.position.x - before.x + after.x
+          let y = shift.y + old.position.y - layer.position.y - before.y + after.y
+          var base = old.position.y + old.correction.y
+          let jumps = !whole && !poses && old.row.factors != row.factors
+          if jumps, let shown = layer.presentation()?.bounds.size {
+            // An interrupted position includes the old scale at the displayed height.
+            // Replace only its share of the unfinished resize.
+            base += old.row.offset(shown).y - before.y - (row.offset(shown).y - after.y)
+          }
+          update("position.y", y, 0, timing, relativeTo: base, layout: true, restart: jumps)
           update("bounds.size.height", old.size.height, size.height, timing, layout: true)
           if whole {
             update(
@@ -319,7 +412,7 @@
         }
       }
       if poses {
-        MacPose.play(layer, from: old.row, to: row, now, resizes: boxClock != nil)
+        MacPose.play(layer, from: old.row, to: row, now, resizes: boxClock != nil, still: still)
       } else if row.transitions & 1 != 0, hidden || size == old.size {
         let timing = row.scale_timing
         if old.row.factors != row.factors || timing.duration + timing.delay <= 0 {

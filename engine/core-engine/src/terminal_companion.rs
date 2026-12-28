@@ -220,6 +220,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    #[cfg(any(windows, test))]
+    fn caption_facts(
+        &self,
+        core: &exact_core::CoreSession,
+        row: &TextNode,
+        kind: exact_scene::Kind,
+        style: &exact_core::style_ir::ComputedStyle,
+    ) -> CaptionFacts {
+        use exact_scene::Kind;
+        let facts = CaptionFacts::read(kind, style);
+        if kind == Kind::Text && facts != CaptionFacts::default() {
+            let parent = row.layout.and_then(|l| l.parent);
+            let mut ancestors =
+                core::iter::successors(parent, |&id| core.layout_output(id)?.parent);
+            if !ancestors.any(|id| {
+                self.view
+                    .sites
+                    .site(core, id)
+                    .is_some_and(|(k, _)| k == Kind::Button)
+            }) {
+                return CaptionFacts::default();
+            }
+        }
+        facts
+    }
+
     fn has_terminal_metadata_change<const SPARSE: bool>(
         &self,
         previous: &TerminalCompanion,
@@ -295,7 +321,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || paint.as_ref().and_then(|p| p.glass_tint) != prev.glass_tint
                 || tint(row, paint.as_ref(), prev.image_source.as_deref())
                     != (prev.tint, prev.tint_role)
-                || paint.as_ref().and_then(|p| p.colour_scope()) != previous.scopes.get(&node_num).copied()
+                || paint.as_ref().and_then(|p| p.colour_scope()) != previous.colour_scope(node_num)
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
                 || carried_bool(row, PropId::Destructive) != prev.destructive
                 || button_style(row) != prev.button_style
@@ -304,6 +330,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let mut opacity = 1.0;
             if let Some(style) = reader.computed_style(row.id) {
+                #[cfg(any(windows, test))]
+                if self.caption_facts(session.core(), row, kind, &style)
+                    != previous.caption(node_num)
+                {
+                    return true;
+                }
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
                 let typed = kind == exact_scene::Kind::Field || prev.paragraph.is_some();
@@ -374,6 +406,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     SeekMedia(..) => continue,
                     #[cfg(exact_canvas_capture)]
                     CaptureCanvas(..) => continue,
+                    #[cfg(exact_show_file)]
+                    ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
                     #[cfg(exact_motion_results)]
@@ -384,6 +418,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     RevealTicket(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_text_ranges))]
                     CommitRange(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_share_results))]
+                    ShareTicket(_) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_)
                     | SetPageZoom(_)
@@ -412,6 +448,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     BlurBeforeModal(_) => ("blur", Vec::new()),
                     #[cfg(exact_field_commands)]
                     BlurField(id) => ("blur", text(&id)),
+                    #[cfg(any(not(exact_core_product), exact_url_results))]
+                    UrlResult { .. } => continue,
                     OpenUrl(url) => ("openURL", text(&url)),
                     SetScheme(scheme) => {
                         let name = match scheme {
@@ -585,6 +623,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (_, bubble) = submit::focus_events(kind == Focus);
         let listens = |slot| session.handler(slot, bubble).is_some();
         session.reader().ancestor(id, listens).is_some()
+    }
+
+    /// Report the formats at the selection of a Markdown field.
+    #[cfg(feature = "contact-input")]
+    pub fn terminal_select(
+        &mut self,
+        node: u32,
+        selection: &exact_engine_api::MarkdownSelection,
+    ) -> Result<(), String> {
+        if (self.mounted_node(node)).is_some_and(|(_, id)| self.locked_field(id)) {
+            return Ok(());
+        }
+        let record = crate::input::markdown_selection(selection);
+        self.companion_dispatch(node, EventKind::Select, None, &[record])
     }
 
     pub fn terminal_submit(&mut self, node: u32) -> Result<(), String> {
@@ -828,6 +880,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch(node, EventKind::Intersect, None, &[entry])
     }
 
+    /// Report the current size of an element to its `resize` action.
+    #[cfg(feature = "intersections")]
+    pub fn terminal_resize(&mut self, node: u32) -> Result<(), String> {
+        let Some(content) = self.content_box(node) else {
+            return Ok(());
+        };
+        let args = crate::content_box::arguments(content);
+        self.companion_dispatch(node, EventKind::Resize, None, &args)
+    }
+
     /// Send a mouse event to the element that the host chose.
     #[cfg(feature = "pointer-events")]
     pub fn terminal_pointer(
@@ -1018,6 +1080,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.is_some_and(|s| {
             let closes = s.drain_command_overloads(|name, n| name == "close" && n == 0);
             !closes.is_empty()
+        })
+    }
+
+    /// Whether an action called `removeAllRanges()` since this was last asked.
+    pub fn take_selection_clear(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|s| {
+            let clears = s.drain_matching_commands(|name| name == "removeAllRanges");
+            !clears.is_empty()
         })
     }
 
@@ -1215,10 +1286,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Pointerup => meta.pointer.up = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointercancel => meta.pointer.cancel = true,
+                            #[cfg(feature = "contact-input")]
+                            EventKind::Selectionchange => meta.hears_selection = true,
                             #[cfg(feature = "shortcut-menu")]
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
+                            #[cfg(feature = "contact-input")]
+                            EventKind::Select => meta.has_select = true,
                             _ => {}
                         }
                     }
@@ -1233,6 +1308,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             if let Some(style) = reader.computed_style(slot_id) {
+                #[cfg(any(windows, test))]
+                if let Some(kind) = Kind::of(item.node.kind) {
+                    let caption = self.caption_facts(session.core(), row, kind, &style);
+                    if caption != CaptionFacts::default() {
+                        companion
+                            .captions
+                            .get_or_insert_with(Default::default)
+                            .insert(node_num, caption);
+                    }
+                }
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
                 let run = Kind::of(item.node.kind) == Some(Kind::Text)
@@ -1251,7 +1336,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
             if let Some(scope) = paint.as_ref().and_then(|p| p.colour_scope()) {
-                companion.scopes.insert(node_num, scope);
+                companion
+                    .scopes
+                    .get_or_insert_with(Default::default)
+                    .insert(node_num, scope);
             }
             meta.navigation = navigation(row);
             if meta.has_gesture {

@@ -684,3 +684,84 @@ fn a_box_that_a_resize_measured_can_be_removed() {
         }
     }
 }
+
+/// A grid keeps the widths that resizes gave it on record. An edit in one of its cards goes on to
+/// the box around the grid, which asks for one width, and lays no grid out at each of them.
+#[test]
+fn an_edit_in_a_large_box_does_not_lay_it_out_at_every_width_on_record() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| sized(px(width), LengthValue::Auto);
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(FlexDirection::Row)
+    };
+    let clipped = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        ..flex(FlexDirection::Column)
+    };
+    let half = BoxStyle {
+        leaf_sizing: LeafSizing::BlockText,
+        ..sized(px(60.), LengthValue::Percent(0.5))
+    };
+    let card = |n| {
+        let line = node(wrapping.clone(), vec![words(3), words(2)]);
+        node(style(Display::Grid), vec![words(8 + n % 5), line])
+    };
+    let mut cards: Vec<_> = (0..24).map(card).collect();
+    // The solver for simple boxes refuses this one.
+    let refused = node(clipped, vec![text(half, 3), words(2)]);
+    cards[1].2.push(row(vec![refused, words(2)]));
+    let beside = block(vec![words(4), node(grid(Display::Grid, 4), cards)]);
+    let line = row(vec![node(sized(px(100.), px(50.)), vec![]), beside]);
+    let tree = node(page(1280.), vec![block(vec![line, words(1)])]);
+    let last = 131;
+    let mut edits = vec![];
+    for n in 0..6 {
+        edits.push(Edit::Style(0, page(1270. - 10. * n as f32)));
+        edits.push(Edit::Text(28 + 5 * n, 9 + n as i32 % 2));
+        edits.push(Edit::Text(last, 3 + n as i32 % 3));
+    }
+    for work in assert_fresh(tree, &edits) {
+        let in_cards = work[2..].iter().step_by(3);
+        assert!(in_cards.max() <= Some(&work[0]), "{work:?}");
+    }
+}
+
+/// Two runs of the general solver lay out the item with a percentage height inside: one measures
+/// its content, the other gives the layout that is placed. The records inside hold what one of them
+/// asked, and must not name the layout of the other.
+#[test]
+fn records_after_two_widths_and_an_edit_are_those_of_a_fresh_layout() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    let half = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    let item = block(vec![node(half, vec![words(3)])]);
+    let items = vec![words(6), words(2), item, words(2)];
+    let tree = node(
+        sized(px(200.), LengthValue::Auto),
+        vec![node(grid(Display::Grid, 2), items)],
+    );
+    let edits = [
+        Edit::Together(vec![page(200.), Edit::Text(7, 12)]),
+        page(140.),
+        Edit::Text(2, 11),
+        Edit::Together(vec![page(90.), Edit::Text(6, 4)]),
+        Edit::Text(6, 6),
+    ];
+    assert_kept(&tree, &edits);
+}
+
+/// A resize leaves the layout of each card at the height of its content. A percentage height in the
+/// cards has the edit after it go on to their grid, which measures every card and finds that layout.
+#[test]
+fn a_grid_measures_its_items_by_the_layouts_that_a_resize_left() {
+    let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    let half = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    let line = |n| node(half.clone(), vec![text(style(Display::Block), n)]);
+    let card = |n| node(grid(Display::Grid, 1), (0..12).map(|_| line(n)).collect());
+    let cards = node(grid(Display::Grid, 1), (1..5).map(card).collect());
+    let tree = block(vec![node(grid(Display::Grid, 1), vec![cards])]);
+    let edits = [page(300.), Edit::Text(5, 9), page(280.), Edit::Text(5, 2)];
+    let [work, _] = assert_fresh(tree, &edits);
+    assert!(work[2].max(work[4]) < work[0], "{work:?}");
+}

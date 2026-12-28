@@ -2,6 +2,34 @@
 use super::*;
 use exact_core::SmallSort;
 
+/// Defects a structural revision can be seeded with.
+#[cfg(test)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Defects {
+    /// It leaves the kept place of each row a splice moved.
+    pub unshifted: bool,
+    /// It keeps a removed row's entry in the published-row index.
+    pub stale_index: bool,
+    /// It splices each changed parent's children as one run.
+    pub one_splice: bool,
+    /// It numbers new siblings and all children of new nodes in reverse order.
+    pub misnumbered: bool,
+    /// It leaves the created nodes' side rows out of its revision and the kept tables.
+    pub drop_fresh_side: bool,
+    /// It keeps the snap rows of every other node, whatever changed.
+    pub stand: bool,
+}
+
+pub(crate) fn side<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R) {
+    insert(sides, row, String::new())
+}
+pub(crate) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: R, text: String) {
+    R::of_mut(sides).insert(row.key(), (row, text));
+}
+
+/// The kind of a control whose plan sets no property word, as the kernel answers it.
+pub(crate) const UNNAMED_CONTROL: exact_schema::ControlKind = exact_schema::ControlKind::Checkbox;
+
 /// The last projection: its tables, each host node's place among their items, and the
 /// rows that decide its navigation entries.
 #[derive(Clone)]
@@ -739,4 +767,26 @@ pub(crate) fn grouped_edges(
         }
     }
     edges
+}
+
+/// Whether the author laid out the content in a row.
+#[cfg(exact_native)]
+pub(super) fn written_row(style: &exact_core::style_ir::ComputedStyle) -> bool {
+    use exact_core::style_ir::{Display, FlexDirection, StylePropId};
+    matches!(
+        style.flex_direction,
+        FlexDirection::Row | FlexDirection::RowReverse
+    ) && (style.written(StylePropId::FLEX_DIRECTION)
+        || style.display == Display::Flex && style.written(StylePropId::DISPLAY))
+}
+
+/// Whether a popover, which can be a menu, holds the node.
+#[cfg(exact_native)]
+pub(super) fn in_popover(core: &exact_core_plan::paint::Reader<'_>, id: SlotId) -> bool {
+    let reader = core.reader();
+    let parent = |id: SlotId| reader.get(id)?.layout?.parent;
+    core::iter::successors(parent(id), |&id| parent(id)).any(|id| {
+        let columns = reader.get(id).and_then(|row| row.properties.carried());
+        columns.is_some_and(|c| c.get(PropId::Popover as u16).is_some())
+    })
 }

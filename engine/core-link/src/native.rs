@@ -330,8 +330,10 @@ pub fn enable_plan_updates(links: &mut String) {
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
+        SAFE_ALIGNMENT,
         FIXED_BOXES,
         TEXT_FIT,
+        NUMERALS,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,
         DECORATION_INK,
@@ -705,6 +707,7 @@ pub fn admit_ios_product(
         links,
         with_images,
         archive != IosArchive::Origin,
+        archive != IosArchive::Standalone,
         intents && archive == IosArchive::Standalone,
         sites,
     )
@@ -717,6 +720,7 @@ pub(super) fn admit_product(
     mut links: super::Links,
     with_images: bool,
     product: bool,
+    collection: bool,
     intents: bool,
     sites: &mut ProductGaps,
 ) -> Result<(Admission, u32), String> {
@@ -738,6 +742,13 @@ pub(super) fn admit_product(
             sites.insert(site);
         }
     })?;
+    if collection {
+        for key in ["command.openURL.reply", "command.canOpenURL"] {
+            if let Some(&count) = admission.used.get(key) {
+                admission.missing.insert(key.into(), count);
+            }
+        }
+    }
     if intents && host == AdmissionHost::UIKit {
         admission.missing.remove("table.tools");
     }
@@ -1155,7 +1166,7 @@ pub use android::{
 };
 
 /// On iOS, macOS and Linux, which play a transition and cannot yet skip it for one update.
-pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. Only the web and Android skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
+pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
 pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. Only the web runs an action when a motion ends. Here, run the action from a gated task's `after(ms, action)`, with the length that the motion declares.";

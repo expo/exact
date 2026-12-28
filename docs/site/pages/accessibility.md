@@ -56,7 +56,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading.
 - A `dialog role="alertdialog"` with at most three buttons, one of them a [Cancel that only closes it](interactions.md#dialogs-menus-and-sheets), can take its name from its first text. On the web, that text must be a literal, and every text must come before the buttons. There, the dialog cannot set layout styles such as `gap`, and its texts and buttons cannot set a margin, position or size. In any other case, add `aria-label`.
 - `exact check` and the build refuse an image or a dialog that breaks these rules on every platform, and say what to add.
-- Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading.
+- Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading. In a route's `header`, level 1 also makes the title large on iOS. [What a header becomes](navigation.md#what-a-header-becomes) says which scroller makes it shrink.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
 - On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once, and write it without spaces: a space separates two ids. When two elements on the page have the same one, these hosts take no name from it, and `exact check` warns at each (`lower-repeated-id`). An `id` whose value only the running app knows is not compared with a literal one: the control keeps the title that it can match, without a warning. Each arm and each `for` row has ids of its own. The web refuses a reference to an `id` with a space that it can read when it builds.
 - The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
@@ -151,14 +151,15 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
-| `aria-expanded` | Yes | iOS 18 and later | On a button | Android 16 and later | Yes | On pressable controls |
+| `aria-expanded` | Yes | iOS 18 and later | On a button or tree item | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
-| `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused | Refused |
+| `aria-disabled` | Yes | Yes | No | No | Refused | Refused |
+| `aria-current`, `aria-required` | Yes | No | No | No | Refused | Refused |
 | `aria-multiselectable` | Yes | No | No | Yes | Yes | Refused |
 | `aria-readonly` | Yes | No | No | No | Yes | Refused |
-| `aria-posinset`, `aria-setsize` | Yes | No | No | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
-| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | Yes | No | Refused |
+| `aria-posinset`, `aria-setsize` | Yes | No | Position on a tree item only | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
+| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | Counts and row index | Yes | No | Refused |
 | `aria-roledescription` | Yes | No | No | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
 | `aria-description`, `aria-describedby` | Yes | On [some elements](#names-images-and-headings) | Yes | Yes | `aria-describedby` on [some elements](#names-images-and-headings) | `aria-describedby` |
 
@@ -170,7 +171,7 @@ See [State-bound attributes on the web](controls.md#state-bound-attributes-on-th
 
 ### `aria-disabled` does not stop a press
 
-`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, macOS and Android it does nothing to a button. Linux and Windows refuse it.
+`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, VoiceOver gets the unavailable state too. On macOS and Android it does nothing to a button. Linux and Windows refuse it.
 
 On the web, Tab still stops at such a button, so a person can hear why it is unavailable. In a group with arrow keys, such as a `tablist` or a `toolbar`, the keys skip it. Check the state in the action, as `book` does here:
 
@@ -192,9 +193,11 @@ component App:
 
 ### Describe your own list, tree or grid
 
-A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected. macOS presents these roles without the numbers below.
+A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected.
 
-iOS presents a list box as a list and each `option` in it as a button that says whether it is selected. It takes `role="grid"` as a named group only, and [refuses a tree and the rows and cells of a grid](controls.md#accessible-names-and-roles). In place of those, use `role="list"` and `role="listitem"` with a `button` in each item that has `aria-selected`.
+On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid` and `treegrid`. Name the container with `aria-label`. Use plain layout rows inside a grid because iOS [refuses an explicit `role="row"`](controls.md#accessible-names-and-roles). An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
+
+On macOS, AppKit takes the known dimensions of a grid or table from `aria-rowcount` and `aria-colcount`, and each row’s index from `aria-rowindex`. Nest a `treeitem` under its parent item to give it a deeper disclosure level. Use `aria-expanded` on the parent and `aria-posinset` on each item. Omit `aria-expanded` on leaves. AppKit has no position or set size for an `option`. An app with a `collection`, or with `worlds` or `surfaces` in `app.json`, cannot use tree roles or grid and table numbers on macOS.
 
 On the web, a `list virtualized=true` with no role numbers its rows for you. So does one with a fixed `listbox`, `menu`, `tree`, `tablist`, `radiogroup`, `feed`, `grid` or `treegrid` role. For these roles, put the matching role, such as `option`, `article` or `row`, on the root of each row. See the [virtualized listbox example](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists).
 
@@ -219,7 +222,7 @@ On Android, TalkBack says the place of an item, such as "3 of 60". TalkBack 16 s
 
 On Linux, an `option` or a `treeitem` without a position also has the number of its row in a virtualized list. In a GTK window, the screen reader gets `aria-multiselectable` and `aria-readonly`. GTK 4.20 and earlier do not pass on the position, the size and the role description. [A window that the app draws itself](platforms/linux.md#run-and-build-the-app) on Wayland passes on all three, and the size only when all the items in one element have the same one.
 
-Windows refuses the nine attributes. `exact check` warns about each one that a host never passes on: all nine on iOS and macOS, `aria-readonly` on Android, and the row and column numbers on Linux. Put what people need to know there in the `aria-label` of the item, such as "Apple, 3 of 200".
+Windows refuses the nine attributes. `exact check` warns about each one that a host never passes on: all nine on iOS, the unsupported states and numbers in the table above on macOS, `aria-readonly` on Android, and the row and column numbers on Linux. Put what people need to know there in the `aria-label` of the item, such as "Apple, 3 of 200".
 
 ## Announce a result
 
@@ -354,7 +357,7 @@ On macOS, buttons, links and form controls without text, such as a checkbox or a
 
 A link inside a paragraph is a stop too, and the focus ring follows the link's words. Tab skips a link that is completely hidden behind an ellipsis, but still stops at one that is only partly cut off.
 
-On Android, Tab reaches the text fields. In an app with a slider, a `canvas` or `view` that takes keys, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it), it also reaches those, the buttons and the links, in reading order. The development app always does this, so try the keyboard in a release build.
+On Android, Tab reaches text fields, buttons, links and other controls, and each `canvas` or `view` that takes keys, in reading order. It passes by a link inside a paragraph.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
@@ -557,7 +560,7 @@ component App:
 - The sentence stays one stop. VoiceOver on iOS and macOS gets it whole, with `ja` on 東京 and `en` on the words around it, and changes its voice at each. The device needs a voice for the language.
 - The same holds for the name of a button, a link, a box with `a11y-merge=true` or an element with `aria-label`. When only `lang` changes, the next reading has the new language.
 - Words without a `lang` around them, or with `lang=""`, have the voice that the person chose. On macOS so does a heading.
-- On the web, `lang` is the HTML attribute, which browsers give to screen readers. On Linux it chooses the shapes of the characters and leaves the voice as it is.
+- On the web, `lang` is the HTML attribute, which browsers give to screen readers. On Linux and Windows it chooses the shapes of drawn characters and leaves the voice as it is.
 - On Android, TalkBack gets each word with its language in the same way, also in an `aria-label` and in the name of a text field. A description has the language of the control. An announcement of a live region can leave the language out.
 
 ### Spell a word or read its punctuation

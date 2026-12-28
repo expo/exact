@@ -39,7 +39,9 @@ read_plan_features() {
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \
         has_field_sizing:--has-field-sizing \
+        has_file_input:--has-file-input \
         has_focus_pairs:--has-focus-pairs \
+        has_focus_stops:--has-focus-stops \
         has_font_typography:--has-font-typography \
         has_fonts:--has-fonts \
         has_frame_counts:--has-frame-counts \
@@ -73,6 +75,7 @@ read_plan_features() {
         has_list_reveals:--has-list-reveals \
         has_live_options:--has-live-options \
         has_markdown:--has-markdown \
+        has_markdown_field:--has-markdown-field \
         has_media_artwork:--has-media-artwork \
         has_media_seek:--has-media-seek \
         has_motion_transaction:--has-motion-transaction \
@@ -87,6 +90,7 @@ read_plan_features() {
         has_paragraphs:--has-paragraphs \
         has_player_events:--has-player-events \
         has_pointer_events:--has-pointer-events \
+        has_pointers:--has-pointers \
         has_popover_anchor:--has-popover-anchor \
         has_popovers:--has-popovers \
         has_press_detail:--has-press-detail \
@@ -95,6 +99,7 @@ read_plan_features() {
         has_pull_refresh:--has-pull-refresh \
         has_reduced_motion:--has-reduced-motion \
         has_resize:--has-resize \
+        has_restoration_state:--has-restoration-state \
         has_reveal_results:--has-reveal-results \
         has_root_settings:--has-root-settings \
         has_rounded_clips:--has-rounded-clips \
@@ -106,6 +111,7 @@ read_plan_features() {
         has_scroll_clip:--has-scroll-clip \
         has_scroll_drags:--has-scroll-drags \
         has_scroll_metrics:--has-scroll-metrics \
+        has_point_reads:--has-point-reads \
         has_scroll_snap:--has-scroll-snap \
         has_scroll_zoom:--has-scroll-zoom \
         has_select:--has-select \
@@ -114,6 +120,8 @@ read_plan_features() {
         has_share:--has-share \
         has_shared_elements:--has-shared-elements \
         has_shared_settings:--has-shared-settings \
+        has_sheet_stops:--has-sheet-stops \
+        has_show_picker:--has-show-picker \
         has_sizing_titles:--has-sizing-titles \
         has_slider:--has-slider \
         has_snap_changes:--has-snap-changes \

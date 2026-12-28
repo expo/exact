@@ -229,6 +229,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.uikit.button_metrics, "exact_button_metrics"),
             (plan.uikit.sheet_return, "exact_sheet_return"),
+            (plan.uikit.sheet_stops, "exact_sheet_stops"),
             (plan.uikit.modal_blur, "exact_modal_blur"),
             (plan.uikit.key_routes, "exact_key_routes"),
             (plan.uikit.pointer_events, "exact_pointer_events"),
@@ -238,6 +239,8 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
             (plan.bar_axis, "exact_bar_axis"),
+            (plan.back_display, "exact_back_display"),
+            (plan.uikit.tab_placement, "exact_tab_placement"),
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
@@ -303,12 +306,16 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_layout_pan"),
         (true, "exact_selection_events"),
         (true, "exact_scroll_drags"),
+        (true, "exact_snap_changes"),
         (host.config.uikit.sheet_return, "exact_sheet_return"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
         (true, "exact_bar_axis"),
+        (true, "exact_back_display"),
+        (true, "exact_tab_placement"),
         (true, "exact_title_segments"),
+        (true, "exact_sheet_stops"),
         (true, "exact_shared_elements"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
@@ -319,12 +326,16 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
         (true, "exact_apple_backdrop"),
+        (true, "exact_resource_usage"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
         (true, "exact_popovers"),
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
+        (true, "exact_shared_labels"),
         (true, "exact_box_edges"),
+        (true, "exact_scroll_clip"),
+        (true, "exact_scroll_zoom"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -338,10 +349,14 @@ pub(super) fn ios_dynamic_recipe(
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
+        (true, "exact_share_results"),
+        (true, "exact_url_results"),
         (true, "exact_share_html"),
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
+        (true, "exact_motion_transaction"),
+        (true, "exact_apple_motion"),
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
@@ -358,8 +373,10 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_destructive_button"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
+        (true, "exact_list_rotors"),
         (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
+        (true, "exact_access_disabled"),
         (true, "exact_file_input"),
         (true, "exact_mac_file_drops"),
         (true, "exact_file_cancel"),
@@ -369,17 +386,21 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_slider_thumbless"),
         (true, "exact_select_wheel"),
         (true, "exact_slider_limits"),
+        (true, "exact_keyboard_context"),
         (true, "exact_suggestions"),
         (true, "exact_composition"),
         (true, "exact_paste"),
         (true, "exact_paste_html"),
+        (true, "exact_vertical_input"),
         (true, "exact_keyboard_accessory"),
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
         (true, "exact_grouped_rows"),
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
+        (true, "exact_tile_reorder"),
         (true, "exact_select_control"),
+        (true, "exact_search_tokens"),
         (true, "exact_live_options"),
         (true, SHARED_SETTINGS),
         (host.config.app_http, "exact_app_http"),
@@ -439,10 +460,12 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
     pub(super) remote_tab_icons: bool,
+    pub(super) tab_placement: bool,
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) delivery_check: bool,
+    pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
@@ -456,6 +479,7 @@ pub struct UIKitFeatures {
     pub(super) pointer_events: bool,
     pub(super) pointer_samples: bool,
     pub(super) scroll_drag_end: bool,
+    pub(super) resource_usage: bool,
     /// A `contextmenu` handler outside the links that open a menu.
     pub(super) context_events: bool,
     pub(super) inset_clip: bool,
@@ -463,6 +487,7 @@ pub struct UIKitFeatures {
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
     pub(super) section_reorder: bool,
+    pub(super) tile_reorder: bool,
     /// Whether a list windows the rows inside its sections.
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
@@ -474,9 +499,12 @@ pub struct UIKitFeatures {
     pub(super) select_wheel: bool,
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
+    pub(super) list_rotors: bool,
+    pub(super) access_disabled: bool,
     pub(super) sheet_return: bool,
+    pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
-    pub(super) show_picker: bool,
+    pub(super) url_results: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
     pub(super) app_intents: bool,
@@ -521,6 +549,8 @@ pub struct CoreArchivePlan {
     pub reader_lost: bool,
     pub reader_place: bool,
     pub mac_table: bool,
+    pub mac_meter: bool,
+    pub mac_access_sets: bool,
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
     pub mac_key_groups: bool,
@@ -528,9 +558,11 @@ pub struct CoreArchivePlan {
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
     pub mac_swipes: bool,
     pub font_smoothing: bool,
+    pub list_pins: bool,
     pub list_selection: bool,
     pub selection_events: bool,
     pub scroll_drags: bool,
+    pub snap_changes: bool,
     pub mac_paragraph_menus: bool,
     pub mac_file_drops: bool,
     pub paste: bool,
@@ -545,7 +577,10 @@ pub struct CoreArchivePlan {
     pub modal_panels: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
+    pub shared_labels: bool,
     pub box_edges: bool,
+    pub scroll_clip: bool,
+    pub scroll_zoom: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -573,6 +608,7 @@ pub struct CoreArchivePlan {
     /// The rows of `event_streams`, from `Manifest::native_streams`.
     pub event_streams: String,
     pub app_modules: bool,
+    pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
     pub shared_streams: bool,
     pub lossless_changes: bool,
@@ -580,7 +616,7 @@ pub struct CoreArchivePlan {
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
-    /// The provider needs the HTML sanitizer even when the host writer is absent.
+    /// The `clipboard-html` feature links both sanitizers without the host command writer.
     pub clipboard_html: bool,
     pub copy_image: bool,
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
@@ -590,16 +626,19 @@ pub struct CoreArchivePlan {
     pub sounds: bool,
     pub worker_haptics: bool,
     pub inline_atoms: bool,
+    pub vertical_input: bool,
     pub field_decorations: bool,
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
     pub header_default: bool,
     pub bar_axis: bool,
+    pub back_display: bool,
     pub title_segments: bool,
     pub invokers: bool,
     pub layout_pan: bool,
     pub interest: bool,
     pub file_picker: bool,
+    pub show_picker: bool,
     pub file_cancel: bool,
     pub file_error: bool,
     pub slider_text: bool,
@@ -618,6 +657,7 @@ pub struct CoreArchivePlan {
     pub color_well: bool,
     pub control_label: bool,
     pub select_control: bool,
+    pub search_tokens: bool,
     pub live_options: bool,
     pub switch_control: bool,
     /// Whether a column or a row stands its boxes apart as SwiftUI does.
@@ -625,12 +665,14 @@ pub struct CoreArchivePlan {
     pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
+    pub share_results: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
     /// A `share` that names the picture for the sheet.
     pub share_preview: bool,
     /// A reveal with `then=`.
     pub reveal_results: bool,
+    pub motion_transaction: bool,
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
@@ -698,6 +740,7 @@ impl CoreArchivePlan {
 
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
         self.file_picker = hooks.file_picker;
+        self.uikit.tab_placement = hooks.tab_placement;
         self.mac_file_drops = hooks.file_drops;
         self.file_cancel = hooks.file_cancel;
         self.file_error = hooks.file_error;
@@ -758,6 +801,7 @@ impl CoreArchivePlan {
     /// Swift link selection and the archive's Rust flags must agree on this ABI.
     pub fn uses_no_std(&self) -> bool {
         !self.development
+            && !self.motion_transaction
             && !self.host_requires_std
             && !self.paint_order
             && !self.bundle_version
@@ -775,7 +819,7 @@ impl CoreArchivePlan {
             && !self.app_modules
             && !self.clipboard_writer
             && !self.clipboard_html
-            && !self.uikit.show_picker
+            && !self.show_picker
             && self.event_streams.is_empty()
             && self.queries.is_none()
             && self.mac_store.is_none()
@@ -812,17 +856,24 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.uikit.tile_reorder, "exact_tile_reorder"),
+        (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
+        (plan.search_tokens, "exact_search_tokens"),
         (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
+        (plan.uikit.list_rotors, "exact_list_rotors"),
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
+        (plan.uikit.access_disabled, "exact_access_disabled"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,
             "exact_scroll_drags",
         ),
         (plan.uikit.press_detail, "exact_press_detail"),
+        (plan.uikit.resource_usage, "exact_resource_usage"),
+        (plan.snap_changes, "exact_snap_changes"),
         (plan.event_facts, "exact_event_facts"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -835,17 +886,23 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.modal_panels, "exact_popovers"),
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
+        (plan.shared_labels, "exact_shared_labels"),
         (plan.box_edges, "exact_box_edges"),
+        (plan.scroll_clip, "exact_scroll_clip"),
+        (plan.scroll_zoom, "exact_scroll_zoom"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
+        (mac && plan.mac_access_sets, "exact_access_sets"),
         (mac && plan.mac_table, "exact_mac_table"),
+        (mac && plan.mac_meter, "exact_mac_meter"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && plan.mac_first_click, "exact_mac_first_click"),
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
+        (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
@@ -856,6 +913,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.inset_clip, "exact_inset_clip"),
         (plan.text_size_limit, "exact_text_size_limit"),
         (plan.slider_limits, "exact_slider_limits"),
+        (plan.uikit.keyboard_context, "exact_keyboard_context"),
         (plan.suggestions, "exact_suggestions"),
     ])
 }
@@ -875,10 +933,14 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
+        (plan.share_results, "exact_share_results"),
+        (plan.uikit.url_results, "exact_url_results"),
         (plan.share_html, "exact_share_html"),
         (plan.share_preview, "exact_share_preview"),
-        (plan.uikit.show_picker, "exact_show_picker"),
+        (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.motion_transaction, "exact_motion_transaction"),
+        (plan.motion_transaction, "exact_apple_motion"),
         (plan.text_ranges, "exact_text_ranges"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
@@ -902,6 +964,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.reader_lost, "exact_reader_lost"),
         (plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
+        (plan.mac_view_commands, "exact_mac_view_commands"),
         (
             mac && calls && plan.data_actor.is_empty(),
             "exact_mac_calls",

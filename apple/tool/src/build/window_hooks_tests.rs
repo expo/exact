@@ -1,4 +1,5 @@
 use super::*;
+use exact_core_plan::BindingKey;
 
 #[path = "sheet_hooks_tests.rs"]
 mod sheets;
@@ -522,6 +523,8 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
         "TransitionTiming.swift",
         "SystemBackground.swift",
         "AccentPaint.swift",
+        "ParagraphSelection.swift",
+        "ParagraphMenu.swift",
     ];
     let readers = |plan: &exact_plan::Plan, canvas, resident, dynamic_core| {
         let mut sources = Vec::new();
@@ -567,8 +570,40 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
 "#,
     )
     .unwrap();
+    let observed =
+        contract::compile(include_str!("../../tests/fields/paragraph.contract")).unwrap();
+    assert!(readers(&observed, false, false, false).contains(&"ParagraphSelection.swift"));
+    assert!(readers(&observed, false, false, false).contains(&"ParagraphMenu.swift"));
+    let excluded = contract::compile(
+        r#"component App:
+  state word = ""
+  action capture(e: Selection):
+    word = e.text
+  view:
+    column:
+      text "Read" user-select="text"
+      text "Skip" user-select="none" selectionchange=capture
+"#,
+    )
+    .unwrap();
+    assert!(!readers(&excluded, false, false, false).contains(&"ParagraphSelection.swift"));
+    for app in ["hello", "shop"] {
+        let plan = contract::compile_path(&crate::root().join(format!("apps/{app}/app.contract")))
+            .unwrap();
+        for reloadable in [false, true] {
+            let linked = readers(&plan, false, reloadable, false);
+            for file in ["ParagraphSelection.swift", "ParagraphMenu.swift"] {
+                assert_eq!(linked.contains(&file), reloadable, "{app} {file}");
+            }
+        }
+    }
     assert_eq!(readers(&selectable, false, false, false), files[..1]);
     assert_eq!(readers(&linked, false, false, false), files[..2]);
+    let article = contract::compile(
+        "component App:\n  view:\n    article user-select=\"text\":\n      text \"One\"\n      text \"Two\"\n",
+    )
+    .unwrap();
+    assert_eq!(readers(&article, false, false, false), files[..1]);
     assert_eq!(readers(&grouped, false, false, false), files[2..4]);
     assert!(readers(&grouped, true, false, false).is_empty());
     assert_eq!(readers(&painted, false, false, false), files[4..10]);
@@ -1146,6 +1181,53 @@ fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
     }
 }
 
+#[test]
+fn shared_labels_need_both_a_name_and_a_layout_transition() {
+    for name in ["", r#"sharedElement="label""#] {
+        for timing in ["", r#"-exact-layout-transition="300ms ease""#] {
+            let plan = contract::compile(&format!(
+                "component Search:\n  view:\n    text \"Find\" {name} {timing}\n"
+            ))
+            .unwrap();
+            let mut hooks = super::super::SwiftHooks {
+                uses_transform: crate::selection::uses_box_transforms(&plan),
+                ..Default::default()
+            };
+            let mut sources = Vec::new();
+            attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
+                !name.is_empty() && !timing.is_empty()
+            );
+        }
+    }
+}
+
+#[test]
+fn only_an_accent_that_follows_a_dial_links_the_windows_accent() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let links = |accent: &str, reloadable| {
+        let design = format!("forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  AccentColor = {accent}\n  page = oklch(0.5 0.1 hue)  scheme=fixed\n");
+        std::fs::write(dir.path().join("app.forma"), design).unwrap();
+        let source = "component App:\n  view:\n    column background-color=\"page\"\n";
+        let plan = contract::compile_path_source(&app, source).unwrap();
+        let mut sources = Vec::new();
+        attach_effect_hosts(
+            &mut Default::default(),
+            &plan,
+            false,
+            reloadable,
+            &mut sources,
+        );
+        sources.iter().any(|p| p.ends_with("WindowAccent.swift"))
+    };
+    let follows = "light-dark(oklch(0.54 0.15 hue), oklch(0.8 0.15 hue))";
+    assert!(links(follows, false));
+    assert!(!links("light-dark(#0088ff, #0091ff)", false));
+    assert!(links("light-dark(#0088ff, #0091ff)", true));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
@@ -1161,4 +1243,48 @@ fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+fn only_a_restorable_window_with_a_lookup_links_the_interval() {
+    use crate::build::{CapturedInputs, LinkSelection};
+    let mut plan = contract::compile("component App:\n  resource position = lookup() as shape number\n  view:\n    text position.toString()\n").unwrap();
+    let name = plan.resources[0].name.0 as usize;
+    for (account_view, restoration_lookup) in [(false, false), (true, true), (false, true)] {
+        plan.strings.set(
+            name,
+            if restoration_lookup {
+                "position#restore"
+            } else {
+                "position"
+            },
+        );
+        let mut hooks = super::super::SwiftHooks {
+            account_view,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        let selected = restoration_lookup && !account_view;
+        let (mut header, mut swift) = (String::new(), String::new());
+        CapturedInputs::CLOCK_SHOWN.emit(
+            &mut header,
+            &mut swift,
+            LinkSelection {
+                navigation: true,
+                native: true,
+                restoration_lookup: hooks.restoration_lookup,
+                ..Default::default()
+            },
+        );
+        assert_eq!(header.contains("restoration_ticket"), selected);
+        assert_eq!(swift.contains("restoration_ticket"), selected);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        let mut code = String::new();
+        emit_session_hooks(&mut code, &hooks);
+        assert_eq!(code.contains("RestoringWindowHost()"), selected);
+        for name in ["RestorationInterval.swift", "RestoringWindowHost.swift"] {
+            assert_eq!(sources.iter().any(|path| path.ends_with(name)), selected);
+        }
+    }
 }

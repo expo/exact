@@ -27,24 +27,39 @@ pub fn render_info_plist_with_fonts(
     has_bundled_fonts: bool,
 ) -> Result<String, String> {
     let mut titles = String::new();
-    menu_titles(&mut titles, "ExactMenuTitles", &config.lang);
+    menu_titles(
+        &mut titles,
+        "ExactMenuTitles",
+        &config.lang,
+        !config.documents.is_empty(),
+    );
     render(config, has_bundled_fonts, &titles, &[])
 }
 
 /// The standard menu titles in `lang`, unless they are the English ones.
-fn menu_titles(xml: &mut String, key: &str, lang: &str) {
+fn menu_titles(xml: &mut String, key: &str, lang: &str, packages: bool) {
     let titles = crate::menu_titles::for_language(lang);
     if !titles.is_empty() {
         writeln!(xml, "  <key>{}</key>\n  <dict>", xml_escape(key)).unwrap();
         for (name, title) in titles {
             string_entry(xml, name, title);
         }
+        if packages {
+            for (name, title) in crate::menu_titles::package_titles(lang) {
+                string_entry(xml, name, title);
+            }
+        }
         xml.push_str("  </dict>\n");
     }
 }
 
 /// Preserve full table names for the session's locale match, including Unicode extensions.
-fn localized_menu_titles(xml: &mut String, plan: &exact_plan::Plan, tables: &[&str]) {
+fn localized_menu_titles(
+    xml: &mut String,
+    plan: &exact_plan::Plan,
+    tables: &[&str],
+    packages: bool,
+) {
     let translated = |table: &&str| !crate::menu_titles::for_language(table).is_empty();
     if !tables.iter().any(translated) {
         return;
@@ -56,7 +71,7 @@ fn localized_menu_titles(xml: &mut String, plan: &exact_plan::Plan, tables: &[&s
     xml.push_str("  </array>\n");
     xml.push_str("  <key>ExactMenuTitles</key>\n  <dict>\n");
     for table in tables {
-        menu_titles(xml, table, table);
+        menu_titles(xml, table, table, packages);
     }
     xml.push_str("  </dict>\n");
     if plan.chooses_locale() {
@@ -111,9 +126,10 @@ pub(crate) fn render_plan_plist(
             string_entry(&mut menus, key, value);
         }
     }
+    let documents = !config.documents.is_empty();
     match crate::menu_titles::languages(plan, &config.lang).as_slice() {
-        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang),
-        tables => localized_menu_titles(&mut menus, plan, tables),
+        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang, documents),
+        tables => localized_menu_titles(&mut menus, plan, tables, documents),
     }
     let mut config = config.clone();
     packages.list_service_types(&mut config.info_keys);
@@ -155,6 +171,12 @@ fn render(
         }
     };
     flag(&mut xml, "LSUIElement", config.accessory, "  ");
+    flag(
+        &mut xml,
+        "ExactAutomaticActivation",
+        config.automatic_activation,
+        "  ",
+    );
     let otp = "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac";
     flag(&mut xml, otp, config.explicit_otp_autofill, "  ");
     if has_bundled_fonts {
@@ -163,10 +185,12 @@ fn render(
     if let Some(workspace) = &config.workspace {
         let json = serde_json::to_string(workspace).map_err(|e| e.to_string())?;
         string_entry(&mut xml, "ExactWorkspace", &json);
-        xml.push_str(
-            r#"  <key>CFBundleDocumentTypes</key>
-  <array>
-    <dict>
+    }
+    if config.workspace.is_some() || !config.viewers.is_empty() {
+        xml.push_str("  <key>CFBundleDocumentTypes</key>\n  <array>\n");
+        if config.workspace.is_some() {
+            xml.push_str(
+                r#"    <dict>
       <key>CFBundleTypeName</key>
       <string>UTF-8 Text</string>
       <key>CFBundleTypeRole</key>
@@ -178,12 +202,32 @@ fn render(
       <key>LSItemContentTypes</key>
       <array><string>public.plain-text</string><string>net.daringfireball.markdown</string></array>
     </dict>
-  </array>
 "#,
-        );
+            );
+        }
+        for (ext, viewer) in &config.viewers {
+            xml.push_str("    <dict>\n");
+            string_entry(&mut xml, "CFBundleTypeName", &viewer.name);
+            string_entry(&mut xml, "CFBundleTypeRole", "Viewer");
+            string_entry(&mut xml, "LSHandlerRank", "Alternate");
+            writeln!(
+                xml,
+                "      <key>LSItemContentTypes</key><array><string>{}</string></array>",
+                xml_escape(&viewer.identifier)
+            )
+            .unwrap();
+            string_entry(&mut xml, "ExactFileExtension", ext);
+            string_entry(&mut xml, "ExactFileAction", &viewer.action);
+            xml.push_str("    </dict>\n");
+        }
+        xml.push_str("  </array>\n");
     }
-    if let Some(document) = &config.document {
-        document.declare(&mut xml);
+    if !config.documents.is_empty() {
+        xml.push_str("  <key>UTExportedTypeDeclarations</key>\n  <array>\n");
+        for document in &config.documents {
+            document.declare(&mut xml);
+        }
+        xml.push_str("  </array>\n");
     }
     if !config.url_schemes.is_empty() {
         xml.push_str("  <key>CFBundleURLTypes</key>\n  <array>\n    <dict>\n      <key>CFBundleURLName</key>\n      <string>");
@@ -213,6 +257,17 @@ fn render(
     flag(&mut xml, "hiddenTitle", window.hidden_title, "    ");
     if let Some([light, dark]) = window.background {
         writeln!(xml, "    <key>background</key>\n    <array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
+    }
+    if !config.named_windows.is_empty() {
+        xml.push_str("    <key>named</key><dict>\n");
+        for (name, sizes) in &config.named_windows {
+            writeln!(xml, "      <key>{}</key><dict>", xml_escape(name)).unwrap();
+            for (key, value) in sizes.dimensions() {
+                writeln!(xml, "        <key>{key}</key><real>{value}</real>").unwrap();
+            }
+            xml.push_str("      </dict>\n");
+        }
+        xml.push_str("    </dict>\n");
     }
     for (key, value) in window.dimensions() {
         writeln!(xml, "    <key>{key}</key>\n    <real>{value}</real>").unwrap();
@@ -256,10 +311,19 @@ pub(crate) fn module_entitlements(
 fn menu_titles_keep_the_whole_table_name_for_language_matching() {
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let mut xml = String::new();
-    localized_menu_titles(&mut xml, &plan, &["en", "fr"]);
+    localized_menu_titles(&mut xml, &plan, &["en", "fr"], true);
     assert!(xml.is_empty());
-    localized_menu_titles(&mut xml, &plan, &["en", "ja-u-hc-h23"]);
+    localized_menu_titles(&mut xml, &plan, &["en", "ja-u-hc-h23"], true);
     assert!(!xml.contains("CFBundleLocalizations"));
     assert!(xml.contains("<string>ja-u-hc-h23</string>"));
     assert!(xml.contains("<key>ja-u-hc-h23</key>"));
+    let mut plain = String::new();
+    menu_titles(&mut plain, "ExactMenuTitles", "ja", false);
+    for title in ["新規", "複製", "保存した状態に戻す…"] {
+        assert!(!plain.contains(&format!("<string>{title}</string>")));
+        assert!(
+            xml.contains(&format!("<string>{title}</string>")),
+            "{title}"
+        );
+    }
 }

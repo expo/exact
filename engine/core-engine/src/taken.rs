@@ -47,6 +47,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(any(exact_orientationlock, feature = "development"))]
             self.refresh_orientation();
+            #[cfg(exact_apple_motion)]
+            if !self.view.status.in_flight() {
+                self.take_transition_policy();
+            }
             // A turn can change the wake result and nothing the scene shows.
             #[cfg(any(exact_wakelock, feature = "development"))]
             {
@@ -83,6 +87,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_native))]
         let next = {
             let next = self.delta(true)?;
+            #[cfg(exact_apple_motion)]
+            let next = self.with_transition_policy(next);
             self.freeze_revision(next.as_ref())?;
             next
         };
@@ -164,6 +170,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             any(not(exact_core_product), exact_text_ranges)
         ))]
         self.collect_range_commits();
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_share_results)
+        ))]
+        self.collect_share_sends(None);
         #[cfg(exact_activities)]
         {
             let sends = self.issued_activity_sends();

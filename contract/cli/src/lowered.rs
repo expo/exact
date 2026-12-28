@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
-use host_checks::{alternates, icon_rows, multiple_selects, selection_actions, sidebar_tabs};
+use host_checks::{alternates, multiple_selects, selection_actions, sidebar_tabs};
 use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
 pub(crate) use selected::{infer_selected_types, CheckedSelection};
 
@@ -398,7 +398,7 @@ fn compile_loaded_once(
     let every_arm = cx.selected.is_some();
     crate::search_controls::check(&file, host)
         .and_then(|()| {
-            if !matches!(host, None | Some("macos" | "ios")) {
+            if host.is_some_and(|host| !crate::module_targets::restores(host)) {
                 if let Some(p) = file
                     .components
                     .iter()
@@ -417,7 +417,6 @@ fn compile_loaded_once(
         .and_then(|()| selection_actions(&file, host))
         .and_then(|()| sidebar_tabs(&file, host))
         .and_then(|()| multiple_selects(&file, host))
-        .and_then(|()| icon_rows(&file, host))
         .and_then(|()| alternates(&file))
         .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
@@ -969,7 +968,9 @@ fn compile_loaded_once(
         }
         account => account,
     };
-    if let (true, Some(sites), Some(warnings)) = (checking, &sites, warned) {
+    // A web build counts the warnings that `exact check web` shows.
+    let grouped = checking || matches!(capture, CaptureSites::Publication { .. });
+    if let (true, Some(sites), Some(warnings)) = (grouped, &sites, warned) {
         let plan = match &lowered {
             LoweredPlan::Ordinary(plan) => plan,
             LoweredPlan::Collection(plan, _) => plan.plan(),

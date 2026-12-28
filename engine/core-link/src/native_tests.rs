@@ -964,10 +964,7 @@ component App
         );
     }
     let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
-    assert!(
-        mac.contains("animation_timeline") || mac.contains("animation-timeline"),
-        "{mac}"
-    );
+    assert!(mac.contains("scroll_timeline_name"), "{mac}");
 }
 
 #[test]
@@ -1236,23 +1233,35 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
 
 #[test]
 fn a_plan_or_its_replacement_selects_the_layout_readers_it_declares() {
-    use exact_plan::code_links::{FIXED_BOXES, GRID_ROWS, ITEM_ORDER};
+    use exact_plan::code_links::{FIXED_BOXES, GRID_ROWS, ITEM_ORDER, SAFE_ALIGNMENT};
     for (attrs, declared) in [
         (r#"grid-template-rows="1fr max-content""#, Some(GRID_ROWS)),
         (r#"grid-template-columns="1fr max-content""#, None),
         ("order=-1", Some(ITEM_ORDER)),
+        (r#"justify-content="safe center""#, Some(SAFE_ALIGNMENT)),
+        (r#"align-content="unsafe end""#, Some(SAFE_ALIGNMENT)),
+        (r#"align-items="safe end""#, Some(SAFE_ALIGNMENT)),
+        (r#"align-self="unsafe center""#, Some(SAFE_ALIGNMENT)),
+        (r#"justify-items="safe flex-end""#, Some(SAFE_ALIGNMENT)),
+        (r#"justify-items="SAFE CENTER""#, Some(SAFE_ALIGNMENT)),
+        (r#"justify-items="s\\61 fe center""#, Some(SAFE_ALIGNMENT)),
+        (
+            r#"justify-content=(tall ? "safe center" : "center")"#,
+            Some(SAFE_ALIGNMENT),
+        ),
+        (r#"justify-content=(tall ? "end" : "center")"#, None),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  view:\n    view display=\"grid\" {attrs}\n"
+            "component App:\n  state tall = false\n  view:\n    view display=\"grid\" {attrs}\n"
         ))
         .unwrap();
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
-            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER] {
+            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER, SAFE_ALIGNMENT] {
                 assert_eq!(links.contains(marker), declared == Some(marker), "{attrs}");
             }
             enable_plan_updates(&mut links);
-            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER] {
+            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER, SAFE_ALIGNMENT] {
                 assert_eq!(links.matches(marker).count(), 1, "{attrs}");
             }
         }

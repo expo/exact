@@ -70,6 +70,45 @@ fn refusals(host: Host, plan: &exact_plan::Plan) -> Vec<(String, String)> {
 }
 
 #[test]
+fn only_wrapping_inputs_request_the_axis_from_the_embedded_archive() {
+    for (field, vertical) in [
+        (
+            r#"input -exact-text-axis="vertical" field-sizing="content""#,
+            true,
+        ),
+        (r#"textarea field-sizing="content""#, false),
+    ] {
+        let plan = plan(&format!(r#"{field} bind=text aria-label="Address""#));
+        let bindings = host_without("").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_vertical_input"),
+            vertical
+        );
+    }
+}
+
+#[test]
+fn a_wrapping_input_needs_no_single_line_editor() {
+    use crate::selection::{appkit::uses_shared_editor, bare_field, spaced_field};
+    let metrics = |view: &str| {
+        let plan = plan(view);
+        (
+            spaced_field(&plan),
+            bare_field(&plan),
+            uses_shared_editor(&plan),
+        )
+    };
+    let input = r#"input aria-label="Address" letter-spacing=2 appearance="none" outline="none""#;
+    assert_eq!(metrics(input), (true, true, true));
+    assert_eq!(
+        metrics(&format!(
+            r#"{input} -exact-text-axis="vertical" field-sizing="content""#
+        )),
+        (false, false, false)
+    );
+}
+
+#[test]
 fn letter_spacing_links_only_the_editor_that_draws_it() {
     use crate::selection::{growing_textarea, spaced_field};
     for (view, editors) in [
@@ -639,6 +678,18 @@ fn seeded_editor_commands_bring_their_sources() {
 }
 
 #[test]
+fn embedded_access_disabled_follows_the_plan() {
+    for (attr, expected) in [("", false), (" aria-disabled=open", true)] {
+        let plan = plan(&format!("button \"More\" press=go{attr}"));
+        let bindings = host_without("").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_access_disabled"),
+            expected
+        );
+    }
+}
+
+#[test]
 fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
     let field = "column:\n      input aria-label=\"Name\"";
     let both = format!("{field}\n      button \"More\" aria-expanded=open press=go");
@@ -659,6 +710,20 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
         let bindings = host.field_keys().command_drain().emit(&plan(body)).unwrap();
         let path = crate::root().join("apple/swift/HiddenEditor.swift");
         assert_eq!(bindings.required_sources.contains(&path), linked, "{body}");
+    }
+}
+
+#[test]
+fn an_embedded_scroll_links_zoom_and_its_cleanup_together() {
+    for (attr, zoom) in [(" -exact-max-zoom=4", true), ("", false)] {
+        let plan = plan(&format!(
+            "scroll height=200{attr}:\n      column height=200:\n        text \"Label\""
+        ));
+        let bindings = Host::default().appearance().scroll().emit(&plan).unwrap();
+        assert_eq!(bindings.required_cfgs.contains(&"exact_scroll_zoom"), zoom);
+        for call in ["applyScrollZoom(", "resetScrollZoom(", "retireScrollZoom("] {
+            assert_eq!(bindings.swift.contains(call), zoom, "{call}");
+        }
     }
 }
 
@@ -1080,5 +1145,119 @@ fn inset_clip_links_only_for_a_clipped_leaf() {
                 selected
             );
         }
+    }
+}
+
+#[test]
+fn share_answers_select_the_matching_archive_and_observer() {
+    for (call, answers, html) in [
+        (r#"share(text="Review")"#, false, false),
+        (
+            r#"send outcome = share(text="Review") key="word""#,
+            true,
+            false,
+        ),
+        (
+            r#"send outcome = share(text="Review", html="<b>Review</b>") key="word""#,
+            true,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  mutation outcome as shape string parallel
+  action send:
+    {call}
+  view:
+    button "Share" press=send
+"#
+        ))
+        .unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        let links = |file: &str| bindings.required_sources.iter().any(|p| p.ends_with(file));
+        assert_eq!(links("ActivityResult.swift"), answers);
+        assert_eq!(links("Excerpt.swift"), html);
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_share_results"),
+            answers
+        );
+        assert_eq!(bindings.required_cfgs.contains(&"exact_share_html"), html);
+    }
+}
+
+#[test]
+fn embedded_keyboard_context_links_the_reader_and_override() {
+    let plan = plan(r#"input aria-label="Word" -exact-keyboard-context="word""#);
+    let bindings = Host::default()
+        .field()
+        .native_hints()
+        .command_drain()
+        .emit(&plan)
+        .unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_keyboard_context"));
+    assert!(bindings.header.contains("exact_snapshot_keyboard_context"));
+    assert!(bindings.swift.contains("func keyboardContext("));
+    assert!(bindings
+        .swift
+        .contains("override var textInputContextIdentifier"));
+}
+
+#[test]
+fn embedded_list_rotors_link_both_sides_of_the_reader() {
+    let plan =
+        contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();
+    let bindings = host_without("").emit(&plan).unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_list_rotors"));
+    assert!(bindings.header.contains("exact_snapshot_list_rotor"));
+    assert!(bindings.swift.contains("func listRotorName("));
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|path| path.ends_with("accessibility/ListRotors.swift")));
+}
+
+#[test]
+fn only_tile_reorder_selects_grid_geometry_in_embedded_and_origin_archives() {
+    use crate::build::{core_product::Selected, origin_product, BuildAction};
+    for (layout, tiles) in [
+        (r#"display="flex" flex-wrap="wrap""#, true),
+        ("virtualized=true height=200", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state cards = ["a", "b"]
+  state last = ""
+  action moved(item: string, before: string?):
+    last = item
+  view:
+    list id="cards" {layout} reorderdrop=moved:
+      for card in cards key=card:
+        column width=100 height=100:
+          button "Move" reorderFor="cards" touch-action="none" aria-label=card
+"#
+        ))
+        .unwrap();
+        let embedded = host_without("").emit(&plan).unwrap();
+        let mut origin = Selected::of(&BuildAction::LinkOrigin);
+        origin
+            .register(
+                &plan,
+                None,
+                false,
+                false,
+                false,
+                true,
+                &mut String::new(),
+                &mut String::new(),
+            )
+            .unwrap();
+        let cfg = &"exact_tile_reorder";
+        assert_eq!(
+            [
+                embedded.required_cfgs.contains(cfg),
+                origin_product::target_flags(&origin.config).contains(cfg),
+            ],
+            [tiles; 2]
+        );
     }
 }

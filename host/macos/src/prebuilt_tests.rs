@@ -33,6 +33,32 @@ fn module_preview_reuses_styles_without_crossing_release_or_abi() {
 }
 
 #[test]
+fn collection_links_are_specific_to_the_plan() {
+    let app = contract::compile("component App:\n  view:\n    column role=\"tree\":\n      text \"Leaf\" role=\"treeitem\"\n").unwrap();
+    let mut selected =
+        super::super::select_for_plan(&app, &crate::MacosAppConfig::defaults_for("tree"), false);
+    selected.archive_plan.app_modules = true;
+    assert_ne!(
+        recipe(&selected, "one").unwrap(),
+        recipe(&selected, "two").unwrap()
+    );
+}
+
+#[test]
+fn collection_links_refuse_a_world() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    column role=\"grid\" aria-rowcount=4:\n      text \"Cell\"\n",
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.json"), r#"{"app":{"id":"dev.exact.pad","name":"Pad"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let refusals = crate::admit::check_macos_plan(&plan, dir.path(), None, false, false)
+        .err()
+        .unwrap_or_default();
+    assert!(refusals.iter().any(|r| r.message.contains("aria-rowcount")));
+}
+
+#[test]
 fn seeded_pack_refuses_changed_archive_links_and_store() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("native.a");

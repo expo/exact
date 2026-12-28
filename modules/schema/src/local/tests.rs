@@ -641,7 +641,7 @@ fn seeded_streams_take_arguments_except_on_tvos() {
 }
 
 #[test]
-fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
+fn seeded_a_view_command_answers_once_on_each_view_host() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/ink"]}"#);
     for path in [
@@ -683,17 +683,21 @@ fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
     assert_ne!(slice(&unit), slice(&ink));
     let types = crate::codegen::reachable_types(&ink, &["core"]);
     assert_eq!(types.shapes[0].name, "UndoResult");
-    for target in [Target::Web, Target::Android, Target::Linux] {
+    for target in [
+        Target::Ios,
+        Target::Macos,
+        Target::Web,
+        Target::Android,
+        Target::Linux,
+    ] {
         load(&app.0, "local/ink", target).unwrap();
     }
-    for target in [Target::Ios, Target::Macos, Target::Tvos] {
-        let error = load(&app.0, "local/ink", target).unwrap_err();
-        let refusal = format!(
-            "`ink-canvas.undo` cannot answer its caller on {}",
-            target.as_str()
-        );
-        assert!(error.contains(&refusal), "{error}");
-    }
+
+    let error = load(&app.0, "local/ink", Target::Tvos).unwrap_err();
+    assert!(
+        error.contains("`ink-canvas.undo` cannot answer its caller on tvos"),
+        "{error}"
+    );
 
     for (wrong, message) in [
         ("command undo() -> UndoResult replay-safe", "runs once"),
@@ -711,6 +715,60 @@ fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
     replayed.views[0].commands[0].replay = ViewReplayPolicy::ReplaySafe;
     let errors = replayed.validate().unwrap_err();
     assert_eq!(errors[0].code, "module.schema.view-command-answer");
+}
+
+#[test]
+fn answering_view_commands_must_fit_the_swift_view() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/ink"]}"#);
+    app.file("modules/ink/apple/Ink.swift", "");
+    app.file("modules/ink/web/index.js", "");
+    let declare = |command: &str| {
+        app.file(
+            "modules/ink/module.contract",
+            &format!("module:\n  view ink-canvas:\n    event tick()\n    command {command} once\n"),
+        );
+    };
+    for name in [
+        "destroy",
+        "view",
+        "Props",
+        "emitTick",
+        "keyView",
+        "contentScrollView",
+        "containerAutoresizingMask",
+    ] {
+        declare(&format!("{name}() -> boolean"));
+        for target in [Target::Ios, Target::Macos] {
+            let result = load(&app.0, "local/ink", target);
+            if matches!(
+                (target, name),
+                (Target::Ios, "keyView")
+                    | (
+                        Target::Macos,
+                        "contentScrollView" | "containerAutoresizingMask"
+                    )
+            ) {
+                result.unwrap();
+            } else {
+                let reason = result.unwrap_err();
+                assert!(
+                    reason.contains(&format!("ink-canvas.{name}")) && reason.contains("Rename"),
+                    "{reason}"
+                );
+            }
+        }
+        load(&app.0, "local/ink", Target::Web).unwrap();
+    }
+    for signature in [
+        "destroy()",
+        "destroy(id: string) -> boolean",
+        "update() -> boolean",
+        "emitTick(self: string) -> boolean",
+    ] {
+        declare(signature);
+        load(&app.0, "local/ink", Target::Ios).unwrap();
+    }
 }
 
 #[test]
@@ -878,4 +936,37 @@ fn sdk_binary_aliases_and_bytes_enter_the_provider_receipt() {
         symlink("../../outside", dir.join("Camera")).unwrap();
         assert!(record().is_err());
     }
+}
+
+#[test]
+fn shared_swift_package_tracks_migrations_and_pins_on_both_hosts() {
+    let app = App::new();
+    let record = |target| release_for(&app.0, target, "shop", &["local/scanner"]).unwrap();
+    app.file("modules/scanner/apple/Words.swift", "import Lexicon");
+    app.file(
+        "modules/scanner/apple/SDK/Lexicon/Package.swift",
+        "// package",
+    );
+    let migration = "modules/scanner/apple/SDK/Lexicon/Sources/Migration.swift";
+    app.file(migration, "let version = 1");
+    let pin = |rev| {
+        app.file(
+            "modules/Package.resolved",
+            &format!(r#"{{"pins":[{{"identity":"vendor","state":{{"revision":"{rev}"}}}}]}}"#),
+        )
+    };
+    pin("abc");
+    let ios = record(Target::Ios);
+    let mac = record(Target::Macos);
+    app.file(migration, "let version = 2");
+    assert!(ios.check(&record(Target::Ios)).is_err());
+    assert!(mac.check(&record(Target::Macos)).is_err());
+    app.file(migration, "let version = 1");
+    pin("xyz");
+    assert!(ios.check(&record(Target::Ios)).is_err());
+    assert!(mac.check(&record(Target::Macos)).is_err());
+    pin("abc");
+    app.file("modules/scanner/ios/Scanner.swift", "struct Phone {}");
+    assert!(ios.check(&record(Target::Ios)).is_err());
+    mac.check(&record(Target::Macos)).unwrap();
 }

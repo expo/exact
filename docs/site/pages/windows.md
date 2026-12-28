@@ -46,10 +46,14 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 | Written as | Use it for |
 | --- | --- |
 | `openWindow(location)` in an action | A button or a shortcut. It works on the web, iOS, macOS, Android and Linux. |
+| `link href=... window="tab" aria-keyshortcuts="Meta+T"` | On macOS, opens a native tab in the window that issued the command. The tab keeps its history when detached. |
+| `link href=... window="separate" aria-keyshortcuts="Meta+N"` | On macOS, opens a separate window even when the user prefers tabs. On other hosts use `window="new"`. |
 | `link href=... window="new"` | A link that opens its own window. `window="reuse"` brings back a window that already shows the location. |
 | `link href=... target="compose"` | One window with a name of its own, on the Mac |
 
-Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in an app that ships there. `openWindow` itself does not run in the Windows preview.
+In a shared app, put links with `window="tab"` or `window="separate"` under `if page.platform == "macos":` where `page` reads `exactPage()`. In a Mac app with an [account collection](#share-an-account-between-windows), use `target="_blank"` instead.
+
+Linux and Windows refuse `window` on a link, and `target` on a link into the app, so use `openWindow` in an app that ships there. They accept `target="_blank"` on a link whose `href` starts with `https://`. It opens in the person's browser, and the app stays where it is. `openWindow` itself does not run in the Windows preview.
 
 [Recipe: a second window](../../@main/contract/reference/docs/recipes/second-window.md) builds a compose window with `target`, and shows which state its two windows share.
 
@@ -92,7 +96,7 @@ Call `send request = requestScene(url=path("card"))` with `mutation request as s
 
 Each window has its own `nav`, state and tasks. A [saved collection](data.md#read-records) works in one window only, except in a [Mac or iPad app with accounts](#share-an-account-between-windows).
 
-Changing a root `persist` setting updates the app's other windows. On the web, the app's other open tabs take the change too, unless you [scope the setting to a window](../../@main/web/DATA.md#offline-data-on-the-web).
+Changing a root `persist` setting updates the app's other windows. On the web, the app's other open tabs take the change too, unless you [scope the setting to a window](../../@main/web/DATA.md#offline-data-on-the-web). To keep a value in one browser tab across reloads without a `web_settings` entry, declare the root state with [`restore`](data.md#keep-a-value-with-its-window) instead of `persist`. `exact check windows` refuses `restore`.
 
 On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS. On the web it is the tab's [`window.name`](https://developer.mozilla.org/en-US/docs/Web/API/Window/name), which is empty in a tab that the reader opened.
 
@@ -197,12 +201,12 @@ component App:
 - **Web:** call `requestFullscreen()` directly from a press or a key. A browser refuses it a few seconds after the last press, so do not wait for a timer or a reply. While one [element](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web) has the screen, `fullscreen` is `true` as well. It stays `false` when the person puts the browser itself in full screen. Safari on iPhone refuses the request for a page.
 - **macOS:** the window moves to its own Space. A hidden or minimized window and Settings stay as they are.
 - **Windows:** the window covers its display without its frame and its menu bar. The app does not hear the Escape that leaves full screen. A window that closes in full screen opens at its earlier size and place. A hidden or minimized window stays as it is, and so does one that [covers every display](platforms/windows.md#cover-every-display).
-- **Linux:** the window covers its display without its title bar and its menu bar, whose shortcuts still work. The app does not hear the Escape that leaves full screen. `fullscreen` is also `true` when the person or the desktop made the window full screen, and Escape then goes to the app. An app with a collection or an account can use both commands and read `exactViewport()`. An app with `app.ts` or native modules and no collection can use both commands, but cannot read `exactViewport()`. Give each command its own button there. A game, an app with live activities and an app with live signed updates have neither command.
+- **Linux:** the window covers its display without its title bar and its menu bar, whose shortcuts still work. The app does not hear the Escape that leaves full screen. `fullscreen` is also `true` when the person or the desktop made the window full screen, and Escape then goes to the app. An app with a collection or an account can use both commands and read `exactViewport()`. An app with native modules or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can too, if it has no `app.ts`, local reminders or `openWindow()`. An app with `app.ts` or local reminders and no collection can use both commands, but cannot read `exactViewport()`. Give each command its own button there. A game, an app with live activities and an app with live signed updates have neither command.
 - **iOS and Android:** `exact check` refuses both commands. The app already fills the screen.
 
 ## Move a small window by its empty space
 
-A Mac window moves by its title bar. In a small one, such as a player whose [title is hidden](../../@main/contract/reference/APP-JSON.md#macos-window-size), `app-region="drag"` on a box lets a person move it by the empty space in that box too:
+A Mac window moves by its title bar. In a small one, such as a player whose [title is hidden](../../@main/contract/reference/APP-JSON.md#macos-window-appearance), `app-region="drag"` on a box lets a person move it by the empty space in that box too:
 
 ```contract
 component Player:
@@ -249,7 +253,19 @@ component Reader:
 
 Set the first Mac window's size with [`host.macos.window`](platforms/macos.md#window-and-system-version) in `app.json`. Its default content size is 900 by 640 points and its default minimum is 320 by 240. A new window normally starts at the size of the window that opened it.
 
-A Mac app relaunches with one window. When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Settings remembers the last pane only until the app quits.
+To give Settings its own content size, add this object under `host.macos.window` and open it with `link href="/settings" target="settings"`.
+
+```json
+{
+  "named": {
+    "settings": { "width": 540, "height": 560, "minWidth": 540, "minHeight": 520 }
+  }
+}
+```
+
+Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
+
+A Mac app relaunches with one window. When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Closing a named window as a tab preserves its last separate frame. Settings remembers the last pane only until the app quits.
 
 With [`host.macos.workspace`](platforms/macos.md#lay-out-a-window-with-panes-and-a-table), the main window and each named window also remember their own divider positions and table columns. For example, `link href="/library" target="reading"` opens a window whose pane widths are saved separately from the main window's. Shrinking the window leaves its preferred widths intact. An unnamed window starts with the main window’s pane widths and table visibility. It uses the default table columns and saves no changes.
 

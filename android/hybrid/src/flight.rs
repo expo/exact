@@ -99,6 +99,7 @@ impl Session {
             all(exact_native, exact_android_frames),
             exact_media_seek,
             exact_canvas_capture,
+            exact_show_picker,
             exact_motion_transaction,
             exact_video_picture,
             exact_app_scheme,
@@ -115,8 +116,10 @@ impl Session {
             match command {
                 #[cfg(exact_android_open_url)]
                 OpenUrl(url) => {
-                    // NUL marks a share. The Activity refuses an empty URL in its place.
-                    let marked = cfg!(exact_android_share) && url.starts_with('\0');
+                    // NUL marks a share, and U+0001 a file. The Activity refuses an empty URL in
+                    // their place.
+                    let marked = cfg!(exact_android_share) && url.starts_with('\0')
+                        || cfg!(exact_show_file) && url.starts_with('\u{1}');
                     let url = if marked { String::new() } else { url };
                     self.engine.android_launches().push(url);
                 }
@@ -127,6 +130,15 @@ impl Session {
                         .unwrap_or_else(|| "\0\0\0".into());
                     self.engine.android_launches().push(share);
                 }
+                #[cfg(all(exact_android_open_url, exact_show_file))]
+                ShowFile(file) => {
+                    let (path, title) = *file;
+                    // The Activity refuses an empty path in the place of one that holds its mark.
+                    let path = if path.contains('\0') { "" } else { &path };
+                    let title = title.replace('\0', "");
+                    let entry = format!("\u{1}{path}\0{title}");
+                    self.engine.android_launches().push(entry);
+                }
                 #[cfg(all(exact_native, exact_android_frames))]
                 Frame(..) => self.host_commands.push(command),
                 #[cfg(exact_media_seek)]
@@ -135,6 +147,8 @@ impl Session {
                 FloatVideo(..) => self.host_commands.push(command),
                 #[cfg(exact_canvas_capture)]
                 CaptureCanvas(..) => self.host_commands.push(command),
+                #[cfg(exact_show_picker)]
+                ShowPicker { .. } => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) | ScrollBy(..) => self.host_commands.push(command),
                 #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
@@ -143,6 +157,8 @@ impl Session {
                 Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => {
                     self.host_commands.push(command)
                 }
+                #[cfg(all(exact_field_commands, exact_markdown_field))]
+                Format(..) => self.host_commands.push(command),
                 // The engine has stored it.
                 SetScheme(_) => {}
                 _ => {}
@@ -183,6 +199,7 @@ impl Session {
             exact_android_frames,
             exact_media_seek,
             exact_canvas_capture,
+            exact_show_picker,
             exact_motion_transaction,
             exact_video_picture
         ))]
@@ -305,6 +322,7 @@ impl Session {
                     exact_android_frames,
                     exact_media_seek,
                     exact_canvas_capture,
+                    exact_show_picker,
                     exact_video_picture
                 )
             ))]
@@ -351,6 +369,7 @@ impl Session {
                 exact_android_frames,
                 exact_media_seek,
                 exact_canvas_capture,
+                exact_show_picker,
                 exact_video_picture
             )
         ))]
@@ -499,6 +518,7 @@ impl Session {
             exact_android_frames,
             exact_media_seek,
             exact_canvas_capture,
+            exact_show_picker,
             exact_motion_transaction,
             exact_video_picture
         ))]
@@ -534,6 +554,7 @@ impl Session {
                 exact_android_frames,
                 exact_media_seek,
                 exact_canvas_capture,
+                exact_show_picker,
                 exact_video_picture
             )
         ))]
@@ -556,6 +577,7 @@ impl Session {
                 exact_android_frames,
                 exact_media_seek,
                 exact_canvas_capture,
+                exact_show_picker,
                 exact_video_picture
             )
         ))]

@@ -8,6 +8,8 @@ mod function_requests;
 mod gestures;
 #[path = "web_tests/pages.rs"]
 mod pages;
+#[path = "web_tests/reach.rs"]
+mod reach;
 #[path = "web_tests/replies.rs"]
 mod replies;
 #[path = "web_tests/routes.rs"]
@@ -177,7 +179,7 @@ test "import"
         (10, "../etc/hosts"),
         (12, "/etc/hosts"),
         (15, "Move it to the launch lines"),
-        (19, "web tests do not support `emit"),
+        (19, "without a host, from a file of its own"),
         (21, "needs a finger"),
         (23, "has no `error` action on the web"),
     ];
@@ -1137,6 +1139,16 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
     for host in ["web", "ios", "macos", "android", "linux"] {
         let out = check(host, app);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (role, silent) in [("option", true), ("treeitem", false)] {
+        let source = format!(
+            "component App:\n  view:\n    row role=\"{role}\" aria-label=\"Cherry\" aria-posinset=3 aria-setsize=200\n"
+        );
+        let out = check("macos", source.as_bytes());
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        let warned = |name: &str| out.findings.iter().any(|f| f.message.contains(name));
+        assert_eq!(warned("aria-posinset"), silent, "{role}");
+        assert!(warned("aria-setsize"), "{role}");
     }
     for (role, name, value) in [
         ("listbox", "multiselectable", "false"),

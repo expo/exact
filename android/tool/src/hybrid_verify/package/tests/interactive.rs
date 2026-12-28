@@ -83,6 +83,7 @@ fn seeded_source_counter() {
     for seed in [
         "component App:\n  view:\n    column:\n      :hover:\n        opacity=0.5\n      text \"Example\"\n".to_owned(),
         COUNTER.replace("count = 0", "count = 0 persist"),
+        COUNTER.replace("count = 0", "count = 0 restore"),
         COUNTER.replace("count + 1", "count + 1\n    blur()"),
         COUNTER.replace("width=220", "width=count"),
         COUNTER.replace("if count > 0:", "for i in [1, 2] key=i:"),

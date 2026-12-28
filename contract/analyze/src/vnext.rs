@@ -29,6 +29,7 @@ fn command_capability(name: &str) -> Option<&'static str> {
         "playSound" | "playSounds" | "stopSounds" | "setSounds" => Some("audio"),
         "copyImage" | "copyText" => Some("clipboard"),
         "saveFile"
+        | "showFile"
         | "showOpenFilePicker"
         | "showDirectoryPicker"
         | "showSaveFilePicker"
@@ -36,7 +37,7 @@ fn command_capability(name: &str) -> Option<&'static str> {
         | "showPicker" => Some("files"),
         "haptic" => Some("haptics"),
         "requestMIDIAccess" | "sendMIDI" => Some("midi"),
-        "openURL" => Some("open-url"),
+        "openURL" | "canOpenURL" => Some("open-url"),
         "share" | contract_types::SHARE_SEND => Some("share"),
         "openWindow"
         | "setWindowOpacity"

@@ -310,6 +310,43 @@ component App:
 }
 
 #[test]
+fn ios_names_the_remedy_for_a_stop_outside_the_route_line() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail" modal detents="120 medium large"
+component App:
+  state editing = false
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120 medium"):
+          text "Content"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for (from, to, key, fix) in [
+        (
+            r#""120 medium""#,
+            r#""90 medium""#,
+            "value.prop.navigationDetent-stops",
+            "`detents` line",
+        ),
+        (
+            r#" detents="120 medium large""#,
+            "",
+            "prop.navigationDetent",
+            "detents=\"120 medium large\"",
+        ),
+    ] {
+        let (dir, plan) = compile_ios_plan(&source.replace(from, to));
+        let refused = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        let refusal = refused.iter().find(|r| r.key.as_deref() == Some(key));
+        let guidance = refusal.and_then(|r| r.guidance.as_deref());
+        assert!(guidance.is_some_and(|g| g.contains(fix)), "{refused:?}");
+    }
+}
+
+#[test]
 fn ios_accepts_dialog_sheet_options_and_refuses_plain_columns() {
     let source = r#"component App:
   view:
@@ -647,7 +684,71 @@ fn context_popover_refusal_locates_the_button_even_without_a_menu() {
 }
 
 #[test]
-fn context_menu_requires_a_link_and_actionable_submenu() {
+fn context_preview_is_a_single_read_only_component() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/words/:word"
+component App:
+  state aimed = ""
+  action aim(word: string):
+    aimed = word
+  action open(word: string):
+    nav = push(nav, path("detail", word))
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          link href="/words/lake" contextmenu=aim("lake") contextPopover="wordMenu":
+            text "Lake"
+          column id="wordMenu" popover="auto" role="menu":
+            button appearance="none" contextPreview=true press=open(aimed):
+              WordPreview(word=aimed)
+            button press=open(aimed) popovertarget="wordMenu" popovertargetaction="hide":
+              text "Open"
+component WordPreview:
+  props:
+    word: string
+  view:
+    column:
+      text `${word} · /leɪk/`
+      text "We swam in the lake."
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for invalid in [
+        source.replace(
+            "          column id=",
+            "          button \"More\" popovertarget=\"wordMenu\"\n          column id=",
+        ),
+        source.replace(
+            "button press=open",
+            "button appearance=\"none\" contextPreview=true press=open",
+        ),
+        source
+            .replace(
+                "text \"We swam in the lake.\"",
+                "button \"Play\" press=play",
+            )
+            .replace(
+                "    word: string",
+                "    word: string\n  state plays = 0\n  action play:\n    plays = plays + 1",
+            ),
+    ] {
+        let (dir, plan) = compile_ios_plan(&invalid);
+        let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|r| r.message.contains("Only routed links")
+                && r.message.contains("contextPreview")
+                && r.guidance
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("ordinary menu rows")));
+    }
+}
+
+#[test]
+fn context_menu_requires_an_action_and_actionable_submenu() {
     let source = r#"routes nav:
   home "/"
 component App:
@@ -669,6 +770,7 @@ component App:
               button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
                 image "symbol:heart"
                 text "Save"
+                text "Personal"
               button popovertarget=`inner-${e.id}` testId="opener":
                 text "Collections"
               column id=`inner-${e.id}` popover="auto" role="menu" testId="inner":
@@ -678,8 +780,13 @@ component App:
 "#;
     let (dir, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for tag in ["row", "column"] {
+        let rows = source.replace(r#"link href="/""#, tag);
+        let (dir, plan) = compile_ios_plan(&rows);
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+    }
     for (from, to) in [
-        ("link href=\"/\"", "column"),
+        (r#"link href="/" contextmenu=aim(item)"#, "row"),
         ("contextPopover=`card-${e.id}`", "contextPopover=\"other\""),
         (
             "contextPopover=`card-${e.id}`",
@@ -751,27 +858,35 @@ fn an_own_spinbutton_needs_the_focus_and_the_arrow_keys() {
 }
 
 #[test]
-fn an_own_tree_or_a_grids_cell_is_refused_with_the_list_that_ios_presents() {
-    let admit = |group: &str, item: &str| {
+fn ios_presents_collection_items_but_keeps_menu_items_in_menus() {
+    for (group, item) in [
+        ("tree", "treeitem"),
+        ("grid", "gridcell"),
+        ("treegrid", "gridcell"),
+        ("listbox", "option"),
+        ("group", "menuitem"),
+    ] {
         let (dir, plan) = compile_ios_plan(&format!(
             r#"component App:
-  state day = 1
+  state picked = false
   action choose:
-    day = 2
+    picked = true
   view:
     column role="{group}" aria-label="Days":
-      row {item}:
-        button "Monday" aria-selected=(day == 2) press=choose
+      row role="{item}" press=choose:
+        text "Monday"
 "#
         ));
-        admit_ios_plan(&plan, dir.path(), false)
-    };
-    for (group, item) in [("tree", ""), ("grid", r#"role="gridcell""#)] {
-        let refused = admit(group, item).unwrap_err();
-        assert_eq!(refused.len(), 1, "{group}: {refused:?}");
-        assert_eq!(refused[0].guidance.as_deref(), Some(OWN_SET_REPAIR));
+        let result = admit_ios_plan(&plan, dir.path(), false);
+        if item == "menuitem" {
+            assert!(result
+                .unwrap_err()
+                .iter()
+                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-role.menuitem")));
+        } else {
+            result.unwrap();
+        }
     }
-    admit("list", r#"role="listitem""#).unwrap();
 }
 
 #[test]
@@ -890,7 +1005,8 @@ fn check_ios_refuses_url_opens_the_build_cannot_run() {
     let canvas = keys(check_ios_plan(&canvas, &drawers, false, false).unwrap_err());
     assert!(canvas.iter().any(|k| k == "command.openURL"), "{canvas:?}");
     let (dir, reply) = compile_ios_plan(&source("openURL(\"https://example.com/\", \"status\")"));
-    let reply = keys(check_ios_plan(&reply, dir.path(), false, false).unwrap_err());
+    check_ios_plan(&reply, dir.path(), false, false).unwrap();
+    let reply = keys(check_ios_plan(&reply, dir.path(), true, false).unwrap_err());
     assert!(
         reply.iter().any(|k| k == "command.openURL.reply"),
         "{reply:?}"
@@ -1316,5 +1432,39 @@ component App
         for resident in [false, true] {
             assert!(canvas_hosts(&plan, resident).any(|message| message.contains(field)));
         }
+    }
+}
+
+#[test]
+fn keyboard_context_needs_an_app_owned_text_editor() {
+    for (view, refused) in [
+        (r#"input type="checkbox""#, true),
+        (r#"input type="date""#, true),
+        (
+            r#"dialog id="prompt" role="alertdialog" aria-label="Prompt":
+      button "Cancel" commandfor="prompt" command="close"
+      button "Save" press=save commandfor="prompt" command="close"
+      input"#,
+            true,
+        ),
+        ("header:\n      input type=\"search\"", true),
+        (
+            r#"row role="toolbar" toolbarPlacement="bottom":
+      input type="search""#,
+            true,
+        ),
+        (r#"input type="search""#, false),
+        ("textarea", false),
+    ] {
+        let (_, plan) = compile_ios_plan(&format!(
+            "routes nav:\n  home \"/\"\ncomponent App:\n  state saved = false\n  action save:\n    saved = true\n  view:\n    {view} aria-label=\"Word\" -exact-keyboard-context=\"word\"\n"
+        ));
+        let rows = inspect_scene(&plan, false, false).refusals;
+        assert_eq!(
+            rows.iter()
+                .any(|r| r.message.contains("-exact-keyboard-context")),
+            refused,
+            "{view}"
+        );
     }
 }

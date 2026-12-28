@@ -586,14 +586,18 @@ impl Effect {
 mod paint_scene;
 pub(crate) use paint_scene::*;
 
+/// The dialog with this `id`. Another element can have the same text as its `testId`.
+pub(crate) fn dialog(companion: &TerminalCompanion, id: &str) -> Option<u32> {
+    companion.nodes.iter().find_map(|(&node, m)| {
+        let dialog = m.semantic_tag.as_deref() == Some("dialog");
+        (dialog && m.id.as_deref() == Some(id)).then_some(node)
+    })
+}
+
 /// The open dialogs' nodes, in the order they were opened.
 pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
-    companion.open_modals.iter().filter_map(|id| {
-        companion
-            .nodes
-            .iter()
-            .find_map(|(&node, m)| (m.id.as_ref() == Some(id)).then_some(node))
-    })
+    let open = companion.open_modals.iter();
+    open.filter_map(|id| dialog(companion, id))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1061,7 +1065,7 @@ fn node<'scene, const HARDWARE: bool>(
         }
         let order = snapshot.rows::<PaintOrder>();
         let rank = |&c: &u32| order.get(&u64::from(c)).map_or(0, |(row, _)| row.rank);
-        let mut children = fixed::children(navigation, id, &item.children);
+        let mut children = exact_scene::fixed::drawn(&navigation.fixed, id, &item.children);
         if children.len() > 1 && !order.is_empty() && !children.iter().map(rank).is_sorted() {
             children.to_mut().sort_by_key(rank);
         }

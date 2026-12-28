@@ -551,7 +551,7 @@ impl Native {
         let canvas =
             cfg!(any(feature = "canvas-trial", feature = "surfaces")) && c.kind == Kind::Canvas;
         (self.kind != Kind::Text
-            || self.widget.is::<inline::Paragraph>() == inline::parts(c).is_some())
+            || self.widget.is::<inline::Paragraph>() == inline::needs_paragraph(c))
             && self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
@@ -585,8 +585,8 @@ impl Native {
         #[cfg(feature = "providers")] views: &views::Registry,
     ) -> Result<Self, String> {
         let applying: LazyCell<Rc<Cell<bool>>> = LazyCell::default();
-        let edit =
-            (c.kind == Kind::Field).then(|| FieldEdit::new(c.target, serial.clone(), tx.clone()));
+        let edit = (c.kind == Kind::Field)
+            .then(|| FieldEdit::new(c.target, serial.clone(), tx.clone(), mounts));
         let target = c.target;
         let motion = tx.clone();
         #[cfg(feature = "context-menus")]
@@ -660,7 +660,6 @@ impl Native {
                 let field = hints::new();
                 let editor = edit.as_ref().unwrap();
                 let observe = editor.observe(tx.clone(), field.upcast_ref(), applying.clone());
-                let changed = editor.changed(applying.clone());
                 field.connect_preedit_changed(move |_, text| observe(text));
                 let (weak, writes) = (Rc::downgrade(editor), applying.clone());
                 field.buffer().connect_insert_text(move |b, at, text| {
@@ -672,11 +671,7 @@ impl Native {
                     b.stop_signal_emission_by_name("insert-text");
                     b.insert(at, &text[..fits]);
                 });
-                field.buffer().connect_changed(move |b| {
-                    fields::keep_language(b);
-                    let (start, end) = b.bounds();
-                    changed(b.text(&start, &end, true).into());
-                });
+                editor.watch_buffer(&field.buffer(), applying.clone());
                 ScrolledWindow::builder()
                     .child(&field)
                     .has_frame(true)
@@ -725,7 +720,7 @@ impl Native {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
                 content::keep_measured(&text);
-                if inline::parts(c).is_some() {
+                if inline::needs_paragraph(c) {
                     inline::Paragraph::new(text, motion.clone()).upcast()
                 } else {
                     text.upcast()
@@ -816,7 +811,13 @@ impl Native {
                 Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
                 _ => None,
             };
-            contacts::attach(&widget, target, c.meta.pointer, slider, contacts);
+            contacts::attach(&widget, target, c.meta.pointer, slider, contacts.clone());
+        }
+        #[cfg(feature = "commands")]
+        if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
+            if c.meta.hears_selection {
+                paragraph.report_selection(target, contacts);
+            }
         }
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
@@ -1203,7 +1204,10 @@ impl Native {
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
-                        .get_or_insert_with(|| markdown::Editor::new(field))
+                        .get_or_insert_with(|| {
+                            let tell = c.meta.has_select.then(|| edit.tell_formats());
+                            markdown::Editor::new(field, tell)
+                        })
                         .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
                     replace_text(field, &c.title);

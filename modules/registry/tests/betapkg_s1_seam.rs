@@ -597,6 +597,7 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
     let mut build = swift();
     if name == "photos" {
         build
+            .arg(sdk.join("ExactFileSnapshot.swift"))
             .arg(sdk.join("ExactPickedFiles.swift"))
             .arg(sdk.join("ExactTemporaryFiles.swift"))
             .arg(modules_root().join("../apple/image-pipeline/ExactAppFiles.swift"));
@@ -628,4 +629,78 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
         .arg("-o")
         .arg(&probe));
     run(&mut Command::new(probe));
+}
+
+#[test]
+#[ignore = "needs Xcode and both iOS SDKs"]
+fn bluetooth_virtual_sensor() {
+    let schema = exact_module_schema::local::bluetooth::schema();
+    let package = modules_root().join("packages/bluetooth");
+    mac_probe(
+        "bluetooth",
+        &schema,
+        &[
+            package.join("swift/Central.swift"),
+            package.join("tests/Sensor.swift"),
+        ],
+    );
+    for (sdk, triple) in [
+        ("iphonesimulator", "arm64-apple-ios17.0-simulator"),
+        ("iphoneos", "arm64-apple-ios17.0"),
+    ] {
+        let out = scratch().join("bluetooth").join(sdk);
+        std::fs::create_dir_all(&out).unwrap();
+        runtime_for(&out, sdk, triple);
+        let swift = || {
+            let mut command = Command::new("xcrun");
+            command
+                .args([
+                    "--sdk",
+                    sdk,
+                    "swiftc",
+                    "-swift-version",
+                    "6",
+                    "-target",
+                    triple,
+                    "-parse-as-library",
+                    "-I",
+                ])
+                .arg(&out);
+            command
+        };
+        let api = modules_root().join("apple-runtime");
+        run(swift()
+            .args([
+                "-emit-module",
+                "-module-name",
+                "ExactAppModules",
+                "-emit-module-path",
+            ])
+            .arg(out.join("ExactAppModules.swiftmodule"))
+            .arg(api.join("ExactAppModules.swift"))
+            .arg(api.join("ExactSDK.swift")));
+        let sources = schema.slices[0]
+            .adapter_sources(exact_module_schema::Target::Ios)
+            .unwrap();
+        run(swift()
+            .args(["-emit-library", "-static", "-o"])
+            .arg(out.join("libBluetooth.a"))
+            .arg(out.join("../Bindings.swift"))
+            .args(sources.iter().map(|p| package.join(p))));
+    }
+}
+
+#[test]
+#[ignore = "needs Xcode and a named macOS pasteboard"]
+fn ordered_clipboard_items() {
+    let package = modules_root().join("packages/clipboard");
+    mac_probe(
+        "clipboard-items",
+        &exact_pkg_clipboard::schema(),
+        &[
+            package.join("swift/ClipboardItems.swift"),
+            package.join("swift/Write.swift"),
+            package.join("tests/Items.swift"),
+        ],
+    );
 }

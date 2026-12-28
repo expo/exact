@@ -326,3 +326,39 @@ fn inline_tip() -> exact_apple_tool::Result<()> {
         ],
     )
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compares the daily goal with SwiftUI gauges in an AppKit window"]
+fn goal_gauge() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apple/tool/tests/native_views/gauge"),
+        &["GoalGauge"],
+        &[
+            "modules/goal-gauge/apple/GoalGauge.swift",
+            "modules/goal-gauge/macos/Face.swift",
+            "../MacGoal.swift",
+        ],
+    )
+}
+
+#[test]
+fn finder_read_access_does_not_grant_temporary_files() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/package/books");
+    contract::preflight(&app, Some("macos")).unwrap();
+    let plan = exact_macos::build::compile_app_plan(&app).unwrap().0;
+    let reader = exact_apple_tool::build::native_views::local::macos(&plan, &app).unwrap();
+    assert!(reader.calls && !reader.picked_files);
+    assert!(!reader.can_reuse_host());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the selected Swift reader and opens two coordinated snapshots"]
+fn finder_books_belong_to_the_receiving_session() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/package/books"),
+        &["Book"],
+        &["modules/book/macos/Book.swift", "Probe.swift"],
+    )
+}

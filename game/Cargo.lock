@@ -1312,6 +1312,7 @@ dependencies = [
  "exact-game-core",
  "exact-game-drift",
  "exact-game-input",
+ "exact-game-music",
  "exact-game-native",
  "exact-game-session",
  "exact-game-sound",

@@ -78,14 +78,15 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::ControlInput | NativeEvent::RangeReplacement | NativeEvent::MarkedInput => {
             EventKind::Input
         }
-        NativeEvent::ControlChange => EventKind::Change,
+        NativeEvent::ControlChange | NativeEvent::UrlResult => EventKind::Change,
         NativeEvent::Load => EventKind::Load,
         NativeEvent::ImageError | NativeEvent::FileError => EventKind::Error,
         NativeEvent::Message => EventKind::Message,
         NativeEvent::Capture => EventKind::Capture,
-        NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit => {
-            return None
-        }
+        NativeEvent::IntrinsicSize
+        | NativeEvent::RevealEnd
+        | NativeEvent::RangeCommit
+        | NativeEvent::ShareEnd => return None,
         NativeEvent::Submit => EventKind::Submit,
         NativeEvent::Paste => EventKind::Paste,
         NativeEvent::Refresh => EventKind::Refresh,
@@ -109,6 +110,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::ScrollDragEnd => EventKind::Scrolldragend,
         NativeEvent::DocumentScroll => EventKind::Scroll,
         NativeEvent::ScrollSnapChange => EventKind::Scrollsnapchange,
+        NativeEvent::DetentChange => EventKind::ExactDetentChange,
         NativeEvent::AccessibilityFocus => EventKind::Accessibilityfocuschange,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Resize => EventKind::Resize,

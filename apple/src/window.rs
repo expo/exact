@@ -122,6 +122,7 @@ pub unsafe fn write_window_intent_out(
             url,
             target_id,
             reuse,
+            placement,
             issued_epoch,
         } => {
             io.intent_url = url;
@@ -134,7 +135,12 @@ pub unsafe fn write_window_intent_out(
             }
             set_out(flag_out, reuse);
             set_out(epoch_out, issued_epoch);
-            1
+            use exact_engine_api::WindowPlacement;
+            match placement {
+                WindowPlacement::Automatic => 1,
+                WindowPlacement::Tab => 3,
+                WindowPlacement::Separate => 4,
+            }
         }
         WindowIntent::Close {
             force,
@@ -482,7 +488,17 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         (*kinds.start(), first)
     };
     let mut parts = Vec::new();
+    let encode_url = |parts: &mut Vec<_>, url: &str, receiver, query: bool| {
+        parts.reserve(url.chars().count() + 1);
+        parts.extend(url.chars().map(|c| (58, u32::from(c))));
+        parts.push((59, u32::from(query)));
+        (57, receiver)
+    };
     let first = match command {
+        #[cfg(any(not(exact_core_product), exact_share_results))]
+        HostCommand::ShareTicket(ticket) => {
+            fixed(110..=111, ticket as u32, &[(ticket >> 32) as u32])
+        }
         HostCommand::Share(None) => (15, 0),
         HostCommand::Share(Some(request)) => share::encode(*request, &mut parts),
         HostCommand::RevealInsets(node, values) => fixed(48..=52, node, &values.map(|v| v as u32)),
@@ -491,6 +507,8 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::SetPageZoom(bits) => fixed(74..=75, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         HostCommand::RevealTicket(ticket, target) => (kind_at(100..=101, target as u32), ticket),
+        #[cfg(exact_motion_transaction)]
+        HostCommand::StillTransitions => unreachable!("the revision owns its transition policy"),
         #[cfg(exact_motion_results)]
         HostCommand::AwaitMotion(..) => unreachable!("no Apple host admits `then=` of `motion`"),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
@@ -501,13 +519,9 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FloatVideo(Some(node)) => (84, node),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         HostCommand::FloatVideo(None) => (85, 0),
-        // Start, one word per scalar, then the word that opens it.
-        HostCommand::OpenUrl(url) => {
-            parts.reserve(url.chars().count() + 1);
-            parts.extend(url.chars().map(|c| (58, u32::from(c))));
-            parts.push((59, 0));
-            (57, 0)
-        }
+        HostCommand::OpenUrl(url) => encode_url(&mut parts, &url, 0, false),
+        #[cfg(any(not(exact_core_product), exact_url_results))]
+        HostCommand::UrlResult { id, url, query } => encode_url(&mut parts, &url, id, query),
         #[cfg(exact_mac_text_export)]
         HostCommand::TextExport(token, request) => {
             let (name, text) = *request;
@@ -934,7 +948,7 @@ macro_rules! window_entries {
 
         /// # Safety
         /// `raw` is a live exclusive `Session` pointer; out pointers are writable when non-null.
-        /// Drains one pending `WindowIntent`: returns `0` if empty, `1` for `Open`, `2` for `Close`.
+        /// Drains one pending `WindowIntent`: returns `0` if empty, `2` to close, or `1`, `3`, `4` to open automatically, in a tab or separately.
         #[cfg_attr($export, export_name = concat!($prefix, "take_window_intent"))]
         pub unsafe extern "C" fn exact_session_take_window_intent(
             raw: *mut c_void,
@@ -960,6 +974,14 @@ macro_rules! window_entries {
                 flag_out,
                 epoch_out,
             )
+        }
+
+        /// # Safety
+        /// `raw` is a live exclusive session pointer.
+        #[cfg_attr($export, export_name = concat!($prefix, "restoration_ticket"))]
+        pub unsafe extern "C" fn exact_session_restoration_ticket(raw: *mut c_void) -> u64 {
+            let s = &mut *raw.cast::<$session>();
+            s.engine().ok().map_or(0, |loaded| loaded.engine.restoration_ticket())
         }
 
         /// # Safety

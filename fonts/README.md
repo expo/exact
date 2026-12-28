@@ -5,6 +5,7 @@ Typefaces drawn for Exact. An app that uses one copies its files, because the co
 | Family | For | Weights | Characters |
 |---|---|---|---|
 | Explain Sans | text | 400 to 700, upright and italic | Western European |
+| Exeter | news articles and other long reading, in a serif | 400 to 700, upright and italic | Western, Central and Baltic European, Turkish |
 | Extra | menus, titles, buttons and headings | 400 | Western European, arrows and key signs such as ⌘ |
 | Exchequer Mono | code | 400, 700 | Latin, line drawing and blocks |
 
@@ -16,6 +17,11 @@ font "Explain Sans":
   400 italic = "assets/fonts/ExplainSans-Italic.ttf"
   700 = "assets/fonts/ExplainSans-Bold.ttf"
 
+font "Exeter":
+  400 = "assets/fonts/Exeter-Regular.ttf"
+  400 italic = "assets/fonts/Exeter-Italic.ttf"
+  700 = "assets/fonts/Exeter-Bold.ttf"
+
 font "Extra" = "assets/fonts/Extra-Regular.ttf"
 
 font "Exchequer Mono" = "assets/fonts/ExchequerMono-Regular.ttf"
@@ -26,19 +32,33 @@ component App:
       text "Chapter one" font-family="Extra, system-ui" font-size=24 font-weight=400
       text "Read this first." font-weight=700
       text "Then come back to it." font-style="italic"
+      text "The council met for nearly six hours." font-family="Exeter, ui-serif" font-size=18
       text "let village = 3" font-family="Exchequer Mono, ui-monospace"
 ```
 
 Extra is a strong companion to Explain Sans, with the same letter heights and line spacing. Its one style is weight 400, so set `font-weight=400` where the default is bolder.
 
-Explain Sans has separate files for weights 400, 500, 600 and 700, each with an italic. It also has two variable fonts, which hold every weight from 400 to 700. Use them for a weight in between, such as 450, or when the app uses several weights. They replace the separate files:
+Explain Sans and Exeter each have separate files for weights 400, 500, 600 and 700, each with an italic. Each family also has two variable fonts, which hold every weight from 400 to 700. Use them for a weight in between, such as 450, or when the app uses several weights. They replace the separate files:
 
 ```contract
 font "Explain Sans":
   400 700 = "assets/fonts/ExplainSans-Variable.ttf"
   400 700 italic = "assets/fonts/ExplainSans-VariableItalic.ttf"
+
+font "Exeter":
+  400 700 = "assets/fonts/Exeter-Variable.ttf"
+  400 700 italic = "assets/fonts/Exeter-VariableItalic.ttf"
 ```
 
 Extra and Exchequer Mono have no italic. Every character of Exchequer Mono has the same width, in both weights.
 
-All three families are under the SIL Open Font License 1.1, which lets an app bundle them. Each folder has the text in `OFL.txt`, and every font file carries the notice.
+The drawings of Exchequer Mono are in `exchequer-mono/source/`. The numbers in `regular/` and `bold/` are the outlines, so changing a letter means changing its numbers and building again:
+
+```sh
+pip install -r fonts/exchequer-mono/source/requirements.txt
+python3 fonts/exchequer-mono/source/build.py
+```
+
+The build replaces the two font files. Unchanged drawings give the same bytes.
+
+All four families are under the SIL Open Font License 1.1, which lets an app bundle them. Each folder has the text in `OFL.txt`, and every font file carries the notice.

@@ -14,6 +14,10 @@ extension SessionView {
 
 func refreshGradient(_ view: UIView) {}
 
+func scrollPaintMargin(_ scene: Snapshot, _ id: UInt32) -> CGSize {
+  id == 5 ? CGSize(width: 0, height: 4) : .zero
+}
+
 @MainActor func clipMaterialCornersHook(_ host: SessionView, _ id: UInt32, _ layer: CALayer?) {
   host.clipMaterialCorners(id, layer)
 }
@@ -239,5 +243,28 @@ struct GlassScrollProbe {
     precondition(chart.subviews.count == 1 && chart.subviews.first is UIVisualEffectView)
     host.detachMaterialHost()
     precondition(!sample()(2, 20) && scroll.clipsToBounds, "retained room after detach")
+
+    // A shelf that shows its shadows also gives the pressed glass room at its ends.
+    chart.removeFromSuperview()
+    host.views[5] = scroll
+    scroll.tag = 5
+    (clip.x, clip.width) = (0, 100)
+    scene.clips[5] = clip
+    host.clip(5, scroll)
+    host.syncMaterialFace(2)
+    chip.frame.origin = CGPoint(x: scroll.bounds.minX, y: 8)
+    visible = sample()
+    precondition(visible(5, -3) && !visible(5, -5) && !visible(-4, 20), "wrong idle margin")
+    let swell = begin(chip)
+    visible = sample()
+    precondition(visible(-7, 20) && !visible(-9, 20), "the margin clipped the swell")
+    precondition(scroll.hitTest(CGPoint(x: scroll.bounds.minX - 4, y: 20), with: nil) == nil)
+    scroll.contentOffset.x += 5
+    precondition(!sample()(-4, 20), "a pan kept the room")
+    swell.reset()
+    chip.frame.origin.x = scroll.bounds.minX
+    begin(chip).reset()
+    visible = sample()
+    precondition(visible(5, -3) && !visible(-4, 20), "the release lost the margin")
   }
 }

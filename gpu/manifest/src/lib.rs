@@ -1,5 +1,7 @@
 //! The Metal library registration record (LLP 1187 D2 and D3).
 #![forbid(unsafe_code)]
+mod constants;
+pub use constants::{ConstantValue, PipelineConstants};
 use exact_gpu_device::{
     BindingKind, ScalarKind, ShaderEntryReflection, ShaderKey, ShaderReflection, Stages,
     VertexFormat, VertexInput, VertexLayout,
@@ -77,6 +79,7 @@ pub struct MetalStageSlots {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BakedMetalVariant {
+    pub requires_compute_subgroups: bool,
     pub key: ShaderKey,
     pub vertex_layouts_hash: [u8; 32],
     /// The layouts the digest names. They decide which vertex entries the record holds.
@@ -102,12 +105,16 @@ pub struct SourceShaderEntry {
 
 /// Whether a bind-group layout entry of `layout_kind` satisfies a shader reflection's
 /// `reflected_kind`. Exact matches always pass; a shader that only performs non-filtering
-/// operations (`TextureUnfilterable`) accepts either `TextureUnfilterable` or `Texture` in
-/// the bind-group layout, while a shader that filters (`Texture`) requires `Texture`.
+/// operations accepts either float layout of its dimension (2D, array or volume).
+/// A shader that filters requires the corresponding filterable layout.
 pub fn binding_kind_compatible(layout_kind: BindingKind, reflected_kind: BindingKind) -> bool {
     layout_kind == reflected_kind
         || (reflected_kind == BindingKind::TextureUnfilterable
             && layout_kind == BindingKind::Texture)
+        || (reflected_kind == BindingKind::TextureArrayUnfilterable
+            && layout_kind == BindingKind::TextureArray)
+        || (reflected_kind == BindingKind::Texture3dUnfilterable
+            && layout_kind == BindingKind::Texture3d)
 }
 
 enum VertexMatch {

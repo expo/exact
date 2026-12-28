@@ -1120,65 +1120,6 @@ fn arrangement_controllers_only_link_for_the_routed_panes_hatch() {
 }
 
 #[test]
-fn search_controls_link_only_with_their_header() {
-    let search = r#"routes nav:
-  home "/"
-component App:
-  state scope = "all"
-  action choose(value: string):
-    scope = value
-  view:
-    main:
-      header:
-        input id="q" type="search" aria-label="Find"
-        select value=scope change=choose aria-controls="q" aria-label="Scope" toolbarPlacement="search":
-          option "All" value="all"
-"#;
-    let plain = search.replace(" toolbarPlacement=\"search\"", "");
-    let button = search.split("        select").next().unwrap().to_owned()
-        + "        button \"All\" aria-pressed=true aria-controls=\"q\" toolbarPlacement=\"search\" press=choose(\"all\")\n";
-    for (source, placed, select) in [
-        (search, true, true),
-        (&plain, false, true),
-        (&button, true, false),
-    ] {
-        let plan = contract::compile(source).unwrap();
-        let mut hooks = super::swift_hooks::SwiftHooks {
-            owner: super::swift_hooks::owner_policy(&plan),
-            select_control: select,
-            field: true,
-            window_host: true,
-            ..Default::default()
-        };
-        let mut sources = vec![];
-        hooks.select_editors(crate::selection::header_search(&plan), true, &mut sources);
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        assert_eq!(
-            sources.iter().any(|p| p.ends_with("SearchControls.swift")),
-            placed
-        );
-        assert_eq!(links.contains("func syncSearchControls("), !placed);
-        for file in [
-            "SearchOptions.swift",
-            "SearchSegments.swift",
-            "HeaderScopes.swift",
-        ] {
-            assert_eq!(
-                sources.iter().any(|p| p.ends_with(file)),
-                placed && select,
-                "{file}"
-            );
-        }
-        assert_eq!(links.contains("func deliverSelectValue("), select);
-        assert_eq!(
-            links.contains("SearchSegments)?.removeOptions()"),
-            placed && select
-        );
-    }
-}
-
-#[test]
 fn toolbar_search_selects_the_uikit_editor_only_at_the_bottom() {
     let routes = "routes nav:\n  home \"/\"\n";
     let bar = r#"role="toolbar" toolbarPlacement="bottom""#;
@@ -1328,9 +1269,14 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             "    column -exact-max-text-size=\"xxx-large\"",
         )
     };
+    let labels = ORIGIN.replace(
+        "    column:",
+        "    column:\n      text \"Find\" sharedElement=\"label\" -exact-layout-transition=\"300ms ease\"",
+    );
     let tagged = ORIGIN.replace("    column:", "    column lang=\"ja\":");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
+        (App::new("labels-origin", &labels), &["-shared-labels"]),
         (App::new("edge-origin", &extend(ORIGIN)), &["-box-edges"]),
         (
             App::new("edge-language", &extend(&tagged)),
@@ -1392,18 +1338,18 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let bound = selects.contains(&"-list-selection") || geometry;
         selected.account_images = bound;
         selected.account_secrets = selects.contains(&"-secrets");
-        let archive = selected.archive;
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
         let hooks = swift_hooks::SwiftHooks {
             access_focus: bound,
+            access_disabled: bound,
             images: bound,
             ..Default::default()
         };
         let account = delivery::AccountArchive {
             catalogue: &catalogue,
-            archive,
+            archive: selected.archive,
             origin: &selected,
             press_detail: false,
             pointer_events: true,
@@ -1415,9 +1361,12 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             background_layers: false,
             button_hints: false,
             access_options: false,
+            list_rotors: false,
             accessibility_actions: false,
             access_focus: hooks.access_focus,
+            access_disabled: hooks.access_disabled,
             live_options: false,
+            search_tokens: false,
         };
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
@@ -1439,7 +1388,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 &app.0,
                 (target, false),
                 (&catalogue, "shown"),
-                (false, archive, &hooks),
+                (false, selected.archive, &hooks),
             )?;
             archives.push(origin);
         }
@@ -1457,6 +1406,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 "-text-size",
                 "-conditional-pan",
                 "-slider-limits",
+                "-shared-labels",
                 "-version",
                 "-spacing",
                 "-list-selection",
@@ -1476,11 +1426,13 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_text_size_limit", selects.contains(&"-text-size")),
                 ("exact_layout_pan", selects.contains(&"-conditional-pan")),
                 ("exact_slider_limits", selects.contains(&"-slider-limits")),
+                ("exact_shared_labels", selects.contains(&"-shared-labels")),
                 ("exact_typography", spacing || bound || language),
                 ("exact_list_selection", selects.contains(&"-list-selection")),
                 ("exact_geometry_observers", geometry),
                 ("exact_root_settings", selects.contains(&"-settings")),
                 ("exact_access_focus", bound),
+                ("exact_access_disabled", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),
                 ("exact_canvas_images", bound),

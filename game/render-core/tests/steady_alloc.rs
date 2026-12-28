@@ -11,6 +11,7 @@ struct Counting;
 // Counted a thread: tests in this binary run on parallel threads, and one test's interval must
 // not see another's allocations.
 thread_local! {
+    static UPLOAD_ARENA: Cell<*const u8> = const { Cell::new(std::ptr::null()) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
 }
@@ -34,6 +35,11 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        let _ = UPLOAD_ARENA.try_with(|watched| {
+            if watched.get() == pointer {
+                watched.set(std::ptr::null());
+            }
+        });
         // SAFETY: the pointer and layout came from the system allocator above.
         unsafe { System.dealloc(pointer, layout) }
     }
@@ -493,4 +499,125 @@ fn seeded_an_identity_made_with_the_world_is_refused() {
         (1, 0),
         "an identity made with the world must fail the first-read check"
     );
+}
+
+/// Draws eight ticks with two renderers, one of which gets each frame back: it must
+/// draw what the other draws, in the storage of the frame before.
+fn frames_given_back(give_back: bool) -> Result<(), String> {
+    let mut sim = common::stage(1_000);
+    let mut view = common::view(256, 256);
+    let (mut kept, mut fresh) = (common::renderer(None), common::renderer(None));
+    let (mut before, mut held) = (None, Vec::new());
+    for tick in 0..8 {
+        sim.step(1);
+        sim.present(&Settings::default());
+        sim.view(&mut view, &Settings::default());
+        let [frame, want] = [&mut kept, &mut fresh].map(|renderer| {
+            renderer.sync(&sim, &[&view]);
+            renderer.frame(&sim, &view, 1., common::target(0, 1))
+        });
+        if frame != want {
+            return Err(format!("tick {tick} is drawn otherwise in kept storage"));
+        }
+        let storage = (frame.bytes.as_ptr(), frame.commands.as_ptr());
+        // The first frames grow it.
+        if tick > 3 && before != Some(storage) {
+            return Err(format!("tick {tick} is drawn in new storage"));
+        }
+        before = Some(storage);
+        match give_back {
+            true => kept.reuse(frame),
+            // Held, so the allocator cannot hand its storage out again.
+            false => held.push(frame),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_frame_given_back_is_the_storage_of_the_next() {
+    frames_given_back(true).unwrap();
+}
+
+#[test]
+fn seeded_a_frame_not_given_back_is_refused() {
+    let refused = frames_given_back(false).unwrap_err();
+    assert!(refused.ends_with("is drawn in new storage"), "{refused}");
+}
+
+#[test]
+fn a_burst_of_storage_is_released() {
+    let mut sim = common::stage(100);
+    let mut view = common::view(256, 256);
+    let mut renderer = common::renderer(None);
+    renderer.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+    let mut frame = renderer.frame(&sim, &view, 1., common::target(0, 1));
+    let burst = 1 << 20;
+    frame.bytes.reserve(burst);
+    renderer.reuse(frame);
+    let next = renderer.frame(&sim, &view, 1., common::target(0, 1));
+    assert!(next.bytes.capacity() < burst, "{}", next.bytes.capacity());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Draws {
+    None,
+    Peer,
+    Both,
+}
+
+/// Both views keep syncing. Only a rebuild repeats the first view's upload.
+fn upload_arena(draws: Draws) {
+    use exact_game_2d::{Atlas, Sprites};
+
+    const UPLOAD: usize = 1 << 20;
+    let mut sim = common::stage(1);
+    let mut first = common::view(256, 256);
+    let mut peer = common::view_of(1, 64, 64);
+    let mut renderer = Renderer::new(Default::default(), 1, 1);
+    renderer.add(Sprites::new(Atlas::new(
+        [512, 512],
+        [8, 1],
+        vec![255; UPLOAD],
+    )));
+    common::advance(&mut renderer, &mut sim, &mut [&mut first, &mut peer], 1);
+    let frame = renderer.frame(&sim, &first, 1., common::target(0, 1));
+    assert!(frame.bytes.len() >= UPLOAD);
+    UPLOAD_ARENA.set(frame.bytes.as_ptr());
+    renderer.reuse(frame);
+    let mut generation = 1;
+    for tick in 1..=8 {
+        common::advance(&mut renderer, &mut sim, &mut [&mut first, &mut peer], 1);
+        if draws == Draws::Both && tick % 4 == 0 {
+            generation += 1;
+            renderer.rebuild(generation);
+            let frame = renderer.frame(&sim, &first, 1., common::target(0, generation));
+            assert!(frame.bytes.len() >= UPLOAD);
+            assert_eq!(frame.bytes.as_ptr(), UPLOAD_ARENA.get());
+            renderer.reuse(frame);
+        }
+        if draws != Draws::None {
+            let frame = renderer.frame(&sim, &peer, 1., common::target(1, generation));
+            assert!(frame.bytes.len() < UPLOAD);
+            renderer.reuse(frame);
+        }
+    }
+    // Check before drawing again, since the next draw could itself free the arena.
+    let released = UPLOAD_ARENA.replace(std::ptr::null()).is_null();
+    assert_eq!(released, draws != Draws::Both, "{draws:?}");
+    if released {
+        let resumed = renderer.frame(&sim, &first, 1., common::target(0, generation));
+        assert!(resumed.bytes.capacity() < UPLOAD);
+    }
+}
+
+#[test]
+fn a_stopped_view_releases_its_upload_arena() {
+    upload_arena(Draws::None);
+    upload_arena(Draws::Peer);
+}
+
+#[test]
+fn repeated_uploads_keep_the_same_arena_across_small_frames() {
+    upload_arena(Draws::Both);
 }

@@ -4,7 +4,7 @@ use super::{
     decorations::{decode, pair},
     style,
 };
-use exact_core_plan::{node_bindings, AtomLength, AtomPaint, AtomRoom, BindingKey};
+use exact_core_plan::{markdown_field, node_bindings, AtomLength, AtomPaint, AtomRoom, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
     ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
@@ -21,18 +21,20 @@ pub fn check_atoms(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-/// A bound mode may turn on Markdown after the field mounts.
-pub(crate) fn markdown_field(
+/// Whether a field can show its text as Markdown.
+pub fn plan_uses_markdown_field(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| markdown_field(plan, &node).is_some())
+}
+
+/// A Markdown field whose pills Android cannot draw yet, by its `markup`.
+pub(crate) fn markdown_pills(
     plan: &Plan,
     node: &exact_plan::NodesRow,
 ) -> Option<exact_plan::BindingsId> {
-    if node.node_type != NodeType::TextInput as u8 {
-        return None;
-    }
-    node.bindings.iter().find(|&id| {
-        let b = plan.binding(id);
-        b.is_prop(PropId::Markup) && b.direct_text(plan) != Some("none")
-    })
+    markdown_field(plan, node)
+        .filter(|_| node_bindings(plan, node).any(|b| b.is_prop(PropId::AtomFaces)))
 }
 
 /// Dynamic plans need the same field and atom checks as the APK linker.
@@ -40,10 +42,10 @@ pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> 
     if plan
         .nodes
         .iter()
-        .any(|node| markdown_field(plan, &node).is_some())
+        .any(|node| markdown_pills(plan, &node).is_some())
     {
         return Err(
-            r#"prop.markup: Android edits a plain `textarea`. Remove `markup` or show the Markdown in a separate `text`."#,
+            "prop.markup: Android draws the atoms of a plain `textarea`. Remove `markup`, or remove `atoms` and `atomFaces`.",
         );
     }
     if !exact_core_plan::atom_faces(plan) {

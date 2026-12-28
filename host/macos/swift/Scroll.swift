@@ -1343,24 +1343,26 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   // Clip at the padding edge.
-  func applyRoundedClip(radius: CGFloat, border: NSEdgeInsets) {
+  func applyRoundedClip(radius: CGFloat, border: NSEdgeInsets, margin: CGSize = .zero) {
     guard radius > 0 else {
       if roundedClip != nil {
         layer?.mask = nil
         roundedClip = nil
       }
+      applyScrollPaint(self, margin, border)
       return
     }
     if let clip = roundedClip, clip.radius == radius, NSEdgeInsetsEqual(clip.border, border) {
       return
     }
+    applyScrollPaint(self, .zero, border)
     roundedClip = (roundedClip?.mask ?? MacBoxBorder.suppress(CAShapeLayer()), radius, border)
     fitRoundedClip(styleChanged: true)
   }
 
   // Configuration can precede the first placement or describe the previous row's size.
   private func fitRoundedClip(styleChanged: Bool = false) {
-    guard let (mask, radius, border) = roundedClip else { return }
+    guard let (mask, radius, border) = roundedClip else { return fitScrollPaint(self) }
     if let layer, layer.mask !== mask { layer.mask = mask }
     if let window {
       let scale = macRasterScale(self, window.backingScaleFactor)
@@ -1379,6 +1381,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   override func hitTest(_ point: NSPoint) -> NSView? {
     // Hiding a scroll view from accessibility alone leaves pointer input enabled.
     if axHidden, host?.snapshot?.inert(nodeId) == true { return nil }
+    if inScrollMargin(self, point) { return frame.contains(point) ? self : nil }
     if let path = roundedClip?.mask.path {
       let local = convert(point, from: superview)
       let inMask = CGPoint(x: local.x - bounds.minX, y: local.y - bounds.minY)
@@ -1388,6 +1391,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
+    resetPhotoZoom(self)
     MacScrollDrag.discard(self)
     swipe.reset(self)
     pull?.remove()
@@ -1417,3 +1421,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     applyRoundedClip(radius: 0, border: NSEdgeInsets())
   }
 }
+
+@inline(__always) private func resetPhotoZoom(_: some NSScrollView) {}
+@inline(__always) private func applyScrollPaint(_: some NSScrollView, _: CGSize, _: NSEdgeInsets) {}
+@inline(__always) private func fitScrollPaint(_: some NSScrollView) {}
+@inline(__always) private func inScrollMargin(_: some NSScrollView, _: NSPoint) -> Bool { false }

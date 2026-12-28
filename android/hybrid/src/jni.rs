@@ -81,6 +81,8 @@ mod gestures;
 mod kept_secrets;
 #[cfg(exact_layout_motion)]
 mod layout;
+#[cfg(all(exact_native, exact_markdown_field))]
+mod markdown;
 #[cfg(exact_orientationlock)]
 mod orientation;
 #[cfg(exact_page)]
@@ -1057,6 +1059,15 @@ session_jni!(Java_exact_android_ScreenTurnNative_set(
     turn: JInt,
 ) -> (), fallback(()) {
     session.set_screen_turn(turn as u32);
+});
+
+#[cfg(exact_pointers)]
+session_jni!(Java_exact_android_PointersNative_set(
+    _env, session: &mut Session,
+    kinds: JInt,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    u8::from(session.set_pointers(kinds as u32, now_ms.max(0) as u64))
 });
 
 #[cfg(exact_reduced_motion)]

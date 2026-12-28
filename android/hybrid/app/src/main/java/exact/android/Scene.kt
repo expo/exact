@@ -356,6 +356,7 @@ class SceneState : CanvasOwner() {
         if (SCROLL_SNAP) clearSnap()
         if (DATE_PICKERS) clearPickers(hardReset)
         if (SELECT_MENUS) clearSelects(hardReset)
+        if (FILE_INPUTS && hardReset) clearFileInputs()
         imageNodesByUrl.clear()
         if (NATIVE_CONTROLS) forgetControls()
         editableIds.clear()
@@ -685,6 +686,7 @@ class SceneState : CanvasOwner() {
                         (autofocusRequests ?: ArrayList<Int>(1).also { autofocusRequests = it }).add(id)
                     }
                 }
+                if (KEY_SURFACES) noteKeys(node, if (isNew) priorFields?.get(id) else oldGen)
                 request = readScrollRequest(node, geometry, buf)
                 if (SCROLL_SNAP) readSnap(id, geometry, buf)
                 if ((node.flags and FLAG_AX_VALUED) != 0) {
@@ -840,7 +842,11 @@ class SceneState : CanvasOwner() {
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
                     8 -> if (SELECT_MENUS) readSelect(node, buf) else error("unexpected select")
-                    else -> if (SLIDERS && tag == 10) readSlider(node, buf) else error("unexpected field_hints tag $tag")
+                    else -> if (SLIDERS && tag == 10) readSlider(node, buf) else if (FILE_INPUTS && tag == 15) {
+                        check(mask and MASK_TEXT_STR != 0)
+                        readFileInput(node, buf)
+                        null
+                    } else error("unexpected field_hints tag $tag")
                 }
             }
 
@@ -1115,6 +1121,7 @@ class SceneState : CanvasOwner() {
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
         if (SELECT_MENUS) reconcileMenu()
+        if (FILE_INPUTS) reconcileFileInputs()
         return commands
     }
 

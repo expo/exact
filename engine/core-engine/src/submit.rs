@@ -187,16 +187,20 @@ fn selectable<const SELECT: u32>(
     site: exact_core_plan::Site,
 ) -> u32 {
     let id = NodesId(site.declaration);
-    if !sites.selectable_paragraphs
-        || site.node_type != NodeType::Text as u8
-        || site.declaration == exact_core_plan::lists::VIEW
-        || !exact_core_plan::selectable_text::<SELECT>(
-            &sites.plan,
-            id,
-            exact_core_plan::AdmissionHost::CURRENT,
-        )
+    if site.node_type != NodeType::Text as u8
+        || !sites
+            .selectable_paragraphs
+            .as_ref()
+            .is_some_and(|ids| ids.binary_search(&site.declaration).is_ok())
     {
         return 0;
+    }
+    if cfg!(all(
+        exact_selection_events,
+        not(any(exact_host_appkit, exact_android_canvas))
+    )) && site.selection_change
+    {
+        return 3;
     }
     let vetoes = cfg!(exact_host_appkit)
         && exact_core_plan::PARAGRAPH_MENUS
@@ -328,7 +332,7 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Dragover => drops[1] = 1,
                 EventKind::Dragleave => drops[2] = 1,
                 EventKind::Drop => drops[3] = 1,
-                #[cfg(any(exact_host_appkit, exact_context_events))]
+                #[cfg(any(test, exact_host_appkit, exact_context_events))]
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,
@@ -1164,7 +1168,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if target.revision != revision {
             return false;
         }
-        if matches!(kind, E::RevealEnd | E::RangeCommit | E::Capture) {
+        if matches!(
+            kind,
+            E::RevealEnd | E::RangeCommit | E::ShareEnd | E::Capture
+        ) {
             return true;
         }
         if *kind == E::LocalDropPreviewed {
@@ -1295,12 +1302,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Err(Verdict::Dropped);
                 }
                 // Only handler events require an interactive target. Intrinsic size
-                // validates the displayed native view at delivery. A ticket names the
-                // reveal that ended or the text range that was committed. VoiceOver also reads a
+                // validates the displayed native view at delivery. A ticket names
+                // the command that ended. VoiceOver also reads a
                 // disabled control.
                 if matches!(
                     *kind,
-                    NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit
+                    NativeEvent::IntrinsicSize
+                        | NativeEvent::RevealEnd
+                        | NativeEvent::RangeCommit
+                        | NativeEvent::ShareEnd
                 ) || (cfg!(exact_access_focus) && *kind == NativeEvent::AccessibilityFocus)
                 {
                     return Ok(*input);

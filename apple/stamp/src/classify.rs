@@ -439,10 +439,17 @@ pub(crate) fn classify_and_compile(
         && check_protocols(req.app_dir, &manifest, &plan)
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
-    let needs_link = local || links_writer || needs_entitlements || custom_scheme;
     let app_code = ["app.ts", "app.ibc"]
         .iter()
         .any(|name| req.app_dir.join(name).is_file());
+    let needs_link = local
+        || links_writer
+        || needs_entitlements
+        || custom_scheme
+        || app_code
+            && reasons
+                .iter()
+                .any(|r| matches!(r.kind.as_str(), "ibex_runtime_unlinked" | "app_data_source"));
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let part = if needs_link { "module SDK" } else { "template" };
@@ -458,8 +465,12 @@ pub(crate) fn classify_and_compile(
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
             standalone("video_unsupported", "video playback");
         }
-        if manifest.runs_at_launch() {
+        let launch = manifest.runs_at_launch();
+        if launch && !local {
             standalone("app_launch_unsupported", "app.launch support");
+        }
+        if manifest.maps_spotlight() {
+            standalone("spotlight_unsupported", "app.spotlight support");
         }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
@@ -476,6 +487,9 @@ pub(crate) fn classify_and_compile(
             );
             contract_reason(&mut reasons, kind, detail);
         };
+        if launch && local && !host.module_launch {
+            unsupported("app_launch_unsupported", "app.launch");
+        }
         use exact_plan::EventKind::Scrollend;
         use exact_schema::{safe_area, PropId};
         if lacks(host.scroll_policy) && uses_any_prop(full, &safe_area::SCROLL_PROPERTIES) {
@@ -770,7 +784,7 @@ fn classify_native_key(
             "world_unlinked",
             format!("build a standalone app on macOS to link the Rust crates in `{key}`"),
         ),
-        "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
+        "grants" | "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
         | "data" | "background_tasks"
             // Only the web reads `app-sources`. Every other module is an element's tag.
             if list.is_some_and(|l| l.iter().all(|v| key == "modules" && v == "app-sources")) =>
@@ -951,6 +965,12 @@ pub fn touch_action_refusal(
     Some((id, message))
 }
 
+pub fn url_results(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| {
+        name == "canOpenURL" || name == "openURL" && n == 2
+    })
+}
+
 fn classify_plan(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -966,6 +986,13 @@ fn classify_plan(
             reasons,
             "scroll_features_unlinked",
             "For scroll.phase or flashScrollIndicators, update the iOS host pack or build the app from source.",
+        );
+    }
+    if !template.url_results && url_results(plan) {
+        contract_reason(
+            reasons,
+            "url_results_unlinked",
+            "For canOpenURL or openURL(url, id), update the iOS host pack or build the app from source.",
         );
     }
     if !template.show_picker && exact_core_plan::any_command(plan, |name, _| name == "showPicker") {
@@ -991,6 +1018,7 @@ fn classify_plan(
         ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
+        ("list_pins_unlinked", unlinked_list_pins(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("pane_choice_unlinked", unlinked_pane_choice(plan)),

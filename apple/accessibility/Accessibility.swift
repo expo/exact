@@ -95,17 +95,24 @@ import UIKit
       }
       return false
     }
-    func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
+    func accessReachable(
+      _ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?, within root: UInt32? = nil
+    ) -> Bool {
       var at = Int64(id)
       while let node = UInt32(exactly: at) {
         guard covered?.contains(node) != true, accessExposed(node, in: scene),
-          !nativeDialogOwnsAccessibility(node), node == id || !scene.role(node).hidesChildren
+          node == id || !scene.role(node).hidesChildren
         else { return false }
+        // A presented sheet publishes its own children, even when its presenter is inert.
+        if node == root { return !accessPathHidden(node, in: scene, covered: covered) }
+        if nativeDialogOwnsAccessibility(node) { return false }
         at = scene.parent(node)
       }
       return true
     }
     private func clearContainerElements(_ object: NSObject) {
+      // This scroller gives its list on request, so nothing in it is stale.
+      if #available(iOS 17.0, *), object is UIScrollView { return }
       guard containerAccess.remove(ObjectIdentifier(object)) != nil else { return }
       object.accessibilityElements = nil
       setAutomationElements(object, nil)
@@ -140,10 +147,15 @@ import UIKit
       let previous = presentedStates.updateValue(state, forKey: id) ?? 0
       var traits = role.access?.traits ?? role.traits(for: n.kind)
       traits.formUnion(stateTraits(state))
-      if n.flags & SceneFlag.disabled != 0 {
+      if n.flags & SceneFlag.disabled != 0 || scanDisabled(self, id, view) {
         traits.insert(.notEnabled)
       }
-      let passive = passiveGroup(id, in: snapshot)
+      if role == .option,
+        n.kind == SceneKind.button.rawValue || n.kind == SceneKind.pressable.rawValue
+      {
+        traits.insert(.button)
+      }
+      let passive = passiveGroup(id, in: snapshot, covered: coveredControllerRoots(self))
       if passive { traits.insert(.staticText) }
       lazy var name = snapshot.name(id)
       let rtl = n.flags & SceneFlag.layoutRtl != 0
@@ -211,15 +223,20 @@ import UIKit
     }
     /// The compiler hides the texts it joins into a group's name. A named group with nothing else
     /// to read is one item, because VoiceOver does not stop at an empty container.
-    private func passiveGroup(_ id: UInt32, in scene: Snapshot) -> Bool {
+    private func passiveGroup(
+      _ id: UInt32, in scene: Snapshot, covered roots: @autoclosure () -> Set<UInt32>?
+    ) -> Bool {
       func named(_ id: UInt32, _ role: SceneRole) -> Bool {
         role.access?.named == true && !scene.name(id).isEmpty
       }
       let role = scene.role(id)
       guard named(id, role), role.access?.element == false else { return false }
+      let covered = roots()
       var pending = scene.children(id)
       while let child = pending.popLast() {
-        guard accessExposed(child, in: scene), !nativeDialogOwnsAccessibility(child) else {
+        guard covered?.contains(child) != true, accessExposed(child, in: scene),
+          !nativeDialogOwnsAccessibility(child)
+        else {
           continue
         }
         if let view = views[child],
@@ -228,8 +245,12 @@ import UIKit
           return false
         }
         let role = scene.role(child)
+        let silentDivider =
+          role == .separator && accessState(child) & SceneState.valued == 0
+          && scene.name(child).isEmpty
         guard
-          role == .none || role == .list || role == .listitem
+          silentDivider || spokenByParagraph(self, child, false)
+            || role == .none || role == .list || role == .listitem
             || role.access?.element == false && !named(child, role)
         else { return false }
         pending.append(contentsOf: scene.children(child))
@@ -241,7 +262,8 @@ import UIKit
       return NumberFormatter.localizedString(
         from: NSNumber(value: accessValue(id)), number: .percent)
     }
-    func accessibleTree(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
+    func accessibleTree(_ root: UInt32?, forAutomation: Bool = false, inside: Bool = false) -> [Any]
+    {
       guard let snapshot = snapshot else { return [] }
       defer {
         refreshAccessActions(self)
@@ -295,6 +317,13 @@ import UIKit
           {
             return children()
           }
+          if !forAutomation, let port = scroller(id), role.access?.element != true,
+            !passiveGroup(id, in: snapshot, covered: covered)
+          {
+            listScroller(port, id)
+            if port.accessibilityViewIsModal { modal = port }
+            return children().isEmpty ? [] : [port]
+          }
           if role == .none {
             if let view = views[id],
               isNativeViewHook(self, view) || isSystemPicker(self, view)
@@ -305,7 +334,7 @@ import UIKit
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
               ?? children()
           }
-          let passive = passiveGroup(id, in: snapshot)
+          let passive = passiveGroup(id, in: snapshot, covered: covered)
           // A child can appear or leave without an update of the group's own view.
           if role.access?.element == false, let view = views[id],
             view.isAccessibilityElement != passive
@@ -366,6 +395,7 @@ import UIKit
             clearContainerElements(synthesized)
             element = synthesized
           }
+          if passive { return [element] }
           if forAutomation && role.hidesChildren {
             setAutomationElements(
               element, role.control ? children() : [], modal: modal as? NSObject)
@@ -380,6 +410,10 @@ import UIKit
           if forAutomation, views[id] == nil, !role.hidesChildren { return children() + [element] }
           return [element] + (role.hidesChildren ? [] : children())
         }
+      }
+      if inside, let root {
+        let content = accessContent(snapshot.children(root))
+        return modal.map { [$0] } ?? content
       }
       let content = accessContent(
         root.map { [$0] } ?? snapshot.all.filter { snapshot.parent($0) < 0 })
@@ -427,6 +461,7 @@ import UIKit
       let list = sequence(first: parent, next: \.superview).first {
         $0 === self || $0.isAccessibilityElement || $0.accessibilityContainerType != .none
           || $0.next is UIViewController
+          || $0 is UIScrollView && containerAccess.contains(ObjectIdentifier($0))
       }
       (element as? ListedElement)?.list = list ?? parent
       element.accessibilityContainer = parent
@@ -800,6 +835,7 @@ private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { fal
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
+@inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func refreshAccessActions(_: some UIView) {}
 @MainActor private func authoredValue(_: some UIView, _: UInt32) -> String? { nil }
 private func refreshAccessDetails(_: some UIView) {}

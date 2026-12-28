@@ -334,6 +334,7 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                 (package, name),
                 (local::clipboard::PACKAGE_ID, local::clipboard::CHANGES)
                     | (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (local::bluetooth::PACKAGE_ID, _)
                     | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
                     | (
                         local::language_model::PACKAGE_ID,
@@ -890,7 +891,7 @@ impl ModuleRequirements {
                                 pointer: pointer.into(),
                                 remedy: if browser && slice_name == local::webview::BROWSER {
                                     crate::module_targets::browser_refusal(target) + &kept
-                                } else if name == local::NOTIFICATIONS && matches!(slice_name, "badge" | "push") {
+                                } else if matches!((name, slice_name), (local::NOTIFICATIONS, "badge" | "push") | ("local/documents", "android")) {
                                     format!("Remove `{op}` from `{name}` on `{target}`. {reason}{kept}")
                                 } else {
                                     format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}{kept}")
@@ -919,7 +920,12 @@ impl ModuleRequirements {
                                         )
                                     }) =>
                             {
-                                check_temporary_files(issues, call, manifest, access);
+                                if access != "fs.read"
+                                    || targets != ["macos"]
+                                    || !local::permits_launch_file(manifest)
+                                {
+                                    check_temporary_files(issues, call, manifest, access);
+                                }
                             }
                             _ => check_grant(
                                 issues,
@@ -1013,7 +1019,9 @@ impl ModuleRequirements {
             }
             if android {
                 for permission in &row.android_permissions {
-                    if nonempty(&manifest["permissions"][permission]).is_none() {
+                    if Manifest::requires_android_permission(manifest, name, permission)
+                        && nonempty(&manifest["permissions"][permission]).is_none()
+                    {
                         issues.named(
                             "manifest-android-permission-missing",
                             format!("/permissions/{}", segment(permission)),

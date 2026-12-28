@@ -446,6 +446,36 @@ component App:
     }
 }
 
+#[cfg(exact_host_appkit)]
+#[test]
+fn appkit_passes_over_a_picker_that_is_no_file_input() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  action pick:
+    showPicker("clock")
+    showPicker("files")
+  view:
+    column:
+      input id="clock" type="time" aria-label="Time" testId="clock"
+      input id="files" type="file" aria-label="Documents" testId="files"
+      button "Open" press=pick testId="open"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let target = host.node("files");
+    host.apply(&Op::Press("open"));
+    assert!(host.engine.take_revision().unwrap().is_none());
+    let commands = host.engine.take_host_commands();
+    assert!(
+        matches!(&commands[..], [ShowPicker { id, .. }] if *id == target),
+        "{commands:?}"
+    );
+}
+
 #[test]
 fn local_id_focuses_back_from_the_second_entry() {
     use crate::failure_tests::{Host, Op};
@@ -615,4 +645,57 @@ component Entry(tag: string, remove: action()):
     host.apply(&Op::Present);
     let stale = host.engine.take_host_commands();
     assert_eq!((focus, stale), (vec![HostCommand::Focus(second)], vec![]));
+}
+
+#[cfg(exact_apple_motion)]
+#[test]
+fn only_the_committed_restore_skips_transitions() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state picked = false
+  state divisor = 0
+  action restore:
+    motion(transition="none")
+    picked = true
+  action refuse:
+    motion(transition="none")
+    divisor = 1 / divisor
+  action reset:
+    picked = false
+  view:
+    column:
+      button "Restore" press=restore testId="restore"
+      button "Reset" press=reset testId="reset"
+      button "Refuse" press=refuse testId="refuse"
+      text `${picked} ${divisor}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    for (id, expected) in [
+        ("restore", Some(true)),
+        ("restore", None),
+        ("reset", Some(false)),
+        ("restore", Some(true)),
+        ("refuse", None),
+        ("reset", Some(false)),
+    ] {
+        let node = host.node(id);
+        host.engine.post(Event::Press { node });
+        assert_eq!(host.engine.run() == Verdict::Accepted, id != "refuse");
+        let revision = host.engine.take_revision().unwrap();
+        assert_eq!(
+            revision.as_ref().map(|r| r.still_transitions),
+            expected,
+            "{id}"
+        );
+        if let Some(revision) = revision {
+            let h = revision.header;
+            let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+            assert_eq!(host.engine.acknowledge(shown), Verdict::Accepted);
+        }
+    }
 }

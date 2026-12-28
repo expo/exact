@@ -128,13 +128,15 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     use exact_core_link as link;
     use exact_core_plan::{
         native_tables, needs_date_picker, open_url_required, presentation, share_required,
-        vocab::StyleId,
+        show_file_required, vocab::StyleId,
     };
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"
     } else if !cfg!(exact_android_share) && share_required(plan) {
         "Android share requires --cfg exact_android_open_url --cfg exact_android_share"
+    } else if !cfg!(all(exact_android_open_url, exact_show_file)) && show_file_required(plan) {
+        "Android showFile requires --cfg exact_android_open_url --cfg exact_show_file"
     } else if !cfg!(exact_android_haptics) && exact_core_plan::haptic_commands_required(plan) {
         "Android haptic requires --cfg exact_android_haptics"
     } else if cfg!(target_os = "android")
@@ -241,6 +243,12 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "aria-keyshortcuts requires --cfg exact_native --cfg exact_android_shortcuts"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date and time inputs require --cfg exact_native --cfg exact_date_input"
+    } else if !(native && cfg!(all(exact_file_input, exact_file_cancel, exact_file_error)))
+        && exact_core_plan::needs_file_picker(plan)
+    {
+        "a file input requires --cfg exact_native --cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error"
+    } else if !(native && cfg!(exact_show_picker)) && exact_core_plan::uses_show_picker(plan) {
+        "showPicker requires --cfg exact_native --cfg exact_show_picker"
     } else if let Err(error) = link::check_android_commands(
         plan,
         cfg!(exact_field_commands),
@@ -277,6 +285,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android atomFaces require --cfg exact_native --cfg exact_inline_atoms"
     } else if !(native && cfg!(exact_atom_press)) && exact_core_plan::atom_press(plan) {
         "Android atompress requires --cfg exact_native --cfg exact_atom_press"
+    } else if !(native && cfg!(exact_markdown_field)) && link::plan_uses_markdown_field(plan) {
+        "Android markup in a textarea requires --cfg exact_native --cfg exact_markdown_field"
     } else if let Err(error) = link::check_canvas_atoms(plan, cfg!(exact_tier2_text)) {
         error
     } else if !(native && cfg!(exact_backdrop_blur)) && link::plan_uses_progressive_blur(plan) {

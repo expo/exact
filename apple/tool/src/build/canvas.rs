@@ -29,8 +29,10 @@ pub(super) struct Configuration {
     pub(super) app_secrets: bool,
     pub(super) button_hints: bool,
     pub(super) access_options: bool,
+    pub(super) list_rotors: bool,
     pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
+    pub(super) access_disabled: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
     pub(super) apple_backdrop: bool,
@@ -40,8 +42,11 @@ pub(super) struct Configuration {
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
+    pub(super) scroll_clip: bool,
+    pub(super) scroll_zoom: bool,
     pub(super) inset_clip: bool,
     pub(super) text_size_limit: bool,
+    pub(super) keyboard_context: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -128,8 +133,11 @@ impl Configuration {
             background_layers: resident || crate::selection::background_layers(plan),
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
+            scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
+            scroll_zoom: resident || exact_core_plan::max_zoom(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),
             text_size_limit: resident || exact_core_plan::text_size_limit(plan),
+            keyboard_context: resident || crate::selection::keyboard_context(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
@@ -156,8 +164,10 @@ impl Configuration {
             live_queries: false,
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
+            list_rotors: exact_core_plan::list_rotors(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
+            access_disabled: crate::selection::access_disabled(plan),
         }
     }
 
@@ -191,8 +201,10 @@ impl Configuration {
             self.markdown = true;
             self.button_hints = true;
             self.access_options = true;
+            self.list_rotors = true;
             self.accessibility_actions = true;
             self.access_focus = true;
+            self.access_disabled = true;
             self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))
@@ -316,12 +328,18 @@ impl Shim {
         } else {
             &["canvas-draw"]
         };
+        // Only the resident listener inspects Contract sources. A standalone app needs
+        // the input and clock exports without the listener's compiler dependency.
+        let support = match host {
+            Host::Resident(_) => ("exact-apple-development", "apple/development", features),
+            Host::Standalone { .. } => ("exact-apple-inputs", "apple/inputs", &[][..]),
+        };
         let generated = Generated {
             head: "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
                    [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n",
             crates: &[
                 ("exact-apple-session", "apple", session_features),
-                ("exact-apple-development", "apple/development", features),
+                support,
                 ("exact-engine-api", "engine/api", &[]),
                 ("exact-engine-carrier", "engine/carrier", &[]),
             ],
@@ -332,7 +350,7 @@ impl Shim {
             shim.join("link.rs"),
             format!(
                 r#"
-extern crate exact_apple_development;
+extern crate {};
 use std::ffi::c_void;
 use exact_apple_session::StyledMeasure;
 use exact_engine_api::Viewport;
@@ -348,6 +366,7 @@ pub unsafe extern "C" fn exact_host_canvas_session(
     )
 }}
 {}"#,
+                support.0.replace('-', "_"),
                 exact_engine_carrier::construct(&source),
                 queries.map(queries::open).unwrap_or_default()
             ),

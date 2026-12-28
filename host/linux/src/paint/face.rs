@@ -52,7 +52,21 @@ pub(super) fn face<const HARDWARE: bool>(
 ) -> Radii {
     let disabled = flags & flag::DISABLED != 0;
     let field = native_field.map(|(palette, _)| palette);
-    let colours = palette.face(kind == Kind::Field, field, disabled);
+    let mut colours = palette.face(kind == Kind::Field, field, disabled);
+    if cfg!(windows) && kind == Kind::Button && !disabled {
+        let style = view.companion.node(id).and_then(|meta| {
+            let index = usize::from(meta.button_style).checked_sub(1)?;
+            exact_schema::BUTTON_STYLES.get(index).copied()
+        });
+        if style == Some("bordered-prominent") {
+            use exact_scene::ColourRole::{AccentColor, AccentColorText};
+            if let (Some(fill), Some(text)) =
+                (palette.role(AccentColor), palette.role(AccentColorText))
+            {
+                colours = [fill, text, fill];
+            }
+        }
+    }
     let [ground, ink, edge] = colours.map(|colour| faded(colour, alpha));
     let frame = &mut out.frame;
     let grid = native.grid();
@@ -164,6 +178,22 @@ pub(super) fn face<const HARDWARE: bool>(
             {
                 finish::<HARDWARE>(frame, batch, native);
                 draw_face(frame, radii);
+            }
+            if kind == Kind::Switch {
+                let row = view.snapshot.row::<Authored>(id);
+                let on = row.is_some_and(|(row, _)| row.state & state::CHECKED != 0);
+                let track = bounds.inset([2; 4]);
+                let width = track.h.min(track.w / 2);
+                let x = track.x + if on { track.w - width } else { 0 };
+                let thumb = Rect::new(x, track.y, width, track.h);
+                let thumb = grid.rect(thumb.mirror(bounds, flags & flag::LAYOUTRTL != 0));
+                let corners = grid.radii([(width / 2, width / 2); 4]);
+                let queue = |quads: &mut Vec<Quad>| solid(quads, thumb, corners, clip, edge);
+                if !HARDWARE || !batch.as_deref_mut().is_some_and(queue) {
+                    finish::<HARDWARE>(frame, batch, native);
+                    frame.fill(thumb, corners, clip, edge);
+                }
+                return CONTROL_RADII;
             }
             let label = label(view.snapshot, id);
             #[cfg(feature = "artwork")]

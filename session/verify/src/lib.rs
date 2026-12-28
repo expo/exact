@@ -336,7 +336,8 @@ fn walked(
             let url = segments.collect::<Vec<_>>().join("/");
             let url = if r.notfound { unmatched.clone() } else { url };
             let name = plan.str(r.name).to_string();
-            Route { name, url, number }
+            let guard = plan.route_guards.iter().any(|g| g.redirect_to.0 + 1 == number);
+            Route { name, url, number, guard }
         })
         .collect();
     let mut roots = vec!["/".to_string()];
@@ -435,17 +436,28 @@ fn walked(
         options.wanted()?;
         replay::replay(sessions, (path, panics), &context, options.seed, |_| Ok(()))
     };
+    let mut props: Vec<Claim<String>> = vec![];
+    let table = exact_core_route::route_table(plan);
+    let mut tested = BTreeMap::new();
+    for test in &tests {
+        options.wanted()?;
+        let (claim, urls) = authored::check(test, sessions, walk_only && calls, &journal);
+        props.push(claim);
+        for route in urls.iter().filter_map(|url| table.matches(url)) {
+            tested.entry(route.name).or_insert(test.name.as_str());
+        }
+    }
     let urls = walk.urls.claim(&walk.walked, &replay, sessions, plan);
     let requests = walk.requests.claim(&walk, &replay, sessions, &context, calls);
     let single_results = walk.results.claim(&walk.walked, sessions, &context, calls);
-    let mut claims =
-        facts::claims(&walk, &routes, &replay, options, [urls, requests, single_results]);
+    let mut claims = facts::claims(
+        &walk,
+        (&routes, &tested),
+        &replay,
+        options,
+        [urls, requests, single_results],
+    );
     claims.push(facts::termination(termination, app, options.seed));
-    let mut props: Vec<Claim<String>> = vec![];
-    for test in &tests {
-        options.wanted()?;
-        props.push(authored::check(test, sessions, walk_only && calls, &journal));
-    }
     let left = !world.unanswered.is_empty();
     if left {
         let sources = Vec::from_iter(world.unanswered).join(", ");

@@ -64,7 +64,7 @@ impl Graph {
         let path = self.packages.get(&key)
             .filter(|path| path.file_name() == Some(OsStr::new(name)))
             .ok_or_else(|| format!(
-                "host.ios.widgetBundle.product names `{name}`. Use the exact name of a library under ios/SDK/ in a provider the app uses."
+                "host.ios.widgetBundle.product names `{name}`. Use the exact name of a library under apple/SDK/ or ios/SDK/ in a provider the app uses."
             ))?;
         Ok(Self {
             extension: true,
@@ -78,6 +78,25 @@ impl Graph {
     }
 
     pub(super) fn select(&mut self, provider: &Path) -> Result<(), String> {
+        self.select_packages(provider)?;
+        let shared = provider.with_file_name("apple");
+        if provider.ends_with("ios") || provider.ends_with("macos") {
+            self.select_packages(&shared)?;
+        }
+        for dir in [provider, &shared] {
+            for entry in fs::read_dir(dir).into_iter().flatten() {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                let name = path.file_name().unwrap().to_string_lossy();
+                if name.ends_with(".metal") && !name.starts_with('.') {
+                    reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
+                    self.shaders.insert(path);
+                }
+            }
+        }
+        self.resources(&provider.join("Resources"))
+    }
+
+    fn select_packages(&mut self, provider: &Path) -> Result<(), String> {
         for package in entries(&provider.join("SDK"))? {
             let manifest = package.join("Package.swift");
             let name = package.file_name().unwrap().to_string_lossy();
@@ -89,17 +108,7 @@ impl Graph {
                 format!("{} needs SDK/<LibraryName>/Package.swift", provider.display()));
             unique(&mut self.packages, &package, "Swift package")?;
         }
-        for dir in [provider, &provider.with_file_name("apple")] {
-            for entry in fs::read_dir(dir).into_iter().flatten() {
-                let path = entry.map_err(|e| e.to_string())?.path();
-                let name = path.file_name().unwrap().to_string_lossy();
-                if name.ends_with(".metal") && !name.starts_with('.') {
-                    reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
-                    self.shaders.insert(path);
-                }
-            }
-        }
-        self.resources(&provider.join("Resources"))
+        Ok(())
     }
 
     /// Compile the library that `makeDefaultLibrary()` opens.
@@ -191,8 +200,8 @@ impl Graph {
         ctx: &Build<'_>,
         lock: &Path,
         links: &mut Vec<String>,
-    ) -> Result<Vec<String>, String> {
-        return_if!(self.packages.is_empty() => Ok(vec![]));
+    ) -> Result<(Vec<String>, Vec<String>), String> {
+        return_if!(self.packages.is_empty() => Ok(Default::default()));
         let root = ctx.out.join("AppSDK");
         let sources = root.join("Sources/ExactAppSDK");
         fs::create_dir_all(&sources).map_err(|e| e.to_string())?;
@@ -295,7 +304,7 @@ let package = Package(
         // Older SwiftPM engines still build Swift products but emit no import graph.
         if !swift_build {
             self.resources(&bin)?;
-            return Ok(search);
+            return Ok((search, vec![]));
         }
         let pif = root.join(".build/manifest.pif");
         let manifest = fs::read(&pif).map_err(|e| {
@@ -304,7 +313,7 @@ let package = Package(
                 pif.display()
             )
         })?;
-        imports(
+        let plugins = imports(
             self,
             &root.join(".build"),
             arch,
@@ -321,7 +330,7 @@ let package = Package(
                 pif.display()
             )
         })?;
-        Ok(search)
+        Ok((search, plugins))
     }
 }
 
@@ -381,6 +390,42 @@ struct Properties {
     build_settings: BTreeMap<String, serde_json::Value>,
 }
 
+impl Configuration {
+    // A host tool can implement macros or do unrelated build work. Only Swift Build's
+    // macro setting identifies a plugin. Its dependencies stay on the build Mac.
+    fn macro_plugin(&self, bin: &Path, plugins: &mut Vec<String>) -> Result<(), String> {
+        let Some(names) = self
+            .build_settings
+            .get("SWIFT_IMPLEMENTS_MACROS_FOR_MODULE_NAMES")
+        else {
+            return Ok(());
+        };
+        let modules = Vec::<&str>::deserialize(names).map_err(|e| e.to_string())?;
+        let name = self
+            .build_settings
+            .get("TARGET_NAME")
+            .and_then(|v| v.as_str())
+            .ok_or("missing SwiftPM macro target name")?;
+        reject_if!(Path::new(name).file_name() != Some(OsStr::new(name)) || name.contains('#') =>
+            "invalid SwiftPM macro target {name:?}");
+        let path = bin.with_file_name("Release").join(name);
+        reject_if!(path.is_symlink() || !path.is_file() =>
+            "missing SwiftPM host macro {}. Rebuild the package with Swift Build.",path.display());
+        for module in modules {
+            reject_if!(module.is_empty() || !module.chars().all(|c| c.is_alphanumeric() || c == '_') =>
+                "invalid SwiftPM macro module {module:?}");
+            append_once(
+                plugins,
+                &[
+                    "-load-plugin-executable",
+                    &format!("{}#{module}", path.display()),
+                ],
+            );
+        }
+        Ok(())
+    }
+}
+
 fn imports(
     graph: &mut Graph,
     build: &Path,
@@ -390,7 +435,8 @@ fn imports(
     bin: &Path,
     search: &mut Vec<String>,
     links: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
+    let mut plugins = vec![];
     let (platform, environment, destination) = match sdk {
         "macosx" => ("macos", None, "macos"),
         "iphoneos" => ("ios", None, "ios"),
@@ -437,6 +483,13 @@ fn imports(
         if target.product_type_identifier.as_deref()
             == Some("com.apple.product-type.tool.host-build")
         {
+            if let Some(config) = target
+                .build_configurations
+                .iter()
+                .find(|c| c.name == "Release")
+            {
+                config.macro_plugin(bin, &mut plugins)?;
+            }
             continue;
         }
         for dep in target.dependencies.iter().rev() {
@@ -484,7 +537,7 @@ fn imports(
 
         graph.binary(path, build, arch, platform, environment)?;
     }
-    Ok(())
+    Ok(plugins)
 }
 
 fn append_once(args: &mut Vec<String>, group: &[&str]) {
@@ -558,7 +611,8 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
     let pif = br#"[
       {"type":"target","contents":{
         "guid":"PACKAGE-TARGET:ExactAppSDK",
-        "dependencies":[{"guid":"macro","platformFilters":[]}],
+        "dependencies":[{"guid":"tool","platformFilters":[]},
+          {"guid":"macro","platformFilters":[{"platform":"ios"}]}],
         "buildConfigurations":[{"name":"Release","impartedBuildProperties":{"buildSettings":{
           "HEADER_SEARCH_PATHS":["$(inherited)", "/package/C API", "/package/C API"],
           "OTHER_SWIFT_FLAGS":["-I/host/include","-I/host/include","-Xcc","-DPRIVATE","-load-plugin-executable","tool"],
@@ -572,23 +626,42 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
       }},
       {"type":"target","contents":{
         "buildPhases":[{"type":"com.apple.buildphase.shellScript"}],
-        "guid":"macro","productTypeIdentifier":"com.apple.product-type.tool.host-build",
+        "guid":"tool","productTypeIdentifier":"com.apple.product-type.tool.host-build",
         "dependencies":[{"guid":"host-only","platformFilters":[]}],"buildConfigurations":[]
+      }},
+      {"type":"target","contents":{
+        "guid":"macro","productTypeIdentifier":"com.apple.product-type.tool.host-build",
+        "dependencies":[{"guid":"host-only","platformFilters":[]}],
+        "buildConfigurations":[{"name":"Release","impartedBuildProperties":{"buildSettings":{}},
+          "buildSettings":{"TARGET_NAME":"WordMacro","SWIFT_IMPLEMENTS_MACROS_FOR_MODULE_NAMES":["WordMacro"]}}]
       }}
     ]"#;
-    let bin = Path::new("out/Products/Release-iphoneos");
+    let out = tempfile::tempdir().unwrap();
+    let host = out.path().join("Products/Release");
+    fs::create_dir_all(&host).unwrap();
+    let plugin = host.join("WordMacro");
+    fs::write(&plugin, []).unwrap();
+    let bin = out.path().join("Products/Release-iphoneos");
+    let mut graph = Graph::default();
     let (mut search, mut links) = (vec![], vec![]);
-    imports(
-        &mut Graph::default(),
-        Path::new("out"),
+    let plugins = imports(
+        &mut graph,
+        out.path(),
         "arm64",
         pif,
         "iphoneos",
-        bin,
+        &bin,
         &mut search,
         &mut links,
     )
     .unwrap();
+    assert_eq!(
+        plugins,
+        [
+            "-load-plugin-executable",
+            &format!("{}#WordMacro", plugin.display())
+        ]
+    );
     assert_eq!(search, ["-Xcc", "-I/package/C API"]);
     assert_eq!(
         links,
@@ -596,8 +669,8 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
     );
 
     let (mut search, mut links) = (vec![], vec![]);
-    imports(
-        &mut Graph::default(),
+    let plugins = imports(
+        &mut graph,
         Path::new("out"),
         "arm64",
         pif,
@@ -607,6 +680,7 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
         &mut links,
     )
     .unwrap();
+    assert!(plugins.is_empty());
     assert_eq!(
         search,
         ["-Xcc", "-I/package/C API", "-Xcc", "-I/host/include"]
@@ -811,7 +885,7 @@ targets:[.binaryTarget(name:"Tiles",path:"Tiles.xcframework"),
             "-o",
             exe.to_str().unwrap(),
         ]);
-        let search = graph.build(&ctx, &root.join("Package.resolved"), &mut args)?;
+        let (search, _) = graph.build(&ctx, &root.join("Package.resolved"), &mut args)?;
         args.extend(search);
         graph.link(&resources, triple, &mut args)?;
         assert!(resources.join("Maps_Maps.bundle").is_dir());
@@ -852,4 +926,22 @@ targets:[.binaryTarget(name:"Tiles",path:"Tiles.xcframework"),
         }
     }
     Ok(())
+}
+
+#[test]
+fn shared_and_destination_products_must_be_distinct() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for dir in ["apple", "ios"] {
+        let package = root.join(dir).join("SDK/Lexicon");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("Package.swift"), "").unwrap();
+    }
+    let mut graph = Graph::default();
+    graph.select(&root.join("macos")).unwrap();
+    assert!(graph.has_packages());
+    let error = Graph::default().select(&root.join("ios")).unwrap_err();
+    for dir in ["apple", "ios"] {
+        assert!(error.contains(&format!("{dir}/SDK/Lexicon")), "{error}");
+    }
 }

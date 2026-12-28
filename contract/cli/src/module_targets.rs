@@ -15,8 +15,10 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod compiled;
 mod refusals;
 mod web_provider;
+use compiled::{compiled_calls, compiled_events, declares_call, declares_event};
 pub use refusals::*;
 use web_provider::select_web_provider;
 pub(crate) use web_provider::source_web_providers;
@@ -252,12 +254,41 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
+pub(crate) fn detent_change_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    let event = exact_plan::EventKind::ExactDetentChange;
+    if target == "ios" || !plan.handlers.iter().any(|h| h.event == event) {
+        return None;
+    }
+    let span = map
+        .and_then(|map| map.parts().0.binding_spans.as_ref())
+        .and_then(|spans| {
+            spans
+                .events
+                .iter()
+                .find_map(|(&(_, kind), &span)| (kind == event as u32).then_some(span))
+        })
+        .unwrap_or_default();
+    Some(name_error("route-detent-target", format!("Remove -exact-detent-change on {target} and display the requested stop or use responsive layout."), span))
+}
+
 pub(crate) fn check_target(
     plan: &Plan,
     target: &str,
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = detent_change_refusal(plan, target, None) {
+        return Err(vec![error]);
+    }
+    if !plan.route_sheet_placements.is_empty() {
+        if let Some(error) = placement_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if !plan.route_form_widths.is_empty() {
         if let Some(error) = form_width_refusal(target, Span::default()) {
             return Err(vec![error]);
@@ -318,7 +349,12 @@ fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
 }
 
 pub(crate) const RESTORE_REMEDY: &str =
-    "`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.";
+    "`restore` requires the web, macOS, iOS, iPadOS, Android or Linux. Use ordinary `state` for local values on this host.";
+
+/// Whether `target` admits a root state that says `restore`.
+pub(crate) fn restores(target: &str) -> bool {
+    matches!(target, "web" | "ios" | "macos" | "android" | "linux")
+}
 
 fn check_target_with(
     plan: &Plan,
@@ -327,7 +363,7 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
-    if plan.has_restoration_state() && !matches!(target, "ios" | "macos") {
+    if plan.has_restoration_state() && !restores(target) {
         return Err(vec![name_error(
             "lower-window-restore",
             RESTORE_REMEDY.into(),
@@ -341,6 +377,11 @@ fn check_target_with(
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
+    if exact_core_plan::lists::uses_menu(plan) {
+        if let Some(error) = list_menu_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
     }
     if plan.pane_slots().next().is_some() {
         let names = "`showPane`, `hidePane` and `paneHidden`";
@@ -422,7 +463,7 @@ fn check_target_with(
                 }
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
-                } else if pkg == local::NOTIFICATIONS && package_reason.is_none() && matches!(slice, "badge" | "push") {
+                } else if package_reason.is_none() && matches!((pkg, slice), (local::NOTIFICATIONS, "badge" | "push") | ("local/documents", "android")) {
                     format!("Remove `{}` from `{pkg}` on `{target}`. {why}", name.declared)
                 } else if package_reason.is_some() {
                     let names = || {
@@ -696,102 +737,6 @@ pub(crate) fn operation_owner(substitute: &str) -> Option<String> {
 
 fn owner_of(substitute: &Value) -> Option<String> {
     substitute["owner"].as_str().map(str::to_owned)
-}
-
-struct CompiledCall<'a> {
-    package: &'a str,
-    operation: &'a str,
-    /// The plan row's kind: a `send`, or else a `source`.
-    send: bool,
-    owner: Option<String>,
-    schema: Option<&'a str>,
-}
-
-fn compiled_calls(plan: &Plan) -> impl Iterator<Item = CompiledCall<'_>> {
-    // Legacy packages also emit sibling signatures for their substitutes.
-    // Resources, route lists and sends name their sources. Lowering marks
-    // checked unit effects because their opcode is shared with host commands.
-    let legacy_sources = std::cell::LazyCell::new(|| {
-        plan.resources
-            .iter()
-            .map(|resource| resource.source)
-            .chain(plan.routes.iter().map(|route| route.pages))
-            .chain(
-                plan.actions
-                    .iter()
-                    .flat_map(|action| exact_plan::bytecode::instructions(plan.code(action.body)))
-                    .flatten()
-                    .filter_map(|instruction| match instruction.op {
-                        Opcode::Send => Some(StrId(instruction.args[1] as u32)),
-                        _ => None,
-                    }),
-            )
-            .collect::<BTreeSet<_>>()
-    });
-    plan.modules.iter().filter_map(move |module| {
-        let schema = plan
-            .str(module.request)
-            .strip_prefix("schema:")
-            .and_then(|request| request.split_once(':').map(|(_, digest)| digest));
-        let source = plan.sources[module.source.0 as usize].name;
-        let substitute: Value =
-            serde_json::from_str(plan.str(module.substitute)).unwrap_or_default();
-        (schema.is_some()
-            || legacy_sources.contains(&source)
-            || substitute["compiledEffect"] == true)
-            .then(|| CompiledCall {
-                package: plan.str(module.package),
-                operation: plan.str(module.declared),
-                send: module.send,
-                owner: owner_of(&substitute),
-                schema,
-            })
-    })
-}
-
-struct CompiledEvent<'a> {
-    package: &'a str,
-    name: &'a str,
-    raised: &'a str,
-    hold: u32,
-    budget: u32,
-}
-
-fn compiled_events(plan: &Plan) -> impl Iterator<Item = CompiledEvent<'_>> {
-    plan.module_events.iter().map(|event| CompiledEvent {
-        package: plan.str(event.package),
-        name: plan.str(event.declared),
-        raised: plan.str(event.raised),
-        hold: event.hold,
-        budget: event.budget,
-    })
-}
-
-/// Whether a declaration declares this compiled call. A schema call names
-/// its schema's digest; a legacy one needs the declaration's own entry of
-/// the row's kind, a `send` for a send and a `source` for a source.
-fn declares_call(declaration: &Value, call: &CompiledCall<'_>) -> bool {
-    let kind = if call.send { "send" } else { "source" };
-    call.schema.is_some()
-        || declaration["names"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|entry| entry[kind] == call.operation)
-}
-
-/// Whether a declaration's own entry compiles to this event row.
-fn declares_event(declaration: &Value, event: &CompiledEvent<'_>) -> bool {
-    declaration["names"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|entry| {
-            entry["event"] == event.name
-                && entry["raised"] == event.raised
-                && entry["hold"].as_u64() == Some(event.hold.into())
-                && entry["budget"].as_u64().unwrap_or(0) == u64::from(event.budget)
-        })
 }
 
 pub(crate) fn portable_path(path: &Path) -> String {

@@ -7,12 +7,18 @@ impl Packages {
         ctx: &Build<'_>,
         mode: Composition<'_>,
         search: &[String],
+        plugin_inputs: &str,
     ) -> Result<Vec<(&Provider, Vec<PathBuf>)>, String> {
         let mut inputs = Vec::with_capacity(self.providers.len());
         for provider in &self.providers {
             let name = &provider.module;
             let glue = ctx.out.join(format!("{name}Bindings.swift"));
-            fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
+            if plugin_inputs.is_empty() {
+                fs::write(&glue, &provider.bindings)
+            } else {
+                fs::write(&glue, format!("{}{plugin_inputs}", provider.bindings))
+            }
+            .map_err(|e| e.to_string())?;
             let mut files = provider.sources.clone();
             if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
             {
@@ -29,7 +35,7 @@ impl Packages {
         }
         #[cfg(target_os = "macos")]
         if let Some(dir) = self.editor.as_deref() {
-            editor::export(dir, ctx, mode, &self.providers, search)?;
+            editor::export(dir, ctx, mode, self, search)?;
         }
         Ok(inputs)
     }

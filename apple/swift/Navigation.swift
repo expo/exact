@@ -287,8 +287,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modalController.view = content
     controllers[entry.visit] = modalController
     content.backgroundColor =
-      routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
-      ?? .systemBackground
+      sheetMaterial(self, entry.node)
+      ? .clear
+      : routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
+        ?? .systemBackground
     routeTransition(self, entry, modalController)
     return modalController
   }
@@ -536,6 +538,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         let top = item.entries.last, controllers[top.visit]?.isViewLoaded == true
       else { continue }
       if let root = item.entries.first, let sheet = nav.sheetPresentationController {
+        reportSelectedStop(self, root, sheet)
         let result = reportSheetInteraction(self, root, sheet)
         guard accepted(result) else { break }
         if result > 0 { changed = true }
@@ -1327,6 +1330,9 @@ private func flySharedElements(_: some UIView, _: UINavigationController) {}
 @MainActor private func refreshSystemBars<T: UIView>(_: T) {}
 private func routeSheetOptions(_: some UIView, _: ExactSceneEntry, _: UISheetPresentationController)
 {}
+private func reportSelectedStop(
+  _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
+) {}
 private func reportSheetInteraction(
   _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
 ) -> Int32 { 0 }
@@ -1380,3 +1386,5 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 }
 
 @MainActor private func interruptPointer(_: some AnyObject) {}
+
+private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }

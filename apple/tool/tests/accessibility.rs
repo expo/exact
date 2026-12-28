@@ -146,6 +146,27 @@ fn forma_accent_tints_native_controls() -> Result<()> {
     device.delete()
 }
 
+// LLP 1172.020 E3
+#[test]
+#[ignore = "drags a slider and samples the controls that it recolours on a simulator"]
+fn an_accent_that_follows_a_dial_tints_native_controls() -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = root().join("apple/tool/tests/accessibility/accent_dial/app.contract");
+    let product = build::build_app_core_from(options, "accent-dial", &source)?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("accent-dial-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/accent_dial/Observe.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "AccentDial")?;
+    device.delete()
+}
+
 #[test]
 #[ignore = "taps a grouped setting through its label and its UIKit control"]
 fn setting_labels_activate_native_controls() -> Result<()> {
@@ -453,6 +474,33 @@ fn native_editors_keep_their_descriptions() -> Result<()> {
     device.delete()
 }
 
+#[test]
+#[ignore = "searches UIKit's custom rotor on a simulator"]
+fn rotor_follows_current_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor")?,
+        serde_json::json!([
+            {"next":"B","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches from a pushed page and a presented sheet on a simulator"]
+fn rotor_follows_the_presentation() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-pages")?,
+        serde_json::json!([
+            {"name":"Page","next":true,"previous":true},
+            {"name":"Sheet","next":true,"previous":true},
+        ])
+    );
+    Ok(())
+}
+
 /// Runs the checks of one fixture in its app, and gives what they recorded.
 fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     let product = build::build_app_core_from(
@@ -462,11 +510,23 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
             reference: false,
         },
         app,
-        &root().join(format!("apple/tool/tests/accessibility/{app}.contract")),
+        &root().join(if app == "a-rotor" {
+            "apps/apple-list/a-rotor.contract".to_owned()
+        } else {
+            format!("apple/tool/tests/accessibility/{app}.contract")
+        }),
     )?;
     let mut device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
     let report = device.install(&product).and_then(|()| {
         let arguments = ["--accessibility-suite", &format!("--{app}")];
+        if app == "collection-items" {
+            let seed = [arguments, ["--applier-seed", "tab-without-selected"]].concat();
+            let without_selection = device.launch_once(&product, "accessibility.json", &seed)?;
+            assert_eq!(
+                without_selection["steps"][0]["selected"],
+                serde_json::json!([])
+            );
+        }
         device.launch_once(&product, "accessibility.json", &arguments)
     });
     device.delete()?;
@@ -474,6 +534,16 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     eprintln!("{report}");
     assert_eq!(report["failures"], serde_json::json!([]), "{report}");
     Ok(report["steps"].clone())
+}
+
+#[test]
+#[ignore = "activates a list box option through UIKit on a simulator"]
+fn collection_items_expose_their_names_states_and_press() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("collection-items")?,
+        serde_json::json!([{"selected":["Banana"]}, {"selected":["Cherry"]}])
+    );
+    Ok(())
 }
 
 #[test]

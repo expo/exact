@@ -11,6 +11,8 @@ pub(crate) enum NavPlace {
     /// No navigation root encloses it.
     #[default]
     Outside,
+    /// A manual stack can name a Back control without putting a key on its root.
+    ManualStack,
     /// A root's child: the tags from the root down and any possible tab links.
     RootChild(Vec<String>, Vec<Expr>),
     /// A child of a root that holds tabs, whose routes are its tabpanels'
@@ -242,6 +244,18 @@ impl NavPlace {
                     .map_or(span, |a| a.span),
             );
         }
+        if let Some(a) = (attrs.iter().find(|a| a.name == "navigationBackDisplay")).filter(|_| {
+            !root
+                && !self.is_route(attrs)
+                && !(matches!(self, Self::Outside) && has("navigationBack"))
+                && !(matches!(self, Self::ManualStack) && has("navigationKey"))
+        }) {
+            return err(
+                "lower-route-bar",
+                "`navigationBackDisplay` belongs on a route or the navigation root. Move it to the keyed screen inside the stack or to the root for all pushed screens",
+                a.span,
+            );
+        }
         // Only a route is presented, or the list of a `select` (`controls::pushed_select`). A
         // form drawn in place with no `navigationKey` would put its header under the status
         // bar, where its buttons get no touches.
@@ -260,6 +274,15 @@ impl NavPlace {
                 format!("`navigationPresentation` is on a `{tag}` with no `navigationKey`, which is no route, so no host presents it: it is drawn in place, and on iOS what it draws at the screen's top sits under the status bar, where its buttons get no touches. A sheet is a route: write `navigationKey` (the entry's id, `${{e.id}}`) and `navigationPresentation` on the stack's child that draws this; or pass the id into this component and write `navigationKey` here beside it (`contract vocab edit-sheet`)"),
                 a.span,
             );
+        }
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-detent-change") {
+            if !self.is_route(attrs) {
+                return err(
+                    "lower-attr-value",
+                    "Put -exact-detent-change on the keyed root of a sheet route",
+                    a.span,
+                );
+            }
         }
         let selection = attrs.iter().find(|a| a.name == "navigationSelectedDetent");
         if let Some(a) = attrs.iter().find(|a| a.name == "navigationDetentRequest") {
@@ -382,7 +405,7 @@ impl NavPlace {
                         span,
                     )
                 }
-                NavPlace::Outside => return Ok(NavPlace::Outside),
+                NavPlace::Outside | NavPlace::ManualStack => return Ok(NavPlace::Outside),
                 _ => {
                     return Ok(NavPlace::InRoute {
                         scroll: check_scroll(tag, attrs, children)?,
@@ -438,6 +461,8 @@ impl NavPlace {
                 scroll: scroll.clone(),
                 cover_sides: *cover_sides || attrs.iter().any(covers_sides),
             },
+            NavPlace::Outside if has("navigationBack") => NavPlace::ManualStack,
+            NavPlace::ManualStack => NavPlace::ManualStack,
             NavPlace::Outside => NavPlace::Outside,
         })
     }

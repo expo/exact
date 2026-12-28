@@ -974,6 +974,7 @@ fn a_flexible_row_under_items_that_span_it_follows_edits() {
     high.min_size[1] = px(260.);
     let mut low = at([[2, 3], [2, 3]]);
     low.overflow = [Overflow::Hidden; 2];
+    let no_height = Edit::Style(0, sized(&grid, LengthValue::Auto));
     let edits = [
         Edit::Text(2, 90),
         Edit::Text(4, 400),
@@ -992,6 +993,62 @@ fn a_flexible_row_under_items_that_span_it_follows_edits() {
         Edit::Style(5, over()),
         Edit::Style(0, grid),
         Edit::Text(10, 3),
+    ];
+    assert_fresh(page.clone(), &edits);
+    let edits: Vec<_> = std::iter::once(no_height).chain(edits).collect();
+    assert_fresh(page, &edits);
+}
+
+/// The one flexible row of a grid that a column makes higher follows edits, also where the content
+/// outgrows the least height of the column, or a greatest height cuts it.
+#[test]
+fn a_row_that_fills_a_height_from_a_column_follows_edits() {
+    use GridTrackSize::{Auto, Fr};
+    let column = |least: f32, most: LengthValue| {
+        let mut s = style(Display::Flex);
+        s.flex_direction = FlexDirection::Column;
+        (s.min_size[1], s.max_size[1]) = (px(least), most);
+        s
+    };
+    let mut grid = style(Display::Grid);
+    grid.grid.rows = vec![Auto, Fr(1.), Auto];
+    (grid.flex_grow, grid.flex_shrink) = (1., 1.);
+    grid.min_size[1] = px(0.);
+    let half = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        ..style(Display::Block)
+    };
+    let holder = |s| node(s, vec![text(style(Display::Block), 3)]);
+    // 0 column > 1 text, 2 grid > 3 head > 4, 5 middle > 6, 7 end > 8
+    let page = node(
+        column(300., LengthValue::Auto),
+        vec![
+            text(style(Display::Block), 5),
+            node(
+                grid,
+                vec![
+                    holder(style(Display::Block)),
+                    holder(style(Display::Block)),
+                    holder(style(Display::Block)),
+                ],
+            ),
+        ],
+    );
+    let edits = [
+        Edit::Text(6, 60),
+        Edit::Text(1, 200),
+        Edit::Text(6, 900),
+        Edit::Text(4, 90),
+        Edit::Style(0, column(300., px(320.))),
+        Edit::Text(8, 80),
+        Edit::Text(6, 4),
+        Edit::Style(5, half),
+        Edit::Text(1, 2),
+        Edit::Style(0, column(420., LengthValue::Auto)),
+        Edit::Text(4, 2),
+        Edit::Style(5, style(Display::Block)),
+        Edit::Style(0, column(0., LengthValue::Auto)),
+        Edit::Text(8, 3),
     ];
     assert_fresh(page, &edits);
 }
@@ -1027,5 +1084,28 @@ fn rows_above_a_maximum_height_follow_what_reads_them() {
                 Edit::Style(k, square(px(0.))),
             ],
         );
+    }
+}
+
+/// 0 page > 1 grid > { 2, 3, 4 texts, more texts }. Text 4 is as high as its row after each edit.
+/// With a percentage `min-height` it lets the row begin lower, so that three rows share the free
+/// space in two rounds, and the first two get other parts of an odd number of units.
+#[test]
+fn rows_share_the_free_space_anew_when_an_item_loses_its_minimum_height() {
+    let length = |v| GridTrackSize::Length(px(v));
+    let grows = GridTrackSize::MinMax(Box::new((length(0.), length(200.))));
+    for (height, more) in [(100., 2), (102., 1), (103., 2)] {
+        let mut grid = sized(LengthValue::Auto, px(height));
+        grid.display = Display::Grid;
+        grid.grid.columns = vec![length(40.)];
+        grid.grid.rows = vec![grows.clone(), grows.clone()];
+        let texts = vec![text(style(Display::Block), 1); 3 + more];
+        let page = node(style(Display::Block), vec![node(grid, texts)]);
+        let mut bare = style(Display::Block);
+        bare.leaf_sizing = LeafSizing::BlockText;
+        let mut full = bare.clone();
+        full.min_size[1] = LengthValue::Percent(1.);
+        let edits = [&full, &bare, &full, &bare].map(|s| Edit::Style(4, s.clone()));
+        assert_fresh(page, &edits);
     }
 }

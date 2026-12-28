@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 28 standard packages, named `@exact/<name>`. Their
+Exact includes 29 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -27,7 +27,8 @@ a host that cannot link these providers.
   apps without an account collection, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. Android can also mark a copy as sensitive, and iOS
+  with `clipboardKinds`. The same Android and Linux apps can copy a picture
+  with `writeImage`. Android can also mark a copy as sensitive, and iOS
   can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
@@ -50,7 +51,7 @@ a host that cannot link these providers.
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections, Linux apps and installed
   web apps can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
-- Standalone iOS and Android apps without collections, and web apps, can scan
+- Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS and Android apps without collections, and web apps, can read
@@ -104,8 +105,9 @@ Check each package's entry for browser requirements.
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
+| [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
-| [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
+| [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl`, `writeImage` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
@@ -131,13 +133,14 @@ Check each package's entry for browser requirements.
 
 Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
-`Viewfinder` from `@exact/media`, the iOS, Android and web `barcode-scanner`
+`Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `hingeChanges` stream from
-`@exact/sensors`, the `clipboardKinds` stream from
+`@exact/sensors`, the `state`, `scan` and `notifications` streams from
+`@exact/bluetooth`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
@@ -163,8 +166,8 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -470,12 +473,12 @@ scope a standard package grant to an origin.
 
 ### `@exact/barcode-scanner`
 
-On iOS, Android and the web, `barcode-scanner` shows the picture of a camera
+On iOS, macOS, Android and the web, `barcode-scanner` shows the picture of a camera
 and reports the codes in it. Other targets refuse the package by name.
 
 In `app.json`, add the package and the grant, and say why the app uses the
-camera. iOS shows its text when it asks for permission. Android asks in words
-of its own, and `exact check android` requires the text under `permissions`.
+camera. iOS and macOS show that text when they ask for permission. Android
+asks in words of its own, and `exact check android` requires the text under `permissions`.
 For the web, also run `npm install zxing-wasm@3.1.9` in the app.
 
 ```json
@@ -549,8 +552,12 @@ picture: the first corner of a code that is upside down is at the bottom right.
 Coordinates are CSS pixels from the top left corner of the view. The picture of
 the front camera is mirrored, because people expect a mirror. The box and the
 corners follow the mirrored picture, so a frame that you draw with them lies
-over the code. On the web, only `facing="user"` mirrors the picture. A webcam
-that stands in for the back camera shows it as it is.
+over the code. On a Mac, the scanner looks for the requested direction among
+built-in, external and Continuity cameras. If a Mac camera reports no position,
+the scanner mirrors it like a front camera even when you ask for
+`facing="environment"`. Hiding, closing or minimizing the window stops the
+camera. On the web, only `facing="user"` mirrors the picture. A webcam that
+stands in for the back camera shows it as it is.
 
 An `ean_13` code that starts with `0` is also a UPC-A code. It arrives as
 `upc_a` with 12 digits when `formats` includes `upc_a`, and otherwise as
@@ -562,7 +569,7 @@ shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 camera, as in the iOS simulator) or `failed` (the camera did not start, it
 stopped, or it can read none of the `formats`). The camera is then off. Change
 `active` or `facing` to try again. On the web, returning to the tab or to the
-view does not ask again. After `denied`, iOS does not ask again.
+view does not ask again. After `denied`, iOS and macOS do not ask again.
 Android asks again when `active` next becomes `true`, unless the person has
 refused for good. The person can then allow the camera in Settings. Offer a
 text field for the code in these cases.
@@ -573,7 +580,7 @@ text field for the code in these cases.
 
 `getSupportedFormats` lists the formats that the device can read, with the
 names above. Read it with a resource. It needs no grant, does not start the
-camera and works without the view. All three hosts read all 13 today.
+camera and works without the view. All four hosts list all 13 formats.
 An iOS app with collections or Canvas drawers in `data/` cannot call it, and
 `exact check` says so.
 
@@ -614,6 +621,23 @@ name the package in `app.json`:
 `"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
 files.
 
+### `@exact/bluetooth`
+
+In a standalone iOS or Android app without collections, grant
+`device.bluetooth` and explain the permissions. Call `requestBluetooth()`
+from a press. Read `state()` for availability and `scan(services=["180D"])`
+for nearby devices. An empty filter fails with `InvalidServices`.
+
+Read `notifications(device, service, characteristic)` with named arguments
+to connect and subscribe. Each packet has a sequence number and a hex value.
+Use `write` with the same arguments and a hex `value` for an acknowledged
+write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
+
+| Operation | Options | Result |
+|---|---|---|
+| `requestBluetooth` | none | `bool` |
+| `write` | `device: string`, `service: string`, `characteristic: string`, `value: string` (hex) | `bool` |
+
 ### `@exact/calls`
 
 Ring an iPhone app for an incoming call, also when the app is not running.
@@ -652,6 +676,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
+Android, Linux and the web support `writeImage`.
 On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -664,8 +689,19 @@ be present and it has no effect. For other restrictions, see
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
+| `writeItems` | `items: ClipboardItem[]` | `bool` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
+| `writeImage` | `source: string` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
+
+On iOS and macOS, import `writeItems` and `ClipboardItem` from
+`"@exact/clipboard"` and declare `mutation copied as shape bool`. In a
+button action, use `send copied = writeItems(items=items)` to copy 1 to 256
+items in order. Each `ClipboardItem` has three strings. Other apps receive
+only its nonblank `text`. The session keeps its `type` and `data` private.
+Start the type with `x-exact/`, followed by one or more ASCII letters,
+digits or characters from `-._+`, as in `x-exact/card`. All fields together
+can occupy at most 1 MiB in UTF-8. On other hosts, use `copyText`.
 
 The [`clipboardKinds` stream](#show-paste-only-when-it-can-paste) follows
 the kinds of content on the clipboard. It needs no grant.
@@ -706,10 +742,18 @@ for more than 1 MiB of text.
 | Android 12 and later | A notice that the app pasted from the clipboard |
 | Web | A question or a paste button, as the browser decides |
 
-If the person does not allow it, the call fails and `failure(pasted)?.code` is
-`PermissionDenied` on iOS and macOS, and `PERMISSION_DENIED` on the web. On
-Linux, a read fails after five seconds when the app that copied the text does
-not answer, and the app can open a dialog, copy or read again meanwhile.
+If the person denies a read, `failure(pasted)?.code` is `PermissionDenied`
+on iOS, macOS and the web. To handle older web builds too, accept both
+spellings in the component that declares `pasted`.
+
+```contract
+  derive code = failure(pasted)?.code ?? ""
+  derive denied = code == "PermissionDenied" || code == "PERMISSION_DENIED"
+```
+
+A denied web write still gives `PERMISSION_DENIED`. On Linux a read fails
+after five seconds if the app that copied the text does not answer. Meanwhile
+the app can open a dialog, copy or read again.
 
 On some Macs the iOS simulator cannot show the question, and the call fails
 at once. After the first try, open Settings in the simulator, choose Apps,
@@ -719,28 +763,80 @@ To copy a mounted element on iOS or macOS, use the built-in
 [`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
 The host takes the picture and writes the PNG.
 
+To copy a picture by its address on Android, Linux or the web, use
+[`writeImage`](#copy-a-picture-by-its-address).
+
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
-On Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
-with a `Uint8Array`:
+On iOS, Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
+with a `Uint8Array`. Keep the bytes in TypeScript and call this helper from
+the function that creates the image.
 
 ```ts
 import { writePng } from "@exact/clipboard";
 
 export const grants = `clipboard.write`;
 
-export async function copyPicture(png: Uint8Array): Promise<boolean> {
+async function copyPicture(png: Uint8Array): Promise<void> {
   await writePng({ png });
-  return true;
 }
 ```
 
 The other app gets the pixels without the comments, dates and place that a PNG
-can hold. On Android it reads the picture from a file in your app's cache,
-which stays until the next `writePng`. It can read that file only after a
-person pastes, and cannot change it. A call with bytes that are no PNG fails
-with the `code` `INVALID_PNG`, and one with more than 64 MiB with
-`PAYLOAD_TOO_LARGE`. The clipboard then keeps what it had.
+can hold. On iOS the app must still be active when it writes the sanitized PNG
+to the pasteboard. On Android the other app reads the picture from a file in
+your app's cache, which stays until the next picture. It can read that file
+only after a person pastes, and cannot change it. Invalid PNG data fails with
+`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. The clipboard
+then keeps what it had.
+
+#### Copy a picture by its address
+
+On Android, Linux and the web, `writeImage` copies a picture file of the app:
+
+```contract
+use writeImage from "@exact/clipboard"
+
+component App:
+  action copy:
+    writeImage(source="assets/map.jpg")
+  view:
+    column:
+      image "assets/map.jpg" alt="Map of the trail" width=240 height=160
+      button "Copy the map" press=copy
+```
+
+| Host | What `source` can name |
+|---|---|
+| Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
+| Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
+| Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
+
+The other app always gets a PNG. The host turns the picture as its orientation
+says, and leaves out the place, dates and other data of the file. Android
+turns a PNG only if `image` shows it turned there. The colors of a file with a
+color profile, such as Display P3, can change a little on Linux, and in a PNG
+on every host.
+
+The web publishes only the pictures that Contract names in full or that
+[`assets`](../contract/reference/APP-JSON.md) in `app.json` lists. If `app.ts`
+names the picture, or your app computes the name, list the picture there.
+
+A picture can have at most 64 MiB and 64 million pixels. In the app
+package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
+The Linux build leaves out a picture that is larger, damaged or a symbolic
+link, and stops if Contract names it.
+`writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
+whether the copy failed. The clipboard then keeps what it had. On Android
+and the web, the error's `code` is one of these:
+
+| Code | Reason |
+|---|---|
+| `UNREADABLE_SOURCE` | The app holds no such picture, or the page cannot fetch it |
+| `INVALID_IMAGE` | The host cannot decode the file, or it is damaged |
+| `PAYLOAD_TOO_LARGE` | The picture is over a limit |
+
+In a test, answer it with `answer call "writeImage" with null`.
 
 #### Copy HTML or an address
 
@@ -759,9 +855,14 @@ macOS the title goes with that address, as its `public.url-name`. The call
 fails for an address without a scheme, or with a space in it. The code is
 `invalidArgument` on iOS and macOS, and `INVALID_URL` on Linux and the web.
 
-On Linux, the calls of a press run in their order, so its last write stays on
-the clipboard. On the other hosts, make one copy per press. If you make two,
-either can be the one that stays.
+On Linux, writes from one press run in order. On the web, calls to
+`@exact/clipboard` from `app.ts` run in order. The last successful write
+stays on the clipboard. For example, calling `writeHtml` then `writeText`
+from the same function leaves only plain text.
+
+In a web Contract action, make one copy per press. The built-in `copyText`
+runs separately, and a `writeText` command can run before an earlier
+`send` to `writeHtml`. On other hosts, make one copy per press too.
 
 ```contract
 use writeHtml, writeUrl from "@exact/clipboard"
@@ -903,10 +1004,10 @@ by asking to read it. In a test, answer it with
 #### Clipboard limits by host
 
 - On a web page with account sign-in, use `copyText`, `writeText` or
-  `writeHtml`. The page cannot read the clipboard or write a URL or PNG.
+  `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `writeHtml`, `writeUrl` and `clipboardKinds` when built
+  `readText`, `writeItems`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit account collections. With `app.ts` or a device-local
@@ -914,7 +1015,7 @@ by asking to read it. In a test, answer it with
   use a press to read text or call `copyText` or `writeText`. The only other
   package the app can use is `@exact/notifications`.
 - A Linux app with [reminders](#exactnotifications) can use `readText`,
-  `writeHtml`, `writeUrl` and `clipboardKinds`, even with a device-local
+  `writeHtml`, `writeUrl`, `writeImage` and `clipboardKinds`, even with a device-local
   collection or `app.ts`. It cannot use `writeText` or `copyText`. The
   [limits on copying text](BUILTINS.md#copy-text) apply to both calls.
 
@@ -1527,7 +1628,8 @@ fails if the reason is blank, no press started it or a prompt is already open.
 On iOS and Android, a prompt closes when the screen with the pressed button
 goes away. The call then has no answer, so nothing unlocks.
 
-`LocalAuthCapabilities` is `{ available: bool, biometry: string }`.
+`LocalAuthCapabilities` is
+`{ available: bool, biometry: string, biometryType?: string }`.
 `available` is false on a device without a passcode. `biometry` is `"none"`,
 `"weak-class2"` or `"strong-class3"` and describes what the person has set up
 and lets this app use. Apple devices report `"strong-class3"`. On Android,
@@ -1536,12 +1638,56 @@ and Android 10 reports it for all biometry. From Android 11, the prompt asks a
 person with only weak biometry for the passcode. Reading the capabilities
 shows nothing and needs no press.
 
+`biometryType` is `"face"`, `"fingerprint"` or `"iris"` on Android when the
+prompt asks for biometry and the device has one kind of sensor. It is absent
+otherwise. Android does not say which sensor the person set up, so a device
+with several has no answer. iOS and macOS do not report it. Give the button a
+label that is right without it.
+
 A pass shows that someone could unlock this device just now. It does not tell
 a server who they are, so keep your [sign-in](../docs/site/pages/sign-in.md).
 It does not encrypt anything either: code that skips the check can still read
 what the app stored. To protect a key, keep it in the Keychain or the Android
 Keystore under a rule that asks for the person on every read, from an
 [app-owned module](AUTHORING.md).
+
+#### Lock again when the person leaves
+
+Write `none` to the mutation when the page becomes hidden. The content goes,
+and the next prompt waits for a press. The label is read again at each return,
+because the person can change the device's settings while they are away.
+
+```contract
+use authenticate, canAuthenticate, LocalAuthCapabilities, LocalAuthResult from "@exact/local-auth"
+type Page = { visibilityState: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation ability as shape LocalAuthCapabilities
+  mutation result as shape LocalAuthResult
+  derive type = ability?.biometryType ?? ""
+  derive open = match result { case some(r) => r.status == "authenticated", case none => false }
+  action read:
+    send ability = canAuthenticate()
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  action lock:
+    if !pending(result):
+      result = none
+  task reading when page.visibilityState == "visible" key=page.visibilityState:
+    change(read)
+  task locking when page.visibilityState == "hidden" key=page.visibilityState:
+    change(lock)
+  view:
+    column:
+      if open:
+        text "correct horse battery staple"
+      else:
+        button (type == "face" ? "Unlock with your face" : type == "fingerprint" ? "Unlock with your fingerprint" : "Unlock") press=unlock disabled=pending(result)
+```
+
+`lock` leaves an open prompt alone, because a passcode screen of the system can
+hide the app while the person types. [Page fields](BUILTINS.md#page-fields) says when
+each host reports `"hidden"`, and how to cover content in the iOS app switcher.
 
 ### `@exact/local-network`
 
@@ -1953,8 +2099,8 @@ records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
 [where packages run](#where-packages-run). The same iOS and Android apps
 can record video and take photos. All four hosts support the
-[`audioLevel` stream](#show-a-live-recording-level). On the web, iOS and
-Android, [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
+[`audioLevel` stream](#show-a-live-recording-level). On all four hosts,
+[`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
 
 | Operation | Options | Result | Grants |
@@ -2278,7 +2424,7 @@ component App:
 
 #### Show the level of a playing sound
 
-On the web and in a standalone iOS or Android app without collections,
+On the web and in a standalone iOS, macOS or Android app without collections,
 `playbackLevel(id="…")` reads how loud an `audio` is at the moment that is
 heard, about every 60 ms. Silence is 0 and full scale is 1. On iOS, the app must
 also omit Canvas drawers, `surfaces` and `worlds`. Add `@exact/media` to
@@ -2307,8 +2453,10 @@ of the device. It is 0 at a pause, at the end and while the sound waits for
 its file. A slow view gets the latest value. In a list, give the `audio` of
 each row its own `id`, such as `id=note.id`.
 
-An iOS app that reads a level measures each of its sounds as the player decodes
-it. For a live stream (HLS) the resource fails, and the sound plays on.
+On iOS and macOS, the player measures each sound as it decodes it. For an HLS
+playlist, use a URL ending in `.m3u8` and build with the iOS or macOS 27 SDK
+or later. A playlist without an audio track reads 0. On earlier systems the
+resource fails and the sound plays on.
 
 When a sound starts to play, a web page or an Android app also reads its file
 for the level. Until it has that part of the file, the level is 0. The resource

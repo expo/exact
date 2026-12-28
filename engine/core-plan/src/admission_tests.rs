@@ -51,6 +51,149 @@ component App:
 }
 
 #[test]
+fn a_page_chooses_only_among_the_stops_of_its_sheet_routes() {
+    let source = |guard: &str, detent: &str| {
+        format!(
+            r#"routes nav:
+  reader "/":
+    lookup "/lookup" modal detents="120 medium large" undimmed="120"
+    notes "/notes" modal detents="300 large"
+    plain "/plain" modal
+component App:
+  state editing = false
+  state stops = "medium"
+  action pick(value: string):
+    stops = value
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        if {guard}:
+          column navigationKey=`${{e.id}}` {detent}:
+            button "Pick" press=pick(e.name)
+"#
+        )
+    };
+    let gap = |host, guard: &str, detent: &str| {
+        let plan = contract::compile(&source(guard, detent)).unwrap();
+        let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+        missing
+            .into_keys()
+            .find(|key| key.contains("navigationDetent"))
+    };
+    let choice = |a: &str, b: &str| format!(r#"navigationDetent=(editing ? "{a}" : "{b}")"#);
+    let lookup = r#"e.name == "lookup""#;
+    let shared = r#"e.name != "reader""#;
+    let either = r#"e.name == "lookup" || e.name == "notes""#;
+    let ios = |guard: &str, detent: &str| gap(AdmissionHost::UIKit, guard, detent);
+    let (absent, stops) = (
+        Some("prop.navigationDetent".into()),
+        Some("value.prop.navigationDetent-stops".into()),
+    );
+    let whole = choice("medium large", "120 medium large");
+    assert_eq!(ios(lookup, &whole), None);
+    assert_eq!(ios(lookup, &choice("large medium", "120")), None);
+    assert_eq!(ios(either, &choice("300", "120 medium")), None);
+    for wrong in ["medium full", "90 medium", "300", "", "medium medium"] {
+        let detent = choice(wrong, "120 medium large");
+        assert_eq!(ios(lookup, &detent), stops, "{wrong}");
+    }
+    assert_eq!(ios(lookup, "navigationDetent=stops"), stops);
+    // The branch names a route without stops, or one that is no sheet.
+    for route in ["plain", "reader"] {
+        assert_eq!(ios(&format!("e.name == \"{route}\""), &whole), absent);
+    }
+    // A page that asks for the sheet itself keeps its literal list there.
+    let own = r#"navigationPresentation="modal" navigationDetent="200 large""#;
+    assert_eq!(ios(r#"e.name == "plain""#, own), None);
+    assert_eq!(ios(shared, own), None);
+    assert_eq!(ios(shared, &whole), absent);
+    assert_eq!(ios(either, own), stops);
+    for guard in [
+        format!("{lookup} && editing"),
+        format!("editing && {lookup}"),
+    ] {
+        assert_eq!(ios(&guard, &whole), None);
+        assert_eq!(ios(&guard, &choice("300", "120")), stops);
+    }
+    assert_eq!(ios(lookup, own), stops);
+    use AdmissionHost::*;
+    for host in [AppKit, Gtk] {
+        assert_eq!(gap(host, lookup, &whole), absent);
+    }
+    assert_eq!(gap(AndroidCanvas, lookup, &whole), None);
+    assert_eq!(gap(AndroidCanvas, lookup, &choice("90", "120")), stops);
+    // Android has no heights of a page's own.
+    assert_eq!(gap(AndroidCanvas, shared, own), absent);
+    let many: Vec<_> = (1..=33).map(|n| n.to_string()).collect();
+    let long = source(lookup, &whole).replace(
+        "120 medium large\" undimmed",
+        &format!("120 medium large {}\" undimmed", many.join(" ")),
+    );
+    let plan = contract::compile(&long).unwrap();
+    let missing = DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).unwrap().missing;
+    assert!(missing.contains_key("value.prop.navigationDetent-stops"));
+}
+
+#[test]
+fn a_sheet_can_limit_its_stops_in_a_tab_stack() {
+    let source = r#"routes nav:
+  tab reader "/":
+    lookup "/lookup" modal detents="120 medium large"
+    plain "/plain" modal
+  tab other "/other"
+component App:
+  state editing = false
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          if e.name == "lookup":
+            column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120"):
+              text "Definition"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let report = DYNAMIC
+        .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+        .unwrap();
+    assert!(
+        !report
+            .missing
+            .keys()
+            .any(|k| k.contains("navigationDetent")),
+        "{:?}",
+        report.missing
+    );
+    assert!(crate::native_tables::limits_sheet_stops(&plan));
+}
+
+#[test]
+fn only_a_page_in_the_route_stack_limits_sheet_stops() {
+    let source = r#"routes nav:
+  reader "/":
+    lookup "/lookup" modal detents="120 medium large"
+component App:
+  view:
+    main navigationKey="detail":
+      column navigationKey="detail" navigationPresentation="modal" navigationDetent="200 large":
+        text "Detail"
+"#;
+    let repeated = source
+        .replace(
+            r#"column navigationKey="detail""#,
+            "for word in [\"one\", \"two\"] key=word:\n        column navigationKey=word",
+        )
+        .replace("        text", "          text");
+    for page in [source, &repeated] {
+        let plan = contract::compile(page).unwrap();
+        let report = DYNAMIC
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap();
+        assert!(report.missing.is_empty(), "{:?}", report.missing);
+        assert!(!crate::native_tables::limits_sheet_stops(&plan));
+    }
+}
+
+#[test]
 fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
     let plan = |mode: &str, heights: &str, role: &str| {
         contract::compile(&format!(
@@ -299,7 +442,7 @@ fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
 }
 
 #[test]
-fn android_open_url_and_share_need_the_command_drain() {
+fn android_open_url_share_and_show_file_need_the_command_drain() {
     let compile = |command: &str| {
         contract::compile(&format!(
             "component App:\n  action go:\n    {command}\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
@@ -307,6 +450,7 @@ fn android_open_url_and_share_need_the_command_drain() {
     };
     let open = compile("openURL(\"app-settings:\")");
     let share = compile("share(text=\"Hi\")");
+    let show = compile("showFile(\"app:/data/plan.pdf\")");
     let reply = compile("openURL(\"https://example.com\", \"status\")");
     assert!(open_url_required(&open) && !open_url_required(&reply));
     for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
@@ -323,6 +467,7 @@ fn android_open_url_and_share_need_the_command_drain() {
             for (plan, key, linked) in [
                 (&open, "command.openURL", bridge),
                 (&share, "command.share", canvas && support::SHARE_ROWS),
+                (&show, "command.showFile", canvas && support::SHOW_ROWS),
             ] {
                 assert_eq!(missing(plan).contains_key(key), !(linked && drain), "{key}");
             }
@@ -358,14 +503,23 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             ("command.scrollBy.page", "scrollBy(0, 200)"),
             ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
             ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
+            ("stdlib.elementFromPoint", "let e = elementFromPoint(0, 0)"),
+            (
+                "stdlib.elementsFromPoint",
+                "let e = elementsFromPoint(0, 0)",
+            ),
             ("command.showPicker", "showPicker(\"docs\")"),
         ] {
             let missing = missing(host, call);
             let reads = match key {
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
-                "command.scrollBy.page" => page,
+                "command.scrollBy.page"
+                | "stdlib.elementFromPoint"
+                | "stdlib.elementsFromPoint" => page,
                 "command.showPicker" => {
-                    matches!(host, AdmissionHost::UIKit | AdmissionHost::Gtk)
+                    apple
+                        || host == AdmissionHost::Gtk
+                        || (host == AdmissionHost::AndroidCanvas && support::PICKER_ROWS)
                 }
                 _ => apple || page,
             };
@@ -1281,5 +1435,39 @@ fn gtk_admits_hover_boxes_and_only_sized_symbols_in_a_paragraph() {
             !accepted,
             "{image}: {missing:?}"
         );
+    }
+}
+
+#[test]
+fn only_a_linux_markdown_field_reports_the_formats_of_its_selection() {
+    let missing = |host, field: &str| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state flag = true\n  action hear(s: MarkdownSelection):\n    flag = s.mixed\n  action plain(e: InputEvent):\n    flag = e.isComposing\n  view:\n    {field} aria-label=\"Draft\" value=\"a\"\n"
+        ))
+        .unwrap();
+        DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing
+    };
+    let markdown = "textarea markup=\"markdown\" select=hear";
+    let bound = "textarea markup=(flag ? \"markdown\" : \"none\") select=hear";
+    for field in [markdown, bound] {
+        let gtk = missing(AdmissionHost::Gtk, field);
+        assert!(gtk.is_empty(), "{field}: {gtk:?}");
+    }
+    for field in [
+        "textarea select=plain",
+        "textarea markup=\"none\" select=plain",
+        "input select=plain",
+    ] {
+        let gtk = missing(AdmissionHost::Gtk, field);
+        let target = gtk.get("handlers.select-target");
+        assert_eq!(target, Some(&1), "{field}: {gtk:?}");
+    }
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::Portable,
+    ] {
+        assert!(missing(host, markdown).contains_key("handlers.event.select"));
     }
 }

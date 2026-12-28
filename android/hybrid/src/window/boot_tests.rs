@@ -300,6 +300,35 @@ component App:
     }
 }
 
+#[test]
+fn a_mouse_that_comes_and_goes_changes_the_pointers_at_hand() {
+    let plan = contract::compile(
+        r#"type Pointers = { pointer: string, hover: string, anyPointer: string[], anyHover: string }
+component App:
+  resource v = exactViewport() as shape Pointers
+  view:
+    text `${v.pointer} ${v.hover} ${v.anyPointer.join(",")} ${v.anyHover}`
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    assert!(session.set_dark(true));
+    // This test runs on a computer, where the mouse stays the main pointer.
+    for (kinds, expected) in [
+        (1, "coarse none coarse none"),
+        (3, "fine hover coarse,fine hover"),
+        (1, "coarse none coarse none"),
+        (2, "fine hover fine hover"),
+    ] {
+        assert!(session.set_pointers(kinds, 0), "{expected}");
+        session.take_and_acknowledge_delta().unwrap();
+        let texts = session.snapshot().tables().sides.texts;
+        assert!(texts.values().any(|(_, t)| t == expected), "{texts:?}");
+        assert!(!session.set_pointers(kinds, 0));
+        assert_eq!(session.engine().viewport_sample().preferences & 16, 16);
+    }
+}
+
 /// Chrome on Android gives the same pairs for these rotations.
 #[test]
 fn a_resize_carries_the_position_of_the_screen() {
@@ -514,6 +543,56 @@ fn a_damaged_start_reports_what_a_restore_or_a_resize_does() {
         assert_eq!(damaged.take_error(), both);
         assert!(damaged.take_error().is_empty());
         assert_eq!(both.lines().count(), 1, "{both}");
+    }
+}
+
+/// `ExactActivity` puts `export_nav_snapshot` in the saved instance state and boots from it.
+#[test]
+fn a_recreated_window_has_its_restored_values_with_or_without_routes() {
+    let source = r#"component App:
+  state selection = "" restore
+  action choose:
+    selection = "A"
+  view:
+    button (selection == "" ? "None" : selection) testId="choose" press=choose
+"#;
+    for routes in ["", "routes nav:\n  home \"/\"\n"] {
+        let plan = contract::compile(&format!("{routes}{source}"))
+            .unwrap()
+            .encode();
+        let app = super::AndroidApp::from_bytes(&plan).unwrap();
+        let boot = |saved: Option<&[u8]>| {
+            let window = Viewport {
+                width: 390.,
+                height: 844.,
+                font: 16.,
+            };
+            let bars = Default::default();
+            let measure = crate::FixedMeasure;
+            Session::new_in_app(
+                &app,
+                1,
+                true,
+                false,
+                "/",
+                saved,
+                window,
+                bars,
+                measure,
+                || {},
+            )
+            .unwrap()
+        };
+        let selection =
+            |session: &Session| session.engine().slot_by_name("selection").cloned().unwrap();
+        let mut first = boot(None);
+        assert_eq!(selection(&first), Value::str(""));
+        press(&mut first, 0);
+        let saved = first.export_nav_snapshot().unwrap();
+        let mut again = boot(Some(&saved));
+        assert_eq!(again.take_error(), "");
+        assert_eq!(selection(&again), Value::str("A"));
+        assert_eq!(selection(&boot(None)), Value::str(""));
     }
 }
 

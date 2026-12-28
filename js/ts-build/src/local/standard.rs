@@ -20,12 +20,14 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "auth-session",
     "background",
     "barcode-scanner",
+    "bluetooth",
     "clipboard",
     "contacts",
     "device",
     "dictionary",
     "in-app-browser",
     "keyboard",
+    "language-model",
     "local-auth",
     "local-server",
     "location",
@@ -141,6 +143,7 @@ mod tests {
             [
                 "hasProbableWebURL",
                 "writeHtml",
+                "writeImage",
                 "writePng",
                 "writeText",
                 "writeUrl"

@@ -273,6 +273,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     /*login{*/const login = options.login?.();/*}else{*//*}login*//*write-queue{*/
     // A browser write can still be pending when the next login starts.
     if (login && login.signal !== queueOwner) {
+      login.signal.addEventListener("abort", () => {
+        instances.get("clipboard")?.impl.destroy();
+        instances.delete("clipboard");
+      }, {once:true});
       queueOwner = login.signal;
       callQueue = Promise.resolve();
     }

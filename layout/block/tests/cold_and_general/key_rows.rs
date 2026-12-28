@@ -216,6 +216,67 @@ fn a_wrapping_column_keeps_the_lines_by_its_ratio_in_a_row() {
     );
 }
 
+/// A percentage gap between an item's lines follows the height by the item's ratio, 13⅓px here. The
+/// item keeps it where it is already as high as the row gets, at a percentage width too if the row
+/// has a given width. Both browsers lay it out so.
+#[test]
+fn an_item_keeps_the_gap_by_its_ratio_in_a_row() {
+    let of_height = |height| {
+        let mut s = style(Display::Block);
+        s.size[1] = px(height);
+        node(s, vec![])
+    };
+    let mut item = flex(FlexDirection::Column);
+    item.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    item.gap[1] = LengthValue::Percent(0.1);
+    let last = |around: &BoxStyle, row: &BoxStyle, item: &BoxStyle| {
+        let boxes_in = vec![of_height(0.), of_height(50.)];
+        let row = node(row.clone(), vec![node(item.clone(), boxes_in)]);
+        let mut page = style(Display::Block);
+        page.size[0] = px(80.);
+        let root = node(page, vec![node(around.clone(), vec![row])]);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        *general.last().unwrap()
+    };
+    let [column, row] = [FlexDirection::Column, FlexDirection::Row].map(flex);
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(80.))];
+    let kept = [0., 1.328125, 40., 50.];
+    for width in [px(40.), LengthValue::Percent(0.5)] {
+        item.size[0] = width;
+        for around in [&style(Display::Block), &grid, &column] {
+            assert_eq!(last(around, &row, &item), kept);
+        }
+    }
+    let mut low = row.clone();
+    low.size[1] = px(30.);
+    assert_eq!(last(&column, &low, &item), [0., 3., 40., 27.]);
+}
+
+/// A row lays an item with a ratio out again at the row's height only if a box in the item reads
+/// that height. An edit that takes the last reader away tells the row, though the item keeps its
+/// size.
+#[test]
+fn a_row_learns_that_no_box_in_its_item_reads_the_height() {
+    let of_height = |height| {
+        let mut s = style(Display::Block);
+        s.size[1] = px(height);
+        s
+    };
+    let mut item = style(Display::Grid);
+    (item.size[0], item.aspect_ratio) = (px(40.), Some(AspectRatio::new(3., 1.)));
+    item.gap[1] = LengthValue::Percent(0.1);
+    let mut reader = of_height(30.);
+    reader.gap[1] = LengthValue::Percent(0.3);
+    let items = vec![node(reader, vec![]), node(of_height(20.), vec![])];
+    let row = node(flex(FlexDirection::Row), vec![node(item, items)]);
+    let around = node(style(Display::Grid), vec![row]);
+    let root = node(style(Display::Block), vec![around]);
+    assert_edit(root, &[0, 0, 0, 0], of_height(30.));
+}
+
 /// Beside keys of a given height, the ratios cost less than one more layout of the row, also where
 /// it stands in a box that is as wide as its content.
 #[test]
@@ -467,6 +528,78 @@ fn a_keyword_height_of_a_row_becomes_definite_in_a_column() {
         let root = node(page.clone(), vec![column]);
         for solve in LAYOUTS {
             assert_eq!(boxes(&solve(&root))[4], [10., 0., 24., 12.]);
+        }
+    }
+}
+
+/// A row with a ratio, 12px high by its content, shares its width by the height of its ratio, and
+/// keeps that where the row around it stretches it to those 12px. The numbers are Chromium's;
+/// Firefox shares by the 12px.
+#[test]
+fn a_row_keeps_the_widths_by_its_ratio_in_a_stretching_row() {
+    let ratio = |s: &mut BoxStyle, width, height| {
+        s.aspect_ratio = Some(AspectRatio::new(width, height));
+    };
+    let mut first = style(Display::Block);
+    first.size = [px(10.), px(12.)];
+    let mut second = style(Display::Block);
+    ratio(&mut second, 1., 1.);
+    second.min_size[0] = px(0.);
+    let mut inner = flex(FlexDirection::Row);
+    ratio(&mut inner, 4., 1.);
+    let mut low = flex(FlexDirection::Column);
+    low.min_size[1] = px(90.);
+    for (nested, shares) in [(false, [8., 0., 2.]), (true, [7.5, 0., 2.5])] {
+        for around in [
+            style(Display::Block),
+            flex(FlexDirection::Column),
+            low.clone(),
+        ] {
+            let mut second = node(second.clone(), vec![]);
+            if nested {
+                second = node(flex(FlexDirection::Row), vec![second]);
+            }
+            let inner = node(inner.clone(), vec![node(first.clone(), vec![]), second]);
+            let row = node(flex(FlexDirection::Row), vec![inner]);
+            let root = node(around, vec![row]);
+            for solve in LAYOUTS {
+                assert_eq!(boxes(&solve(&root))[4][..3], shares);
+            }
+        }
+    }
+}
+
+/// A wrapping column of a definite height measures its width before its rows
+/// have one. Each row is 12 px high by the ratio in it, not the 30 px of its
+/// content, so both stay on one line of 24 px.
+#[test]
+fn a_percentage_height_counts_in_a_ratio_while_a_wrapping_column_is_measured() {
+    let mut column = flex(FlexDirection::Column);
+    column.size[1] = px(90.);
+    let mut wrapping = flex(FlexDirection::Column);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(1., 3.));
+    let mut content = style(Display::Block);
+    content.size = [px(4.), px(30.)];
+    let mut limited = style(Display::Block);
+    limited.max_size[1] = LengthValue::Percent(0.5);
+    let mut sized = style(Display::Block);
+    sized.size[1] = LengthValue::Percent(0.5);
+    for half in [limited, sized] {
+        let row = || {
+            let content = node(content.clone(), vec![]);
+            let half = node(half.clone(), vec![content]);
+            let ratio = node(ratio.clone(), vec![half]);
+            node(flex(FlexDirection::Row), vec![ratio])
+        };
+        let wrapping = node(wrapping.clone(), vec![row(), row()]);
+        let around = node(flex(FlexDirection::Row), vec![wrapping]);
+        let root = node(column.clone(), vec![around]);
+        for solve in LAYOUTS {
+            let boxes = boxes(&solve(&root));
+            assert_eq!(boxes[2], [0., 0., 4., 24.]);
+            assert_eq!(boxes[3], [0., 0., 4., 12.]);
         }
     }
 }

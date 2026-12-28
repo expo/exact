@@ -198,11 +198,11 @@ class UISceneSession {{
 class SceneDelegate {{}}
 func appSceneDelegate(_ type: AnyClass) -> AnyClass {{ type }}
 {hooks}
-class AppDelegate {{
+@MainActor class AppDelegate {{
 {method}
 }}
 let session = UISceneSession()
-func connect() -> UISceneConfiguration {{
+@MainActor func connect() -> UISceneConfiguration {{
   AppDelegate().application(UIApplication(), configurationForConnecting: session, options: .init())
 }}
 precondition(connect().delegateClass === SceneDelegate.self)
@@ -215,6 +215,7 @@ precondition(session.configuration.delegateClass == nil)
     let file = dir.path().join("main.swift");
     fs::write(&file, source).unwrap();
     assert!(std::process::Command::new("swift")
+        .args(["-swift-version", "6"])
         .arg(file)
         .status()
         .unwrap()
@@ -875,8 +876,11 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         .arg(provider)
         .arg(sdk.join("ExactAppModules.swift"))
         .arg(sdk.join("ExactSDK.swift"))
+        .arg(sdk.join("UnsafeInteger.swift"))
         .arg(sdk.join("ExactTemporaryFiles.swift"))
+        .arg(sdk.join("ExactFileSnapshot.swift"))
         .arg(sdk.join("ExactPickedFiles.swift"))
+        .arg(root.join("modules/apple-runtime/UnsafeInteger.swift"))
         .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
         .arg(root.join("apple/scene/PickedFiles.swift"))
         .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
@@ -1205,8 +1209,13 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
             swift()
                 .args(["ExactModules.o", "ExactSDK.swift", "-o", name])
                 .args(
-                    ["ExactAppModules", "ExactTemporaryFiles", "ExactPickedFiles"]
-                        .map(|file| runtime.join(format!("{file}.swift"))),
+                    [
+                        "ExactAppModules",
+                        "ExactTemporaryFiles",
+                        "ExactFileSnapshot",
+                        "ExactPickedFiles",
+                    ]
+                    .map(|file| runtime.join(format!("{file}.swift"))),
                 )
                 .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
                 .arg(root.join("apple/scene/PickedFiles.swift"))
@@ -1279,6 +1288,34 @@ component App:
         "Record the meeting."
     );
     compile("macos", &selected);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reading_text_preserves_the_selected_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("reading-text").unwrap() {
+        let file = app.join("modules/reading-text").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-text"]}"#,
+    )
+    .unwrap();
+    fs::copy(
+        root().join("modules/schema/src/local/install/reading-text/sentence.contract"),
+        app.join("app.contract"),
+    )
+    .unwrap();
+    let mut program = build_view(
+        app,
+        &packages_for(app, "macos"),
+        Some("ReadingSentence.swift"),
+    );
+    assert!(program.status().unwrap().success());
 }
 
 #[test]
@@ -1398,3 +1435,32 @@ mod scanner;
 #[cfg(target_os = "macos")]
 #[path = "outline_tests.rs"]
 mod outline;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn documents_open_text_in_place_on_both_apple_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("documents").unwrap() {
+        let path = app.join("modules/documents").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(app.join("app.json"),r#"{"app":{"id":"example.editor","name":"Editor"},"packages":["local/documents"],"grants":["storage.documents"]}"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../../../modules/schema/src/local/install/documents/text.contract"),
+    )
+    .unwrap();
+    compile_app(app);
+    let source = include_str!(
+        "../../../../../modules/schema/src/local/install/documents/TextDocuments.swift"
+    );
+    let provider = source
+        .replace("import ExactAppModules", "")
+        .replace("import ExactModules", "");
+    run_provider(
+        include_str!("../../../tests/TextDocumentsTest.swift"),
+        &provider,
+    );
+}

@@ -480,7 +480,7 @@ fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
         "\nfi\n",
     );
     let modules = part(
-        "    if [ \"$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures\" != \"0000\" ]; then",
+        "    if [ \"$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file\" != \"00000\" ]; then",
         "\n    fi\n",
     );
     let probe = format!(
@@ -494,6 +494,7 @@ nv_stage="$stage/nv"
 mkdir -p "$nv_stage/src"
 touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
 compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
+for has_show_file in 0 1; do
 for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 1101 1110 1111; do
     used=${{choices%?}}
     has_share_pictures=${{choices#???}}
@@ -503,19 +504,23 @@ for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 
     has_local_calls=${{used#?}}
     has_local_calls=${{has_local_calls%?}}
     has_frame_tabs=${{used#??}}
+    rm -f "$nv_stage/src/ShownFiles.kt"
+    [ "$has_show_file" = 0 ] || touch "$nv_stage/src/ShownFiles.kt"
     : > "$stage/compiled"
     set --
 {host}
     printf '%s\n' "$@" >> "$stage/compiled"
 {modules}
     if [ "$(grep -cxF "$nv_stage/src/SharedPngs.kt" "$stage/compiled")" != "$has_share_pictures" ] ||
+        [ "$(grep -cxF "$nv_stage/src/ShownFiles.kt" "$stage/compiled")" != "$has_show_file" ] ||
         [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
         [ "$(grep -cxF "$nv_stage/src/LauncherIcons.kt" "$stage/compiled")" != 1 ] ||
         grep -q exact-native-api.jar "$stage/compiled"; then
-        echo "views, calls, tabs, pictures $choices:" >&2
+        echo "views, calls, tabs, pictures $choices, shown $has_show_file:" >&2
         cat "$stage/compiled" >&2
         exit 1
     fi
+done
 done
 "#
     );
@@ -898,6 +903,10 @@ mod host_products;
 mod link_flags;
 
 #[cfg(unix)]
+#[path = "build_script/plan_features.rs"]
+mod plan_features;
+
+#[cfg(unix)]
 #[path = "build_script/widgets.rs"]
 mod widgets;
 
@@ -976,6 +985,7 @@ has_hover_look=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_markdown_field=0
 has_video_poster=0
 has_scene_admission=0
 material_sp=0
@@ -1218,6 +1228,7 @@ echo "$f"
             "has_pointer_events",
             "press/PointerInput.kt",
         ),
+        ("PointersStub.kt", "has_pointers", "window/Pointers.kt"),
         (
             "TileReorderStub.kt",
             "has_tile_reorder",
@@ -1262,10 +1273,9 @@ echo "$f"
         ),
         (
             "FocusStopsStub.kt",
-            "has_key_routes",
+            "has_focus_stops",
             "keyboard/FocusStops.kt",
         ),
-        ("FocusStopsStub.kt", "has_slider", "keyboard/FocusStops.kt"),
         (
             "FocusPairsStub.kt",
             "has_focus_pairs",
@@ -1292,6 +1302,11 @@ echo "$f"
             "dialogs/FullSizeSheets.kt",
         ),
         (
+            "SheetStopsStub.kt",
+            "has_sheet_stops",
+            "dialogs/SheetStops.kt",
+        ),
+        (
             "PageKeyframesStub.kt",
             "has_page_keyframes",
             "motion/PageKeyframes.kt",
@@ -1308,10 +1323,7 @@ echo "$f"
             let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &select])
                 .env("base", base)
-                .envs(
-                    ["has_keyboard", "has_frames", "has_key_routes", "has_slider"]
-                        .map(|f| (f, "0")),
-                )
+                .envs(["has_keyboard", "has_frames"].map(|f| (f, "0")))
                 .env(flag, value)
                 .output()
                 .unwrap();
@@ -1322,91 +1334,6 @@ echo "$f"
             );
         }
     }
-}
-
-/// The script asks about the plan once and reads the answers in the same order.
-#[cfg(unix)]
-#[test]
-fn a_plan_with_sizing_titles_selects_their_layout() {
-    let script = BUILD;
-    assert!(script.contains("\n. \"$root/android/hybrid/plan-features.sh\"\n"));
-    let questions = include_str!("../plan-features.sh");
-    let flags = &script[script.find("for option in").unwrap()..];
-    let flags = &flags[..flags.find("\ndone").unwrap()];
-    let stage = std::env::temp_dir().join(format!("exact-plan-flags-{}", std::process::id()));
-    std::fs::create_dir(&stage).unwrap();
-    let build = |asked: &str| {
-        let probe = format!(
-            r#"set -eu
-plan_answers() {{
-    for question in "$@"; do
-        case "$question" in --*) [ "$question" = "{asked}" ] && printf '1 ' || printf '0 ' ;; esac
-    done
-    echo
-}}
-rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_live_updates=0
-{questions}
-{flags}
-done
-printf '%s' "$rustflags""#
-        );
-        let out = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .env("stage", &stage)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
-    };
-    let built = [
-        "--has-sizing-titles",
-        "--has-select",
-        "--has-live-options",
-        "--has-option-groups",
-        "--has-option-lines",
-        "--has-toggles",
-        "--has-slider",
-        "--has-pull-refresh",
-        "--has-scroll-zoom",
-        "--has-image-fade",
-        "--has-reveal-results",
-        "--has-scroll-metrics",
-        "--has-page-scroll",
-        "--has-own-spinbutton",
-        "--has-text-selection",
-        "--has-selection-events",
-        "--has-text-groups",
-        "--has-resize",
-        "--has-load-sizes",
-        "",
-    ]
-    .map(build);
-    std::fs::remove_dir_all(&stage).unwrap();
-    assert_eq!(
-        built,
-        [
-            "--cfg exact_sizing_titles ",
-            "--cfg exact_select_control ",
-            "--cfg exact_live_options ",
-            "--cfg exact_option_groups ",
-            "--cfg exact_option_lines ",
-            "--cfg exact_android_toggles --cfg exact_control_label ",
-            "--cfg exact_android_slider --cfg exact_slider_text ",
-            "--cfg exact_pull_refresh ",
-            "--cfg exact_scroll_zoom ",
-            "--cfg exact_image_fade ",
-            "--cfg exact_reveal_results ",
-            "--cfg exact_scroll_metrics ",
-            "--cfg exact_page_scroll ",
-            "--cfg exact_own_spinbutton --cfg exact_slider_text ",
-            "--cfg exact_android_selection ",
-            "--cfg exact_selection_events ",
-            "--cfg exact_android_groups ",
-            "--cfg exact_geometry_observers ",
-            "--cfg exact_load_sizes ",
-            ""
-        ]
-    );
 }
 
 #[cfg(unix)]

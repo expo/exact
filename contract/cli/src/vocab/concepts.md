@@ -81,10 +81,10 @@ component App
 - `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
   On macOS, `scroll-padding-bottom=80` keeps the end of an `iframe` document clear of a bar
   over it. It works with both `sandbox=""` and `sandbox="allow-scripts"`.
-- `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
-  `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
+  `exact check` refuses it for Linux and Windows, which take the other two.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
-  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. The web and Android.
+  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
 
 ## rich-text: a highlighted or pressable word in a paragraph
 names: runs, highlight, attributed-string, inline-link
@@ -572,7 +572,7 @@ More: `contract vocab dates-and-days timers`
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
 A root `state` that ends in `persist` is read before the first frame and saved after every
-change (the page's `localStorage`, `UserDefaults` on Apple): no data module, grant or JSON.
+change (the page's `localStorage`, `UserDefaults` on Apple).
 
 ```contract
 component App
@@ -588,11 +588,12 @@ component App
 ```
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
-  web) is not saved; only the log says so. Bound lists. Keep data that must survive in a
-  source (`contract vocab files-and-grants`). Only the root persists. A test's `reload`
-  keeps the store; so does a drive with `--storage s1` (web: and `--keep-storage`).
-- The action statement `forget units` removes it (web, Linux).
+  record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
+  saved; only the log says so. Keep data that must survive in a source
+  (`contract vocab files-and-grants`). Only the root persists. A test's `reload` keeps
+  it; so does a drive with `--storage s1` (web: and `--keep-storage`).
+- `forget units` in an action removes it (web, Linux).
+- `state open = false restore` keeps it with its window or tab instead.
 
 More: `contract vocab persisted-setting`
 
@@ -1256,8 +1257,10 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
-On iOS, macOS and Android, each `background-image` layer on a view can be linear or radial,
-with percentage stops. Conic and repeating layers and px stops need the web.
+On a view, iOS and macOS paint all four kinds of gradient. Pixel stops must be
+within 16,777,216 px of the start. Android paints linear and radial gradients
+with percentage stops. On these three hosts, use fixed or `light-dark()` colours
+and at most 16 stops per layer after expansion.
 
 ```contract
 component Hatch
@@ -1311,7 +1314,13 @@ component App
 - A checkmark: `role="menuitemradio" aria-checked=(sortKey == "name")` on the row (a toggle:
   `role="menuitemcheckbox"`).
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
-  its grey subtitle: `text "Name"` then `text "A to Z"`. Side by side they stay one title.
+  its grey subtitle on iOS and macOS 14.4 or later. For example, write `text "Name"` then
+  `text "A to Z"`. Side by side or on older macOS versions they stay one title.
+- On iOS and macOS, put a symbol before the text. Give it an alternative such as
+  `image "symbol:sf/folder" alt="Folder"` when it distinguishes the destination. The menu
+  includes the alternative in the accessible name unless the button has its own label.
+  From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
+  or write `alt=""` for decoration to leave visibility to the system.
 - An `hr` between rows starts a section; `destructive=true` paints a row red.
 - A titled section is a `column role="group" aria-label="Your presets"` holding its rows, as
   WAI-ARIA groups a menu's items: iOS shows the title over the section
@@ -1429,7 +1438,9 @@ More: `contract vocab list-rows`
 and later, UIKit shows a `UISearchTab` with the tab's own symbol and label.
 
 With no search field, iOS 26.5 sets the tab apart at the trailing end of the bar.
-iOS 27.0 and 27.2 group it with the other tabs. The Mac's sidebar and Android keep the
+iOS 27 and later group it with the other tabs by default. Write `tabPlacement="separate"`
+on the search tab to set it apart without requesting focus. Only iOS takes that word.
+The Mac's sidebar and Android keep the
 tab where it is written. The web, Linux and Windows refuse `rel` on a tab; leave it out
 in an app for them.
 
@@ -1666,7 +1677,7 @@ first launch. They come first, and one opens the path in its `UIApplicationShort
 under `url`.
 
 ## selection-menu: an app action beside Copy
-names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
+names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn, keyboard shortcuts bar, inputAssistantItem, Scan Text, capture-text-from-camera
 
 On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for
 selected text. Write the button directly after its `input` or `textarea`, give the field a literal
@@ -1687,6 +1698,16 @@ The menu offers the action while the field has one unbroken selection and no inp
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
 can take the selection as a `TextRange`. A press in the page gives the field's current selection,
 which can be empty.
+
+On iOS, put `button "Add reading" aria-controls="word" toolbarPlacement="keyboard" press=add`
+directly after the field with `id="word"`. The button stays in the page. On iPad it also appears
+beside the typing suggestions while the field has focus and accepts edits. An `action add(r: TextRange)` receives
+the selection at the press, including an empty selection at the caret.
+
+For Scan Text on iOS, put `button "Scan Text" commandfor="sentence" command="capture-text-from-camera"`
+after a plain `input` or `textarea` with `id="sentence"`. Leave off `press`. The button is disabled
+when UIKit cannot scan. Accepted text replaces the selection or goes at the caret through the
+field’s usual `input` event. Cancel leaves the draft alone.
 
 A prompt can stay open while the text changes. `commitTextRange` with `replacement=none` answers
 `current` while the range still belongs to the same text, and `text-range` lists what ends one. The
@@ -2061,6 +2082,30 @@ component App
   space. Its controls and selectable text keep their own drag.
 - More: docs/site/pages/contract-grammar.md (lengths).
 
+## showFile: show a file in the viewer of the platform
+names: show-file, open-file, openFile, preview-file, previewFile, view-file, open-pdf, pdf, pdf-viewer, quicklook, quick-look, QLPreviewController, ACTION_VIEW, file-viewer
+
+`showFile("app:/data/plan.pdf", title="Plan.pdf")` shows one file of the app over the page,
+on Android and the web. The viewer gets a copy, and the app hears nothing when it closes.
+`title=` is optional.
+
+```contract
+component App
+  action open
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view
+    button "Open the plan" press=open
+```
+
+On Android, add `"fs.read app:/data"` to `grants` in `app.json`. The file can have up to 16 MiB
+and opens in the app that the person has for its type.
+
+On the web, enable `app-sources` and export `shareFiles(paths)` from `app.ts`, which returns a
+`File` for each path. A PDF, plain text, a picture, audio or video opens in a new tab. HTML, SVG,
+XML and other types are saved as a download.
+
+On iOS and macOS, a module of the app can open Quick Look.
+
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
@@ -2095,9 +2140,10 @@ component App:
       button "Share Link" press=shareLink
 ```
 
-On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
-gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
-sheet did not open or its share failed. The other hosts refuse it.
+With `mutation outcome as shape string`, use `send outcome = share(url=link)` to
+learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.
+The web gives `"handoff"` or `"cancelled"`. A refusal or error sets `failed(outcome)`.
+Omit `preview=` when using `send`. Android, Linux and Windows refuse this form.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
