@@ -62,6 +62,8 @@ pub(crate) struct Options {
     pub(crate) separate: Vec<String>,
     /// The head script `past-page.js`, in an app that calls `reset` and owns its page.
     pub(crate) fresh: Option<String>,
+    /// Whether that app has a root state that says `restore`, which a `reset` in any tab ends.
+    pub(crate) restored: bool,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {

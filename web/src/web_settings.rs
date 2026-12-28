@@ -81,18 +81,16 @@ impl TestSettings {
     /// The storage key, and whether it belongs to the window. The limits are the page's own
     /// (`web-settings.js`).
     pub fn destination(&self, name: &str, text: &str) -> Result<(String, bool), &'static str> {
-        let restored = super::restored(&self.plan).contains(name);
-        let setting = self.settings.as_ref().and_then(|s| s.named(name));
-        if text.len() > exact_plan::WINDOW_STATE_LIMIT && (restored || setting.is_some()) {
-            return Err("exceeds the 16,384 bytes that the page keeps for this state");
-        }
-        if let Some((key, slot)) = setting {
+        if let Some((key, slot)) = self.settings.as_ref().and_then(|s| s.named(name)) {
+            if text.len() > 16_384 {
+                return Err("exceeds the 16,384 bytes that the page keeps for a web setting");
+            }
             return Ok((key, matches!(slot.scope, Scope::Window)));
         }
         if text.encode_utf16().count() > 65_536 {
             return Err("exceeds the 65,536 UTF-16 code units that the page saves");
         }
-        Ok((key(Some(&self.app_id), name), restored))
+        Ok((key(Some(&self.app_id), name), false))
     }
 }
 
@@ -156,6 +154,7 @@ pub(crate) fn runtime(
     });
     // A legacy value has no confirmed owner.
     let script = select_template(include_str!("web-settings.js"), "account", account);
+    let script = select_template(&script, "tab", restored > 0);
     let script = select_template(&script, "record", records);
     let forgets = crate::commands::selected(plan).forgets;
     let script = select_template(&script, "forget", forgets);

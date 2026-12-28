@@ -503,6 +503,7 @@ fn prepare_inner(
         let script = concat!("<script>", include_str!("past-page.js"), "</script>");
         let script = web_persist::past_page(script, census);
         plan.facts.route_options.fresh = Some(script.replace("/*app.key*/", &key));
+        plan.facts.route_options.restored = !census.restored.is_empty();
     }
     if standalone {
         plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();

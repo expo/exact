@@ -84,7 +84,10 @@ beforeAll(async()=>{
   servers.release=publish('release',source);
   servers.development=publish('development',source,['--dev']);
   servers.plain=publish('plain',routed('','/'));
-  servers.guarded=publish('guarded',routed('\n    when token != "" else redirect login','/login'));
+  const guarded=routed('\n    when token != "" else redirect login','/login');
+  servers.guarded=publish('guarded',guarded);
+  // Without tabs, a login page has no refused page under it and stays where it is.
+  servers.pages=publish('pages',guarded.replaceAll('  tab ','  '));
   servers.session=publish('session',session);
   browser=await suiteBrowser();
 },120000);
@@ -118,8 +121,8 @@ const shows=(page,text,id='kept')=>page.waitForFunction(([id,text])=>document.qu
 const stored=(page,store)=>page.evaluate(store=>Object.keys(globalThis[store]).filter(k=>k.startsWith('exact:persist:')),store);
 
 /** Runs `body` with a function that opens a new tab of the same browser session. */
-async function tabs(server,body){
-  const context=await browser.newContext(),errors=[];
+async function tabs(server,body,within=browser){
+  const context=await within.newContext(),errors=[];
   try{
     await body(async()=>{
       const page=await context.newPage();
@@ -186,12 +189,13 @@ test('the check of two tabs refuses a page that keeps the values for all of them
   finally{edit=before;}
 });
 
-test('Back from another page restores the tab',()=>tabs(servers.release,async open=>{
+test('every frame after Back from another page has the kept value',()=>tabs(servers.release,async open=>{
   const page=await open();
   await press(page,'A');
   await page.goto(new URL('/elsewhere',page.url()).href);
   await page.goBack();
-  await shows(page,'A true A 3');
+  await page.waitForFunction(()=>window.frames_?.length>=5);
+  expect(await page.evaluate(()=>frames_)).toEqual(Array(5).fill('A true A 3'));
 }));
 
 test('a value over 16 KiB or of another type is not kept, and the console names the key',()=>tabs(servers.release,async open=>{
@@ -237,15 +241,38 @@ for(const name of ['plain','guarded'])test(`${name}: a sign-out clears the value
   await shows(away,'');
 }));
 
-test('guarded: a sign-out clears the value of another open tab',()=>tabs(servers.guarded,async open=>{
-  const [here,other]=[await open(),await open()];
-  await press(here,'Enter');
-  await shows(other,'ann','token');
-  await press(other,'Choose');
-  await shows(other,'A');
-  await press(here,'Leave');
-  await shows(other,'');
-}));
+for(const [name,path] of [['plain','/'],['guarded','/'],['pages','/login']])
+  test(`${name}: a sign-out clears the value of another tab open at ${path}, which then keeps a new one`,()=>tabs(servers[name],async open=>{
+    const [here,other]=[await open(),await open()];
+    await press(here,'Enter');
+    await shows(other,'ann','token');
+    await other.goto(new URL(path,other.url()).href);
+    await press(other,'Choose');
+    await shows(other,'A');
+    await press(here,'Leave');
+    await shows(other,'');
+    await press(other,'Choose');
+    await shows(other,'A');
+    await other.reload();
+    expect(await read(other)).toBe('A');
+  }));
+
+test('a sign-out clears the value of a page that Back brings to life again',async()=>{
+  const kept=await suiteBrowser('chromium',{needs:['bfcache'],ignoreDefaultArgs:['--disable-back-forward-cache']});
+  try{
+    await tabs(servers.plain,async open=>{
+      const [here,away]=[await open(),await open()];
+      await press(away,'Choose');
+      await shows(away,'A');
+      await away.evaluate(()=>{window.sameDocument=true;});
+      await away.goto(new URL('/elsewhere',away.url()).href);
+      await press(here,'Leave');
+      await away.goBack();
+      await shows(away,'');
+      expect(await away.evaluate(()=>window.sameDocument)).toBe(true);
+    },kept);
+  }finally{await kept.close();}
+});
 
 test('a sign-out that only the server records clears the value of another open tab',()=>tabs(servers.session,async open=>{
   const [here,other]=[await open(),await open()];

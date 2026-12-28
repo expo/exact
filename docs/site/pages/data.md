@@ -190,14 +190,14 @@ component Mail:
       button "Open the first" press=select("first")
 ```
 
-- **Web.** The browser keeps the value in the tab's `sessionStorage` under `app.id`. A reload, Back from another site and a reopened tab show it in the first frame. A new tab starts with the declared value. A tab that the person duplicates starts with a copy of the values, and the two are separate from then on. Nothing is stored until an action changes the value.
+- **Web.** The browser keeps the value in the tab's `sessionStorage` under `app.id`. A reload or Back from another site shows it in the first frame, and a tab that the browser reopens has it too. A new tab starts with the declared value. A tab that the person duplicates starts with a copy of the values, and the two are separate from then on. Nothing is stored until an action changes the value.
 - **Android.** The value is saved with the activity's state. It returns when Android recreates the activity or ends the app in the background. It ends when the person closes the activity.
 - **Linux.** The value lasts until the window closes.
 - **macOS, iOS and iPadOS.** The value is in the window's restoration record, but these hosts do not yet read it back after a relaunch.
 - **Windows.** `exact check windows` refuses `restore`. Use an ordinary state, which already lasts until its window closes.
 - The state holds a number, a string, a bool, an option of those or a list of those. A record is refused. Choose either `persist` or `restore` for a state.
 - The limit is 16 KiB of JSON: for each state on the web, and for all of a window's restored states together on the other hosts that save them. A value over the limit stays on the screen and is not saved.
-- Signing out or replacing the router with `reset` gives the state its declared value again. On a web page that uses [Exact's sign-in](sign-in.md#sign-in-on-the-web), the value belongs to the signed-in account, and an app with routes cannot use `restore`.
+- Signing out or replacing the router with `reset` gives the state its declared value again. On the web this also reaches the other open tabs. On a web page that uses [Exact's sign-in](sign-in.md#sign-in-on-the-web), the value ends when the account signs out or another signs in, and an app with routes cannot use `restore`.
 - `forget` takes only a state declared with `persist`. Assign the declared value to clear a restored state.
 - `exact test` does not store these values: `reload` starts them from their declared values, and `stored` refuses them.
 

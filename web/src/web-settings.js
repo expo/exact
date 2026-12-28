@@ -28,7 +28,12 @@ function persistDecode(row, raw/*legacy{*/, path/*}else{*//*}legacy*/) {
 /*account{*/let persistPartition;
 function persistOpen(name) {
   persistPartition = name;
-  if (!name) return;
+  /*tab{*/// `null` is a fence. A confirmed session keeps only its own values in this tab.
+  if (name !== null) try {
+    for (const key of Object.keys(globalThis.sessionStorage))
+      if (key.includes(':' + PERSIST_PRE) && !key.startsWith(name + ':')) globalThis.sessionStorage.removeItem(key);
+  } catch {}
+  /*}else{*//*}tab*/if (!name) return;
   for (const row of PERSIST_SLOTS) {
     row[1] = name + ':' + row.base;
     write(row[0], persistHydrate(row[0], row.initial));

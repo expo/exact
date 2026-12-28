@@ -93,10 +93,12 @@ component App:
   resource account = exactAccount() as shape Account
   state draft = "blank" persist
   state other = "initial" persist
+  state pane = "closed" restore
   mutation change as shape Outcome
   action save:
     draft = "note of " + account.subject
     other = "tab of " + account.subject
+    pane = "pane of " + account.subject
   action leave:
     send change = exactSignOut()
   action enter:
@@ -107,6 +109,7 @@ component App:
       text account.subject testId="subject"
       text draft testId="draft"
       text other testId="other"
+      text pane testId="pane"
       button "Save" press=save testId="save"
       button "Sign out" press=leave testId="sign-out"
       button "Sign in" press=enter testId="sign-in"
@@ -341,6 +344,9 @@ export async function save(label: string) {
       assert.equal(await text(tab, 'other'), 'initial');
       await pressed(tab, 'save');
       await until(tab, 'note of A', 'draft');
+      await tab.reload();
+      await until(tab, 'A', 'subject');
+      assert.equal(await text(tab, 'pane'), 'pane of A');
       await install(context, 'B');
       await tab.reload();
       await until(tab, 'B', 'subject');
@@ -349,17 +355,21 @@ export async function save(label: string) {
       await pressed(tab, 'save');
       await until(tab, 'note of B', 'draft');
       await signOut(tab, 'sign-out');
+      assert.equal(await text(tab, 'pane'), 'closed');
       await pressed(tab, 'save');
       await until(tab, 'note of ', 'draft');
       await pressed(tab, 'sign-in');
       await until(tab, 'B', 'subject');
       assert.equal(await text(tab, 'draft'), 'note of B');
       assert.equal(await text(tab, 'other'), 'tab of B');
+      // A sign-out ends what `restore` kept, also for the same person.
+      assert.equal(await text(tab, 'pane'), 'closed');
       await install(context, 'A');
       await tab.reload();
       await until(tab, 'A', 'subject');
       assert.equal(await text(tab, 'draft'), 'note of A');
       assert.equal(await text(tab, 'other'), 'tab of A');
+      assert.equal(await text(tab, 'pane'), 'closed');
     };
 
     cases[`${mode} partitions persisted TypeScript arguments`] = async (context, violations) => {
