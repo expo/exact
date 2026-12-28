@@ -524,52 +524,63 @@ final class Observe: XCTestCase {
         }
     }
 
-    @MainActor
-    private func returnMatches(_ query: XCUIElementQuery) -> XCUIElementQuery {
-        let names = ["Done", "Return"]
-        return query.matching(NSPredicate(format: "label IN[c] %@ OR identifier IN[c] %@", names, names))
-    }
+  @MainActor
+  private func returnMatches(_ query: XCUIElementQuery) -> XCUIElementQuery {
+    let names = ["Done", "Return"]
+    return query.matching(
+      NSPredicate(format: "label IN[c] %@ OR identifier IN[c] %@", names, names))
+  }
 
-    @MainActor
-    func testFFocusedAccessoryFollowsKeyboardTraits() async throws {
-        let settings: Settings = try await control("config")
-        for profile in settings.profiles where profile.seeded {
-            let (removed, restored) = try await focusedAccessoryTransitions(profile)
-            XCTAssertTrue(removed, "\(profile.name): the focused text keyboard kept the accessory")
-            XCTAssertTrue(restored, "\(profile.name): the focused decimal pad did not regain the accessory")
-            print("NAVIGATION FORMS TRAITS \(profile.name) removed=\(removed) restored=\(restored)")
-            if profile.resident {
-                let (removed, restored) = try await focusedAccessoryTransitions(profile, seed: "field-keeps-focused-accessory")
-                try require(!removed && !restored, "traits-seed", "The stale accessory seed escaped a focused trait check")
-                print("NAVIGATION FORMS SEED stale focused accessory refused: removed=\(removed) restored=\(restored)")
-            }
-        }
+  @MainActor
+  func testFFocusedAccessoryFollowsKeyboardTraits() async throws {
+    let settings: Settings = try await control("config")
+    for profile in settings.profiles where profile.seeded {
+      let (removed, restored) = try await focusedAccessoryTransitions(profile)
+      XCTAssertTrue(removed, "\(profile.name): the focused text keyboard kept the accessory")
+      XCTAssertTrue(
+        restored, "\(profile.name): the focused decimal pad did not regain the accessory")
+      print("NAVIGATION FORMS TRAITS \(profile.name) removed=\(removed) restored=\(restored)")
+      if profile.resident {
+        let (removed, restored) = try await focusedAccessoryTransitions(
+          profile, seed: "field-keeps-focused-accessory")
+        try require(
+          !removed && !restored, "traits-seed",
+          "The stale accessory seed escaped a focused trait check")
+        print(
+          "NAVIGATION FORMS SEED stale focused accessory refused: removed=\(removed) restored=\(restored)"
+        )
+      }
     }
+  }
 
-    @MainActor
-    private func focusedAccessoryTransitions(_ profile: Profile, seed: String? = nil) async throws -> (Bool, Bool) {
-        let app = try await editor(profile, seed: seed)
-        defer { app.terminate() }
-        let quantity = field(app, "Quantity")
-        try tap(quantity, in: app)
-        let keyboard = app.keyboards.firstMatch
-        let done = returnMatches(app.toolbars.buttons).firstMatch
-        try visible(keyboard.keys["0"], "traits-pad", "Quantity starts on a decimal pad")
-        try visible(done, "traits-accessory", "The decimal pad starts with an accessory")
-        quantity.typeText("7")
-        try value(quantity, "37", "traits-text-value")
-        let native = returnMatches(keyboard.descendants(matching: .any)).firstMatch
-        try visible(native, "traits-return", "The focused field did not switch to a text keyboard")
-        let removed = done.waitForNonExistence(timeout: 4)
-        try tap(field(app, "Title"), in: app)
-        try tap(quantity, in: app)
-        try visible(native, "traits-return", "Quantity did not refocus with a text keyboard")
-        try require(!done.exists, "traits-accessory", "Refocusing the text keyboard installed an accessory")
-        quantity.typeText(XCUIKeyboardKey.delete.rawValue)
-        try value(quantity, "3", "traits-pad-value")
-        try visible(keyboard.keys["0"], "traits-pad", "The focused field did not switch back to the decimal pad")
-        return (removed, done.waitForExistence(timeout: 4))
-    }
+  @MainActor
+  private func focusedAccessoryTransitions(_ profile: Profile, seed: String? = nil) async throws
+    -> (Bool, Bool)
+  {
+    let app = try await editor(profile, seed: seed)
+    defer { app.terminate() }
+    let quantity = field(app, "Quantity")
+    try tap(quantity, in: app)
+    let keyboard = app.keyboards.firstMatch
+    let done = returnMatches(app.toolbars.buttons).firstMatch
+    try visible(keyboard.keys["0"], "traits-pad", "Quantity starts on a decimal pad")
+    try visible(done, "traits-accessory", "The decimal pad starts with an accessory")
+    quantity.typeText("7")
+    try value(quantity, "37", "traits-text-value")
+    let native = returnMatches(keyboard.descendants(matching: .any)).firstMatch
+    try visible(native, "traits-return", "The focused field did not switch to a text keyboard")
+    let removed = done.waitForNonExistence(timeout: 4)
+    try tap(field(app, "Title"), in: app)
+    try tap(quantity, in: app)
+    try visible(native, "traits-return", "Quantity did not refocus with a text keyboard")
+    try require(
+      !done.exists, "traits-accessory", "Refocusing the text keyboard installed an accessory")
+    quantity.typeText(XCUIKeyboardKey.delete.rawValue)
+    try value(quantity, "3", "traits-pad-value")
+    try visible(
+      keyboard.keys["0"], "traits-pad", "The focused field did not switch back to the decimal pad")
+    return (removed, done.waitForExistence(timeout: 4))
+  }
 
   @MainActor
   func testFSubmitAccessorySelection() async throws {
