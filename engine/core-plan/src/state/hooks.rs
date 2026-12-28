@@ -113,6 +113,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             langs: state.layout_reads.langs || hooked,
             #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
             scrollers: state.layout_reads.scrollers || hooked,
+            #[cfg(any(exact_point_reads, not(exact_core_product)))]
+            points: state.layout_reads.points || hooked,
+        }
+    }
+
+    /// Install the boxes that an action can find under a point.
+    #[cfg(any(exact_point_reads, not(exact_core_product)))]
+    pub fn set_action_points(&mut self, points: exact_scene::points::Points) {
+        if let Some(state) = self.state.as_mut() {
+            state.action_geometry.get_or_insert_default().points = Some(points);
         }
     }
 
@@ -131,6 +141,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             state.selection_revision = state.selection_revision.max(revision);
             newer
         })
+    }
+
+    /// Give the next edit the selection that it left in its editor.
+    #[cfg(any(exact_selection_events, not(exact_core_product)))]
+    pub fn select_edit(&mut self, offsets: [usize; 2]) {
+        if let Some(state) = self.state.as_mut() {
+            state.edit_selection = offsets;
+        }
     }
 
     /// Enable account mode (`exactAccount` caching and sealed header handles) on this session.

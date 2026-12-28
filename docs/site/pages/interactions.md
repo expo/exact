@@ -71,7 +71,7 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS and Android only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field and the [canvases and boxes that take keys](#type-into-a-canvas). There the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS only a text field sends them and starts with `autofocus`. On Android a [canvas or box that takes keys](#type-into-a-canvas) does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field and the [canvases and boxes that take keys](#type-into-a-canvas). There the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. If a server counts bytes, [set a third of its limit or count the bytes](contract.md#send-a-mutation). Set a smaller share if the app sends the text in upper case, normalized or through `foldAccents`.
 - At the `maxlength` limit, the web, iOS, Android, macOS, Linux, Windows and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. An input method can compose a longer reading. The limit applies when it commits the text. An action can still assign a longer value. Windows caps the limit at 1,048,576. If the app lowers the limit during composition on Windows and the result is too long, the field restores the original text and selection. A field with `type="email" multiple=true` has no limit on macOS.
@@ -577,6 +577,52 @@ component App:
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements and on [tabs](#open-a-menu-from-a-tab). On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
+
+### Preview a link above its iOS menu
+
+On iOS, a long press on a routed `link` can show a short text preview above the menu. Put one `button` with `appearance="none"` and `contextPreview=true` directly inside the menu, and the preview's text inside that button. A tap on the preview runs the button's `press` action.
+
+```contract
+type Page = { platform: string }
+
+routes nav:
+  home "/"
+  detail "/words/:word"
+
+component App:
+  resource page = exactPage() as shape Page
+  state aimed = ""
+  action aim(word: string):
+    aimed = word
+  action open(word: string):
+    nav = push(nav, path("detail", word))
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          link href="/words/lake" contextmenu=aim("lake") contextPopover="wordMenu":
+            text "Lake"
+          column id="wordMenu" popover="auto" role="menu":
+            if page.platform == "ios":
+              button appearance="none" contextPreview=true press=open(aimed):
+                WordPreview(word=aimed)
+            button press=open(aimed) popovertarget="wordMenu" popovertargetaction="hide":
+              text "Open"
+
+component WordPreview:
+  props:
+    word: string
+  view:
+    column:
+      text `${word} · /leɪk/`
+      text "We swam in the lake."
+```
+
+- Open the menu only from routed `link` elements in the page that have `contextmenu` and `contextPopover`. `exact check ios` refuses the preview if a button also opens the menu.
+- Give the preview button a `press` action and no `popovertarget`. The menu also needs at least one ordinary row, such as **Open** here.
+- Put only text in the preview, directly or in boxes and components. It appears in the system's body font without your styles. Move other actions into ordinary rows.
+- Keep the `if page.platform == "ios":` in an app that also runs elsewhere. It [leaves the button out of other builds](contract.md#use-another-file-on-one-platform). The web and Linux refuse `contextPreview`, and macOS and Android accept it but show no preview. Windows refuses `contextPopover` itself.
+- iOS refuses a preview button under an `if` that reads the app's state.
 
 ### Open a menu from a tab
 
@@ -1963,6 +2009,10 @@ In an app with a target for files, a file that is dropped anywhere else does not
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
 The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On the web and Android, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+
+On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
+
+If you mix move-only and copy-enabled grips, check the source key in your action. Once the source row is recycled, the list accepts a copy if any mounted grip allows it.
 
 On iOS and macOS, a grip can move all the selected rows of a virtualized list. Bind the selection with `bind`, and take the keys as `string[]` in the action:
 

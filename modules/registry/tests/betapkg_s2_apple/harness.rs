@@ -143,6 +143,7 @@ pub fn runtime_module() -> PathBuf {
                     "ExactAppModules",
                     "ExactSDK",
                     "ExactTemporaryFiles",
+                    "ExactFileSnapshot",
                     "ExactPickedFiles",
                     "../../apple/image-pipeline/ExactAppFiles",
                     "ExactCapturePermission",
@@ -360,7 +361,7 @@ pub fn run_probe(
                 source,
                 &[
                     ("UIApplication.shared.applicationState == .active", "false"),
-                    ("UIPasteboard.general.setItems", "self.setItems"),
+                    ("board.setItems", "self.setItems"),
                 ],
             ),
         )

@@ -29,6 +29,14 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: |plan| plan.nodes.iter().any(|node| {
+            exact_core_plan::literal_text(plan, &node, PropId::TransferEffect) == Some("copyMove")
+        }),
+        site: |sites| sites.reorder_copy,
+        message: "cannot copy a row with `effectAllowed=\"copyMove\"`. To move rows only, remove `dataTransfer` from the `reorderFor` grip",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::multiple_dates,
         site: |sites| sites.multiple_dates,
@@ -336,6 +344,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     if package != CLIPBOARD {
         return None;
+    }
+    if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
+        return Some(local::clipboard_items_refusal(target));
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",

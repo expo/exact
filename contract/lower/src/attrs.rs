@@ -437,6 +437,29 @@ impl Lowerer<'_> {
                 self.sizing_titles = Some((a.clone(), false));
                 return Ok(());
             }
+            "toolbarPlacement"
+                if tag == "column"
+                    && self.cx.shortcut_platform == Some("ios")
+                    && !siblings.iter().any(|attr| attr.name == "position")
+                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar") =>
+            {
+                // The sidebar occupies no space in the tab outlet.
+                let mut position = a.clone();
+                position.name = "position".into();
+                position.value = Expr::Str("absolute".into(), a.span);
+                self.attr(
+                    tag,
+                    control,
+                    (&position, siblings),
+                    scope,
+                    locals,
+                    bindings,
+                    handlers,
+                    surface,
+                    surface_instance,
+                    font,
+                )?;
+            }
             "navigationTabAccessory" => {
                 // Bind `navigationTabAccessory=true` (or dynamic bool expression) onto the carried
                 // `ToolbarPlacement` string prop (`"tab-accessory"` vs `""`) without altering the
@@ -1338,6 +1361,32 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Handler(event) => {
                 self.handler(tag, event, control, a, scope, locals, handlers)?;
+            }
+            tags::AttrTarget::DataTransfer if siblings.iter().any(|a| a.name == "reorderFor") => {
+                let guide = r#"on a reorder grip, use dataTransfer=DataTransfer(effectAllowed="copyMove") or remove dataTransfer to move only"#;
+                let Expr::Call(name, fields, _) = &a.value else {
+                    return err("lower-attr-value", guide, a.span);
+                };
+                let [Expr::NamedArg(key, value, _)] = fields.as_slice() else {
+                    return err("lower-attr-value", guide, a.span);
+                };
+                if name != "DataTransfer"
+                    || key != "effectAllowed"
+                    || !matches!(&**value, Expr::Str(s, _) if s == "copyMove")
+                {
+                    return err("lower-attr-value", guide, a.span);
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.reorder_copy = Some(a.span);
+                }
+                let mut asm = Asm::new();
+                let mut depth = locals;
+                expr::compile(self, &mut asm, value, scope, &mut depth)?;
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::TransferEffect,
+                    self.b.code(asm),
+                    a.written,
+                ));
             }
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
             // `check_required_row` has read it, before the row's other attributes.

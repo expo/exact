@@ -280,7 +280,7 @@ used	node.SvgRect	2
 used	node.Text	2997
 used	node.TextInput	108
 used	node.Video	2
-used	node.View	1711
+used	node.View	1712
 used	node.WebView	2
 used	nodes.arm	4864
 used	nodes.surface	12
@@ -335,17 +335,17 @@ used	opcode.Record	369
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	38463
+used	opcode.Return	38465
 used	opcode.Send	83
 used	opcode.Some	128
 used	opcode.StoreSlot	2248
-used	opcode.Str	28106
+used	opcode.Str	28108
 used	opcode.Sub	433
 used	opcode.Unit	924
 used	opcode.Unwrap	937
 used	pool.code	281921
 used	pool.data	834
-used	pool.strings	14484
+used	pool.strings	14488
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25
@@ -556,7 +556,7 @@ used	stdlib.toString	1531
 used	stdlib.toUpperCase	2
 used	stdlib.top	79
 used	stdlib.trim	49
-used	style-binding.implied	7209
+used	style-binding.implied	7211
 used	style.accent_color	1
 used	style.align_items	505
 used	style.align_self	44
@@ -591,10 +591,10 @@ used	style.corner_shape	12
 used	style.cx	7
 used	style.cy	7
 used	style.direction	2
-used	style.display	2418
+used	style.display	2419
 used	style.fill	36
 used	style.flex_basis	366
-used	style.flex_direction	1449
+used	style.flex_direction	1450
 used	style.flex_grow	398
 used	style.flex_shrink	492
 used	style.flex_wrap	36
@@ -676,7 +676,7 @@ used	table.actions	874
 used	table.activity_slots	16
 used	table.args	919
 used	table.arms	1853
-used	table.bindings	33038
+used	table.bindings	33040
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
@@ -686,7 +686,7 @@ used	table.derives	845
 used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	2
-used	table.fields	1718
+used	table.fields	1722
 used	table.handlers	1246
 used	table.hatches	6
 used	table.icons	8
@@ -696,7 +696,7 @@ used	table.modules	31
 used	table.mutation_failures	3
 used	table.mutation_refreshes	16
 used	table.mutations	48
-used	table.nodes	6299
+used	table.nodes	6300
 used	table.params	319
 used	table.query_params	5
 used	table.redirects	2
@@ -718,7 +718,7 @@ used	table.surfaces	12
 used	table.texts	5
 used	table.theme	8
 used	table.timers	20
-used	table.types	1206
+used	table.types	1207
 used	table.views	20
 used	table.writes	1893
 used	timers.change	7
@@ -733,7 +733,7 @@ used	types.kind.bool	63
 used	types.kind.list	254
 used	types.kind.number	96
 used	types.kind.option	111
-used	types.kind.record	555
+used	types.kind.record	556
 used	types.kind.string	122
 used	types.kind.unit	5
 native	used	value.prop.href	2

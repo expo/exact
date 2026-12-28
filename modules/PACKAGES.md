@@ -683,8 +683,18 @@ be present and it has no effect. For other restrictions, see
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
+| `writeItems` | `items: ClipboardItem[]` | `bool` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
+
+On iOS and macOS, import `writeItems` and `ClipboardItem` from
+`"@exact/clipboard"` and declare `mutation copied as shape bool`. In a
+button action, use `send copied = writeItems(items=items)` to copy 1 to 256
+items in order. Each `ClipboardItem` has three strings. Other apps receive
+only its nonblank `text`. The session keeps its `type` and `data` private.
+Start the type with `x-exact/`, followed by one or more ASCII letters,
+digits or characters from `-._+`, as in `x-exact/card`. All fields together
+can occupy at most 1 MiB in UTF-8. On other hosts, use `copyText`.
 
 The [`clipboardKinds` stream](#show-paste-only-when-it-can-paste) follows
 the kinds of content on the clipboard. It needs no grant.
@@ -939,7 +949,7 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or PNG.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
+  `readText`, `writeItems`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit account collections. With `app.ts` or a device-local
@@ -2031,8 +2041,8 @@ records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
 [where packages run](#where-packages-run). The same iOS and Android apps
 can record video and take photos. All four hosts support the
-[`audioLevel` stream](#show-a-live-recording-level). On the web, iOS and
-Android, [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
+[`audioLevel` stream](#show-a-live-recording-level). On all four hosts,
+[`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
 
 | Operation | Options | Result | Grants |
@@ -2356,7 +2366,7 @@ component App:
 
 #### Show the level of a playing sound
 
-On the web and in a standalone iOS or Android app without collections,
+On the web and in a standalone iOS, macOS or Android app without collections,
 `playbackLevel(id="…")` reads how loud an `audio` is at the moment that is
 heard, about every 60 ms. Silence is 0 and full scale is 1. On iOS, the app must
 also omit Canvas drawers, `surfaces` and `worlds`. Add `@exact/media` to
@@ -2385,8 +2395,10 @@ of the device. It is 0 at a pause, at the end and while the sound waits for
 its file. A slow view gets the latest value. In a list, give the `audio` of
 each row its own `id`, such as `id=note.id`.
 
-An iOS app that reads a level measures each of its sounds as the player decodes
-it. For a live stream (HLS) the resource fails, and the sound plays on.
+On iOS and macOS, the player measures each sound as it decodes it. For an HLS
+playlist, use a URL ending in `.m3u8` and build with the iOS or macOS 27 SDK
+or later. A playlist without an audio track reads 0. On earlier systems the
+resource fails and the sound plays on.
 
 When a sound starts to play, a web page or an Android app also reads its file
 for the level. Until it has that part of the file, the level is 0. The resource

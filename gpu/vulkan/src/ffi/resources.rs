@@ -104,11 +104,13 @@ impl Drop for Memory {
 
 pub(crate) struct Image {
     pub(super) handle: Owned<vk::Image>,
-    pub(super) _memory: Backing,
+    pub(super) backing: Backing,
+    pub(super) shareable: Option<vk::MemoryRequirements>,
+    pub reused: bool,
 }
 
 pub(super) enum Backing {
-    Own(#[allow(dead_code)] Memory),
+    Own(Rc<Memory>),
     #[cfg(target_os = "android")]
     Layer(#[allow(dead_code)] layer_memory::Imported),
 }
@@ -118,9 +120,18 @@ impl Image {
         self.handle.raw
     }
 
+    /// Whether both images are bound to one allocation.
+    pub fn shares_memory(&self, other: &Self) -> bool {
+        match (&self.backing, &other.backing) {
+            (Backing::Own(a), Backing::Own(b)) => Rc::ptr_eq(a, b),
+            #[cfg(target_os = "android")]
+            _ => false,
+        }
+    }
+
     /// Whether the window system reads it, between the frames that draw it.
     pub fn is_shown(&self) -> bool {
-        !matches!(self._memory, Backing::Own(_))
+        !matches!(self.backing, Backing::Own(_))
     }
 }
 
@@ -146,7 +157,9 @@ create! {
 
 pub(crate) enum Descriptor {
     Buffer(vk::DescriptorBufferInfo),
+    Buffers(Vec<vk::DescriptorBufferInfo>),
     Image(vk::DescriptorImageInfo),
+    Heap([vk::DescriptorImageInfo; 4]),
 }
 
 impl Context {
@@ -244,7 +257,38 @@ impl Context {
     pub fn image(
         self: &Rc<Self>,
         info: &vk::ImageCreateInfo<'_>,
+        placement: bool,
+        previous: Option<&Image>,
     ) -> std::result::Result<Image, Error> {
+        let mut info = *info;
+        if placement {
+            let flags = vk::ImageCreateFlags::ALIAS;
+            // SAFETY: Query the same device and descriptor used below before
+            // opting in to aliasing. Unsupported profiles keep ordinary images.
+            let limits = unsafe {
+                self.instance
+                    .raw
+                    .get_physical_device_image_format_properties(
+                        self.physical,
+                        info.format,
+                        info.image_type,
+                        info.tiling,
+                        info.usage,
+                        flags,
+                    )
+            };
+            if let Ok(l) = limits
+                && l.max_extent.width >= info.extent.width
+                && l.max_extent.height >= info.extent.height
+                && l.max_extent.depth >= info.extent.depth
+                && l.max_array_layers >= info.array_layers
+                && l.max_mip_levels >= info.mip_levels
+                && l.sample_counts.contains(info.samples)
+            {
+                info.flags = flags;
+            }
+        }
+        let info = &info;
         #[cfg(test)]
         crate::model::image(info);
         self.inject(Point::CreateImage)?;
@@ -268,17 +312,37 @@ impl Context {
         } else {
             AllocationScheme::GpuAllocatorManaged
         };
-        let memory = self.allocate(needs, MemoryLocation::GpuOnly, false, scheme)?;
+        let shareable =
+            (!dedicated && info.flags.contains(vk::ImageCreateFlags::ALIAS)).then_some(needs);
+        let shared = previous.filter(|image| {
+            shareable.is_some()
+                && image.shareable.is_some_and(|root| {
+                    root.size == needs.size
+                        && root.alignment == needs.alignment
+                        && root.memory_type_bits == needs.memory_type_bits
+                })
+        });
+        let memory = match shared {
+            Some(image) => match &image.backing {
+                Backing::Own(memory) => memory.clone(),
+                #[cfg(target_os = "android")]
+                Backing::Layer(_) => unreachable!("layer images never supply placement slots"),
+            },
+            None => Rc::new(self.allocate(needs, MemoryLocation::GpuOnly, false, scheme)?),
+        };
         let allocation = memory.allocation.as_ref().unwrap();
         self.inject(Point::BindImage)?;
-        // SAFETY: This allocation was made for the image requirements and outlives the image handle.
+        // SAFETY: Aliases have identical requirements and retain the allocation.
+        // Dedicated images never share. Encoding orders the ownership change.
         unsafe {
             self.raw
                 .bind_image_memory(handle.raw, allocation.memory(), allocation.offset())
         }?;
         Ok(Image {
             handle,
-            _memory: Backing::Own(memory),
+            backing: Backing::Own(memory),
+            shareable,
+            reused: shared.is_some(),
         })
     }
 
@@ -330,7 +394,9 @@ impl Context {
                         .dst_binding(*slot)
                         .descriptor_type(*kind);
                     match desc {
+                        Descriptor::Buffers(infos) => write.buffer_info(infos),
                         Descriptor::Buffer(info) => write.buffer_info(std::slice::from_ref(info)),
+                        Descriptor::Heap(images) => write.image_info(images),
                         Descriptor::Image(info) => write.image_info(std::slice::from_ref(info)),
                     }
                 })

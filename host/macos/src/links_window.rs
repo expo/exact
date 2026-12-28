@@ -51,6 +51,16 @@ struct MacWindowPage {
 }
 
 pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    swift_sources!(swift; selected.archive_plan.show_picker && selected.archive_plan.file_picker => [
+        include_str!("../swift/PickerCommand.swift")
+    ] else r#"struct MacPickerCommand {
+  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
+}
+struct MacPickerFocus {
+  @inline(__always) func restore(_ host: SessionView?) {}
+}
+@inline(__always) func rememberPickerMenu(_ host: SessionView?, _ item: UInt32, _ button: () -> (UInt32, UInt32)?) {}
+"#);
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
         else "@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
     let retains_window = selected.account.is_some()
@@ -60,6 +70,14 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
     // A constant lets a release drop the menu bar an accessory never installs.
     swift_sources!(swift; selected.accessory && selected.archive_plan.development => ["let macAccessory = Bundle.main.object(forInfoDictionaryKey: \"LSUIElement\") as? Bool == true\n"]
         else if selected.accessory { "let macAccessory = true\n" } else { "let macAccessory = false\n" });
+    swift_sources!(swift; selected.automatic_activation && selected.archive_plan.development => ["let macAutomatic = Bundle.main.object(forInfoDictionaryKey: \"ExactAutomaticActivation\") as? Bool == true\n"]
+        else if selected.automatic_activation { "let macAutomatic = true\n" } else { "let macAutomatic = false\n" });
+    swift_sources!(swift; selected.automatic_activation => [include_str!("../swift/AutomaticActivation.swift")]
+        else r#"extension ExactMacAppDelegate {
+  @inline(__always) func watchMacActivation() {}
+  @inline(__always) func updateMacActivation() {}
+}
+"#);
     swift_sources!(swift; retains_window => [include_str!("../swift/KeptWindow.swift")]
         else r#"struct MacKeptWindow {
   var active: Bool { false }
