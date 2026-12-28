@@ -681,3 +681,27 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
     );
     assert!(tier2.is_err_and(|message| message.contains("atomFaces")));
 }
+
+#[test]
+fn only_a_scroll_with_a_paint_margin_links_the_reader() {
+    let shelf = include_str!("../../tests/nested_paging/shelf.contract");
+    for margin in [false, true] {
+        let source = if margin {
+            shelf.to_owned()
+        } else {
+            shelf.replace(" -exact-scroll-clip-margin=8", "")
+        };
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
+            .unwrap();
+        own.config.target = "aarch64-apple-ios".into();
+        own.config.catalogue = "rust-native".into();
+        own.config.piece = "session".into();
+        let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_scroll_clip")),
+            margin
+        );
+    }
+}

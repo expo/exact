@@ -1191,16 +1191,13 @@ fn unnamed_windows_restore_independent_values() {
 fn restore_requires_a_root_value_and_one_storage_policy() {
     let plan = contract::compile(LIBRARY).unwrap();
     let path = std::path::Path::new("app.contract");
-    for target in ["macos", "ios"] {
+    for target in ["macos", "ios", "web", "android", "linux"] {
         contract::check_plan_target(&plan, target, None, path).unwrap();
     }
-    for target in ["linux", "windows", "web", "android"] {
-        let errors = contract::check_plan_target(&plan, target, None, path).unwrap_err();
-        assert!(
-            errors[0].message.contains("`restore`")
-                && errors[0].message.contains("ordinary `state`")
-        );
-    }
+    let errors = contract::check_plan_target(&plan, "windows", None, path).unwrap_err();
+    assert!(
+        errors[0].message.contains("`restore`") && errors[0].message.contains("ordinary `state`")
+    );
     let child = LIBRARY.replace(
         "component Home:",
         "component Home:\n  state local = 0 restore",
@@ -1213,6 +1210,7 @@ fn restore_requires_a_root_value_and_one_storage_policy() {
         "false persist restore",
         "false restore persist",
         "[[1]] restore",
+        "false persist window",
     ] {
         let source = format!(
             "component App:\n  state value = {declaration}\n  view:\n    text \"Library\"\n"

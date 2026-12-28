@@ -518,6 +518,7 @@ pub(crate) struct OwnerPolicy {
     pub inspector: bool,
     pub search_detail: bool,
     pub search_controls: bool,
+    pub search_tokens: bool,
     pub reorder_credit: bool,
     pub section_reorder: bool,
     pub element_scroll: bool,
@@ -651,6 +652,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
         inspector,
         search_controls: selection::search_controls(plan),
+        search_tokens: exact_core_plan::search_tokens(plan),
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
         scroll_phase: exact_core_plan::geometry_scroll_phase(plan),
         scroll_geometry: selection::geometry_scroll(plan),
@@ -1079,6 +1081,7 @@ impl super::SwiftHooks {
         self.select_chrome_badges(chrome, sources);
         self.header_default = chrome && (reloadable || selection::header_default(plan));
         self.bar_axis = chrome && (reloadable || exact_core_plan::bar_axis(plan));
+        self.back_display = chrome && (reloadable || selection::back_title(plan));
         self.chrome_prominence = chrome
             && self.button
             && self.native_hints

@@ -640,6 +640,11 @@ extension SessionView {
   var takesDrag: Bool { false }
 }
 struct MacPointerInput {
+  @inline(__always) func trackSlider(_ host: SessionView, _ view: NSView, _ id: UInt32, _ event: NSEvent, _ track: (Bool) -> Void) -> Bool {
+    track(false)
+    return true
+  }
+  @inline(__always) func sliderMoved(_ host: SessionView, _ slider: NSView) -> Bool { true }
   @inline(__always) func route(_ host: SessionView, _ event: NSEvent, from sender: NSWindow? = nil) -> Bool { false }
   @inline(__always) func end(_ host: SessionView) {}
   @inline(__always) func revalidate(_ host: SessionView) {}

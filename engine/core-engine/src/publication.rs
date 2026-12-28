@@ -527,6 +527,25 @@ impl<const SELECT: u32> Sites<SELECT> {
             });
         #[cfg(exact_native)]
         if kind == Kind::Select || cfg!(exact_host_appkit) && kind == Kind::Field {
+            #[cfg(any(not(exact_core_product), exact_search_tokens))]
+            if kind == Kind::Select && row.properties.flag(PropId::Multiple as u16) == Some(true) {
+                // The label row and the edit both use NUL to separate strings.
+                let reader = core.reader();
+                let order = reader.child_order(row.id);
+                let mut seen = alloc::collections::BTreeSet::new();
+                for option in (0..order.len()).filter_map(|i| reader.get(order.get(i)?)) {
+                    let value = option
+                        .properties
+                        .owned(StringProperty::Value)
+                        .map_err(fault)?;
+                    if !value.is_some_and(|id| !id.contains('\0') && seen.insert(id)) {
+                        return Err(
+                            "Give each search option a distinct value without NUL characters"
+                                .into(),
+                        );
+                    }
+                }
+            }
             if let Some(control_size) = computed_style
                 .as_deref()
                 .map(|s| s.button_configuration()[1])

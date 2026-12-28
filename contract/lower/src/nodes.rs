@@ -448,7 +448,13 @@ impl Lowerer<'_> {
         // type is a text field, `checkbox` a form control.
         let canonical_type = controls::canonical_type_attrs(tag, expanded);
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
-        controls::check_rel_and_tab_role(tag, in_text, expanded)?;
+        if let Some(a) = controls::separate_tab(expanded)? {
+            if let Some(sites) = &mut self.sites {
+                sites.tab_placement.get_or_insert(a.span);
+            }
+        } else {
+            controls::check_rel_and_tab_role(tag, in_text, expanded)?;
+        }
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let wheel = options::wheel(tag, expanded, children)?;
         let expanded = wheel.as_ref().map_or(expanded, |(rest, _)| rest);
@@ -867,6 +873,17 @@ impl Lowerer<'_> {
             &mut bindings,
         );
         self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        // UIKit presents the options inside the field. Keep their control out of the flow.
+        if self.cx.ios_target && kind == Some("select multiple") {
+            use exact_kernel_style::StyleId;
+            for (style, value) in [
+                (StyleId::PositionType, "absolute"),
+                (StyleId::Width, "0"),
+                (StyleId::Height, "0"),
+            ] {
+                bindings.push(style_row(style, self.fixed(true, value), IMPLIED));
+            }
+        }
         // CSS Overflow 4 §5.1.1: a clamped text ends in an ellipsis. A browser draws it, and a
         // native host reads it from this row.
         if self.cx.native_scene && crate::shorthands::clamped(tag, expanded) {

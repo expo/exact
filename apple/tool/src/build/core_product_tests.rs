@@ -172,6 +172,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_arrangement",
         "exact_date_input",
         "exact_multiple_dates",
+        "exact_search_tokens",
         "exact_color_input",
         "exact_wall_clock",
         "exact_page",
@@ -811,6 +812,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.uikit.bar_menus = enabled;
         own.config.header_default = enabled;
         own.config.bar_axis = enabled;
+        own.config.back_display = enabled;
         own.config.uikit.leading_titles = !enabled;
         own.config.title_segments = enabled;
         own.config.uikit.shared_elements = enabled;
@@ -819,6 +821,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         let selected = |flag: &str| args.iter().any(|arg| arg.contains(flag));
         assert_eq!(selected("exact_header_default"), enabled);
         assert_eq!(selected("exact_bar_axis"), enabled);
+        assert_eq!(selected("exact_back_display"), enabled);
         assert_eq!(selected("exact_bar_menus"), enabled);
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_segments"), enabled);

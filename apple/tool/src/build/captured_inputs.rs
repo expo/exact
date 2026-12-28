@@ -340,6 +340,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes, "scene/SearchOptions");
         sources.swift(scopes && self.header_search, "controls/HeaderScopes");
         sources.swift(scopes, "controls/SearchSegments");
+        if scopes && (self.owner.search_tokens || self.owner.reloadable) {
+            sources.swift(true, "scene/SearchFilters");
+            sources.swift(true, "search/SearchTokens");
+        }
         sources.swift(detail, "search/SearchResults");
         sources.swift(keyboard, "keyboard/KeyboardHost");
         self.layout_sources(keyboard, sources);
