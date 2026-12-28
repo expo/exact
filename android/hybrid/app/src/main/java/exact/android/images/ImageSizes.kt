@@ -87,7 +87,7 @@ open class ImageSizeHost : ImageEventHost() {
 internal class ImageSizes(
     private val scene: SceneState,
     private val post: (Long, List<ImageMeasurement>, (Boolean) -> Unit) -> Unit,
-) {
+) : LoadSizes() {
     // The worker leaves just the dimensions here. Trimming the bitmap before
     // the next frame must not discard the successful measurement.
     private class Pending {
@@ -102,6 +102,7 @@ internal class ImageSizes(
 
     fun beginScene(live: Set<String>) {
         waiting.clear()
+        if (LOAD_SIZES) retain(scene.imageNodesByUrl.keys)
         thumbnails.keys.retainAll(live)
         if (generation != scene.generation) {
             generation = scene.generation
@@ -135,6 +136,7 @@ internal class ImageSizes(
     }
 
     fun decoded(key: ImageCacheKey, image: Decoded) {
+        if (LOAD_SIZES) measured(key.url, image.natural)
         pending[key]?.natural = image.natural
     }
 

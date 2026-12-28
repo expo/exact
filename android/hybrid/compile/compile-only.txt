@@ -135,6 +135,7 @@ WidgetValuesStubKt.class
 WindowSchemeStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class
+images/LoadSizesStubKt.class
 orientation/OrientationActivityStubKt.class
 orientation/ScreenActivityStubKt.class
 power/WakeActivityStubKt.class

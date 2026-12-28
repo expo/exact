@@ -1052,7 +1052,7 @@ object PlainStubParityTest {
             .arg(&image_classes),
         "kotlinc images without handlers",
     );
-    for stub in ["ImageResultsStubKt", "ImageDataStubKt"] {
+    for stub in ["ImageResultsStubKt", "ImageDataStubKt", "LoadSizesStubKt"] {
         fs::remove_file(image_classes.join(format!("exact/android/images/{stub}.class"))).unwrap();
     }
     let clock = run_checked(
@@ -1136,6 +1136,7 @@ object PlainStubParityTest {
             for absent in [
                 "ImageEventsStubKt",
                 "ImageResultsStubKt",
+                "LoadSizesStubKt",
                 "ImageDataStubKt",
                 "ImageDataKt",
                 "data:image/png;base64,",

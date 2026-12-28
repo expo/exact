@@ -1134,6 +1134,11 @@ echo "$f"
         ),
         ("PinchesStub.kt", "has_pinch", "gestures/Pinches.kt"),
         (
+            "LoadSizesStub.kt",
+            "has_load_sizes",
+            "geometry/LoadSizes.kt",
+        ),
+        (
             "PullRefreshStub.kt",
             "has_pull_refresh",
             "scroll/PullRefresh.kt",
