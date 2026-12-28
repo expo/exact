@@ -189,8 +189,7 @@ fn a_required_route_leaves_the_pages_of_an_app_with_guards() {
     }
 }
 
-/// An app with guards keeps them, so its refusal names the rules of the data split alone. A split
-/// that ran leaves nothing to name.
+/// An app with guards keeps them, so its refusal names the rules of the data split alone.
 #[test]
 fn a_refused_app_with_guards_names_what_blocks_the_data_split() {
     const COMMAND: &str = "A press runs a command the browser allows only during the press";
@@ -227,14 +226,15 @@ fn a_refused_app_with_guards_names_what_blocks_the_data_split() {
                 refusal(&result)
             );
         }
+        // Server-driven views add an import map of their own, and a page can have only one.
         let slot = "      remote-surface testId=\"slot\":\n        text \"Slot\"\n";
         let source = source(render, guarded, slot);
         let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
-        assert_eq!(result.exit_code, 0, "{render}: {:?}", result.findings);
-        assert_eq!(result.result["regions"]["data"], json!(true), "{render}");
-        let loading = &result.result["route_loading"];
-        assert_eq!(loading["not_separate"]["home"]["kind"], "carried");
-        assert_eq!(loading["blocked_by"], Value::Null, "{render}");
+        let why = refusal(&result);
+        assert!(
+            why.ends_with("carries its view. The app has server-driven views."),
+            "{render}: {why}"
+        );
     }
 }
 

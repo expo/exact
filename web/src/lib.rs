@@ -877,7 +877,8 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
-    // SDUI's document policy excludes the blob modules used by transactional route splits.
+    // SDUI's document policy excludes the blob modules used by transactional route splits, and its
+    // import map would be the second in a page of the data split.
     let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     if uses_sdui {
         collected
@@ -898,8 +899,9 @@ fn prepare_inner(
     ) && !uses_sdui
         && can_split;
     let account = admission::auth::declared(&plan);
-    let split_shell = cache_session && snapshot.is_none() && !uses_sdui;
+    let split_shell = cache_session && snapshot.is_none();
     census.data_regions = (full_documents || split_shell)
+        && !uses_sdui
         && (!account || client_shell)
         && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed

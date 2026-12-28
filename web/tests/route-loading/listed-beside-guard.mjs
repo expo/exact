@@ -129,6 +129,22 @@ export function listedBesideGuardTests(engines, work, publish) {
       });
     }, 60000);
 
+    test(`${engine} a visit that a guard sends to the listed route opens it as a document if its view fails to load`, async () => {
+      await visit('/', async (page, views) => {
+        views.fails = true;
+        const opened = page.waitForRequest(request =>
+          request.isNavigationRequest() && new URL(request.url()).pathname === '/admin');
+        await page.goto(new URL('/vault', page.url()).href, {waitUntil: 'commit'});
+        await opened;
+        assert.ok(views.asked > 0);
+        views.fails = false;
+        await shows(page, 'ADMIN-VIEW');
+        await press(page, 'count');
+        await counts(page, 1);
+        assert.deepEqual(await state(page), ['/admin', false, 'count 1', 'ADMIN-VIEW']);
+      });
+    }, 60000);
+
     test(`${engine} a guard and an action wait for the listed view and keep the state`, async () => {
       for (const [from, act] of [['vault', 'sign'], ['private', 'jump']]) {
         await visit('/', async (page, views) => {
