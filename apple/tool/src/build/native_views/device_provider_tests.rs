@@ -1074,6 +1074,7 @@ fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::pr
             .arg(root().join(format!("modules/apple-runtime/{name}.swift")));
         if name == "ExactAppModules" {
             build.arg(root().join("modules/apple-runtime/ExactSDK.swift"));
+            build.arg(root().join("modules/apple-runtime/UnsafeInteger.swift"));
         }
         assert!(build.status().unwrap().success());
     }
