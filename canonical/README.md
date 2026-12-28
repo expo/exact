@@ -26,6 +26,10 @@ window system that takes no textures is given whole frames, from `Renderer`.
 what it asks of UIKit beside it and what it asks of AppKit in `host/macos/swift/Canonical.swift`.
 `apple/tool/src/build/canonical.rs` builds the archive.
 
+`android/` is the library that an Android app with the setting carries beside the engine's (D16).
+`android/hybrid/canonical.sh` builds it. The engine's side is `android/hybrid/src/flight/canonical.rs`,
+and the host's is `canonical/Canonical.kt`, which gives it pictures and draws its tiles on the page's canvas.
+
 `text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
 shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it
 is built with `--cfg exact_tier2_text`, and pictures with `--cfg exact_typography --cfg
@@ -69,6 +73,8 @@ EXACT_PAGES=/tmp/pages cargo run --manifest-path canonical/checks/Cargo.toml --e
 
 On a Mac, `cargo test -p exact-macos --test appkit_hardware -- --ignored the_canonical_renderer`
 builds a small app that chooses this renderer, and looks at the pixels of its window.
+`cargo test -p exact-android --test canonical -- --ignored` does so on the Android device that
+`EXACT_ANDROID_SERIAL` names.
 
 `checks/scroll/` holds two programs that scroll one list in a Mac window, drawn by this renderer and
 by AppKit, to compare what each costs.

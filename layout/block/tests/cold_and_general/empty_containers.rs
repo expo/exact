@@ -114,6 +114,14 @@ fn an_empty_container_in_a_block_has_its_own_size() {
         [0., 10., 320., 0.],
         10.,
     );
+    // The columns are the automatic minimum of a width that the ratio gives.
+    for display in [Display::Grid, Display::GridLanes] {
+        let mut wide = columns(display, &[40., 50.]);
+        (wide.aspect_ratio, wide.size[1]) = (ratio, px(10.));
+        check(wide.clone(), [0., 10., 90., 10.], 20.);
+        wide.min_size[0] = px(0.);
+        check(wide, [0., 10., 20., 10.], 20.);
+    }
 }
 
 /// An empty container has no baseline, so a row takes that of the text after it. (Firefox makes
@@ -153,5 +161,118 @@ fn an_empty_container_does_not_send_its_block_another_way() {
     let charge = |s| solve_and_charge(&page(s), u32::MAX).1;
     for display in [Display::Flex, Display::Grid, Display::GridLanes] {
         assert_eq!(charge(style(display)), charge(style(Display::Block)));
+    }
+}
+
+/// `container` in a block, in one of 100px, in one as wide as its content, on its own as an
+/// absolute box, as an item of a row, a column and a grid, and in a row that does not stretch it.
+/// Boxes of 7 by 10 stand before and after it, except beside the absolute one.
+fn places(container: &BoxStyle) -> [(Node, usize); 8] {
+    let small = || node(with(Display::Block, |s| s.size = [px(7.), px(10.)]), vec![]);
+    let around = |s| {
+        let inside = vec![small(), node(container.clone(), vec![]), small()];
+        (node(style(Display::Block), vec![node(s, inside)]), 3)
+    };
+    let positioned = with(Display::Block, |s| s.position = Position::Relative);
+    let mut absolute = container.clone();
+    absolute.position = Position::Absolute;
+    [
+        around(style(Display::Block)),
+        around(with(Display::Block, |s| s.size[1] = px(100.))),
+        around(with(Display::Block, |s| {
+            s.size[0] = LengthValue::Keyword(SizeKeyword::FitContent)
+        })),
+        (node(positioned, vec![node(absolute, vec![])]), 1),
+        around(style(Display::Flex)),
+        around(with(Display::Flex, |s| {
+            s.flex_direction = FlexDirection::Column
+        })),
+        around(style(Display::Grid)),
+        around(with(Display::Flex, |s| {
+            s.align_items = AlignItems::FlexStart
+        })),
+    ]
+}
+
+/// Tracks that a grid is given are content without items, implicit ones and those that `auto-fit`
+/// empties are not. Columns are the least width that a ratio gives, and rows give a height.
+#[test]
+fn only_given_tracks_give_an_empty_grid_a_size() {
+    use GridTrackSize::{Auto, Fr, Length};
+    let repeat = |size, fit| GridAutoRepeat {
+        at: 0,
+        tracks: vec![Length(px(size))],
+        fit,
+    };
+    let check = |container: BoxStyle, sizes: [[f32; 2]; 8]| {
+        for ((root, at), expected) in places(&container).into_iter().zip(sizes) {
+            for layout in LAYOUTS {
+                let [_, _, width, height] = boxes(&layout(&root))[at];
+                assert_eq!([width, height], expected, "{:?}", container.grid);
+            }
+        }
+    };
+    for display in [Display::Grid, Display::GridLanes] {
+        let columns: [(&dyn Fn(&mut BoxStyle), f32); 7] = [
+            (&|_| {}, 20.),
+            (
+                &|s| s.grid.columns = vec![Length(px(40.)), Length(px(50.))],
+                90.,
+            ),
+            (&|s| s.grid.columns = vec![Auto, Length(px(30.))], 30.),
+            (&|s| s.grid.columns = vec![Fr(1.), Length(px(30.))], 30.),
+            (
+                &|s| s.grid_container.auto_repeat[0] = Some(repeat(40., false)),
+                40.,
+            ),
+            (
+                &|s| s.grid_container.auto_repeat[0] = Some(repeat(40., true)),
+                20.,
+            ),
+            (
+                &|s| s.grid_container.auto_tracks[0] = vec![Length(px(40.))],
+                20.,
+            ),
+        ];
+        for (change, width) in columns {
+            let mut container = with(display, change);
+            container.aspect_ratio = Some(AspectRatio::new(2., 1.));
+            container.size[1] = px(10.);
+            // A column stretches it.
+            check(
+                container,
+                [0, 1, 2, 3, 4, 5, 6, 7].map(|at| [if at == 5 { 320. } else { width }, 10.]),
+            );
+        }
+        let rows: [(&dyn Fn(&mut BoxStyle), f32); 6] = [
+            (&|_| {}, 0.),
+            (
+                &|s| s.grid.rows = vec![Length(px(20.)), Length(px(30.))],
+                55.,
+            ),
+            (&|s| s.grid.rows = vec![Fr(1.)], 0.),
+            (
+                &|s| s.grid_container.auto_repeat[1] = Some(repeat(20., false)),
+                20.,
+            ),
+            (
+                &|s| s.grid_container.auto_repeat[1] = Some(repeat(20., true)),
+                0.,
+            ),
+            (
+                &|s| s.grid_container.auto_tracks[1] = vec![Length(px(20.))],
+                0.,
+            ),
+        ];
+        for (change, height) in rows {
+            let mut container = with(display, change);
+            container.gap = [px(5.); 2];
+            // Rows give grid lanes no height. A row stretches the container to 10px.
+            let height = if display == Display::Grid { height } else { 0. };
+            let widths = [320., 320., 7., 0., 0., 320., 320., 0.];
+            let mut sizes = widths.map(|width| [width, height]);
+            sizes[4][1] = height.max(10.);
+            check(container, sizes);
+        }
     }
 }
