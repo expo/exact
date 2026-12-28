@@ -5,6 +5,7 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 | Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Saved | Saved |
+| A value of one window | `state name = value restore` | Kept for the tab | With the window's record | Kept for the window, also when Android ends the app in the background | With the window's record | Until the window closes | Refused |
 | Records | `collection` and `write` | Refused | Saved in standalone apps | Saved | Saved | Saved | Refused |
 
 "Refused" means that `exact check <host>` stops at the declaration.
@@ -173,6 +174,32 @@ out/Probe.app/Contents/MacOS/Probe --exact-background --exact-exit-after-probe \
 ```
 
 Without the flag, the probe shares the installed app's preferences. A bad directory or failed save stops the probe before it replaces the report. The flag leaves Keychain items and other AppKit preferences alone. For a local collection, choose its store separately with `--exact-origin-dir <dir>`.
+
+## Keep a value with its window
+
+`restore` on a state of the root component keeps its value with one window or browser tab. Use it for a selection or an open sidebar that must not follow the person into another window.
+
+```contract
+component Mail:
+  state selection = "" restore
+  action select(id: string):
+    selection = id
+  view:
+    column gap=8:
+      text `Selected: ${selection}`
+      button "Open the first" press=select("first")
+```
+
+- **Web.** The browser keeps the value in the tab's `sessionStorage` under `app.id`. A reload, Back from another site and a reopened tab show it in the first frame. A new tab starts with the declared value. A tab that the person duplicates starts with a copy of the values, and the two are separate from then on. Nothing is stored until an action changes the value.
+- **Android.** The value is saved with the activity's state. It returns when Android recreates the activity or ends the app in the background. It ends when the person closes the activity.
+- **Linux.** The value lasts until the window closes.
+- **macOS, iOS and iPadOS.** The value is in the window's restoration record, but these hosts do not yet read it back after a relaunch.
+- **Windows.** `exact check windows` refuses `restore`. Use an ordinary state, which already lasts until its window closes.
+- The state holds a number, a string, a bool, an option of those or a list of those. A record is refused. Choose either `persist` or `restore` for a state.
+- The limit is 16 KiB of JSON: for each state on the web, and for all of a window's restored states together on the other hosts that save them. A value over the limit stays on the screen and is not saved.
+- Signing out or replacing the router with `reset` gives the state its declared value again. On a web page that uses [Exact's sign-in](sign-in.md#sign-in-on-the-web), the value belongs to the signed-in account, and an app with routes cannot use `restore`.
+- `forget` takes only a state declared with `persist`. Assign the declared value to clear a restored state.
+- `exact test` does not store these values: `reload` starts them from their declared values, and `stored` refuses them.
 
 ## Keep records in a collection
 

@@ -840,8 +840,13 @@ return routeSettled.has(i);}}));routeAsk=null;"
 }
 
 /// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
-/// What cannot be undone waits for the commit. A `reset` `forgets` the stored answers.
-pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str, String); 6]> {
+/// What cannot be undone waits for the commit. A `reset` `forgets` the stored answers and runs
+/// `restart`, also in a tab that hears of it.
+pub(super) fn guarded_turn(
+    plan: &Plan,
+    forgets: bool,
+    restart: &str,
+) -> Checked<[(&'static str, String); 6]> {
     let guards = !plan.route_guards.is_empty();
     let settled = crate::resource::sources::guards_wait(plan);
     let part = crate::routes::codec::keeps_part(plan);
@@ -873,6 +878,10 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
     enforce.push_if(guards, "routeGuardEnforce();");
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
+    if fence && !restart.is_empty() {
+        let heard = pick(guards, "||routeFenceBusy");
+        enforce.push_str(&format!("if(routeFenceNext{heard}){{{restart}}}"));
+    }
     // In a full storage the number of the reset found no room, and the other tabs need it.
     let forget =
         "if(saved.forget){keptDrop();const last=routeAfRead();if(last)routeAfStore(last);}";

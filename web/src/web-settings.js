@@ -42,7 +42,7 @@ function persistOpen(name) {
     row.base = row[1];
     return initial;
   }
-  /*}else{*//*}account*//*origin{*/row.initial = initial;/*}else{*//*}origin*/
+  /*}else{*//*}account*//*initial{*/row.initial = initial;/*}else{*//*}initial*/
   const key = row[1];
   let value, why;
   try {

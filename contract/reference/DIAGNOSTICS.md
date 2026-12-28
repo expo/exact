@@ -1683,8 +1683,15 @@ component App:
 
 ### `syntax-state-storage`
 
+```contract
+component App:
+  state selection = "" persist window
+  view:
+    text selection
+```
+
 ```text
-Choose one modifier. Use `persist` for shared state or `restore` for this window.
+2:32 [syntax-state-storage] Write `restore`. It keeps the value with its window.
 ```
 
 ### `syntax-statement-depth`
@@ -9965,7 +9972,7 @@ component App:
 ### `lower-window-restore`
 
 ```text
-`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.
+`restore` requires the web, macOS, iOS, iPadOS, Android or Linux. Use ordinary `state` for local values on this host.
 ```
 
 ### `lower-zero-size`

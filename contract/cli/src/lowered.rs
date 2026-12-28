@@ -398,7 +398,7 @@ fn compile_loaded_once(
     let every_arm = cx.selected.is_some();
     crate::search_controls::check(&file, host)
         .and_then(|()| {
-            if !matches!(host, None | Some("macos" | "ios")) {
+            if host.is_some_and(|host| !crate::module_targets::restores(host)) {
                 if let Some(p) = file
                     .components
                     .iter()
