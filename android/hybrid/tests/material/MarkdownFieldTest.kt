@@ -4,12 +4,17 @@ import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Looper
+import android.text.Editable
 import android.text.InputFilter
 import android.text.SpannableStringBuilder
 import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.Spanned
 import android.text.TextPaint
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
@@ -74,6 +79,7 @@ class MarkdownFieldTest {
 
         override fun format(source: String, start: Int, end: Int, words: String) = when (words) {
             "bold\n" -> arrayOf("$start $end ${start + 2} ${end + 2}", "**${source.substring(start, end)}**", "")
+            "moveBlockUp\n" -> arrayOf("0 ${source.length} 0 0", "b\n\na", "Moved above a")
             else -> arrayOf("", "", "")
         }
     }
@@ -96,6 +102,8 @@ class MarkdownFieldTest {
 
     private fun Spanned.rows() = getSpans(0, length, MarkdownSpan::class.java)
         .map { MarkdownRow(getSpanStart(it), getSpanEnd(it), it.look) }.toSet()
+
+    private val looper = shadowOf(Looper.getMainLooper())
 
     private fun rows() = edit.text!!.rows()
 
@@ -168,6 +176,39 @@ class MarkdownFieldTest {
         assertEquals(4, rows().size)
     }
 
+    @Test fun composedTextGetsItsStylesWhenTheFocusLeaves() {
+        answer("a ")
+        fields.applyFieldCommand(field.id, blur = false)
+        // The keyboard sends nothing more.
+        keyboard.setComposingText("**ご**", 1)
+        assertEquals(0, rows().size)
+        fields.applyFieldCommand(field.id, blur = true)
+        assertEquals("a **ご**", edit.text.toString())
+        assertEquals(3, rows().size)
+    }
+
+    @Test fun aPlainFieldLooksForNoSpans() {
+        field.fieldHints = FieldHints(0, 0)
+        answer("")
+        var looks = 0
+        edit.setEditableFactory(object : Editable.Factory() {
+            override fun newEditable(source: CharSequence) = object : SpannableStringBuilder(source) {
+                override fun <T : Any?> getSpans(start: Int, end: Int, kind: Class<T>?): Array<T> {
+                    if (kind == MarkdownSpan::class.java) looks++
+                    return super.getSpans(start, end, kind)
+                }
+            }
+        })
+        answer("a ")
+        fields.applyFieldCommand(field.id, blur = false)
+        val keyboard = keyboard
+        keyboard.setComposingText("**b", 1)
+        keyboard.setComposingText("**b**", 1)
+        keyboard.finishComposingText()
+        assertEquals("a **b**", edit.text.toString())
+        assertEquals(0, looks)
+    }
+
     @Test fun formatIsOneEditAndOneUndo() {
         answer("a word here")
         fields.applyFieldCommand(field.id, blur = false)
@@ -201,19 +242,93 @@ class MarkdownFieldTest {
         fields.applyFieldCommand(field.id, blur = false)
         edit.setSelection(2, 6)
         val keyboard = keyboard
+        looper.idle()
         keyboard.beginBatchEdit()
-        fields.inOrder { fields.formatField(field.id, "bold\n") }
-        fields.inOrder { fields.selectRange(field.id, 0, 1) }
-        fields.inOrder { fields.formatField(field.id, "bold\n") }
+        fields.inOrder(field.id) { fields.formatField(field.id, "bold\n") }
+        fields.inOrder(field.id) { fields.selectRange(field.id, 0, 1) }
+        fields.inOrder(field.id) { fields.formatField(field.id, "bold\n") }
         val seen = mutableListOf<String>()
-        fields.inOrder { seen += edit.text.toString() }
-        shadowOf(Looper.getMainLooper()).runOneTask()
-        assertEquals("the batch is still open", "a word here", edit.text.toString())
+        fields.inOrder(field.id) { seen += edit.text.toString() }
+        repeat(3) {
+            assertTrue("nothing runs while the batch is open", looper.isIdle)
+            keyboard.setSelection(2, 6)
+            looper.idle()
+        }
+        assertEquals("a word here", edit.text.toString())
         keyboard.endBatchEdit()
-        shadowOf(Looper.getMainLooper()).idle()
+        looper.idle()
         assertEquals(listOf("**a** **word** here"), seen)
-        fields.inOrder { seen += "at once" }
+        fields.inOrder(field.id) { seen += "at once" }
         assertEquals("at once", seen.last())
+    }
+
+    /** Commands that wait for a batch which never ends: a `format`, one for its field and one for another element. */
+    private fun waitForever(ran: MutableList<String>) {
+        answer("word")
+        fields.applyFieldCommand(field.id, blur = false)
+        looper.idle()
+        keyboard.beginBatchEdit()
+        fields.inOrder(field.id) { fields.formatField(field.id, "bold\n") }
+        fields.inOrder(field.id) { ran += "the field" }
+        fields.inOrder(2) { ran += "another" }
+        assertEquals(emptyList<String>(), ran)
+        assertTrue("nothing asks for the end of the batch", looper.isIdle)
+    }
+
+    @Test fun commandsOfAFieldThatGoesAwayAreDropped() {
+        val ran = mutableListOf<String>()
+        scene.nodes[2] = SceneNode(2)
+        waitForever(ran)
+        scene.nodes.remove(field.id)
+        scene.editableIds.remove(field.id)
+        fields.sync(darkMode = false)
+        looper.idle()
+        assertEquals(listOf("another"), ran)
+        fields.inOrder(2) { ran += "at once" }
+        assertEquals("at once", ran.last())
+    }
+
+    @Test fun commandsOfAReplacedFieldAreDropped() {
+        val ran = mutableListOf<String>()
+        waitForever(ran)
+        field.generation++
+        answer("other")
+        looper.idle()
+        edit.onCreateInputConnection(EditorInfo())
+        looper.idle()
+        assertEquals("other", edit.text.toString())
+        assertEquals(listOf("another"), ran)
+    }
+
+    @Test fun commandsOfAHostThatGoesAwayAreDropped() {
+        val ran = mutableListOf<String>()
+        waitForever(ran)
+        fields.destroy()
+        looper.idle()
+        assertEquals(emptyList<String>(), ran)
+    }
+
+    @Test fun aBlockThatMovesIsSaid() {
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        val said = mutableListOf<String>()
+        page.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View, event: AccessibilityEvent): Boolean {
+                if (event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) said += event.text.joinToString()
+                return true
+            }
+        }
+        answer("a\nb")
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.filters += InputFilter.LengthFilter(3)
+        assertEquals(
+            listOf("The result is longer than the field's `maxlength`."), whys { fields.formatField(field.id, "moveBlockUp\n") },
+        )
+        assertEquals("a\nb", edit.text.toString())
+        assertEquals(emptyList<String>(), said)
+        edit.filters = emptyArray()
+        fields.formatField(field.id, "moveBlockUp\n")
+        assertEquals("b\n\na", edit.text.toString())
+        assertEquals(listOf("Moved above a"), said)
     }
 
     @Test fun formatFocusesTheFieldButABlockMoveDoesNot() {

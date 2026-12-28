@@ -45,6 +45,12 @@ internal fun ExactFieldHost.applyFieldCommand(id: Int, blur: Boolean) {
     }
 }
 
+/** `focus("id")` and `blur()`, for a field or for an element of [canvas] that takes keys. */
+internal fun ExactFieldHost?.moveFocus(canvas: ExactCanvasView?, id: Int, blur: Boolean) = inOrder(id) {
+    this?.applyFieldCommand(id, blur)
+    if (KEY_SURFACES || SURFACE_KEYBOARD) canvas?.commandKeys(id, blur)
+}
+
 /** Select a range of the field that has the focus. Offsets past the text, or inside a character, move back to it. */
 internal fun ExactFieldHost.selectRange(id: Int, anchor: Int, edge: Int) {
     val node = scene.nodes[id] ?: return

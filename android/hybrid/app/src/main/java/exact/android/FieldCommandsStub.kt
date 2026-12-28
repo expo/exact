@@ -8,6 +8,7 @@ internal const val FIELD_COMMANDS = false
 internal typealias FieldCommandHost = MarkdownHost
 internal const val focusCommand = 0L
 internal fun FieldCommandHost.applyFieldCommand(id: Int, blur: Boolean) {}
+internal fun ExactFieldHost?.moveFocus(canvas: ExactCanvasView?, id: Int, blur: Boolean) {}
 internal fun FieldCommandHost.selectRange(id: Int, anchor: Int, edge: Int) {}
 
 internal fun ByteBuffer.blursField(surface: Int, top: Int, field: Int): Boolean = false

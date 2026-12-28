@@ -1,6 +1,8 @@
 package exact.android
 
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputFilter
 import android.text.NoCopySpan
@@ -41,13 +43,19 @@ internal open class MarkdownHost : DisclosureHost() {
     var markdown = MarkdownEngine()
 
     /** A `format` that waits for the keyboard's batch of edits to end, and the field commands after it. */
-    val waiting = mutableListOf<() -> Unit>()
+    val waiting = ArrayDeque<() -> Unit>()
+
+    /** Whether the first of [waiting] still waits for a batch. */
+    var isPaused = false
 }
 
 internal open class MarkdownBinding {
     /** The editor's buffer and the source that its spans were made for. */
     var styledText: Editable? = null
     var styledSource: String? = null
+
+    /** Runs once when the keyboard's batch of edits ends or the field goes away. */
+    var afterBatch: (() -> Unit)? = null
 }
 
 internal data class MarkdownRow(val start: Int, val end: Int, val look: Int) {
@@ -108,9 +116,11 @@ private val ExactFieldHost.FieldBinding.showsMarkdown
 
 /** Draw the Markdown of the text in the editor. Only the spans that differ change, so only their lines reflow. */
 internal fun ExactFieldHost.syncMarkdown(binding: ExactFieldHost.FieldBinding) {
+    val shows = binding.showsMarkdown
+    if (!shows && binding.styledText == null) return
     val text = binding.view.text ?: return
     if (binding.view.inImeBatchEdit) return
-    val source = if (binding.showsMarkdown) text.toString() else ""
+    val source = if (shows) text.toString() else ""
     if (binding.styledText === text && binding.styledSource == source) return
     val spans = text.getSpans(0, text.length, MarkdownSpan::class.java)
     val held = spans.map { MarkdownRow(text.getSpanStart(it), text.getSpanEnd(it), it.look) }
@@ -124,7 +134,8 @@ internal fun ExactFieldHost.syncMarkdown(binding: ExactFieldHost.FieldBinding) {
         val flags = if (row.block) Spanned.SPAN_EXCLUSIVE_INCLUSIVE else Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         text.setSpan(MarkdownSpan(row.look), row.start, row.end, flags)
     }
-    binding.styledText = text
+    // A plain field is done once its spans are gone.
+    binding.styledText = text.takeIf { shows || composing != null }
     // The end of a composition changes no text, and the composed text then needs its styles.
     binding.styledSource = source.takeIf { composing == null }
 }
@@ -150,9 +161,28 @@ internal fun ByteBuffer.formatWords(row: Int): String {
     return String(words, Charsets.UTF_8)
 }
 
-/** Run a field command, after a `format` that still waits for the keyboard. */
-internal fun ExactFieldHost.inOrder(command: () -> Unit) {
-    if (waiting.isEmpty()) command() else waiting += command
+/** Run a command for the element [id], after a `format` that still waits for the keyboard. */
+internal fun ExactFieldHost?.inOrder(id: Int, command: () -> Unit) {
+    if (this == null || waiting.isEmpty()) command() else waiting += whileLive(id, command)
+}
+
+/** [command], unless the element [id] goes away or is replaced before it runs. */
+private fun ExactFieldHost.whileLive(id: Int, command: () -> Unit): () -> Unit {
+    val generation = scene.nodes[id]?.generation
+    return { if (scene.nodes[id]?.generation == generation) command() }
+}
+
+internal fun ExactFieldHost.FieldBinding.batchEnded() {
+    val run = afterBatch ?: return
+    afterBatch = null
+    run()
+}
+
+internal fun ExactFieldHost.dropCommands() = waiting.clear()
+
+private fun ExactFieldHost.runWaiting() {
+    isPaused = false
+    while (!isPaused && waiting.isNotEmpty()) waiting.removeFirst()()
 }
 
 /** Edit the Markdown source around the selection in one step of Undo, as a toolbar does. */
@@ -169,12 +199,10 @@ private fun ExactFieldHost.format(id: Int, words: String): String? {
     ) return "No Markdown field with this id is open for editing."
     val edit = binding.view
     if (edit.inImeBatchEdit) {
-        waiting += { formatField(id, words) }
-        edit.post {
-            val commands = waiting.toList()
-            waiting.clear()
-            commands.forEach(::inOrder)
-        }
+        isPaused = true
+        waiting.addFirst(whileLive(id) { formatField(id, words) })
+        // A batch can end inside a change of focus, where a command must not move the focus again.
+        binding.afterBatch = { Handler(Looper.getMainLooper()).post { runWaiting() } }
         return null
     }
     // A block moves only in the editor that already has the focus.
@@ -185,7 +213,6 @@ private fun ExactFieldHost.format(id: Int, words: String): String? {
     val from = edit.selectionStart.coerceAtLeast(0)
     val to = edit.selectionEnd.coerceAtLeast(0)
     val (ranges, value, said) = markdown.format(text.toString(), minOf(from, to), maxOf(from, to), words) ?: return null
-    if (said.isNotEmpty()) edit.announceForAccessibility(said)
     if (ranges.isEmpty()) return "It does not apply to this text or selection."
     val (start, end, first, last) = ranges.split(' ').map(String::toInt)
     // Text cut to `maxlength` could leave half a marker.
@@ -194,5 +221,6 @@ private fun ExactFieldHost.format(id: Int, words: String): String? {
     // One replacement outside a batch is one step for the platform's Undo.
     text.replace(start, end, value)
     if (from > to) edit.restoreSelection(last, first) else edit.restoreSelection(first, last)
+    if (said.isNotEmpty()) edit.announceForAccessibility(said)
     return null
 }
