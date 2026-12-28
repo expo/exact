@@ -46,7 +46,7 @@ fn session_tables(p: &Plan) -> bool {
 /// must be a text leaf with no authored style or changing content.
 pub fn plain_text_root(p: &Plan) -> bool {
     use crate::vocab::{NodeType, PropId};
-    if p.nodes.len() != 1 || session_tables(p) || p.router.is_some() {
+    if p.nodes.len() != 1 || p.bindings.len() != 1 || session_tables(p) || p.router.is_some() {
         return false;
     }
     let root = p.node(exact_plan::NodesId(0));

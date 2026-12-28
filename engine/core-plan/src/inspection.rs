@@ -72,11 +72,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
     };
     let mut a = Admission::default();
-    if links.property_mask & TEXT_ROOT != 0
-        && (!const { links::positions(SELECT) } || styles.is_none())
-        && !plain_text_root(p)
-    {
+    let text_only = cfg!(any(exact_text_root, exact_text_root_admission));
+    let text_driver = links.property_mask & TEXT_ROOT != 0
+        && (!const { links::positions(SELECT) } || styles.is_none());
+    if (text_only || text_driver) && !plain_text_root(p) {
         a.count_str("layout.text-root", 1, false);
+        if text_only {
+            return Ok(a);
+        }
     }
     // A large pool can contain few live bodies. Cap temporary decompression at
     // the maximum size of the dispatch cache (16 pages). Flat pools are borrowed.
@@ -107,6 +110,24 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         record(reason, 1);
         Default::default()
     });
+    // The decoder and census above still check the plan and its opcodes.
+    // One literal binding accounts for the entire scene in a text product.
+    if text_only {
+        let root = p.node(NodesId(0));
+        record("node.Text", 1);
+        record("prop.text", 1);
+        record("nodes.arm", usize::from(root.arm.is_some()));
+        record("nodes.surface", usize::from(root.surface.is_some()));
+        record(
+            "layout.container-unlinked",
+            usize::from(links.layout.is_none() && needs_layout(p)),
+        );
+        support(&mut a, false);
+        if needs_session(p, &a.used, links.opcodes) {
+            a.count_str("evaluator.unlinked", 1, false);
+        }
+        return Ok(a);
+    }
     if DOCUMENT {
         support(&mut a, false);
         return Ok(a);
