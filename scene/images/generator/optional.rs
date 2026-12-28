@@ -109,7 +109,6 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "audio");
     #[cfg(not(exact_inset_clip))]
     omit(&mut selected, &["tables"], "inset_clip");
-    omit(&mut selected, &["tables"], "mac_meter");
     #[cfg(not(exact_box_edges))]
     omit(&mut selected, &["tables"], "box_edges");
     omit(&mut selected, &["tables", "records"], "field_decorations");
@@ -133,5 +132,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "text_line_ink");
     #[cfg(all(target_os = "android", not(exact_image_fade)))]
     omit(&mut selected, &["tables"], "image_fade");
+    #[cfg(target_os = "android")]
+    omit(&mut selected, &["tables"], "mac_meter");
     runtime.reader_table(selected)
 }

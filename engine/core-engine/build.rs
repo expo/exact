@@ -267,12 +267,11 @@ fn sides_visit() -> String {
                 Some("native") if name == "KeyboardContext" => "#[cfg(all(exact_native, any(exact_keyboard_context, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("native") if name == "Suggestion" => "#[cfg(all(exact_native, any(exact_suggestions, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("inset_clip") => "#[cfg(exact_inset_clip)] ".into(),
-                Some("mac_meter") => "#[cfg(exact_mac_meter)] ".into(),
                 Some("box_edges") => "#[cfg(exact_box_edges)] ".into(),
                 Some("sdui") => {
                     "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
                 }
-                Some(named @ ("text_language" | "scroll_clip" | "hover_look" | "scroll_zoom" | "text_size_limit" | "text_line_ink" | "image_fade")) => format!(
+                Some(named @ ("text_language" | "scroll_clip" | "hover_look" | "scroll_zoom" | "text_size_limit" | "text_line_ink" | "image_fade" | "mac_meter")) => format!(
                     "#[cfg(any(exact_{named}, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] "
                 ),
                 Some(other) => panic!("map the sparse scene feature {other} to its selection"),
