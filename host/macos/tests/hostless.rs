@@ -311,6 +311,27 @@ fn seeded_manifest_and_plist_validation_refuses_bad_bounds_and_escapes_xml() {
     assert!(xml.contains("NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac"));
     assert!(xml.contains("<real>800</real>"));
 
+    let named = |entry: serde_json::Value| {
+        let manifest = serde_json::json!({"host":{"macos":{"window":{
+            "minWidth":820, "named":{"tools&more":entry}
+        }}}});
+        MacosAppConfig::parse_json(&manifest.to_string(), "shop")
+    };
+    for bad in [
+        serde_json::json!({"width":540}),
+        serde_json::json!({"minHeight":641}),
+        serde_json::json!({"height":0}),
+        serde_json::json!({"width":"wide"}),
+        serde_json::json!({"minwidth":500}),
+    ] {
+        assert!(named(bad).unwrap_err().contains("window.named.tools&more"));
+    }
+    let custom = named(serde_json::json!({"minWidth":500})).unwrap();
+    assert_eq!(custom.named_windows["tools&more"].width, 900.0);
+    assert!(render_info_plist(&custom)
+        .unwrap()
+        .contains("tools&amp;more"));
+
     // Missing host.macos falls back cleanly to defaults.
     let minimal = MacosAppConfig::parse_json(r#"{"name": "Shop"}"#, "shop").unwrap();
     assert_eq!(minimal.minimum_os, "14.0");

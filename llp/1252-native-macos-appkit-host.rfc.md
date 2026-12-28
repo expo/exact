@@ -2745,8 +2745,10 @@ and restored frames to the resulting frame minimum before starting the session.
 
 `menus::settings_link_opens_and_reuses_its_own_window` checks clicks,
 menu commands, keys, pane titles, reopening and distinct names at one URL.
-At the minimum frame it checks for 820 by 540 points of content with and
-without a title bar and after reopening Settings.
+A `host.macos.window.named` entry overrides the four content dimensions by
+link target. Resolve missing dimensions against the main defaults before
+validation. The test checks a 540 by 560 opening size and 540 by 520 minimum
+for Settings while other names retain the 820 by 540 minimum.
 `mail::list_windows_on_appkit` and `mail::list_windows_on_main` check page
 names, navigation of an existing window and sign-out on both engine paths.
 

@@ -221,8 +221,10 @@ extension ExactMacAppDelegate {
         panel.order.contains(where: { panel.text($0) == "Name \(name)." })
       else { fatalError("wrong window identity for \(name)") }
     }
-    let minimum = NSSize(width: 820, height: 400)
-    func checkMinimum(_ win: ExactWindow) {
+    let minimum = NSSize(width: 820, height: 540)
+    let settingsMin = NSSize(width: 540, height: 520)
+    func checkMinimum(_ win: ExactWindow, _ expected: NSSize? = nil) {
+      let minimum = expected ?? minimum
       win.setFrame(NSRect(origin: win.frame.origin, size: win.minSize), display: false)
       let content = win.contentView!.bounds.size
       guard content == minimum else {
@@ -230,17 +232,25 @@ extension ExactMacAppDelegate {
       }
     }
     checkName(window, "main")
-    precondition(host.bounds.size == NSSize(width: 900, height: 640))
+    precondition(host.bounds.size == NSSize(width: 1140, height: 720))
     checkMinimum(window)
     let initialPin = dockPin()
     click("preferences")
     let second = preferences(2)
     checkName(second, "settings")
-    checkMinimum(second)
+    guard second.contentView?.bounds.size == NSSize(width: 540, height: 560),
+      second.contentMinSize == settingsMin
+    else {
+      fatalError(
+        "Settings opened at \(second.contentView!.bounds.size), minimum \(second.contentMinSize)")
+    }
+    checkMinimum(second, settingsMin)
+    second.setContentSize(NSSize(width: 610, height: 570))
     guard second.title == "General" else { fatalError("Settings title is \(second.title)") }
     click("privacy")
     guard preferences(2) === second, second.title == "Privacy"
     else { fatalError("Expected Privacy in Settings, saw \(second.title)") }
+    precondition(second.contentView?.bounds.size == NSSize(width: 610, height: 570))
     second.setFrameOrigin(NSPoint(x: 80, y: 90))
     let savedFrame = second.frame
     precondition(!second.styleMask.contains(.miniaturizable))
@@ -284,7 +294,7 @@ extension ExactMacAppDelegate {
     precondition(host.performKeyEquivalent(with: key))
     let fromKey = preferences(3)
     precondition(fromKey.title == "Privacy" && fromKey.frame == savedFrame)
-    checkMinimum(fromKey)
+    checkMinimum(fromKey, settingsMin)
     // A programmatic frame change can leave a saved window shorter than its minimum.
     fromKey.setFrame(NSRect(x: 80, y: 90, width: 860, height: 300), display: false)
     fromKey.close()
@@ -293,7 +303,8 @@ extension ExactMacAppDelegate {
     }
     precondition(NSApp.sendAction(item.action!, to: item.target, from: item))
     let fromMenu = preferences(4)
-    precondition(fromMenu.contentView?.bounds.size == NSSize(width: 860, height: minimum.height))
+    precondition(
+      fromMenu.contentView?.bounds.size == NSSize(width: 860, height: settingsMin.height))
     click("preferences")
     precondition(preferences(4) === fromMenu)
     click("fresh")

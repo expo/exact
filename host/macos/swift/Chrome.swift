@@ -384,6 +384,16 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       style: settings
         ? [.titled, .closable, .resizable] : [.titled, .closable, .miniaturizable, .resizable],
       named: named)
+    if named, let targetId,
+      let overrides = ExactWindow.options["named"] as? [String: [String: Double]],
+      let sizes = overrides[String(targetId.dropFirst("exact:window:".count))],
+      let width = sizes["width"], let height = sizes["height"],
+      let minWidth = sizes["minWidth"], let minHeight = sizes["minHeight"]
+    {
+      win.contentMinSize = NSSize(width: minWidth, height: minHeight)
+      win.setContentSize(NSSize(width: width, height: height))
+      win.center()
+    }
     var frame = win.frame
     if named, let targetId, let saved = win.restoreFrame(targetId) { frame = saved }
     var startURL = url
