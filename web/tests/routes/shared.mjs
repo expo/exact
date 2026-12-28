@@ -19,9 +19,10 @@ component App:
         if e.name == "home":
           column navigationKey=\`\${e.id}\` position="absolute" inset=0 background-color="#ffffff":
             scroll testId="list" width=60 height=200 overflow="auto":
-              for n in ["1", "2", "3", "4", "5", "6"] key=n:
-                button press=show(n) aria-label=\`Open \${n}\` position="relative" width=60 height=60 flex-shrink=0:
-                  box position="absolute" left=10 top=10 sharedElement=\`photo-\${n}\` width=40 height=40 background-color=(n == "2" ? "#ff0000" : "#00ff00")
+              column:
+                for n in ["1", "2", "3", "4", "5", "6"] key=n:
+                  button press=show(n) aria-label=\`Open \${n}\` position="relative" width=60 height=60 flex-shrink=0:
+                    box position="absolute" left=10 top=10 sharedElement=\`photo-\${n}\` width=40 height=40 background-color=(n == "2" ? "#ff0000" : "#00ff00")
             button "Twins" press=show("twin")
             box sharedElement="photo-twin" width=20 height=20 background-color="#0000ff"
             box sharedElement="photo-twin" width=20 height=20 background-color="#0000ff"
@@ -100,12 +101,15 @@ export function sharedElements(build, visit, cli) {
     return document.querySelectorAll('[style*=view-transition-name],[data-exact-held]').length;
   });
 
-  const small = [10, 74, 50, 114], large = [10, 20, 250, 140];
+  const small = [10, 70, 50, 110], large = [10, 20, 250, 140];
   for (const dev of [false, true]) test(`route slide moves a shared element between its two places (dev=${dev})`, async () => {
     await open('shared-' + dev, async page => {
       expect(await painted(page, RED)).toEqual(whole(small));
-      for (const back of [() => press(page, 'Close'), () => page.goBack()]) {
-        await press(page, 'Open 2');
+      const open = () => press(page, 'Open 2'), goBack = () => page.goBack();
+      for (const [forth, back] of [
+        [open, () => press(page, 'Close')], [open, goBack], [() => page.goForward(), goBack],
+      ]) {
+        await forth();
         await held(page);
         expect(await painted(page, RED)).toEqual(middle(small, large));
         expect(await settle(page)).toBe(0);
@@ -217,6 +221,62 @@ export function sharedElements(build, visit, cli) {
     });
   });
 
+  test('route slide opens a page at once when a shared element is interrupted before its capture', async () => {
+    await open('shared-flushed', async page => {
+      const interruptions = [
+        () => page.evaluate(() => document.querySelector('[aria-label="Open 2"]').click()),
+        () => page.emulateMedia({reducedMotion: 'reduce'}),
+      ];
+      for (const interrupt of interruptions) {
+        // The browser has not called the update of the first transition yet.
+        await page.evaluate(() => {
+          const start = document.startViewTransition;
+          window.starts = 0;
+          document.startViewTransition = () => {
+            window.starts++;
+            return {types: new Set(), ready: Promise.resolve(), finished: new Promise(() => {}), skipTransition() {}};
+          };
+          document.querySelector('[aria-label="Open 2"]').click();
+          document.startViewTransition = update => {
+            window.starts++;
+            return start(update);
+          };
+        });
+        await interrupt();
+        await page.waitForURL(/photo\/2$/);
+        expect(await page.evaluate(() => ({starts, marks:
+          document.querySelectorAll('[style*=view-transition-name],[data-exact-held]').length})))
+          .toEqual({starts: 1, marks: 0});
+        expect(await painted(page, RED)).toEqual(whole(large));
+        await page.emulateMedia({reducedMotion: 'reduce'});
+        await press(page, 'Close');
+        await page.getByTestId('large').waitFor({state: 'detached'});
+        await page.emulateMedia({reducedMotion: 'no-preference'});
+      }
+    });
+  });
+
+  test('route slide opens a route without a page over a shared element', async () => {
+    const plain = source.replace('    photo "/photo/:id"', '    photo "/photo/:id"\n    plain "/plain"')
+      .replace('  action close:', '  action leave:\n    nav = push(nav, path("plain"))\n  action close:')
+      .replace('            button "Next"', '            button "Plain" press=leave\n            button "Next"')
+      + `        if e.name == "plain":
+          box testId="plain" position="absolute" inset=0 background-color="#0000ff"
+`;
+    await open('shared-plain', async page => {
+      await press(page, 'Open 2');
+      await held(page);
+      await settle(page);
+      await press(page, 'Plain');
+      await page.getByTestId('plain').waitFor();
+      await page.evaluate(() => window.trip.finished);
+      expect(await page.evaluate(() =>
+        document.querySelectorAll('[style*=view-transition-name],[data-exact-held]').length)).toBe(0);
+      expect((await painted(page, RED)).count).toBe(0);
+      expect(await painted(page, BLUE)).toEqual(whole([0, 0, 320, 300]));
+    }, plain);
+  });
+
   test('route slide shows two photos to a build that ignores their names', async () => {
     await open('shared-ignored', async page => {
       await press(page, 'Open 2');
@@ -233,9 +293,20 @@ export function sharedElements(build, visit, cli) {
 
   test('route slide refuses a shared element that it cannot move', () => {
     const outside = source.replace('      for e in stack', '      box sharedElement="logo" width=10 height=10\n      for e in stack');
+    // The calls of this component share one body, and only some are on a page.
+    const both = source
+      .replace('            button "Close"', '            column:\n              Large(id="8")\n              Large(id="9")\n$&')
+      .replace('      for e in stack', '      column:\n        Large(id="6")\n        Large(id="7")\n$&')
+      + `
+component Large(id: string):
+  view:
+    column sharedElement=id width=240 height=120:
+      text id
+`;
     const still = {'app.json': JSON.stringify({app: {id: 'dev.exact.photos', name: 'Photos'}})};
     for (const [name, contract, inputs, why] of [
       ['shared-outside', outside, manifest, 'only between two pages of a stack'],
+      ['shared-both', both, manifest, 'only between two pages of a stack'],
       ['shared-still', source, still, 'only while pages slide'],
     ]) {
       const {result, out} = build(name, contract, false, inputs);
@@ -244,6 +315,8 @@ export function sharedElements(build, visit, cli) {
         expect(run.exitCode).toBe(1);
         expect(run.stdout.toString()).toContain(why);
       }
+      const {range} = JSON.parse(check.stdout.toString()).findings.find(d => d.message.includes(why));
+      expect(contract.slice(range.start, range.end)).toContain('sharedElement=');
     }
     // The other hosts take the same files.
     const {out} = build('shared-hosts', source, false, manifest);

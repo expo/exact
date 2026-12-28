@@ -8,7 +8,8 @@ function slideCancel(){
 function slideFlush(){
   if(slideUpdate){
     slideAnimation?.skipTransition();
-    slideUpdate();
+    /*shared{*/sharedDrop();
+    /*}else{*//*}shared*/slideUpdate();
   }
 }
 navigation.addEventListener('navigate',event=>{
@@ -24,7 +25,8 @@ addEventListener('pagehide',event=>{
 slideMotion.addEventListener('change',()=>{
   if(slideMotion.matches){
     slideAnimation?.skipTransition();
-    slideUpdate?.();
+    /*shared{*/if(slideUpdate)sharedDrop();
+    /*}else{*//*}shared*/slideUpdate?.();
   }
 });
 r.addEventListener('click',event=>{

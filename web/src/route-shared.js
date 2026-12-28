@@ -5,6 +5,11 @@ function sharedName(nodes){
   sharedNamed=nodes;
   nodes.forEach((node,i)=>{node.style.viewTransitionName='exact-shared-'+i;});
 }
+// The page changes at once: its update must not start the second capture of a push.
+function sharedDrop(){
+  slideAnimation=null;
+  sharedName([]);
+}
 function sharedPage(entry){
   return entry&&r.querySelector(`[data-exact-visit="${entry[0]}"]`);
 }
@@ -45,6 +50,12 @@ function sharedPairs(){
 function sharedPush(under,before){
   const pairs=sharedPairs(),top=sharedPage(nav.stack.at(-1)),named=sharedNamed.length;
   if(!pairs.length&&!named)return;
+  if(!top){
+    // This route has no page that could slide.
+    slideAnimation.skipTransition();
+    sharedName([]);
+    return;
+  }
   under.dataset.routePane='0';
   const {x,y}=under.getBoundingClientRect();
   if(under!==sharedPage(nav.stack.at(-2))||x!==before.x||y!==before.y){
