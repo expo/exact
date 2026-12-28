@@ -87,6 +87,7 @@ paths = [
     "apple/transform/MotionTransaction.swift",
     "apple/transform/TransitionTiming.swift",
     "apple/motion/KeyframeTracks.swift",
+    "apple/motion/TimelineNames.swift",
     "apple/motion/AppleReorder.swift",
     "apple/motion/ReorderSelection.swift",
     "apple/motion/GestureEvents.swift",

@@ -143,6 +143,7 @@ pub(super) fn appkit_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Opt
     let ink = || appkit_metric(plan, b, value, Column::Web);
     product_literal(plan, b, value, Column::Mac, true)
         .or_else(|| grouped_ink(b).then(ink).flatten())
+        .filter(|d| !follows_view(d))
 }
 
 // A bound disabled state can select a grouped colour metric as well as a role.

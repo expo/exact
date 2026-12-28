@@ -56,15 +56,13 @@ pub fn dragged(plan: &Plan) -> BTreeSet<String> {
     all_names(plan, StyleId::DragTimeline)
 }
 
-/// Whether the element's own gesture moves it along the axis that its drag timeline reads.
-fn drags_itself(plan: &Plan, node: &NodesRow) -> bool {
+fn moves_source(plan: &Plan, node: &NodesRow, moves_along: impl Fn(bool) -> bool) -> bool {
     timeline::link();
     let mut moves = true;
     if let Some(b) = last_style(plan, node, StyleId::DragTimeline) {
         all_words(plan, &b, |value| {
-            moves &= DragTimeline::parse(value).is_some_and(|drag| {
-                drag.name.is_none() || may_drag_along(plan, node, drag.axis == Axis::X)
-            });
+            moves &= DragTimeline::parse(value)
+                .is_some_and(|drag| drag.name.is_none() || moves_along(drag.axis == Axis::X));
             true
         });
     }
@@ -90,6 +88,24 @@ fn ranges_over_lengths(plan: &Plan, node: &NodesRow) -> bool {
 
 /// Each element that names a drag it does not make, or follows one it cannot.
 pub fn refusals(plan: &Plan) -> Vec<Refusal> {
+    check_sources(plan, |_, node, x| may_drag_along(plan, node, x),
+        "Put `-exact-drag-timeline` on the element that its own `gesture` moves, such as `gesture=\"swipe(right)\"` with `-exact-drag-timeline=\"--name x\"`. A swipe moves along `x`, and `detents(translate, …)` along `y`. Use it without `scroll-timeline`, `transformDragFor` or `heightDragFor` on it.")
+}
+
+/// The mouse moves only a swiped element, and only horizontally.
+pub fn appkit_refusals(plan: &Plan) -> Vec<Refusal> {
+    check_sources(
+        plan,
+        |_, node, x| x && exact_core_plan::presentation::may_swipe(plan, node),
+        r#"On macOS, put `-exact-drag-timeline="--name x"` on a box that moves with `gesture="swipe(right)"`."#,
+    )
+}
+
+fn check_sources(
+    plan: &Plan,
+    moves: impl Fn(NodesId, &NodesRow, bool) -> bool,
+    hint: &'static str,
+) -> Vec<Refusal> {
     let dragged = dragged(plan);
     let mut out = Vec::new();
     if dragged.is_empty() {
@@ -107,11 +123,11 @@ pub fn refusals(plan: &Plan) -> Vec<Refusal> {
             });
         };
         let drag = names(plan, &node, StyleId::DragTimeline);
-        if !drag.is_empty() && !drags_itself(plan, &node) {
+        if !drag.is_empty() && !moves_source(plan, &node, |x| moves(NodesId(i as u32), &node, x)) {
             refuse(
                 "drag-timeline",
                 "No gesture on this element moves it along the axis of its drag timeline, so the timeline would stand still",
-                "Put `-exact-drag-timeline` on the element that its own `gesture` moves, such as `gesture=\"swipe(right)\"` with `-exact-drag-timeline=\"--name x\"`. A swipe moves along `x`, and `detents(translate, …)` along `y`. Use it without `scroll-timeline`, `transformDragFor` or `heightDragFor` on it.",
+                hint,
             );
         }
         if !drag.is_disjoint(&scrolled) {

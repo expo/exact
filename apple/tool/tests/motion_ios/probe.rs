@@ -1260,6 +1260,7 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .join("apple/motion/KeyframeTracks.swift")
                 .to_str()
                 .unwrap(),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/TimelineNames.swift"),
             repo_root()
                 .join("apple/motion/ScrollTimelines.swift")
                 .to_str()
