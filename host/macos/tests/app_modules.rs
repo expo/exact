@@ -268,50 +268,16 @@ collection notes: Note key id origin:
 #[test]
 #[ignore = "builds local Swift providers and opens an AppKit window"]
 fn form_controls() -> exact_apple_tool::Result<()> {
-    use exact_apple_tool::{build::native_views::local, run, run_swift_in, strings};
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/forms");
-    let plan = exact_macos::build::compile_app_plan(&app)?.0;
-    admit_plan(&plan, &app, false).unwrap();
-    let dir = tempfile::tempdir()?;
-    let out = dir.path();
-    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
-    let build = local::Build {
-        out,
-        cache: out,
-        resources: out,
-        sdk: &sdk,
-        sdk_name: "macosx",
-        triple: "arm64-apple-macos14.0",
-        has_exact_modules: false,
-    };
-    local::macos(&plan, &app)?.attach(&build, &mut vec![])?;
-    let mut args = strings(&[
-        "--sdk",
-        "macosx",
-        "swiftc",
-        "-swift-version",
-        "6",
-        "-target",
-        build.triple,
-        "-I",
-        ".",
-        "-L",
-        ".",
-        "-lExactModules",
-        "-lExactAppModules",
-        "-o",
-        "probe",
-    ]);
-    for (slug, name) in [("import-bar", "ImportBar"), ("deck-popup", "DeckPopup")] {
-        args.push(format!("Local{name}Bindings.swift"));
-        args.push(
-            app.join(format!("modules/{slug}/macos/{name}.swift"))
-                .display()
-                .to_string(),
-        );
-    }
-    args.push(app.join("Probe.swift").display().to_string());
-    run_swift_in(out, &args, out)?;
-    run(out.join("probe").to_str().unwrap(), &[])?;
-    Ok(())
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/forms"),
+        &["ImportBar", "DeckPopup"],
+        &[
+            "modules/import-bar/macos/ImportBar.swift",
+            "modules/deck-popup/macos/DeckPopup.swift",
+            "Probe.swift",
+        ],
+    )
 }
+
+#[cfg(target_os = "macos")]
+mod forms;
