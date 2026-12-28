@@ -44,6 +44,9 @@ extension SessionView: UIDropInteractionDelegate {
     guard let item = session.items.first?.localObject as? LocalLinkTransfer, !item.ended else {
       return nil
     }
+    guard let scene = snapshot, item.belongs(to: self, scene),
+      !item.moves || session.allowsMoveOperation
+    else { return nil }
     return item
   }
 
@@ -99,7 +102,8 @@ extension SessionView: UIDropInteractionDelegate {
     }
     let path = localPath(interaction, session, item, scene)
     item.propose(path, on: self, root: interaction, scene: scene)
-    return UIDropProposal(operation: path.receiver == nil ? .forbidden : .copy)
+    return UIDropProposal(
+      operation: path.receiver == nil ? .forbidden : (item.moves ? .move : .copy))
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
@@ -143,10 +147,12 @@ extension SessionView: UIDropInteractionDelegate {
     _ = item.commit(path(item, scene), on: self, scene: scene)
   }
 
-  func postLocalDrag(_ id: UInt32, _ kind: SceneNativeEvent, _ wire: String, _ scene: Snapshot)
+  func postLocalDrag(
+    _ id: UInt32, _ kind: SceneNativeEvent, _ wire: String, _ scene: Snapshot, request: UInt64 = 0
+  )
     -> Bool
   {
     guard let target = scene.nativeTarget(id) else { return false }
-    return nativeInput(target, kind, value: wire)
+    return nativeInput(target, kind, request: request, value: wire)
   }
 }

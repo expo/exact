@@ -253,6 +253,7 @@ selection_flags! {
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
+        link_drags: true derived(base.drag_links),
         paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),

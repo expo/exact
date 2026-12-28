@@ -18,11 +18,12 @@ func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot:
 }
 
 extension SessionView {
-  func postLinkDrag(_ id: UInt32, _ generation: UInt32, _ kind: SceneNativeEvent, _ scene: Snapshot)
-  {
+  func postLinkDrag(
+    _ id: UInt32, _ generation: UInt32, _ kind: SceneNativeEvent, _ scene: Snapshot, _ value: String
+  ) {
     guard !retired, let session else { return }
     let target = ExactSceneTarget(revision: scene.header.revision, node: id, generation: generation)
-    if postAppNativeEvent(session, target, kind.rawValue, "", scene) { take() }
+    if postAppNativeEvent(session, target, kind.rawValue, value, scene) { take() }
   }
 }
 

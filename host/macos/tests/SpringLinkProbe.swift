@@ -1,4 +1,5 @@
 struct ExactSceneDragOffer {
+  var moves: UInt32 = 0
   var drag_start: UInt32 = 0
   var drag_end: UInt32 = 0
   var plain_end: UInt32 = 3

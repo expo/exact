@@ -2,6 +2,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct ExactSceneDragOffer {
+  var moves: UInt32 = 0
   var drag_start: UInt32 = 0
   var drag_end: UInt32 = 0
   var plain_end: UInt32 = 3
@@ -101,10 +102,14 @@ final class SessionView: UIView {
   var refuseStart = false
   var actions: [SceneNativeEvent] = []
   var lastValue = ""
-  func nativeInput(_ id: UInt32, _ kind: SceneNativeEvent, value: String = "") -> Bool {
+  var lastRequest: UInt64 = 0
+  func nativeInput(_ id: UInt32, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "")
+    -> Bool
+  {
     precondition(id == 9)
     if refuseDrop && kind == .localdroppreviewed { return false }
     if refuseStart && kind == .dragstart { return false }
+    lastRequest = request
     lastValue = value
     actions.append(kind)
     return true
@@ -125,7 +130,7 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   var localDragSession: UIDragSession? { external ? nil : self }
   var progressIndicatorStyle = UIDropSessionProgressIndicatorStyle.none
   let progress = Progress(totalUnitCount: 1)
-  let allowsMoveOperation = false
+  var allowsMoveOperation = false
   let isRestrictedToDraggingApplication = true
   var items = [UIDragItem(itemProvider: NSItemProvider())]
   var point = CGPoint(x: 70, y: 140)
@@ -674,6 +679,58 @@ enum Probe {
     bindLift()
     precondition(lift.isEnabled && lift.view === control)
     func item() -> UIDragItem? { host.linkDragItems(lift, at: point).first }
+    let saved = scene.bytes
+    scene.bytes = Data("x-exact/test42".utf8) as NSData
+    scene.offer = ExactSceneDragOffer(
+      moves: 1, drag_end: 2, plain_end: 0, html_end: 0,
+      type_end: 12, data_end: 14, assets_end: 14)
+    host.addInteraction(destination)
+    for allowed in [true, false] {
+      let drag = HeldDrop()
+      drag.items = host.dragInteraction(lift, itemsForBeginning: drag)
+      precondition(drag.items.count == 1, "private lift")
+      precondition(drag.items[0].itemProvider.registeredTypeIdentifiers.isEmpty)
+      precondition(host.dragInteraction(lift, sessionIsRestrictedToDraggingApplication: drag))
+      precondition(host.dragInteraction(lift, sessionAllowsMoveOperation: drag))
+      let other = SessionView()
+      other.snapshot = scene
+      drag.allowsMoveOperation = true
+      precondition(!other.dropInteraction(destination, canHandle: drag))
+      scene.header.generation += 1
+      precondition(!host.dropInteraction(destination, canHandle: drag))
+      scene.header.generation -= 1
+      scene.dropBytes = Data("x-exact/test42\n".utf8) as NSData
+      precondition(
+        host.dropInteraction(destination, sessionDidUpdate: drag).operation == .forbidden)
+      scene.dropBytes = Data("x-exact/test".utf8) as NSData
+      host.dragInteraction(lift, sessionDidMove: drag)
+      drag.allowsMoveOperation = allowed
+      let proposal = host.dropInteraction(destination, sessionDidUpdate: drag)
+      precondition(proposal.operation == (allowed ? .move : .forbidden))
+      host.dropInteraction(destination, performDrop: drag)
+      host.dropInteraction(destination, performDrop: drag)
+      let result = allowed ? String(host.lastRequest) : "none"
+      if allowed {
+        precondition(host.lastRequest != 0 && host.lastValue.hasPrefix("move\nx-exact/test\n"))
+      }
+      host.dragInteraction(lift, session: drag, didEndWith: .move)
+      host.dragInteraction(lift, session: drag, didEndWith: .move)
+      precondition(host.actions == (allowed ? [.localdrop, .dragend] : [.dragend]))
+      precondition(host.lastValue == result + "\nx-exact/test")
+      host.actions.removeAll()
+    }
+    scene.offer?.moves = 0
+    let cancelled = HeldDrop()
+    cancelled.items = host.dragInteraction(lift, itemsForBeginning: cancelled)
+    host.dragInteraction(lift, sessionDidMove: cancelled)
+    precondition(!host.dragInteraction(lift, sessionAllowsMoveOperation: cancelled))
+    precondition(host.dropInteraction(destination, sessionDidUpdate: cancelled).operation == .copy)
+    host.dragInteraction(lift, session: cancelled, didEndWith: .cancel)
+    precondition(host.lastValue == "none\nx-exact/test")
+    host.actions.removeAll()
+    host.removeInteraction(destination)
+    scene.offer = ExactSceneDragOffer()
+    scene.bytes = saved
     let held = item()!
     let original = control.frame
     scene.offer?.lift_shape = 1

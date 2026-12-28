@@ -70,8 +70,9 @@ final class SessionView: NSView {
   func contentHit(at point: NSPoint) -> NSView? { hitTest(point) }
   func take() {}
 }
-@MainActor func postAppNativeEvent(
-  _ host: SessionView, _ target: ExactSceneTarget, _ kind: UInt32, _ wire: String, _ scene: Snapshot
+@MainActor func postAppNativeEventWithRequest(
+  _ host: SessionView, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64,
+  _ wire: String, _ scene: Snapshot
 ) -> Bool {
   precondition(target.node == 7)
   let event = SceneNativeEvent(rawValue: kind)!

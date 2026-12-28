@@ -1328,7 +1328,14 @@ pub fn local_drops(plan: &Plan) -> bool {
 }
 
 pub fn drag_links(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferText, PropId::TransferFiles])
+    native_property(
+        plan,
+        &[
+            PropId::TransferText,
+            PropId::TransferType,
+            PropId::TransferFiles,
+        ],
+    )
 }
 pub use exact_apple_stamp::drag_files::drag_files;
 pub fn drag_assets(plan: &Plan) -> bool {

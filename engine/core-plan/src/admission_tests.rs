@@ -1298,7 +1298,7 @@ component Home
 }
 
 #[test]
-fn only_linux_keeps_a_dragged_item_in_the_app() {
+fn hosts_that_keep_a_dragged_item_in_the_app() {
     use AdmissionHost::*;
     let plan = |offer: &str, action: &str| {
         contract::compile(&format!(
@@ -1328,7 +1328,7 @@ fn only_linux_keeps_a_dragged_item_in_the_app() {
             let mut sites = Vec::new();
             let admitted = DYNAMIC.admit_on(host, &plan, |_, key| sites.push(key.to_owned()));
             let missing = admitted.unwrap().missing;
-            let expected = if matches!(host, Gtk | Portable) {
+            let expected = if matches!(host, UIKit | Gtk | Portable) {
                 vec![]
             } else {
                 keys.clone()

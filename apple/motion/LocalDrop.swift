@@ -47,7 +47,8 @@ extension LocalLinkTransfer {
 
   func dropValue(_ visit: DropPath.Visit, files: String? = nil) -> String {
     let (client, offset) = (visit.client, visit.offset)
-    return "\(type)\n\(client.x)\n\(client.y)\n\(offset.x)\n\(offset.y)\n\(files ?? data)"
+    return (moves ? "move\n" : "")
+      + "\(type)\n\(client.x)\n\(client.y)\n\(offset.x)\n\(offset.y)\n\(files ?? data)"
   }
 }
 
@@ -216,12 +217,16 @@ extension LocalLinkTransfer {
     guard !ended else { return false }
     let current = end() as? LinkPreview
     defer { current?.finish() }
-    guard let visit = path.receiver else { return false }
+    guard belongs(to: host, scene), let visit = path.receiver else { return false }
     let previewed =
       current?.owns(host, scene) == true
       && current?.listeners.contains(where: visit.matches) == true
     let kind: SceneNativeEvent = previewed ? .localdroppreviewed : .localdrop
-    guard host.postLocalDrag(visit.row.node, kind, dropValue(visit, files: files), scene) else {
+    if reports { ticket = UInt64.random(in: 1...UInt64.max) }
+    guard
+      host.postLocalDrag(
+        visit.row.node, kind, dropValue(visit, files: files), scene, request: ticket)
+    else {
       return false
     }
     // Once queued, the engine decides whether the receiver gets drop or leave.

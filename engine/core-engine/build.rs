@@ -54,6 +54,13 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_access_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
+    println!("cargo:rustc-check-cfg=cfg(exact_link_drags)");
+    if enabled("NATIVE")
+        && (!enabled("CORE_PRODUCT") || enabled("CORE_DYNAMIC"))
+        && !enabled("ANDROID_CANVAS")
+    {
+        println!("cargo:rustc-cfg=exact_link_drags");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");

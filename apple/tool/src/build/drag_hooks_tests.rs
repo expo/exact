@@ -38,6 +38,10 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
 #[test]
 fn draggable_link_is_opt_in() {
     for (attr, expected) in [
+        (
+            r#"draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="a", effectAllowed="move")"#,
+            true,
+        ),
         ("", false),
         (
             r#"draggable=true dataTransfer=DataTransfer(text="Lake")"#,

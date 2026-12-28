@@ -91,13 +91,17 @@ extension SessionView {
     (item.preview as? LinkPreview)?.exitAfterHandoff(from: root)
   }
 
-  func postLocalDrag(_ id: UInt32, _ kind: SceneNativeEvent, _ wire: String, _ scene: Snapshot)
+  func postLocalDrag(
+    _ id: UInt32, _ kind: SceneNativeEvent, _ wire: String, _ scene: Snapshot, request: UInt64 = 0
+  )
     -> Bool
   {
     guard let session, !retired, let node = scene.node(id) else { return false }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: id, generation: node.generation)
-    guard postAppNativeEvent(session, target, kind.rawValue, wire, scene) else { return false }
+    guard postAppNativeEventWithRequest(session, target, kind.rawValue, request, wire, scene) else {
+      return false
+    }
     take()
     return true
   }

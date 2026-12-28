@@ -12,7 +12,7 @@ use exact_core::scene_delta::{columns::Set, Text};
 pub enum DropEffect {
     None,
     Copy,
-    #[cfg(feature = "typed-drag")]
+    #[cfg(any(exact_link_drags, feature = "typed-drag"))]
     Move,
 }
 
@@ -22,14 +22,14 @@ impl DropEffect {
         match self {
             Self::None => "none",
             Self::Copy => "copy",
-            #[cfg(feature = "typed-drag")]
+            #[cfg(any(exact_link_drags, feature = "typed-drag"))]
             Self::Move => "move",
         }
     }
 }
 
 /// The operation that a source proposes.
-#[cfg(feature = "typed-drag")]
+#[cfg(any(exact_link_drags, feature = "typed-drag"))]
 pub(super) fn effect(props: &Properties) -> DropEffect {
     let moves = props.carried().is_some_and(|columns| {
         matches!(columns.get(PropId::TransferEffect as u16),
@@ -79,6 +79,53 @@ pub(super) fn with_drop_policy<T>(
     }))
 }
 
+#[cfg(all(exact_native, exact_link_drags))]
+pub(super) fn operation(wire: &str) -> (&str, DropEffect) {
+    match wire.strip_prefix("move\n") {
+        Some(rest) => (rest, DropEffect::Move),
+        None => (wire, DropEffect::Copy),
+    }
+}
+
+#[cfg(all(exact_native, exact_link_drags))]
+#[derive(Default)]
+pub(super) struct Deliveries(alloc::collections::VecDeque<(u64, DropEffect)>);
+
+#[cfg(all(exact_native, exact_link_drags))]
+impl Deliveries {
+    pub(super) fn record(&mut self, ticket: u64, effect: DropEffect) {
+        // A recycled source never sends its end. Bound abandoned receipts even during a long drag.
+        if self.0.len() == 32 {
+            self.0.pop_front();
+        }
+        self.0.push_back((ticket, effect));
+    }
+
+    pub(super) fn ended(&mut self, wire: &str) -> Option<exact_plan::Value> {
+        let drops = &mut self.0;
+        let (result, kind) = wire.split_once('\n')?;
+        let effect = match result {
+            "copy" => DropEffect::Copy,
+            "none" => DropEffect::None,
+            _ => {
+                let ticket = result.parse::<u64>().ok()?;
+                drops
+                    .iter()
+                    .position(|&(id, _)| id == ticket)
+                    .and_then(|index| drops.remove(index))
+                    .map_or(DropEffect::None, |(_, effect)| effect)
+            }
+        };
+        Some(record(
+            kind,
+            [0.; 4],
+            exact_plan::Value::list(vec![]),
+            vec![],
+            effect,
+        ))
+    }
+}
+
 // The four coordinates are in viewport and destination space respectively.
 // Only the last field can contain arbitrary bytes of UTF-8, including newlines.
 #[cfg(exact_native)]
@@ -88,20 +135,16 @@ pub(super) fn local_drop(
     event: exact_plan::EventKind,
     plan: &exact_plan::Plan,
 ) -> Option<exact_plan::Value> {
+    #[cfg(exact_link_drags)]
+    let (wire, effect) = operation(wire);
+    #[cfg(not(exact_link_drags))]
+    let effect = DropEffect::Copy;
     let mut fields = wire.splitn(6, '\n');
     let kind = fields.next()?;
     let mut coordinate = || fields.next()?.parse::<f64>().ok().filter(|v| v.is_finite());
     let (x, y, dx, dy) = (coordinate()?, coordinate()?, coordinate()?, coordinate()?);
     let data = fields.next()?;
-    payload(
-        props,
-        kind,
-        data,
-        [x, y, dx, dy],
-        event,
-        DropEffect::Copy,
-        plan,
-    )
+    payload(props, kind, data, [x, y, dx, dy], event, effect, plan)
 }
 
 #[cfg(any(exact_native, feature = "typed-drag"))]
