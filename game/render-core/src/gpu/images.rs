@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 pub(crate) const IMAGE_BYTES: usize = 2 << 20;
 
-type Generate = dyn Fn(u32, &mut [u8]);
+type Generate = dyn Fn(u32, usize, &mut Vec<u8>);
 pub(crate) enum Pixels {
     Bytes(Cow<'static, [u8]>),
     Rows(Box<Generate>),
@@ -55,7 +55,11 @@ impl Image {
         limit: usize,
     ) -> bool {
         while at.mip < self.levels {
-            let [width, height] = self.size.map(|n| (n >> at.mip).max(1));
+            let [width, height] = if MIPS {
+                self.size.map(|n| (n >> at.mip).max(1))
+            } else {
+                self.size
+            };
             let pitch = width * 4;
             let room = limit.saturating_sub(w.bytes.len()) / pitch as usize;
             let rows = (height - at.row).min(room as u32);
@@ -67,15 +71,7 @@ impl Image {
             let end = at.offset + length as usize;
             match &self.rgba {
                 Pixels::Bytes(bytes) => w.bytes.extend_from_slice(&bytes[at.offset..end]),
-                Pixels::Rows(generate) => {
-                    let start = w.bytes.len();
-                    w.bytes.resize(start + length as usize, 0);
-                    for (y, row) in
-                        (at.row..).zip(w.bytes[start..].chunks_exact_mut(pitch as usize))
-                    {
-                        generate(y, row);
-                    }
-                }
+                Pixels::Rows(generate) => generate(at.row, length as usize, &mut w.bytes),
             }
             let region = Rect {
                 x: 0,

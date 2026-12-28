@@ -160,7 +160,15 @@ impl Registrar<'_> {
         size: [u32; 2],
         generate: impl Fn(u32, &mut [u8]) + 'static,
     ) {
-        self.image(binding, size, Pixels::Rows(Box::new(generate)));
+        let fill = move |first: u32, len: usize, bytes: &mut Vec<u8>| {
+            let start = bytes.len();
+            bytes.resize(start + len, 0);
+            let pitch = size[0] as usize * 4;
+            for (y, row) in (first..).zip(bytes[start..].chunks_exact_mut(pitch)) {
+                generate(y, row);
+            }
+        };
+        self.image(binding, size, Pixels::Rows(Box::new(fill)));
     }
 
     fn image(&mut self, binding: u32, size: [u32; 2], rgba: Pixels) {
