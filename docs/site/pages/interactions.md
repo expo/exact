@@ -1575,11 +1575,15 @@ Typing a name shows the title and removes the hint. Clearing the field
 restores the hint and the spacing of a section without a header. The same
 field keeps focus throughout. The section reads the header's condition to
 choose its top margin. Keep that condition outside a component with its own
-`state`, `resource` or `mutation`, or set `margin-top` on the section.
+`state`, `resource` or `mutation`, or set a fixed `margin-top` on the section.
+When an authored margin evaluates to `none`, the section chooses its usual
+spacing for the current header.
 
 Give a `header` a `text` for every case, as in `text (busy ? "Saving" : "Details")`,
-in a `virtualized=true` list or a `compact` list that starts with a loop or
-condition. These lists set the opening gap outside the section.
+in a `virtualized=true` list styled `grouped` or `inset-grouped`, or in a
+`compact` list that starts with a loop or condition. These lists set the
+opening gap outside the section. A `plain` list can show a conditional
+header even when virtualized.
 
 A `virtualized=true` list takes a conditional footer too, and each section keeps
 the platform's space with and without it. A condition inside a component that has

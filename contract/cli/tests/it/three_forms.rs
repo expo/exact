@@ -77,12 +77,23 @@ fn a_section_label_that_chooses_its_text_is_one_text() {
     );
     // A condition cannot leave two texts in one label.
     for refused in [
-        headed("header\n  if on\n    text \"On\"\n    text \"Two\""),
         list("footer\n  if on\n    text \"On\"\n    text \"Two\""),
         list("footer\n  if on\n    text \"On\" color=\"red\"\n  elif busy\n    text \"Busy\""),
     ] {
         let e = contract::compile(&refused).unwrap_err();
         assert_eq!(e.id, "lower-grouped-list", "{e}");
+    }
+    for choice in [
+        "if on\n    text \"On\"\n    text \"Two\"",
+        "match who\n    case some(n)\n      text n\n      text \"Two\"\n    case none",
+    ] {
+        let source = headed(&format!("header\n  {choice}")).replace(
+            "component App\n",
+            "component App\n  state who: option<string> = none\n",
+        );
+        let e = contract::compile(&source).unwrap_err();
+        assert_eq!(e.id, "lower-grouped-list", "{e}");
+        assert!(e.message.contains("one `text` in each case"), "{e}");
     }
     // A component's state keeps two cases from being one text.
     let source = list("footer\n  if on\n    Hint()\n  elif busy\n    text \"Busy\"")

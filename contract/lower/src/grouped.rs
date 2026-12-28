@@ -415,6 +415,21 @@ impl ClassRows<'_> {
     }
 }
 
+/// A cleared class or inline margin reveals the section's own spacing.
+pub(crate) fn section_margin(sheet: &[Attr], authored: &mut [Attr]) {
+    let Some(top) = sheet.iter().find(|a| a.name == "margin-top") else {
+        return;
+    };
+    let mut under = &top.value;
+    for row in authored.iter_mut().filter(|a| a.name == "margin-top") {
+        if crate::states::unset_in(&row.value) {
+            row.value = crate::states::over(row.value.clone(), under);
+            row.written &= !crate::states::metric_in(&row.value);
+        }
+        under = &row.value;
+    }
+}
+
 /// The list's children with the sheet written into them: each `section`'s
 /// header, footer and rows, its rows wrapped in one `column` (the rounded
 /// group the web draws; UIKit's section). `class` finds the rows a section's
@@ -547,7 +562,7 @@ fn section(
             .and_then(|label| messages::conditional_label(label, spaces, declaration_arms))
     };
     let header = conditional(headers, None);
-    if list.windowed && header.is_some() {
+    if !plain && list.windowed && header.is_some() {
         return err(
             "lower-grouped-list",
             "in a `virtualized` list, put a `text` in every case of the `header` or remove `virtualized`",
@@ -623,7 +638,10 @@ fn section(
             );
             attr(side, value, span)
         };
-        let header_shown = if header.is_some() && !authors(StyleId::MarginTop) {
+        let fixed_top = authored.iter().any(|a| {
+            tags::rows(a).contains(&StyleId::MarginTop) && !crate::states::unset_in(&a.value)
+        });
+        let header_shown = if header.is_some() && !fixed_top {
             Some(shown(&headers[0], "header", "top")?)
         } else {
             None

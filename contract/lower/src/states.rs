@@ -394,7 +394,7 @@ pub(crate) fn metric_in(e: &Expr) -> bool {
 }
 
 /// Whether `e` is a choice with no value somewhere in it.
-fn unset_in(e: &Expr) -> bool {
+pub(crate) fn unset_in(e: &Expr) -> bool {
     match e {
         Expr::None(_) => true,
         Expr::Ternary(_, a, b, _) => unset_in(a) || unset_in(b),

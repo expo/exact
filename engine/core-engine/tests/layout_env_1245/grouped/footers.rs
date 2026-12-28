@@ -1,13 +1,21 @@
 //! A section's conditional labels: their space and the field beside them.
 use super::*;
 
-/// Two sections with that footer, the second the list's last.
-fn source(list: &str, section: &str, footer: &str) -> String {
-    let footer: String = footer.lines().map(|l| format!("          {l}\n")).collect();
+/// Two sections with the same label, the second the list's last.
+fn source(list: &str, section: &str, label: &str) -> String {
+    let heading = label.starts_with("header");
+    let lines: String = label.lines().map(|l| format!("          {l}\n")).collect();
+    let (header, footer) = if heading {
+        (lines.as_str(), "")
+    } else {
+        ("", lines.as_str())
+    };
     format!(
         r#"
 style Tight:
   margin-bottom=4
+style TightTop:
+  margin-top=4
 
 component App:
   state name = ""
@@ -19,7 +27,7 @@ component App:
     list {list} testId="list":
       for s in range(2) key=s:
         section testId=`section-${{s}}` {section}:
-          row:
+{header}          row:
             input value=name input=edit aria-label="Deck name" testId=`field-${{s}}`
 {footer}"#
     )
@@ -108,6 +116,49 @@ fn a_header_appears_above_the_same_field_and_leaves_no_gap() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_conditional_header_uses_the_section_gap_when_a_margin_clears() {
+    for column in [Column::Ios, Column::Mac, Column::Web] {
+        for margin in [
+            "margin-top=(s == 1 ? 4 : none)",
+            "class=(s == 1 ? TightTop : none)",
+        ] {
+            check_header(column, "listStyle=\"grouped\"", margin);
+        }
+    }
+}
+
+#[test]
+fn a_virtualized_plain_list_tracks_a_conditional_header() {
+    check_header(
+        Column::Ios,
+        "listStyle=\"plain\" virtualized=true estimated-item-height=120",
+        "",
+    );
+}
+
+fn check_header(column: Column, list: &str, margin: &str) {
+    let list = format!("{list} height=300");
+    let load = |header| open(&source(&list, margin, header), column);
+    let (mut engine, mut scene) = load("header:\n  if name != \"\":\n    text \"Title\"");
+    let field = node_id(&mut engine, "field-0");
+    for (text, header) in [("x", "header:\n  text \"Title\"\n"), ("", "")] {
+        enter(&mut engine, &mut scene, field, text);
+        let (mut fixed, snapshot) = open(&source(&list, "", header), column);
+        assert_eq!(
+            places(&mut engine, &scene).0[0],
+            places(&mut fixed, &snapshot).0[0],
+            "{column:?} {margin} {text}"
+        );
+        let (mut fixed, snapshot) = load(header);
+        assert_eq!(
+            places(&mut engine, &scene),
+            places(&mut fixed, &snapshot),
+            "{column:?} {list} {margin} {text}"
+        );
     }
 }
 
