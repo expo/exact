@@ -248,7 +248,7 @@ private fun SceneState.indicate(node: SceneNode) =
 internal fun SceneState.pullTarget(hit: CanvasHitResult, dx: Float, dy: Float): SceneNode? {
     if (dy <= 0f || horizontalDrag(dx, dy)) return null
     for (index in hit.scrollables.indices) {
-        val node = hit.scrollerAt(index, this, ExactCanvasView.SCROLL_AXIS_Y) ?: continue
+        val node = hit.scrollerAt(index, this, PAN_UP) ?: continue
         if (node.scrollY > scrollStart(node, false)) return null
         if (node.flags and FLAG_REFRESH != 0) return node.takeIf(::canPull)
     }

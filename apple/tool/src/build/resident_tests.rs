@@ -331,3 +331,50 @@ fn ios_packs_and_resident_admission_use_the_running_hosts_column() {
         assert_eq!(Some(pack.hosts[0].parse_style_column().unwrap()), running);
     }
 }
+
+#[test]
+fn only_the_uikit_resident_admits_reorder_lists() {
+    let app = crate::root().join("apple/tool/tests/canvas/resident");
+    let check = |view, draws| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action moved(item: string, before: string?):
+    last = item
+  view:
+    {view}
+"#
+        );
+        let (plan, map) =
+            contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
+        let mut canvas = crate::selection::CanvasSelection::default();
+        if draws {
+            canvas.drawers.push("rectangle".into());
+        }
+        let mut admission = Admission::default();
+        inspect(&plan, &map, &app, canvas, &mut admission, false);
+        admission.finish()
+    };
+    let list = r#"list id="items" virtualized=true height=80 reorderdrop=moved:
+      for item in ["a", "b"] key=item:
+        text item"#;
+    check(list, false).unwrap();
+    for (view, draws, reason) in [
+        (
+            list,
+            true,
+            "Gesture programs, drag handles and reorder lists",
+        ),
+        (
+            r#"view gesture="long-press""#,
+            false,
+            "Gesture programs and drag handles",
+        ),
+    ] {
+        let error = check(view, draws).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("{reason} require a per-app iOS gesture bridge")),
+            "{error}"
+        );
+    }
+}
