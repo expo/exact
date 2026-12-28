@@ -16,7 +16,7 @@ export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
 touch jdk/bin/java jdk/bin/javac jdk/lib/modules
 set -- android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh \
     android/hybrid/provider-flags.sh android/hybrid/rust-queries.sh android/hybrid/sounds.sh \
-    android/hybrid/widgets.sh android/hybrid/offline.sh
+    android/hybrid/widgets.sh android/hybrid/icons.sh android/hybrid/offline.sh
 omissions=android/hybrid/compile/compile-only.txt
 touch "$@" "$omissions"
 chmod +x jdk/bin/java jdk/bin/javac
@@ -42,6 +42,14 @@ touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-i
 printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save
+host_product dex load
+profile=host-dev has_native_views=0 has_local_calls=0 has_frame_tabs=0 has_share_pictures=0 kotlin_compiler_jar=
+host_dex load
+mkdir "$nv_stage/src"
+printf launcher > "$nv_stage/src/LauncherIcons.kt"
+printf '%s\0' "$nv_stage/src/LauncherIcons.kt" >> "$stage/kt-sources.list"
+if host_dex load || host_dex save; then echo "cached an app's launcher" >&2; exit 1; fi
+printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
 host_product dex load
 printf changed > "$omissions"
 miss "$omissions"
@@ -133,10 +141,7 @@ fn only_a_text_surface_selects_both_halves_of_the_editor() {
         .unwrap()..build.find("if [ \"$has_set_scheme\"").unwrap()];
     let sources = &build[build
         .find("if [ -n \"$world_game\" ]; then\n    set --")
-        .unwrap()
-        ..build
-            .rfind("if [ -f \"$nv_stage/src/ExactProtocol.kt\"")
-            .unwrap()];
+        .unwrap()..build.find("[ \"$has_quiet_push\" = 0 ]").unwrap()];
     let providers = include_str!("../../provider-flags.sh");
     let probe = format!(
         r#"set -eu
