@@ -1,7 +1,7 @@
 //! Producer registration: what a capability declares once when added to a renderer.
 
 use super::{Array, GeometryId, Pipeline, PipelineId, Registered, Role};
-use crate::gpu::{Gpu, Image, Pixels, IMAGE_BYTES};
+use crate::gpu::{Image, Pixels, IMAGE_BYTES};
 use crate::pixel::{install_pixel, PixelConfig, UniformWrite};
 use crate::records::Geometry;
 use exact_game_core::math::Pose;
@@ -154,6 +154,10 @@ impl Registrar<'_> {
     /// Fill the whole slice with RGBA8 pixels for the zero-based row from the
     /// top. Device loss restarts at row zero, even after a partial upload.
     /// The same row must produce identical bytes on every call.
+    ///
+    /// # Panics
+    /// If either side is zero, a row exceeds 2 MiB or the total reaches
+    /// 4 GiB. Only the staged rows need to fit in a slice, even on wasm32.
     pub fn texture_rows(
         &mut self,
         binding: u32,
@@ -179,14 +183,14 @@ impl Registrar<'_> {
             || length.is_none()
             || matches!(&rgba, Pixels::Bytes(bytes) if Some(bytes.len()) != length.map(|n| n as usize))
         {
-            crate::refusal::mip_texture(binding, width, height, 1);
+            crate::refusal::texture(binding, width, height);
         }
         self.registered.textures.push(Image {
             binding,
             size,
             rgba,
             levels: 1,
-            make: Gpu::make_image::<false>,
+            texture: None,
             write: Image::write::<false>,
         });
     }
@@ -237,7 +241,7 @@ impl Registrar<'_> {
             size,
             rgba: Pixels::Bytes(rgba.into()),
             levels: count,
-            make: Gpu::make_image::<true>,
+            texture: None,
             write: Image::write::<true>,
         });
     }

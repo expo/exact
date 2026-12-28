@@ -141,13 +141,7 @@ fn a_timing_run_counts_turns_while_loading_the_start() -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-fn the_first_draw_samples_a_large_atlas_without_a_shelf() -> Result<(), String> {
-    let Some(display) = gpu_or_skip("immutable atlas", || {
-        exact_game_native::Gpu::offscreen([128; 2])
-    }) else {
-        return Ok(());
-    };
+fn atlas_world(display: impl Display + 'static) -> Result<World, String> {
     let mut options = drift(DriftArgs::default());
     options.start = options.start.producers(|r| {
         let atlas =
@@ -158,7 +152,35 @@ fn the_first_draw_samples_a_large_atlas_without_a_shelf() -> Result<(), String> 
     let mut session = options.start.session(None)?;
     session.attach(VIEW, [128.; 2], 1.)?;
     assert!(!session.arrived());
-    let mut world = World::new(session, options.bindings, Box::new(display))?;
+    World::new(session, options.bindings, Box::new(display))
+}
+
+#[test]
+fn the_last_atlas_upload_turn_shows_the_first_picture() -> Result<(), String> {
+    let display = Count::default();
+    let presented = display.presented.clone();
+    let mut world = atlas_world(display)?;
+    for turn in 1..=2 {
+        let next = world.turn(std::time::Duration::from_millis(17 * turn))?;
+        let ready = turn == 2;
+        assert_eq!(world.session.arrived(), ready);
+        assert_eq!(
+            presented.load(Ordering::SeqCst),
+            u64::from(ready),
+            "{next:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_first_draw_samples_a_large_atlas_without_a_shelf() -> Result<(), String> {
+    let Some(display) = gpu_or_skip("immutable atlas", || {
+        exact_game_native::Gpu::offscreen([128; 2])
+    }) else {
+        return Ok(());
+    };
+    let mut world = atlas_world(display)?;
     let shown = world.draw(1., true, &mut |frame| {
         assert!(frame.bytes.len() < 2 << 20);
     })?;

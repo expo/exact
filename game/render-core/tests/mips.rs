@@ -239,6 +239,7 @@ fn seeded_bad_scenery_mips_fail_at_registration() {
         ([3, 5], vec![60, 7, 5]),
         ([3, 5], vec![60, 8, 3]),
         ([3, 5], vec![60, 8, 5]),
+        ([524289, 1], vec![524289 * 4]),
         ([1 << 30, 1], vec![0]),
         ([65536, 65536], vec![0]),
         ([u32::MAX; 2], vec![4]),
@@ -486,7 +487,12 @@ fn immutable_uploads_bound_the_whole_set_and_restart_after_loss() {
         #[cfg(not(target_arch = "wasm32"))]
         let mut arena = None;
         while renderer.writing() {
+            let before = renderer.counters().frame_bytes;
             let frame = renderer.upload();
+            assert_eq!(
+                renderer.counters().frame_bytes - before,
+                frame.bytes.len() as u64
+            );
             uploads += 1;
             assert!(!frame
                 .commands
@@ -529,4 +535,78 @@ fn immutable_uploads_bound_the_whole_set_and_restart_after_loss() {
             assert!(renderer.upload().commands.is_empty());
         }
     }
+}
+
+struct Atlas(fn(&mut Registrar<'_>));
+
+impl Producer for Atlas {
+    fn register(&mut self, r: &mut Registrar<'_>) {
+        r.name("atlas");
+        (self.0)(r);
+        r.shader("@vertex fn v()->@builtin(position) vec4f{return vec4f(0);}");
+        r.pipeline(Pipeline::new(Role::DepthOnly, "v", &[]));
+    }
+    fn sync(&mut self, _: &Changes<'_>, _: &mut Records<'_>) {}
+    fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+    fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+}
+
+fn atlas(register: fn(&mut Registrar<'_>)) -> Renderer {
+    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+    renderer.add(Atlas(register));
+    renderer
+}
+
+#[test]
+fn seeded_invalid_immutable_sources_fail_at_registration() {
+    const WIDE: u32 = (2 << 20) / 4 + 1;
+    let invalid: [fn(&mut Registrar<'_>); 7] = [
+        |r| r.texture(1, [0, 1], vec![]),
+        |r| r.texture(1, [1, 1], &[0; 3]),
+        |r| r.texture(1, [1, 1], vec![0; 5]),
+        |r| r.texture(1, [WIDE, 1], vec![0; WIDE as usize * 4]),
+        |r| r.texture_rows(1, [1, 0], |_, _| {}),
+        |r| r.texture_rows(1, [WIDE, 1], |_, _| {}),
+        |r| r.texture_rows(1, [32768; 2], |_, _| {}),
+    ];
+    for (index, register) in invalid.into_iter().enumerate() {
+        let error = std::panic::catch_unwind(|| {
+            atlas(register);
+        })
+        .expect_err("invalid immutable source was accepted");
+        let message = error.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("2 MiB") && message.contains("RGBA8"),
+            "{index}: {message}"
+        );
+        assert!(!message.contains("mip"), "{index}: {message}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "Renderer::upload")]
+fn seeded_draw_after_only_the_first_upload_is_refused() {
+    use crate::common::{advance, stage, target, view};
+    let (mut sim, mut view) = (stage(0), view(4, 2));
+    let mut renderer = atlas(|r| r.texture_rows(1, [1024, 513], |_, row| row.fill(1)));
+    advance(&mut renderer, &mut sim, &mut [&mut view], 1);
+    renderer.upload();
+    renderer.frame(&sim, &view, 1.0, target(0, 1));
+}
+
+#[test]
+fn one_more_pixel_moves_the_whole_set_to_uploads() {
+    let exact = atlas(|r| r.texture_rows(1, [524288, 1], |_, _| {}));
+    assert!(!exact.uploading_images());
+    let mut renderer = atlas(|r| {
+        r.texture_rows(1, [1024, 512], |y, row| row.fill(y as u8));
+        r.texture(2, [1, 1], &[1, 2, 3, 4]);
+    });
+    assert!(renderer.uploading_images());
+    let first = renderer.upload();
+    assert_eq!(first.bytes.len(), 2 << 20);
+    assert_eq!(&first.bytes[first.bytes.len() - 4..], &[255; 4]);
+    assert!(renderer.uploading_images());
+    assert_eq!(renderer.upload().bytes, [1, 2, 3, 4]);
+    assert!(!renderer.uploading_images());
 }

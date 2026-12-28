@@ -103,8 +103,8 @@ pub struct RenderCounters {
     /// Payload allocations still held by producers, in development builds.
     #[cfg(debug_assertions)]
     pub payloads_live: u64,
-    /// Bytes frames wrote to buffers and textures: what syncs marked, what a frame
-    /// that makes or grows a buffer writes whole, and each pass's uniforms.
+    /// Bytes written to buffers and textures by uploads and draws, including
+    /// full buffer writes on creation or growth and each pass's uniforms.
     pub frame_bytes: u64,
     /// Frames whose byte arena grew past what was reserved for it: what the
     /// view's last frame wrote.

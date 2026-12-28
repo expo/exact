@@ -550,6 +550,7 @@ impl Gpu {
                 }
             }
         }
+        self.images = None;
         for (generation, buffer) in pose.into_iter().enumerate() {
             let [entities, instances] = poses.mirrors(generation);
             if self.fault(RenderFault::PoseUploadPerRow) {

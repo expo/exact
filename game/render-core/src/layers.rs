@@ -353,7 +353,7 @@ impl Renderer {
             Writer::default()
         };
         if images {
-            self.gpu.write_images(&self.slots, &mut w);
+            self.gpu.write_images(&mut self.slots, &mut w);
         } else if self.writing() {
             let prepare = match self.post {
                 Some((_, hooks)) => hooks.prepare_upload,
@@ -364,6 +364,7 @@ impl Renderer {
                 write(self, &mut w);
             }
         }
+        self.counters.frame_bytes += w.written;
         Frame {
             commands: w.commands,
             bytes: w.bytes,

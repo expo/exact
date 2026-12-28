@@ -2,7 +2,6 @@
 //! Larger sets share one cursor and a fixed amount of staging per submission.
 use super::*;
 use std::borrow::Cow;
-use std::collections::VecDeque;
 
 pub(crate) const IMAGE_BYTES: usize = 2 << 20;
 
@@ -12,22 +11,20 @@ pub(crate) enum Pixels {
     Rows(Box<Generate>),
 }
 
-type MakeImage = fn(&mut Gpu, &mut Writer, &Image) -> Handle<Texture>;
-type WriteImage = fn(&Image, &mut Writer, Handle<Texture>, &mut Cursor, usize) -> bool;
+type WriteImage = fn(&mut Image, &mut Gpu, &mut Writer, &mut Cursor, usize) -> bool;
 
 pub(crate) struct Image {
     pub binding: u32,
     pub size: [u32; 2],
     pub rgba: Pixels,
     pub levels: u32,
-    pub make: MakeImage,
+    pub texture: Option<Handle<Texture>>,
     pub write: WriteImage,
 }
 
 #[derive(Default)]
 pub(crate) struct Cursor {
     pub slot: usize,
-    textures: VecDeque<Handle<Texture>>,
     image: usize,
     mip: u32,
     row: u32,
@@ -50,9 +47,9 @@ impl Image {
 
     /// Registration selects the writer so single-level games omit mip commands.
     pub fn write<const MIPS: bool>(
-        &self,
+        &mut self,
+        gpu: &mut Gpu,
         w: &mut Writer,
-        texture: Handle<Texture>,
         at: &mut Cursor,
         limit: usize,
     ) -> bool {
@@ -68,6 +65,17 @@ impl Image {
             if rows == 0 {
                 return false;
             }
+            if at.offset == 0 {
+                let desc = TextureDesc {
+                    size: extent(self.size),
+                    format: Format::Rgba8Unorm,
+                    usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                    samples: SampleCount::One,
+                    layers: 0,
+                };
+                self.texture = Some(gpu.create_texture::<MIPS>(w, desc, self.levels));
+            }
+            let texture = self.texture.unwrap();
             let length = rows * pitch;
             let offset = w.bytes.len() as u32;
             let end = at.offset + length as usize;
@@ -120,18 +128,11 @@ impl Gpu {
         }
     }
 
-    pub(crate) fn write_images(&mut self, slots: &[Slot], w: &mut Writer) {
+    pub(crate) fn write_images(&mut self, slots: &mut [Slot], w: &mut Writer) {
         let mut at = self.images.take().unwrap();
-        'batch: while let Some(slot) = slots.get(at.slot) {
-            while let Some(image) = slot.registered.textures.get(at.image) {
-                if at.offset == 0 {
-                    if IMAGE_BYTES - w.bytes.len() < image.size[0] as usize * 4 {
-                        break 'batch;
-                    }
-                    at.textures.push_back((image.make)(self, w, image));
-                }
-                let texture = *at.textures.back().unwrap();
-                if !(image.write)(image, w, texture, &mut at, IMAGE_BYTES) {
+        'batch: while let Some(slot) = slots.get_mut(at.slot) {
+            while let Some(image) = slot.registered.textures.get_mut(at.image) {
+                if !(image.write)(image, self, w, &mut at, IMAGE_BYTES) {
                     break 'batch;
                 }
                 at.image += 1;
@@ -144,35 +145,13 @@ impl Gpu {
         self.images = Some(at);
     }
 
-    pub(crate) fn make_image<const MIPS: bool>(
-        &mut self,
-        w: &mut Writer,
-        image: &Image,
-    ) -> Handle<Texture> {
-        let desc = TextureDesc {
-            size: extent(image.size),
-            format: Format::Rgba8Unorm,
-            usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
-            samples: SampleCount::One,
-            layers: 0,
-        };
-        self.create_texture::<MIPS>(w, desc, image.levels)
-    }
-
-    /// The first draw consumes uploaded textures in registration order. A
-    /// view exposes every mip, so it must follow the last write on Metal.
+    /// A view exposes every mip, so it must follow the last write on Metal.
     pub(super) fn immutable(
         &mut self,
         w: &mut Writer,
-        image: &Image,
+        image: &mut Image,
     ) -> (Handle<Texture>, Handle<TextureView>) {
-        let texture = if let Some(at) = &mut self.images {
-            let texture = at.textures.pop_front().unwrap();
-            if at.textures.is_empty() {
-                self.images = None;
-            }
-            texture
-        } else {
+        if self.images.is_none() {
             if !Image::fits(w.bytes.len(), image.len()) {
                 crate::refusal::mip_texture(
                     image.binding,
@@ -181,11 +160,10 @@ impl Gpu {
                     image.levels as usize,
                 );
             }
-            let texture = (image.make)(self, w, image);
             let limit = w.bytes.len() + image.len();
-            (image.write)(image, w, texture, &mut Cursor::default(), limit);
-            texture
-        };
+            (image.write)(image, self, w, &mut Cursor::default(), limit);
+        }
+        let texture = image.texture.take().unwrap();
         (texture, self.full_view(w, texture))
     }
 }
