@@ -797,6 +797,8 @@ impl Display {
                 if let Some(node) = crate::host::editor_node(&self.companion, &id) {
                     self.aim.push((node, crate::host::Aimed::Edit(edit)));
                     self.dirty = true;
+                } else {
+                    crate::host::unformatted(&edit, crate::host::NO_MARKDOWN);
                 }
             }
         }

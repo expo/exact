@@ -168,6 +168,11 @@ pub(super) struct FieldEdit {
     /// Whether the text view leaves the primary selection alone.
     #[cfg(feature = "commands")]
     pub(super) apart: Cell<bool>,
+    /// Each `format` that waits for this field's composition to end.
+    #[cfg(feature = "commands")]
+    pub(super) waiting: RefCell<Vec<aim::Request>>,
+    #[cfg(feature = "commands")]
+    pub(super) formats: RefCell<Vec<history::Format>>,
     pub(super) selection: Cell<u64>,
 }
 
@@ -186,6 +191,10 @@ impl FieldEdit {
             deferred: Cell::default(),
             #[cfg(feature = "commands")]
             apart: Cell::default(),
+            #[cfg(feature = "commands")]
+            waiting: RefCell::default(),
+            #[cfg(feature = "commands")]
+            formats: RefCell::default(),
             selection: Cell::default(),
         })
     }
@@ -227,9 +236,14 @@ impl FieldEdit {
                 if let Some(view) = area.and_then(|v| v.upgrade()) {
                     view.queue_draw();
                 }
-                if !edit.marked.get() && edit.deferred.take() {
+                if edit.marked.get() {
+                    return;
+                }
+                if edit.deferred.take() {
                     let _ = input.send(Action::RefreshField(edit.target));
                 }
+                #[cfg(feature = "commands")]
+                aim::run(edit.waiting.take());
             });
         }
     }

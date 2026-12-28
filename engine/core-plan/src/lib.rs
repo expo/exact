@@ -83,6 +83,7 @@ pub enum TextMethod {
     Select,
     SelectionRange,
     RangeText,
+    Format,
 }
 
 pub fn text_method(name: &str) -> Option<TextMethod> {
@@ -90,6 +91,7 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
         "selectText" => Some(TextMethod::Select),
         "setSelectionRange" => Some(TextMethod::SelectionRange),
         "setRangeText" => Some(TextMethod::RangeText),
+        "format" => Some(TextMethod::Format),
         _ => None,
     }
 }

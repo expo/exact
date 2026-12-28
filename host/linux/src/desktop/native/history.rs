@@ -54,7 +54,33 @@ pub(super) fn commit(text: &Text, [a, z]: [i32; 2], value: &str) -> bool {
     true
 }
 
-fn composing(edit: &FieldEdit) -> bool {
+/// A `format` in the history of a text area. GTK restores the text of a step, not its selection.
+#[cfg(feature = "commands")]
+pub(super) struct Format {
+    /// The byte at which the text changed.
+    pub at: usize,
+    /// The text there before and after.
+    pub texts: [String; 2],
+    /// The anchor and the caret before and after.
+    pub ends: [[i32; 2]; 2],
+}
+
+#[cfg(feature = "commands")]
+impl Format {
+    /// The ends to select if Undo or Redo of this step turned `from` into `to`.
+    fn ends(&self, undo: bool, from: &str, to: &str) -> Option<[i32; 2]> {
+        let [then, now] = if undo { [1, 0] } else { [0, 1] };
+        let (head, tail) = from.split_at_checked(self.at)?;
+        let rest = tail.strip_prefix(self.texts[then].as_str())?;
+        let same = to
+            .strip_prefix(head)?
+            .strip_prefix(self.texts[now].as_str())?
+            == rest;
+        same.then_some(self.ends[now])
+    }
+}
+
+pub(super) fn composing(edit: &FieldEdit) -> bool {
     edit.marked.get() || edit.settling.get()
 }
 
@@ -110,7 +136,7 @@ pub(super) fn watch(native: &Native, edit: &Rc<FieldEdit>) {
     } else if let Some(view) = editor(&native.widget) {
         shortcuts(view.upcast_ref(), edit, &native.applying);
         for name in ["undo", "redo"] {
-            group(&view.buffer(), name, edit, &native.applying);
+            group(&view, name, edit, &native.applying);
         }
     }
 }
@@ -179,7 +205,8 @@ fn shortcuts(widget: &Widget, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
     widget.add_controller(keys);
 }
 
-fn group(buffer: &TextBuffer, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
+fn group(view: &TextView, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
+    let buffer = view.buffer();
     let before = Rc::new(RefCell::new(None));
     let old = before.clone();
     let guard = applying.clone();
@@ -188,22 +215,54 @@ fn group(buffer: &TextBuffer, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<
         let (a, z) = buffer.bounds();
         buffer.text(&a, &z, true)
     };
+    // On X11 the buffer hears late that the step gave up the primary selection, and drops the
+    // range selected since. It keeps the primary selection apart from the step.
+    #[cfg(feature = "commands")]
+    let held = Rc::new(RefCell::new(None));
+    #[cfg(feature = "commands")]
+    let (apart, weak_view, weak) = (held.clone(), view.downgrade(), Rc::downgrade(edit));
     buffer.connect_local(signal, false, move |values| {
         if !guard.replace(true) {
             old.replace(Some(source(values)));
+            #[cfg(feature = "commands")]
+            if let (Some(view), Some(edit)) = (weak_view.upgrade(), weak.upgrade()) {
+                if view.is_realized() && !edit.apart.get() {
+                    let primary = view.primary_clipboard();
+                    view.buffer().remove_selection_clipboard(&primary);
+                    apart.replace(Some(primary));
+                }
+            }
         }
         None
     });
     let weak = Rc::downgrade(edit);
     let guard = applying.clone();
+    #[cfg(feature = "commands")]
+    let undo = signal == "undo";
     buffer.connect_local(signal, true, move |values| {
         if let Some(before) = before.take() {
             guard.set(false);
             let after = source(values);
             if before != after {
                 if let Some(edit) = weak.upgrade() {
+                    #[cfg(feature = "commands")]
+                    {
+                        let formats = edit.formats.borrow();
+                        let mut found = formats.iter().rev();
+                        if let Some([anchor, cursor]) =
+                            found.find_map(|f| f.ends(undo, &before, &after))
+                        {
+                            let b = values[0].get::<TextBuffer>().unwrap();
+                            b.select_range(&b.iter_at_offset(cursor), &b.iter_at_offset(anchor));
+                        }
+                    }
                     edit.publish(after.into());
                 }
+            }
+            #[cfg(feature = "commands")]
+            if let Some(primary) = held.take() {
+                let b = values[0].get::<TextBuffer>().unwrap();
+                b.add_selection_clipboard(&primary);
             }
         }
         None
