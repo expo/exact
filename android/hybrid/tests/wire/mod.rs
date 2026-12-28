@@ -132,6 +132,7 @@ pub struct Node {
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
     pub field_dark: bool,
+    pub markdown: bool,
     pub caret_color: Option<u32>,
     pub max_length: Option<u32>,
     pub field_hints: Option<exact_android::fields::DecodedFieldHints>,
@@ -196,6 +197,8 @@ pub struct Mirror {
     pub leaving: Vec<(Node, String)>,
     pub entries: Vec<Entry>,
     pub reveals: Vec<[u32; 6]>,
+    /// The command and argument of each `format`, whose row names the bytes.
+    pub formats: Vec<String>,
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
@@ -597,6 +600,7 @@ impl Mirror {
                 node.choices = None;
                 node.range = None;
                 node.field_dark = false;
+                node.markdown = false;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
                     0 | 4 => None,
@@ -604,6 +608,7 @@ impl Mirror {
                         let traits = r.u32();
                         let hints = exact_android::fields::unpack_traits(traits, r.u32());
                         node.field_dark = traits & (1 << 21) != 0;
+                        node.markdown = traits & (1 << 24) != 0;
                         node.caret_color = (traits & CARET_COLOURED_BIT != 0).then(|| r.u32());
                         Some(hints)
                     }
@@ -968,12 +973,19 @@ impl Mirror {
             r.u32();
         }
         self.reveals.clear();
+        self.formats.clear();
         if bytes[r.at..].starts_with(&0x4558_5256_u32.to_le_bytes()) {
             r.u32();
             let count = r.u32();
             assert!(count > 0);
+            let rows = r.at;
             for _ in 0..count {
                 self.reveals.push(std::array::from_fn(|_| r.u32()));
+            }
+            for row in self.reveals.iter().filter(|row| row[1] == 7) {
+                assert_eq!(row[2] as usize, r.at - rows);
+                let text = String::from_utf8(r.take(row[3] as usize).to_vec());
+                self.formats.push(text.unwrap());
             }
         }
         #[cfg(all(exact_native, exact_android_placement))]

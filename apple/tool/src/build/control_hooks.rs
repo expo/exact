@@ -191,21 +191,21 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit_press_activation(&self, out: &mut String) {
-        return_if!(!self.press_detail && !self.inset_clip);
+        return_if!(!self.press_activation && !self.inset_clip);
         if self.inset_clip && self.text_controls {
             out.push_str(include_str!("../../../clip/TextClip.swift"));
         }
-        let press = format!("final class PressControl: {}", self.plain_control());
+        let press = format!("class PressControl: {}", self.plain_control());
         let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
-            (self.press_detail || self.appearance).then_some(control),
+            (self.press_activation || self.appearance).then_some(control),
             self.button.then_some("extension SceneButton"),
             self.text_controls.then_some("extension TextControl"),
         ]
         .into_iter()
         .flatten()
         {
-            activation::emit(out, declaration, self.press_detail);
+            activation::emit(out, declaration, self.press_activation);
         }
     }
 
@@ -241,6 +241,9 @@ impl SwiftHooks {
             self.file_picker => [
                 &flag("FileCancel", self.file_cancel),
                 &flag("FileError", self.file_error)
+            ];
+            self.slider && !self.slider_marks => [
+                "extension SessionView { @inline(__always) func refreshSliderMarks(_: UInt32) {} }\n"
             ];
             self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
             self.slider => [

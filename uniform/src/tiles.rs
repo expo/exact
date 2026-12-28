@@ -66,6 +66,21 @@ pub struct Tile {
     pub shows: Shows,
 }
 
+/// A scroller as the last plan shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Port {
+    pub node: u32,
+    /// The scroller whose layers show it, this one or one around it. 0 for those of what does not
+    /// scroll.
+    pub mover: u32,
+    /// How far, in device pixels, the scrollers around it have moved it right and down.
+    pub offset: [i32; 2],
+    /// The left, top, right and bottom of what shows of it, on the screen.
+    pub clip: [i32; 4],
+    /// A box on the screen whose corners cut it too.
+    pub round: Option<Shape>,
+}
+
 /// What a tile shows. A tile drawn again is in another texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shows {
@@ -538,6 +553,31 @@ impl Tiles {
         let [left, top] = self.corner;
         let [right, bottom] = [self.size.width, self.size.height].map(|side| side as i32);
         [left, top, left + right, top + bottom]
+    }
+
+    /// The page's scrollers, each after those around it. None before a plan has shown the page.
+    pub fn ports(&self) -> Vec<Port> {
+        if self.placed.is_empty() {
+            return vec![];
+        }
+        let (groups, window) = (&self.renderer.groups, &self.window);
+        let screen = floats(self.screen());
+        let port = |(at, placed): (usize, &Placed)| {
+            let mover = scroller(groups, window, at)
+                .filter(|at| self.planes.iter().any(|plane| plane.scroller == Some(*at)));
+            Port {
+                node: groups[at].node,
+                mover: mover.map_or(0, |at| groups[at].node),
+                offset: window[groups[at].within].offset.map(|by| by as i32),
+                clip: shown(UNCLIPPED, *placed, screen).map(|edge| edge as i32),
+                round: self.round(window, at),
+            }
+        };
+        let scrollers = window
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| groups[*at].scrolls);
+        scrollers.map(port).collect()
     }
 
     fn parts(&self, window: &[Placed]) -> Vec<Place> {

@@ -106,6 +106,26 @@ pub fn forward<T: Clone + Default>(
 
 /// Only an explicit fourth argument to a reachable share needs file support.
 pub fn shares_files(plan: &Plan, ops: &[Instruction], host: &str) -> bool {
+    share_argument(plan, ops.iter().copied().map(Some), 3, |op| {
+        let at = ops.partition_point(|other| other.pc < op.pc);
+        !crate::page::skips_command(plan, ops, at, host)
+    })
+}
+
+/// The fifth argument carries HTML. A parallel key is consumed before the send.
+pub fn sends_share_html(plan: &Plan) -> bool {
+    plan.actions.iter().any(|row| {
+        let ops = exact_plan::bytecode::instructions_of(plan.code_at(row.body));
+        share_argument(plan, ops.map(Result::ok), 4, |op| op.op == Opcode::Send)
+    })
+}
+
+fn share_argument(
+    plan: &Plan,
+    ops: impl Iterator<Item = Option<Instruction>>,
+    index: usize,
+    applies: impl Fn(&Instruction) -> bool,
+) -> bool {
     let mut shares = false;
     // For each value on the stack, whether it is an argument that the call leaves out.
     let join = |omitted: &mut Vec<bool>, other: Vec<bool>| {
@@ -113,16 +133,15 @@ pub fn shares_files(plan: &Plan, ops: &[Instruction], host: &str) -> bool {
         omitted.iter_mut().zip(other).for_each(|(a, b)| *a &= b);
         Some(())
     };
-    forward(ops.iter().copied().map(Some), join, |omitted, op| {
+    forward(ops, join, |omitted, op| {
         let (taken, left) = stack_effect(plan, op)?;
         let first = omitted.len().checked_sub(taken)?;
         let shares_here = op.op == Opcode::Send
             && plan.str(StrId(op.args[1] as u32)) == exact_plan::SHARE_SEND
             || op.op == Opcode::Command
                 && plan.str(exact_plan::StrId(op.args[0] as u32)) == "share";
-        if shares_here && omitted.get(first + 3) == Some(&false) {
-            let at = ops.partition_point(|other| other.pc < op.pc);
-            shares |= !crate::page::skips_command(plan, ops, at, host);
+        if shares_here && omitted.get(first + index) == Some(&false) {
+            shares |= applies(op);
         }
         omitted.truncate(first);
         omitted.extend(left.then_some(op.op == Opcode::None));

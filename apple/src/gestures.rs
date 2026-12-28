@@ -1099,6 +1099,22 @@ pub unsafe extern "C" fn exact_gesture_observe_style(
     session.observe_authored(node, prop, Value::new(x, y), now_s)
 }
 
+/// Finish just the authored channel that changed during this update.
+///
+/// # Safety
+/// `raw` must be a live gesture session.
+#[cfg(exact_motion_transaction)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_finish_style(raw: *mut c_void, node: u64, channel: u32) {
+    let engine = &mut (*raw.cast::<AppleGestureSession>()).engine;
+    let property = CHANNELS[channel as usize];
+    if let Some(value) = engine.target(node, property) {
+        engine
+            .snap(node, property, value)
+            .expect("a validated gesture target");
+    }
+}
+
 #[cfg(test)]
 #[path = "gestures_tests.rs"]
 mod tests;

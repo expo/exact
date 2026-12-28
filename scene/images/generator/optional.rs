@@ -3,15 +3,21 @@ use super::*;
 pub(super) fn optional_headers(source: &Value, out: &std::path::Path) {
     let mut arms = String::new();
     let pairs = [(true, false), (false, true), (true, true)];
-    let native = (1..8).map(|bits| ((bits & 1 != 0, bits & 2 != 0, bits & 4 != 0), (false, false)));
-    let standalone = pairs.map(|pair| ((false, false, false), pair));
-    for ((audio, hatches, decorations), (shortcuts, advisory)) in native.chain(standalone) {
-        let native = audio || hatches || decorations;
+    let native =
+        (1..8).map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, false, false, false));
+    let standalone = pairs.map(|(keys, hints)| (false, false, false, keys, hints, false));
+    let collections = (0..4).map(|bits| (bits & 1 != 0, false, bits & 2 != 0, false, false, true));
+    for (audio, hatches, decorations, shortcuts, advisory, sets) in
+        native.chain(standalone).chain(collections)
+    {
+        let native = sets || audio || hatches || decorations;
         let mut base = source.clone();
         select_standalone(&mut base, |name| {
             (shortcuts && name == "shortcuts") || (advisory && name == "advisory")
         });
-        omit(&mut base, &["tables"], "access_sets");
+        if !sets {
+            omit(&mut base, &["tables"], "access_sets");
+        }
         if !decorations {
             omit(&mut base, &["tables", "records"], "field_decorations");
         }
@@ -43,7 +49,9 @@ pub(super) fn optional_headers(source: &Value, out: &std::path::Path) {
             } else {
                 runtime.reader_table(selected)
             };
-            let key = if native {
+            let key = if sets {
+                format!("Collections({audio},{decorations},{extra},{vectors},{images},{tier2})")
+            } else if native {
                 format!(
                     "Native({audio},{hatches},{decorations},{extra},{vectors},{images},{tier2})"
                 )

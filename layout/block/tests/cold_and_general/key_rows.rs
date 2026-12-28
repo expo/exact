@@ -470,3 +470,40 @@ fn a_keyword_height_of_a_row_becomes_definite_in_a_column() {
         }
     }
 }
+
+/// A row with a ratio, 12px high by its content, shares its width by the height of its ratio, and
+/// keeps that where the row around it stretches it to those 12px. The numbers are Chromium's;
+/// Firefox shares by the 12px.
+#[test]
+fn a_row_keeps_the_widths_by_its_ratio_in_a_stretching_row() {
+    let ratio = |s: &mut BoxStyle, width, height| {
+        s.aspect_ratio = Some(AspectRatio::new(width, height));
+    };
+    let mut first = style(Display::Block);
+    first.size = [px(10.), px(12.)];
+    let mut second = style(Display::Block);
+    ratio(&mut second, 1., 1.);
+    second.min_size[0] = px(0.);
+    let mut inner = flex(FlexDirection::Row);
+    ratio(&mut inner, 4., 1.);
+    let mut low = flex(FlexDirection::Column);
+    low.min_size[1] = px(90.);
+    for (nested, shares) in [(false, [8., 0., 2.]), (true, [7.5, 0., 2.5])] {
+        for around in [
+            style(Display::Block),
+            flex(FlexDirection::Column),
+            low.clone(),
+        ] {
+            let mut second = node(second.clone(), vec![]);
+            if nested {
+                second = node(flex(FlexDirection::Row), vec![second]);
+            }
+            let inner = node(inner.clone(), vec![node(first.clone(), vec![]), second]);
+            let row = node(flex(FlexDirection::Row), vec![inner]);
+            let root = node(around, vec![row]);
+            for solve in LAYOUTS {
+                assert_eq!(boxes(&solve(&root))[4][..3], shares);
+            }
+        }
+    }
+}

@@ -795,6 +795,135 @@ pub(super) fn link_menu() -> Probe {
     scene.checked = false
     second.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "the live choice must dispatch once")
+    host.presses = []
+    host.postedRuns = 0
+    final class Commit: NSObject, UIContextMenuInteractionCommitAnimating {
+      var previewViewController: UIViewController?
+      var preferredCommitStyle: UIContextMenuInteractionCommitStyle = .dismiss
+      func addAnimations(_ animations: @escaping () -> Void) {}
+      func addCompletion(_ completion: @escaping () -> Void) { completion() }
+    }
+    scene.preview = true
+    scene.label = "Lake · /leɪk/"
+    scene.detail = "We swam in the lake."
+    let list = UIScrollView(frame: host.bounds)
+    list.contentSize.height = 3000
+    host.addSubview(list)
+    list.contentOffset.y = 120
+    _ = prepare(8, in: list)
+    let source = host.views[8]!
+    let interaction = source.interactions.compactMap { $0 as? LinkMenu }.first!
+    var shown: UIViewController!
+    func preview(_ first: Bool) -> () -> Void {
+      let before = host.aims
+      let config = host.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)!
+      typealias Preview = @convention(block) () -> UIViewController?
+      typealias Actions = @convention(block) ([UIMenuElement]) -> UIMenu?
+      let show = unsafeBitCast(config.value(forKey: "previewProvider") as AnyObject, to: Preview.self)
+      let actions = unsafeBitCast(config.value(forKey: "actionProvider") as AnyObject, to: Actions.self)
+      let tap = Commit()
+      if first { tap.previewViewController = show() }
+      let choices = actions([])
+      if !first { tap.previewViewController = show() }
+      check(host.aims == before + [8], "the two providers aimed twice")
+      check(choices?.children.count == 1 && choices?.children.first is UIMenu,
+            "the preview appeared among the menu actions")
+      shown = tap.previewViewController
+      let lines = (shown.view as! UIStackView).arrangedSubviews.compactMap { ($0 as? UILabel)?.text }
+      check(lines == [scene.label, scene.detail!], "missing preview content")
+      return {
+        host.contextMenuInteraction(interaction, willPerformPreviewActionForMenuWith: config, animator: tap)
+      }
+    }
+    func providers() -> LinkProviders {
+      let opening = interaction.opening(host, .zero)!
+      return linkProviders(host, interaction, opening.id, opening.provider)
+    }
+    scene.previewPart = 3
+    check(providers().preview == nil, "a non-action supplied a preview")
+    scene.previewPart = 4
+    scene.hidden = [3]
+    let empty = providers()
+    check(empty.preview?() == nil, "an empty menu lifted a preview")
+    scene.hidden = []
+    for id: UInt32 in [2, 9] {
+      let hiddenTap = preview(true)
+      scene.hidden = [id]
+      hiddenTap()
+      check(host.presses.isEmpty && providers().preview?() == nil, "hidden preview remained available")
+      scene.hidden = []
+      let inertTap = preview(false)
+      scene.menuInert = id == 2
+      scene.previewInert = id == 9
+      inertTap()
+      check(host.presses.isEmpty && providers().preview?() == nil, "inert preview remained available")
+      scene.menuInert = false
+      scene.previewInert = false
+    }
+    host.postedRuns = 1
+    for first in [true, false] {
+      let deferred = providers()
+      let before = host.aims
+      var controller: UIViewController?
+      var sizes: [Int] = []
+      if first { controller = deferred.preview?() }
+      deferred.actions { sizes.append($0.count) }
+      if !first { controller = deferred.preview?() }
+      let mounted = controller!.view!
+      check(host.posted.count == 1 && sizes.isEmpty && host.aims == before + [8],
+            "pending providers did not share one aim")
+      scene.label += "!"
+      host.posted.removeFirst()(true)
+      let stack = mounted as? UIStackView
+      check(mounted === controller!.view && sizes == [1]
+            && (stack?.arrangedSubviews.first as? UILabel)?.text == scene.label,
+            "the mounted preview missed the deferred aim")
+    }
+    let lateEmpty = providers()
+    let waiting = lateEmpty.preview?()
+    scene.hidden = [3]
+    host.posted.removeFirst()(true)
+    check(waiting != nil && lateEmpty.preview?() == nil && host.posted.isEmpty,
+          "an empty deferred menu kept a preview")
+    scene.hidden = []
+    host.postedRuns = 0
+    let cancelled = preview(true)
+    check(host.presses.isEmpty, "a cancelled preview activated")
+    let size = shown.preferredContentSize
+    check(size.width > 32 && size.height > 32, "the preview had no intrinsic size")
+    scene.detail = String(repeating: "The lake was calm. ", count: 14)
+    scene.header.revision += 1
+    refreshButtonMenus(host)
+    let label = (shown.view as! UIStackView).arrangedSubviews.last as! UILabel
+    check(label.text?.hasSuffix(scene.detail!) == true && shown.preferredContentSize.height > size.height,
+          "the preview missed a longer example")
+    shown.viewDidDisappear(false)
+    cancelled()
+    check(host.presses.isEmpty && list.contentOffset.y == 120 && source.superview === list,
+          "dismissal activated or moved the source")
+    let tap = preview(false)
+    let nextTap = preview(true)
+    tap()
+    check(host.presses.isEmpty, "the previous preview activated")
+    nextTap()
+    nextTap()
+    check(host.presses == [9], "the preview did not press its button exactly once")
+    host.presses = []
+    let oldPreview = preview(true)
+    let destination = scene.destination
+    scene.destination = "/changed"
+    oldPreview()
+    scene.destination = destination
+    let recycled = preview(false)
+    host.views[8] = UIButton()
+    recycled()
+    host.views[8] = source
+    check(host.presses.isEmpty, "a replaced link activated")
+    let retiredPreview = preview(true)
+    scene.preview = false
+    retiredPreview()
+    check(host.presses.isEmpty, "a retired preview activated")
+    host.aims = []
     print("Link menu passed")
   }
 }
@@ -803,7 +932,7 @@ pub(super) fn link_menu() -> Probe {
     .unwrap();
     let swift = repo_root().join("apple/swift");
     prepare(
-        "link_menu",
+        "m-link-preview",
         &[
             &swift.join("BarMenu.swift"),
             &swift.join("BarSelection.swift"),
@@ -811,6 +940,7 @@ pub(super) fn link_menu() -> Probe {
             &swift.join("MenuSymbol.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
+            &swift.join("LinkContentPreview.swift"),
             &swift.join("RowPreview.swift"),
             &swift.join("RowRecycle.swift"),
             &repo_root().join("apple/tool/tests/native_bar_identifiers/RowPreviewChecks.swift"),
@@ -819,6 +949,24 @@ pub(super) fn link_menu() -> Probe {
         &["FIELD", "ALERTS"],
         "Link menu passed",
         &[
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "refreshLinkContent(host)",
+                replacement: "if !$active { refreshLinkContent(host) }",
+                failure: "the preview missed a longer example",
+            },
+            Mutation {
+                file: "LinkContentPreview.swift",
+                anchor: "guard !committed,",
+                replacement: "guard ($active || !committed),",
+                failure: "the preview did not press its button exactly once",
+            },
+            Mutation {
+                file: "LinkContentPreview.swift",
+                anchor: "if let result { return complete(result) }",
+                replacement: "if !$active, let result { return complete(result) }",
+                failure: "the two providers aimed twice",
+            },
             Mutation {
                 file: "RowRecycle.swift",
                 anchor: "&& !menuHoldsRow(self, view)",

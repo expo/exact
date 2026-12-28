@@ -389,6 +389,7 @@ pub(super) struct SwiftHooks {
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
+    pub press_activation: bool,
     pub key_target: bool,
     pub press_pointer: bool,
     pub key_caps: bool,
@@ -407,6 +408,7 @@ pub(super) struct SwiftHooks {
     pub access_options: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
@@ -485,6 +487,7 @@ pub(super) struct SwiftHooks {
     pub slider_thumbless: bool,
     pub select_wheel: bool,
     pub slider_limits: bool,
+    pub slider_marks: bool,
     pub suggestions: bool,
     pub date_suggestions: bool,
     pub switch_control: bool,
@@ -519,6 +522,7 @@ pub(super) struct SwiftHooks {
     pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
+    pub accent_follows_dial: bool,
     pub window_tint: bool,
     pub hover: bool,
     pub pointer_events: bool,
@@ -774,7 +778,8 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";
         }
-        if self.scroll && !self.canvas && self.owner.scroll_geometry {
+        let geometry = self.scroll && !self.canvas && self.owner.scroll_geometry;
+        if geometry {
             let _ = writeln!(out, "typealias GeometryScrollBase = {scroll}");
             out.push_str(include_str!("../../../swift/ScrollGeometry.swift"));
             out.when(
@@ -787,17 +792,20 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
-        if self.scroll
+        let row_reveal = self.owner.smooth_row || self.owner.reloadable;
+        let end_reveal =
+            self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
+        let resize = self.scroll
             && self.owner.element_scroll
-            && (self.owner.resize_end || self.owner.reloadable)
-        {
+            && (self.owner.resize_end || self.owner.reloadable);
+        if !end_reveal && (resize || (geometry && self.owner.scroll_phase)) {
+            *out += "private func endRevealActive(_: UIScrollView) -> Bool { false }\n";
+        }
+        if resize {
             let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
             out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
             scroll = "ResizeScroll";
         }
-        let row_reveal = self.owner.smooth_row || self.owner.reloadable;
-        let end_reveal =
-            self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
         if end_reveal {
             let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
             out.push_str(include_str!("../../../reveal/EndReveal.swift"));
@@ -836,7 +844,7 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.press_detail && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", self.plain_control())),
+            swift(self.press_activation && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", self.plain_control())),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)
