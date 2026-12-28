@@ -1,7 +1,6 @@
 //! What a collection adds to a hybrid APK, and that no other APK has any of it.
 
 use super::{exports, parse_nm_symbol_line, HashSet, Result};
-use crate::verify::Entry;
 use exact_plan::collection::{Admission, CollectionPlan};
 
 /// The declaration of the app's collection, around its plan.
@@ -10,16 +9,14 @@ const NATIVE: &str = "exact.android.CollectionNative";
 const BIND: &str = "Java_exact_android_CollectionNative_bind";
 
 pub(super) fn check(
-    entry: Option<&Entry>,
+    envelope: Option<&[u8]>,
     plan: &[u8],
     dex: &HashSet<String>,
     symbols: &str,
 ) -> Result<()> {
-    let required = entry.is_some();
-    if let Some(entry) = entry {
-        let mut envelope = Vec::new();
-        entry.extract(&mut envelope)?;
-        let kept = CollectionPlan::decode(&envelope, Admission::Open)
+    let required = envelope.is_some();
+    if let Some(envelope) = envelope {
+        let kept = CollectionPlan::decode(envelope, Admission::Open)
             .map_err(|error| format!("{ASSET}: {error}. Rebuild the APK."))?;
         reject_if!(kept.plan().encode() != plan =>
             "{ASSET} is of another app.plan. Rebuild the APK.");
@@ -40,24 +37,13 @@ mod tests {
     const APP: &str = include_str!("../../../../contract/corpus/origin-collection.contract");
 
     fn packed(envelope: Option<&[u8]>, plan: &[u8], class: bool, call: bool) -> Result<()> {
-        let entry = envelope.map(|data| {
-            let mut crc = flate2::Crc::new();
-            crc.update(data);
-            Entry {
-                name: ASSET,
-                method: 0,
-                crc: crc.sum(),
-                uncompressed_len: data.len(),
-                data,
-            }
-        });
         let dex = class.then(|| NATIVE.to_owned()).into_iter().collect();
         let symbols = if call {
             format!("1000 T {BIND}\n")
         } else {
             String::new()
         };
-        check(entry.as_ref(), plan, &dex, &symbols)
+        check(envelope, plan, &dex, &symbols)
     }
 
     #[test]

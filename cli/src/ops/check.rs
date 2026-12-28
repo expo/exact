@@ -672,7 +672,7 @@ fn check_report(
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan, &coll.map),
+                    "android" => contract::check_android_collection(&coll.plan),
                     _ => Ok(()),
                 };
                 match admission {

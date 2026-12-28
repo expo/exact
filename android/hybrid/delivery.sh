@@ -72,7 +72,7 @@ strip_library() {
 }
 
 # Builds `libexact_$1.so`, which exports the native methods of the class $2, with the flags $3 for
-# the compiler. It holds no part of a plan, so it is the same for every app.
+# the compiler.
 host_library() {
     printf '{\n  global:\n    Java_exact_android_%s_*;\n  local:\n    *;\n};\n' "$2" > "$stage/$1.map"
     library=$1 library_options=${3-}
@@ -106,7 +106,9 @@ host_library() {
 delivery_library() {
     [ "$has_delivery" = 1 ] || return 0
     echo "[2c/6] Building libexact_delivery.so for delivery.json..." >&3
-    host_library delivery DeliveryNative
+    set --
+    if [ "$has_collection" = 1 ]; then set -- "--cfg exact_collection"; fi
+    host_library delivery DeliveryNative "$@"
 }
 
 # The application class owns the release that every window of the process runs.

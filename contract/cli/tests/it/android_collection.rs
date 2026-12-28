@@ -63,77 +63,54 @@ fn an_android_build_preserves_an_unrelated_collection_file() {
 fn an_android_build_with_typescript_retires_the_previous_declaration() {
     let app = App::new("android-collection-ts");
     app.write("app.json", MANIFEST);
-    app.write("app.contract", NOTES);
-    assert_eq!(build(&app, "android"), None);
-    let envelope = app.0.join("app.collection");
-    assert!(envelope.is_file());
-
-    app.write("app.contract", HELLO);
     app.write("app.ts", "export {}");
-    let built = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
-        .args([
-            "build",
-            "app.contract",
-            "--json",
-            "-o",
-            "app.plan",
-            "--target",
-            "android",
-        ])
-        .env(
-            "EXACT_TS_TOOLS_DIR",
-            super::build_refusals::install_driver(&app),
-        )
-        .current_dir(&app.0)
-        .output()
-        .unwrap();
-    assert!(diagnostics(&built, 0).is_empty());
-    assert!(app.0.join("app.ibc").is_file());
-    assert!(!envelope.exists());
+    let envelope = app.0.join("app.collection");
+    let tools = super::build_refusals::install_driver(&app);
+    for source in [NOTES, HELLO] {
+        app.write("app.contract", source);
+        let built = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args([
+                "build",
+                "app.contract",
+                "--json",
+                "-o",
+                "app.plan",
+                "--target",
+                "android",
+            ])
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        assert!(diagnostics(&built, 0).is_empty());
+        assert!(app.0.join("app.ibc").is_file());
+        assert_eq!(envelope.exists(), source == NOTES);
+    }
 }
 
 #[test]
 fn an_android_build_refuses_a_collection_that_the_host_cannot_keep() {
     const ACCOUNT: &str = include_str!("../../../tests/fixtures/account/app.contract");
     const SIGN_IN: &str = include_str!("../../../tests/fixtures/account/app.json");
-    let asks = NOTES.replacen(
-        "component Notes:\n",
-        "source asked() -> Note:\n  url \"https://example.com/note\"\ncomponent Notes:\n  resource first = asked() as shape Note\n",
-        1,
-    );
-    let copies = format!(
-        "use writeText from \"@exact/clipboard\"\n{}",
-        NOTES.replace(
-            "  action add:\n",
-            "  action add:\n    writeText(text=draft)\n"
-        )
-    );
-    let clipboard = r#"{"app":{"id":"com.example.notes","name":"Notes"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#;
-    for (source, manifest, file, why) in [
-        (NOTES, None, None, "Set `app.id` in app.json"),
+    let unpartitioned = ACCOUNT
+        .replace("  partition account keep-sealed\n", "")
+        .replace(
+            "  header \"Authorization\" \"Bearer {secret:auth.access_token}\"\n",
+            "",
+        );
+    for (source, manifest, why) in [
+        (NOTES, None, "Set `app.id` in app.json"),
         (
             ACCOUNT,
             Some(SIGN_IN),
-            None,
             "Remove `partition account keep-sealed`",
         ),
-        (NOTES, Some(MANIFEST), Some("app.ts"), "beside `app.ts`"),
-        (
-            NOTES,
-            Some(MANIFEST),
-            Some("delivery.json"),
-            "Remove delivery.json",
-        ),
-        (&asks, Some(MANIFEST), None, "Remove the source"),
-        (&copies, Some(clipboard), None, "Remove the module"),
+        (unpartitioned.as_str(), Some(SIGN_IN), "exactAccount"),
     ] {
         let app = App::new("android-collection-refused");
         app.write("app.contract", source);
         if let Some(manifest) = manifest {
             app.write("app.json", manifest);
-        }
-        if let Some(file) = file {
-            app.write(file, "");
         }
         let refused = build(&app, "android").expect(why);
         assert!(refused.contains(why), "{why}: {refused}");
@@ -143,7 +120,37 @@ fn an_android_build_refuses_a_collection_that_the_host_cannot_keep() {
 }
 
 #[test]
-fn a_view_or_root_event_alone_selects_a_module() {
+fn an_android_collection_shares_the_plan_with_requests_and_module_calls() {
+    let asks = NOTES.replacen(
+        "component Notes:\n",
+        "source asked() -> Note:\n  url \"https://example.com/note\"\ncomponent Notes:\n  resource first = asked() as shape Note\n",
+        1,
+    );
+    let copies = format!(
+        "use writeText from \"@exact/clipboard\"\n{}",
+        asks.replace(
+            "  action add:\n",
+            "  action add:\n    writeText(text=draft)\n"
+        )
+    );
+    let clipboard = r#"{"app":{"id":"com.example.notes","name":"Notes"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#;
+    let app = App::new("android-collection-module");
+    app.write("app.contract", &copies);
+    app.write("app.json", clipboard);
+    app.write("delivery.json", "{}");
+    assert_eq!(build(&app, "android"), None);
+    let bytes = std::fs::read(app.0.join("app.collection")).unwrap();
+    let kept = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
+    assert_eq!(kept.plan().fetches.len(), 1);
+    assert_eq!(kept.plan().modules.len(), 1);
+    assert_eq!(
+        kept.plan().encode(),
+        std::fs::read(app.0.join("app.plan")).unwrap()
+    );
+}
+
+#[test]
+fn an_android_collection_can_use_a_module_view_or_root_event() {
     let view = App::new("android-collection-view");
     view.write(
         "app.json",
@@ -177,8 +184,6 @@ fn a_view_or_root_event_alone_selects_a_module() {
     ] {
         let source = format!("use {import}\n{}", NOTES.replace("column:", node));
         app.write("app.contract", &source);
-        let why = build(&app, "android").expect(import);
-        assert!(why.contains("Remove the module"), "{why}");
-        assert!(why.contains(r#""line":6"#), "{why}");
+        assert_eq!(build(&app, "android"), None, "{import}");
     }
 }

@@ -9,6 +9,11 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** An update replaces all the files derived from its plan together. */
+internal val PLAN_FILES = listOf("app.plan", "app.ibc", "vectors.bin").let { files ->
+    if (COLLECTION) files + "app.collection" else files
+}
+
 internal object DeliveryNative {
     init {
         System.loadLibrary("exact_delivery")
@@ -161,5 +166,6 @@ internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
-internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long =
+internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long = openRecords {
     delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+}

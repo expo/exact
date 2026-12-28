@@ -144,6 +144,17 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
 
 #[test]
 fn the_packaged_lists_describe_the_packaged_plan() {
+    let mut plain = Built::new();
+    plain.change(
+        BOOTSTRAP,
+        r#""host.android.v1""#,
+        r#""host.android.v1","host.android.v1.collection""#,
+    );
+    let error = plain.check(true).unwrap_err();
+    assert!(
+        error.contains("does not match the packaged collection"),
+        "{error}"
+    );
     for (name, reason) in [("assets/app.plan", EMBEDDED), ("assets/app.ibc", EMBEDDED)] {
         let mut built = Built::new();
         built.entries.insert(name.into(), b"changed".to_vec());

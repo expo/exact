@@ -3,7 +3,7 @@
 use super::{check_host_library, verify, HashMap, HashSet, HybridTools, Path, Result};
 use crate::delivery::{apk_id, feature_host, read};
 pub(crate) use crate::delivery::{ASSET as BOOTSTRAP, EMBEDDED};
-use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_HOST};
+use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_COLLECTION, ANDROID_HOST};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -75,6 +75,8 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     reject_if!(embedded != packaged =>
         "{EMBEDDED} does not name the packaged plan files; rebuild the APK");
     let linked = &bootstrap.linked_capabilities;
+    reject_if!(linked.contains(ANDROID_COLLECTION.feature) != embedded.contains_key(ANDROID_COLLECTION.asset) =>
+        "{BOOTSTRAP} does not match the packaged collection. Rebuild the APK.");
     reject_if!(!linked.contains(ANDROID_HOST) || !feature_host().plan_files(&embedded).is_subset(linked) =>
         "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
     let id = apk_id(

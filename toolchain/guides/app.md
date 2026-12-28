@@ -310,10 +310,10 @@ from its APK, which is a ZIP archive:
   names the features the candidate's plan selected, its bundled images,
   fonts and videos with their digests, and the digests of the files in
   the next step.
-- Copy `assets/delivery-assets.json` as the manifest's `assets`. It names
-  `app.plan`, and `app.ibc` and `vectors.bin` if the app has them. Publish
-  all of them: the installed app takes none of these files from its APK
-  once an update runs.
+- Copy `assets/delivery-assets.json` as the manifest's `assets`. Publish
+  `app.plan` and every other file it lists. These can include `app.ibc`,
+  `vectors.bin` and `app.collection`. An APK with a collection requires
+  the declaration from the same build as the update's plan.
 - Set `schema` to the versions of the app's saved data that the update
   reads and writes. For the `schema_version` 1 in `delivery.json` it is
   `{"min_read": 1, "max_read": 1, "writes": 1}`.

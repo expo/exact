@@ -12,7 +12,8 @@ internal object CollectionNative {
 /** Keep the app's records in its own folder, which Android backs up. */
 internal fun ExactActivity.bindCollection(app: Long) {
     check(app != 0L) { "A collection requires an Android app session" }
-    CollectionNative.bind(app, assets.open("app.collection").use { it.readBytes() }, filesDir.path)
+    val declaration = releaseFiles().open("app.collection").use { it.readBytes() }
+    CollectionNative.bind(app, declaration, filesDir.path)
 }
 
 /** Open a window over the records, or say why the store refused and close the window. */

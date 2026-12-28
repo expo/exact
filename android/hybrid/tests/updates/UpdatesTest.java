@@ -36,12 +36,15 @@ public final class UpdatesTest {
     }
 
     private static void filesOfOneRelease() throws Exception {
+        check(ExactDeliveryKt.getPLAN_FILES().contains("app.collection"), "select the update's collection");
         check(read(release(null), "app.ibc").equals("APK app.ibc"), "the embedded release");
         Map<String, byte[]> update = new HashMap<>();
         update.put("app.plan", "new plan".getBytes());
+        update.put("app.collection", "new declaration".getBytes());
         update.put("app.ibc", null);
         update.put("vectors.bin", "new icons".getBytes());
         check(read(release(update), "app.plan").equals("new plan"), "the update's plan");
+        check(read(release(update), "app.collection").equals("new declaration"), "the update's collection");
         check(read(release(update), "vectors.bin").equals("new icons"), "the update's icons");
         String paired = null;
         try {
