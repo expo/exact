@@ -983,6 +983,15 @@ pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)
 }
 
+/// Whether the app's `Picked` has `relativePath`. The compiler leaves the field out of an app that
+/// neither names it nor takes a folder.
+pub fn relative_paths(p: &Plan) -> bool {
+    p.types.iter().any(|t| {
+        p.str(t.name) == "Picked"
+            && (t.fields.iter()).any(|f| p.str(p.field(f).name) == "relativePath")
+    })
+}
+
 /// Whether `node` is an `input type="file"`.
 pub fn file_input(p: &Plan, node: &NodesRow) -> bool {
     form_control(p, node) == Some(LayoutKind::File)
@@ -1011,6 +1020,13 @@ pub fn pushes_select(p: &Plan) -> bool {
 
 pub fn needs_color_well(p: &Plan) -> bool {
     p.nodes.iter().any(|n| color_input(p, &n))
+}
+
+/// Whether a colour input edits opacity.
+pub fn color_alpha(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| color_input(p, &n) && node_bindings(p, &n).any(|b| b.is_prop(PropId::Alpha)))
 }
 
 /// Whether a native host can offer `node` as the app's own spinbutton. Assistive technology

@@ -637,8 +637,8 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53, 83: sharing.apply(self, kind, arg)
-    case 105: flashIndicators(self, arg)
+    case 10...15, 53, 83, 105: sharing.apply(self, kind, arg)
+    case 106: flashIndicators(self, arg)
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
     case 2, 60:

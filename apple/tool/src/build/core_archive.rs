@@ -193,6 +193,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         ),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
+        (plan.uikit.app_intents, "exact_app_intents"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
         (plan.uikit.activities, "exact_activities"),
@@ -333,6 +334,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
         (true, "exact_share_html"),
+        (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
@@ -347,6 +349,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_event_facts"),
+        (true, "exact_destructive_button"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
         (true, "exact_access_focus"),
@@ -468,6 +471,7 @@ pub struct UIKitFeatures {
     pub(super) show_picker: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
+    pub(super) app_intents: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -593,6 +597,7 @@ pub struct CoreArchivePlan {
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
+    pub destructive_button: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub date_picker: bool,
@@ -608,6 +613,8 @@ pub struct CoreArchivePlan {
     pub bundle_version: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A `share` that names the picture for the sheet.
+    pub share_preview: bool,
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub text_ranges: bool,
@@ -708,13 +715,14 @@ impl CoreArchivePlan {
         } else {
             Reach::Plan
         };
-        let (links, mask) = exact_core_link::emit_apple_with_sites(
+        let (links, mask) = exact_core_link::emit_apple_product(
             plan,
             self.images,
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
             reach,
+            self.uikit.app_intents,
             gaps,
         )?;
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
@@ -786,6 +794,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     let mac = plan.appkit_host;
     cfgs([
         (plan.select_control, "exact_select_control"),
+        (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
         (plan.uikit.access_focus, "exact_access_focus"),
@@ -846,6 +855,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
         (plan.share_html, "exact_share_html"),
+        (plan.share_preview, "exact_share_preview"),
         (plan.uikit.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
         (plan.text_ranges, "exact_text_ranges"),

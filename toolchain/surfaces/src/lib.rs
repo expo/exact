@@ -95,7 +95,9 @@ pub fn canvas_refusals(plan: &exact_plan::Plan, rows: &Rows) -> Vec<String> {
         if row == Some(None) && surface.args.len != 0 {
             refusals.insert(contract::surfaces::game_arguments(name));
         }
+        let coloured = surface.args.iter().any(|arg| plan.is_surface_color(arg));
         match row {
+            None if coloured => refusals.insert(contract::surfaces::takes_no_colour(name)),
             None if any => refusals.insert(contract::surfaces::undrawn(name)),
             None | Some(None) if fails.contains(&node) => refusals.insert(format!(
                 "surface {name:?} raises no error. Remove error= from its canvas."

@@ -1,5 +1,5 @@
 //! Synchronous cold inline fast path for plain horizontal block containers whose
-//! children are static empty blocks, `natural_block_is_final()` measured leaves,
+//! children are static empty boxes, `natural_block_is_final()` measured leaves,
 //! nested simple blocks, or cold-inline flex/grid containers (up to bounded depth).
 mod abs;
 mod intrinsic;
@@ -116,7 +116,8 @@ fn simple_child<'a>(
         }
         _ => false,
     };
-    let simple = supported && !info.has_leaf && !info.children.is_empty() && !cs.uses_ratio();
+    let sized = info.children.is_empty() || !cs.uses_ratio();
+    let simple = supported && !info.has_leaf && sized;
     simple.then_some(None)
 }
 
@@ -864,6 +865,10 @@ fn solve_childless(
         };
         child.proof = proof;
     } else {
+        // Given tracks are content, also where they set only the least width that a ratio gives.
+        if has_tracks(cs).contains(&true) {
+            return None;
+        }
         let metrics = Metrics::new(cs, space, calc).ok()?;
         padding = metrics.padding;
         child.size = LayoutSize {

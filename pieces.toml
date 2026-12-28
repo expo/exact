@@ -5620,6 +5620,11 @@ grow = [
 ]
 
 [[piece]]
+path = "fonts"
+exception = "data"
+reason = "Font files and their licences, which an app copies into its own assets."
+
+[[piece]]
 path = "issues"
 exception = "record"
 reason = "Filesystem issue records track verified defects and their resolutions."

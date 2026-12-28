@@ -47,12 +47,13 @@ func symbolPaint(_ style: ExactSceneImageStyle?, _ tint: SymbolInk?) -> SymbolCo
       return .preferringHierarchical()
     #endif
   case .palette:
-    guard s.palette_count > 0 else { return nil }
+    let count = s.palette_count & 3
+    guard count > 0 else { return nil }
     var colors = [symbolInk(s.palette_1_light, s.palette_1_dark, s.palette_1_role)]
-    if s.palette_count > 1 {
+    if count > 1 {
       colors.append(symbolInk(s.palette_2_light, s.palette_2_dark, s.palette_2_role))
     }
-    if s.palette_count > 2 {
+    if count > 2 {
       colors.append(symbolInk(s.palette_3_light, s.palette_3_dark, s.palette_3_role))
     }
     return SymbolConfig(paletteColors: colors)

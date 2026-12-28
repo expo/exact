@@ -44,7 +44,7 @@ fn only_sharing_requires_a_unique_command_target() {
     };
     let first = host.node("first");
     let anchor = host.node("anchor");
-    let share = |id: &str| {
+    let share = |id: &str, preview: Option<&str>| {
         HostCommand::Share(Some(Box::new(ShareRequest {
             origin: None,
             title: String::new(),
@@ -52,22 +52,51 @@ fn only_sharing_requires_a_unique_command_target() {
             url: None,
             pictures: vec![id.into()],
             html: "<b>item</b>".into(),
+            preview: preview.map(str::to_owned),
         })))
     };
     host.engine.window.pending_host_commands.extend([
-        HostCommand::Focus("shared".into()),
+        HostCommand::Focus(FocusName {
+            id: "shared".into(),
+            scope: Vec::new(),
+        }),
         Reveal(RevealTarget::Element("shared".into()), position),
-        share("shared"),
-        share("anchor"),
+        share("shared", None),
+        share("anchor", Some("shared")),
+        share("anchor", Some("absent")),
+        share("anchor", None),
+        share("anchor", Some("anchor")),
     ]);
     let commands = host.engine.take_host_commands();
-    assert_eq!(commands.len(), 4);
+    assert_eq!(commands.len(), 7);
     assert_eq!(commands[0], HostCommand::Focus(first));
     assert_eq!(commands[1], Reveal(first, position));
-    assert_eq!(commands[2], HostCommand::Share(None));
-    assert!(
-        matches!(&commands[3], HostCommand::Share(Some(item)) if item.pictures == [anchor] && item.html == "<b>item</b>")
-    );
+    // A picture or a preview without one element of its own refuses the whole request.
+    assert!(commands[2..5]
+        .iter()
+        .all(|c| *c == HostCommand::Share(None)));
+    for (command, preview) in [(&commands[5], None), (&commands[6], Some(anchor))] {
+        assert!(
+            matches!(command, HostCommand::Share(Some(item)) if item.pictures == [anchor] && item.html == "<b>item</b>" && item.preview == preview)
+        );
+    }
+}
+
+#[test]
+fn a_share_reads_its_preview_from_one_element_reference() {
+    let request = |preview: Option<Value>| {
+        let none = || Value::Option(None);
+        let mut args = vec![none(), Value::str("item"), none(), none(), none()];
+        args.extend(preview);
+        super::share(&args, None)
+    };
+    assert_eq!(request(None).unwrap().preview, None);
+    let named = request(Some(Value::str("#chart"))).unwrap();
+    assert_eq!(named.preview.as_deref(), Some("chart"));
+    assert!(named.pictures.is_empty() && named.html.is_empty());
+    for refused in ["", "#", "chart", "app:/chart.png"] {
+        assert!(request(Some(Value::str(refused))).is_none(), "{refused:?}");
+    }
 }
 
 #[test]

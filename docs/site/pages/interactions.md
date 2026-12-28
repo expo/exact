@@ -1587,11 +1587,14 @@ section:
     text "Amount"
 ```
 
-A section's `footer` can come and go while its rows stay. Put the `if`
-inside the `footer`, around its `text`:
+A section's `header` and `footer` can come and go while its rows stay.
+Put the `if` inside each one, around its `text`:
 
 ```text
 section:
+  header:
+    if name != "":
+      text "Deck details"
   row:
     input value=name input=edit aria-label="Deck name"
   footer:
@@ -1599,12 +1602,22 @@ section:
       text "Enter a deck name"
 ```
 
-While the condition is false, the section has no footer and no space for
-one. The field in the row stays mounted. A `header` needs a `text` for every
-case, as in `text (busy ? "Saving" : "Details")`.
+Typing a name shows the title and removes the hint. Clearing the field
+restores the hint and the spacing of a section without a header. The same
+field keeps focus throughout. The section reads the header's condition to
+choose its top margin. Keep that condition outside a component with its own
+`state`, `resource` or `mutation`, or set a fixed `margin-top` on the section.
+When an authored margin evaluates to `none`, the section chooses its usual
+spacing for the current header.
 
-A `virtualized=true` list takes such a footer too, and each section keeps the
-platform's space with and without it. A condition inside a component that has
+Give a `header` a `text` for every case, as in `text (busy ? "Saving" : "Details")`,
+in a `virtualized=true` list styled `grouped` or `inset-grouped`, or in a
+`compact` list that starts with a loop or condition. These lists set the
+opening gap outside the section. A `plain` list can show a conditional
+header even when virtualized.
+
+A `virtualized=true` list takes a conditional footer too, and each section keeps
+the platform's space with and without it. A condition inside a component that has
 a `state`, `resource` or `mutation` of its own cannot decide it there
 (`lower-grouped-list`). Move that condition to the `footer`, or set a fixed
 `margin-bottom` on the section. The footer and its text take no

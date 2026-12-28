@@ -9,6 +9,7 @@ BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
+CanonicalStubKt.class
 CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
@@ -70,6 +71,7 @@ LayoutPanStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
+LiveUpdateStubKt.class
 MaterialBackdropStubKt.class
 MediaSeekStubKt.class
 MotionPreferenceStubKt.class
@@ -127,6 +129,7 @@ TextDecorationKt.class
 TextDecorationStubKt.class
 TextGroupsStubKt.class
 TextLanguageStubKt.class
+TextLineInkStubKt.class
 TextSelectionStubKt.class
 TextureHolderKt.class
 TileReorderStubKt.class

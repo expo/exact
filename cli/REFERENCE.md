@@ -1191,19 +1191,18 @@ Its result, when it passes:
 ```text
 exact dev: Preview the app with live reload and platform shortcuts.
 
-Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
+Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
 
-Reloads the app in this directory on edits. The web preview uses loopback
-HTTP by default. In a terminal, press w for web, i for iOS Simulator,
-Shift+I to pick a simulator, m for macOS, r to rebuild, l for logs or q
-to quit. The macOS host starts its web server only when you press w. Linux and
-Windows restart the native window on valid edits and keep development
-data separate.
+Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
+or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
+On Mac, w starts the server. Linux and Windows restart on valid edits with
+separate development data.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864.
+  --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
+  --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
   --pick            Choose an iOS Simulator before launch.
@@ -1305,12 +1304,13 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
 `install NAME` providers
-Apple camera, contacts, reminders, scanner, speech, window-resize
+Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS scenes
 Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture
 Linux process
+Mac desktop-accessibility
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Android/web microphone

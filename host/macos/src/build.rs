@@ -7,9 +7,11 @@ mod prebuilt;
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
 #[path = "build_plan.rs"]
 mod plan;
-pub use plan::record_signing_plan;
+pub use plan::{record_signing_plan, require_no_helper};
 #[path = "publish.rs"]
 mod publish;
+#[path = "symbols.rs"]
+pub(crate) mod symbols;
 use publish::{copy_dir_recursive, directory_bytes};
 
 pub use crate::links::emit_links;
@@ -59,12 +61,14 @@ pub const HOST_SOURCES: &[&str] = &[
 /// Compile `app_dir/app.contract`, returning either an ordinary plan or a local-first Origin
 /// collection envelope (`apps/notes/fixtures/local`, `LLP 1172.026.006`).
 pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Vec<u8>>), String> {
-    let (plan, _, envelope, _) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
+    let (plan, _, envelope, _) =
+        compile_mapped_app(None, app_dir, None).map_err(|e| e.to_string())?;
     let bytes = plan.encode();
     Ok((plan, bytes, envelope))
 }
 
 fn compile_mapped_app(
+    preview: Option<&str>,
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>, Option<Account>), BuildError> {
@@ -74,8 +78,9 @@ fn compile_mapped_app(
         entry.display()
     )));
     let mut session = contract::CompileSession::new();
-    let compile = |session: &mut contract::CompileSession| {
-        session.compile_path_ported_for_target(&entry, "macos")
+    let compile = |session: &mut contract::CompileSession| match preview {
+        Some(name) => session.compile_dev_preview(&entry, "macos", name),
+        None => session.compile_path_ported_for_target(&entry, "macos"),
     };
     let result = if let Some(inputs) = inputs {
         let (result, paths) = session.observe_source_paths(compile);
@@ -533,30 +538,34 @@ impl PresentedApp {
 
 pub(super) const HELPER_SIGNING: &str = "host.macos.resources with a helper requires exact build macos --release --profile direct without --unsigned";
 
-fn permits_helper(options: &MacosBuildOptions) -> bool {
-    use exact_toolchain_api::DistributionProfile::Direct;
-    options.release && !options.unsigned && matches!(options.profile, None | Some(Direct))
-}
-
-/// Check a distribution mode that cannot sign a nested executable.
-pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
-    reject_if!(crate::resources::declares_helper(app_dir)? => HELPER_SIGNING.into());
-    Ok(())
-}
-
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-    allow_helper: bool,
+    allow_prebuilt: bool,
 ) -> Result<PresentedApp, BuildError> {
-    let resources = crate::resources::plan(app_dir, allow_helper).map_err(BuildError::Admission)?;
-    let (plan, map, envelope, account) = compile_mapped_app(app_dir, inputs)?;
+    compile_presentation(app_dir, inputs, allow_prebuilt, None)
+}
+
+fn compile_presentation(
+    app_dir: &Path,
+    inputs: Option<&mut Vec<PathBuf>>,
+    allow_prebuilt: bool,
+    preview: Option<&str>,
+) -> Result<PresentedApp, BuildError> {
+    let resources =
+        crate::resources::plan(app_dir, allow_prebuilt).map_err(BuildError::Admission)?;
+    let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
             .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
     }
-    let (refusals, _) =
-        crate::admit::plan_refusals(&plan, app_dir, envelope.is_some(), account.is_some());
+    let (refusals, _) = crate::admit::plan_refusals(
+        &plan,
+        app_dir,
+        Some(&map),
+        envelope.is_some(),
+        account.is_some(),
+    );
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
     let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
     used.map_err(BuildError::Admission)?;
@@ -613,15 +622,24 @@ fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppCon
     Ok(config)
 }
 
+pub(super) fn mapped_manifest(
+    dir: &Path,
+    map: Option<&contract::SourceMap>,
+) -> Result<contract::Manifest, String> {
+    match map.and_then(|m| m.admitted_manifest()) {
+        Some((manifest, _)) => Ok(manifest.clone()),
+        None => contract::Manifest::read(dir),
+    }
+}
+
 /// The manifest and its event streams, as this kind of product can use them.
 fn admit_manifest(
-    app_dir: &Path,
+    manifest: contract::Manifest,
     plan: &Plan,
     standalone: bool,
     account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
-    let manifest = contract::Manifest::read(app_dir)?;
     manifest.admit_data_actor(standalone, !release)?;
     let streams =
         exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
@@ -645,7 +663,9 @@ pub fn build_artifacts(
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
     let config = configured(&app_dir, options)?;
-    let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
+    let use_pack = release.host_pack.is_some() || release.export_host_pack;
+    plan::admit_helpers(&app_dir, options, use_pack)?;
+    let compiled = compile_presented_app(&app_dir, None, options.release)?;
     plan::check_signing(
         options,
         compiled.packages.needs_profile(),
@@ -692,12 +712,14 @@ fn build_compiled(
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let standalone = !use_pack && origin.is_none();
     let (manifest, streams) = admit_manifest(
-        app_dir,
+        mapped_manifest(app_dir, Some(&compiled.map))?,
         plan,
         standalone,
         !use_pack && compiled.account.is_some(),
         options.release,
     )?;
+    local::check_apple_client(plan, &manifest.json, &config.bundle_id)
+        .map_err(BuildError::Admission)?;
     let groups = plan::app_groups(&manifest);
     plan::check_groups(&groups, options, packages.needs_profile())?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
@@ -906,6 +928,10 @@ fn build_compiled(
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
     let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
+    let binary =
+        compiled
+            .resources
+            .stage_binary(&local_work, &selected.archive_plan, &contents_dir)?;
     let help = apple_tool!("query macOS Swift compiler" =>
         sdk_tool("xcrun", &strings(&["--sdk", "macosx", "swiftc", "-help-hidden"])));
     let mut clipboard_args = Vec::new();
@@ -1014,26 +1040,13 @@ fn build_compiled(
     let compiler_work = work_dir.clone();
     drop(layers);
     let dsym_archive = if options.release {
-        let digest_prefix = &compiled.plan_digest[..12];
-        let symbols = stage_root.join("symbols");
-        fs::create_dir(&symbols).map_err(|e| e.to_string())?;
-        if let Some(helper) = helper {
-            fs::rename(
-                helper.with_extension("dSYM"),
-                symbols.join("exact-mcp.dSYM"),
-            )
-            .map_err(|e| format!("collect MCP relay symbols: {e}"))?;
-            run_tool!("strip", "-S", "-x", &helper => "strip MCP relay")?;
-        }
-        let dsym_dir = symbols.join(format!("{exec_name}-{digest_prefix}.app.dSYM"));
-        run_tool!("dsymutil", &stage_exec, "-o", &dsym_dir => "dsymutil failed")?;
-        reject_if!(!dsym_dir.is_dir() =>
-            "dsymutil produced no symbol bundle");
-        let zip_path = stage_root.join(format!("{exec_name}-{digest_prefix}.dSYM.zip"));
-        run_tool!("ditto", "-c", "-k", &symbols, &zip_path =>
-            "ditto dSYM archive failed")?;
-        run_tool!("strip", "-S", "-x", &stage_exec => "strip -S -x failed")?;
-        Some(zip_path)
+        Some(symbols::archive(
+            &stage_root,
+            &stage_exec,
+            &format!("{exec_name}-{}", &compiled.plan_digest[..12]),
+            helper.as_deref(),
+            binary.as_deref(),
+        )?)
     } else {
         None
     };
@@ -1231,15 +1244,26 @@ pub fn build_dev_generation_observing(
     generation: Option<u64>,
     inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<MacosProduct, BuildError> {
+    build_dev_selection(app_dir, cache_dir, generation, inputs, None)
+}
+
+/// Stage the selected sample or the full app for a development launch.
+pub fn build_dev_selection(
+    app_dir: &Path,
+    cache_dir: &Path,
+    generation: Option<u64>,
+    inputs: Option<&mut Vec<PathBuf>>,
+    preview: Option<&str>,
+) -> Result<MacosProduct, BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
-    let mut config = MacosAppConfig::load(&app_dir)?;
+    let compiled = compile_presentation(&app_dir, inputs, false, preview)?;
+    let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
     config.check_containers(&app_dir)?;
-    let compiled = compile_presented_app(&app_dir, inputs, false)?;
     reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
-    let manifest = contract::Manifest::read(&app_dir)?;
+    let manifest = mapped_manifest(&app_dir, Some(&compiled.map))?;
     plan::check_groups(
         &plan::app_groups(&manifest),
         &MacosBuildOptions::default(),
@@ -1446,4 +1470,27 @@ pub fn preview_recipe_args(
     let args = core_archive_recipe("out", &selected.archive_plan, Some("links.rs"))
         .map_err(|e| format!("{e:?}"))?;
     Ok((selected, args))
+}
+
+#[test]
+fn dev_preview_without_fieldbook_workspace_or_store() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        include_str!("../../../apps/fieldbook/app.json"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        concat!(
+            include_str!("../../../apps/fieldbook/app.contract"),
+            "\npreview \"Add\":\n  FolderIcon(name=\"plus\", size=15)\n"
+        ),
+    )
+    .unwrap();
+    let compiled = compile_presentation(dir, None, false, Some("Add")).unwrap();
+    let config = MacosAppConfig::load_mapped(dir, Some(&compiled.map)).unwrap();
+    assert!(config.workspace.is_none() && !config.store && config.store_sources.is_empty());
+    assert_eq!(config.window.width, 1160.);
 }

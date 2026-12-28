@@ -14,7 +14,7 @@ bool exact_widget_settle(void *, const uint8_t *, size_t);
 bool exact_widget_choose(void *, const uint8_t *, size_t);
 void *exact_watch_queries_open(void);
 void exact_watch_queries_close(void *);
-bool exact_watch_queries_run(void *, void *);
+bool exact_watch_queries_run(void *, void *, void *, void (*)(void *, void *));
 bool exact_watch_clock(void *, double (*)(void));
 bool exact_watch_time(void *, double unix_ms, double utc_offset);
 bool exact_watch_wake(void *);

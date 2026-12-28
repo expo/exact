@@ -3,19 +3,32 @@ use crate::{
     encoded::Encoded,
     fonts::{Drawn, Fonts, drawn},
     layers::Host,
-    workers::Workers,
 };
 use exact_canonical::{
-    Face, Letter, LetterKey, Page, Pictures, RasterKey, Renderer, Scheme, Tiles, Vectors, lower,
+    Face, Letter, LetterKey, Page, Pictures, RasterKey, Renderer, Scheme, Tiles, Vectors, Workers,
+    lower_rest,
 };
 use exact_gpu_device::{Capabilities, Format, Size};
 use exact_gpu_metal::MetalDevice;
-use exact_painted::{Drawing, Part, Read, SHADOW, VIEWS};
+use exact_painted::{Part, Read};
 use exact_scene::{KeyframeAnim, Revision, Snapshot, Transform, exgl};
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_quartz_core::CALayer;
 use std::collections::{HashMap, HashSet};
+
+/// `QOS_CLASS_USER_INITIATED` of `<sys/qos.h>`, as the host's own decoder has: a person waits for
+/// the pictures of a page that opens.
+const USER_INITIATED: u32 = 0x19;
+
+unsafe extern "C" {
+    safe fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+}
+
+/// Without it a thread is slower and nothing else changes.
+fn wanted_soon() {
+    let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
+}
 
 /// The first handle of the renderer's own textures and buffers.
 const FIRST: u32 = 16;
@@ -56,7 +69,7 @@ pub struct View {
     vectors: Vectors,
     pictures: Pictures,
     fonts: Option<Fonts>,
-    workers: Workers,
+    workers: Workers<Encoded>,
     surfaces: HashMap<u32, Surface>,
     scrollers: HashMap<u32, Scroller>,
     /// What the view has said that it does not draw.
@@ -101,7 +114,7 @@ impl View {
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             fonts: None,
-            workers: Workers::start(),
+            workers: Workers::start(wanted_soon),
             surfaces: HashMap::from([(PAGE, Surface::open(root)?)]),
             scrollers: HashMap::new(),
             said: HashSet::new(),
@@ -282,7 +295,7 @@ impl View {
             let (page, refused) =
                 read.map_or((None, vec![]), |read| self.page(read, shift, scheme, scale));
             let shown = page.map(|page| {
-                surface.apart = page.apart.iter().map(|(_, node)| *node).collect();
+                surface.apart = page.apart.iter().map(|part| part.node).collect();
                 surface.tiles.show(&page)
             });
             refused.into_iter().for_each(|why| self.say(why));
@@ -333,8 +346,7 @@ impl View {
         busy
     }
 
-    /// The page without what this renderer does not draw. It names that once in the log, but for
-    /// what the host's own views show: controls, a video and the like, and shadows.
+    /// The page without what this renderer does not draw, and why.
     fn page(
         &self,
         read: &Read,
@@ -360,24 +372,7 @@ impl View {
             drawing.rectangle.0 += by[0];
             drawing.rectangle.1 += by[1];
         }
-        let lowered = |list: &[Drawing]| lower(list, &clippers, pictures, vectors, scheme, scale);
-        if let Ok(page) = lowered(&drawn) {
-            return (Some(page), vec![]);
-        }
-        let mut refused = vec![];
-        drawn.retain_mut(|drawing| {
-            drawing.unread.take_if(|what| *what == SHADOW);
-            let own_view = drawing.unread.is_some_and(|what| VIEWS.contains(&what));
-            drawing.drawn_by_role.is_none() && !own_view
-        });
-        drawn.retain(|drawing| {
-            let why = lowered(std::slice::from_ref(drawing)).err();
-            let draws = why.is_none();
-            refused.extend(why);
-            draws
-        });
-        let page = lowered(&drawn).map_err(|why| refused.push(why)).ok();
-        (page, refused)
+        lower_rest(drawn, &clippers, pictures, vectors, scheme, scale)
     }
 
     fn say(&mut self, why: String) {

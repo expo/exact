@@ -485,6 +485,33 @@ fn a_search_follows_the_services_and_leaves_nothing_behind() {
 
 #[test]
 #[ignore = "needs the macOS SDK"]
+fn a_hinge_reader_rests_in_the_background_and_ends_with_its_page() {
+    let package = modules_root().join("packages/sensors");
+    let out = scratch().join("sensors");
+    std::fs::create_dir_all(&out).unwrap();
+    let kit = out.join("libUIKit.a");
+    run(Command::new("xcrun")
+        .args(["--sdk", "macosx", "swiftc", "-swift-version", "6"])
+        .args(["-parse-as-library", "-target", MAC_TARGET])
+        .args(["-emit-library", "-static", "-emit-module"])
+        .args(["-module-name", "UIKit", "-emit-module-path"])
+        .arg(out.join("UIKit.swiftmodule"))
+        .arg(package.join("tests/UIKit.swift"))
+        .arg("-o")
+        .arg(&kit));
+    mac_probe(
+        "sensors",
+        &exact_module_schema::local::sensors::schema(),
+        &[
+            package.join("swift/Hinge.swift"),
+            package.join("tests/Readings.swift"),
+            kit,
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS SDK"]
 fn a_passkey_ceremony_answers_in_webauthn_json() {
     let package = modules_root().join("packages/passkeys");
     mac_probe(
@@ -505,6 +532,21 @@ fn a_passkey_ceremony_answers_in_webauthn_json() {
     );
 }
 
+#[test]
+#[ignore = "needs an active AppKit session"]
+fn photos_belong_to_the_requesting_window() {
+    let package = modules_root().join("packages/photos");
+    mac_probe(
+        "photos",
+        &exact_pkg_photos::schema(),
+        &[
+            package.join("swift/ExactPhotos.swift"),
+            package.join("swift/PickerProvider.swift"),
+            package.join("tests/Windows.swift"),
+        ],
+    );
+}
+
 /// Builds `sources` with the app-module runtime and the generated interface, then runs them.
 fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[PathBuf]) {
     let out = scratch().join(name);
@@ -520,7 +562,14 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
     };
     let sdk = modules_root().join("apple-runtime");
     let app = out.join("libExactAppModules.a");
-    run(swift()
+    let mut build = swift();
+    if name == "photos" {
+        build
+            .arg(sdk.join("ExactPickedFiles.swift"))
+            .arg(sdk.join("ExactTemporaryFiles.swift"))
+            .arg(modules_root().join("../apple/image-pipeline/ExactAppFiles.swift"));
+    }
+    run(build
         .args(["-emit-library", "-static", "-emit-module"])
         .args(["-module-name", "ExactAppModules", "-emit-module-path"])
         .arg(out.join("ExactAppModules.swiftmodule"))

@@ -1236,6 +1236,12 @@ pub fn face_options(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::FontVariantCaps) || b.is_style(StyleId::AllowsTightening))
 }
 
+pub fn symbol_value(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::SymbolValue))
+}
+
 pub fn symbol_replace(plan: &Plan) -> bool {
     plan.bindings
         .iter()

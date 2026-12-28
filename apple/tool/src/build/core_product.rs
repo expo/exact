@@ -62,6 +62,7 @@ pub(super) struct Selected {
     pub(super) watch: Option<contract::WatchEntry>,
     /// The app's id and the states that it sends to its watch app.
     pub(super) watch_state: Option<(String, Vec<String>)>,
+    pub(super) tools: Option<widgets::tools::Tools>,
     /// The Swift with which the app reads the choices of its placed widgets.
     pub(super) placed_widgets: Option<String>,
     pub(super) links: Option<String>,
@@ -258,6 +259,7 @@ impl Selected {
             }
         }
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
+        self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
@@ -451,6 +453,14 @@ impl Selected {
     /// Whether to link the interactive benchmark & Stress Lab overlay (`apps/tier2-text`).
     pub(super) fn has_tier2_stress_lab(&self) -> bool {
         self.is_tier2() && self.stress_lab
+    }
+
+    pub(super) fn set_tools(&mut self, tools: Option<widgets::tools::Tools>) {
+        if tools.is_some() {
+            self.own.get_or_insert(Own::Core);
+            self.config.uikit.app_intents = true;
+        }
+        self.tools = tools;
     }
 
     /// Selects `exact_apple_world` on a core product when the app declares `worlds`.

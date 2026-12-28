@@ -63,7 +63,7 @@ extension SessionView {
       case 73: selectRange(batch)
       case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81, 90...97, 100, 102: continue
       case 59: openURLCommand(batch)
-      case 105: flashIndicators(self, argument)
+      case 106: flashIndicators(self, argument)
       case 104: showPicker(argument)
       case 98: commitRange(batch)
       case 84, 85: floatVideo(kind == 84 ? argument : nil)

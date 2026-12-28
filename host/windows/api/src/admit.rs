@@ -840,6 +840,8 @@ impl Report<'_> {
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
                     message.push_str(" Remove `rotate` from the Windows entry.");
+                } else if style == StyleId::TextDecorationColor {
+                    message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
                 } else if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }
@@ -1019,12 +1021,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
-    }
-    for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
-        report.refuse(
-            "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
-            Some(AdmissionSite::Node(id)),
-        );
     }
     for (index, handler) in plan.handlers.iter().enumerate() {
         if !EVENTS.contains(&handler.event) {

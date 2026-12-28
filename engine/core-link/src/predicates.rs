@@ -193,6 +193,13 @@ fn plan_uses_button_style(p: &Plan, matches: fn(&str) -> bool) -> bool {
         .any(|b| b.is_prop(PropId::ButtonStyle) && word_binding_active(p, &b, matches))
 }
 
+pub fn plan_uses_destructive_button(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        exact_core_plan::button(p, &n)
+            && node_bindings(p, &n).any(|b| b.is_prop(PropId::Destructive))
+    })
+}
+
 /// Whether `p` declares any native `<button>` carrying non-default `Table::ButtonFace`
 /// overrides (`LLP 1069.011.001`). Plain default buttons emit zero rows and stay off `exact_native`.
 pub fn plan_uses_button_face(p: &Plan) -> bool {
@@ -216,9 +223,24 @@ pub fn plan_uses_android_progress(p: &Plan) -> bool {
     })
 }
 
+/// Whether a canvas passes its surface a colour that is a role, not a fixed one.
+fn passes_colour_role(p: &Plan) -> bool {
+    let mut args = p.surfaces.iter().flat_map(|surface| surface.args.iter());
+    p.has_surface_colors()
+        && args.any(|arg| {
+            exact_core_plan::surface_colour(p, arg)
+                .and_then(|text| exact_core_plan::surface_colour_value(p, text))
+                .is_some_and(|colour| {
+                    let text = colour.own.unwrap_or(colour.value);
+                    exact_core_plan::scheme_colour(text, false).is_none()
+                })
+        })
+}
+
 /// Native control defaults read the same palette as authored colour roles.
 pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
+        || passes_colour_role(p)
         || plan_uses_android_progress(p)
         || exact_core_plan::needs_toggle(p)
         || exact_core_plan::needs_slider(p)

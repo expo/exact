@@ -173,7 +173,7 @@
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 # The queue adds 174 bytes to the route script.
 # A page whose leaving elements can hold a draft removes them after the last write (+171 bytes).
-"member-deep-stack-release" = [294, 638, 15392]
+"member-deep-stack-release" = [294, 638, 15429] # A list that stands in another list finds the marks of its own range.
 "member-deep-tab-release" = [638, 13059] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-deep-tabs-twice-release" = [638, 13079]
