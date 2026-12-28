@@ -77,3 +77,36 @@ fn only_macos_buttons_can_decline_the_activation_click() {
     let error = contract::compile(&text).unwrap_err().to_string();
     assert!(error.contains("on a `button`"), "{error}");
 }
+
+#[test]
+fn native_buttons_refuse_first_click_policy() {
+    for (place, view) in [
+        (
+            "toolbar",
+            r#"main navigationKey="home":
+      column navigationKey="home":
+        header:
+          text "Review" role="heading"
+          button "Good" press=grade POLICY"#,
+        ),
+        (
+            "alert",
+            r#"column:
+      button "Ask" commandfor="ask" command="show-modal"
+      dialog id="ask" role="alertdialog" aria-label="Grade?":
+        button "Good" press=grade commandfor="ask" command="close" POLICY"#,
+        ),
+    ] {
+        let source = format!("component App:\n  state count = 0\n  action grade:\n    count = count + 1\n  view:\n    {view}\n");
+        contract::compile(&source.replace("POLICY", "")).unwrap();
+        let source = source.replace("POLICY", "-exact-accepts-first-click=false");
+        if place == "toolbar" {
+            contract::compile(&source.replace("header:", r#"header appearance="none":"#)).unwrap();
+        }
+        let message = contract::compile(&source).unwrap_err().to_string();
+        assert!(
+            message.contains(place) && message.contains("-exact-accepts-first-click"),
+            "{message}"
+        );
+    }
+}

@@ -1144,6 +1144,26 @@ impl Lowerer<'_> {
                             a.span,
                         );
                     }
+                    let place = if self.menu_parent == Some(crate::menu_rows::Parent::Alert) {
+                        Some("alert")
+                    } else if matches!(
+                        self.nav_place,
+                        crate::routes::NavPlace::InRoute {
+                            in_toolbar: true,
+                            ..
+                        }
+                    ) {
+                        Some("toolbar")
+                    } else {
+                        None
+                    };
+                    if let Some(place) = place {
+                        return err(
+                            "lower-attr-tag",
+                            format!("A native {place} button cannot use `-exact-accepts-first-click`. Remove it or move the button into the window's content."),
+                            a.span,
+                        );
+                    }
                     if let Some(sites) = &mut self.sites {
                         sites.accepts_first_click.get_or_insert(a.span);
                     }

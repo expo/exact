@@ -712,12 +712,36 @@ fn retired_scene_leaves_reuse_only_clean_views() {
 #[test]
 #[ignore = "sends clicks through a full-size AppKit window"]
 fn painted_controls_in_the_title_bar_receive_clicks() {
+    activation_window(true);
+}
+
+#[test]
+#[ignore = "sends activation clicks through AppKit without pointer input"]
+fn activation_without_pointer_input() {
+    activation_window(false);
+}
+
+fn activation_window(pointer: bool) {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.json"),
         r#"{"app":{"name":"Title","id":"org.example.title"},"host":{"macos":{"workerEngine":false}}}"#,
     )
     .unwrap();
+    let title = r#"          row height=28 padding-left=120:
+            box display="flex" role="button" testId="box" press=record("B") width=100 height=24 background-color="-exact-fill" align-items="center" justify-content="center":
+              text "Box" testId="caption"
+              column width=12 height=12 cursor="pointer" testId="swatch"
+            button "Painted" press=record("P") testId="painted" appearance="none" width=100 height=24 disabled=(log == "-LBBP")
+            box testId="ground" width=100 height=24 background-color="-exact-fill"
+            box display="flex" role="button" press=record("S") pointer-events="none" aria-label="Frame" width=40 height=24:
+              column width=12 height=12 cursor="pointer" pointer-events="auto" testId="inner"
+            box display="flex" role="button" press=record("R") aria-label="Row" width=120 height=24:
+              input type="checkbox" switch aria-label="Switch" testId="switch" width=100 height=24
+            box display="flex" role="button" press=record("V") aria-label="Preview" width=60 height=24:
+              scroll testId="preview" width=60 height=24:
+                text "Words"
+"#;
     fs::write(
         app.path().join("app.contract"),
         r#"routes nav:
@@ -733,30 +757,37 @@ component App:
     main navigationKey=`${top(nav).id}` viewport-fit="cover" width="100%" height="100%":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
-          row height=28 padding-left=120:
-            box display="flex" role="button" testId="box" press=record("B") width=100 height=24 background-color="-exact-fill" align-items="center" justify-content="center":
-              text "Box" testId="caption"
-              column width=12 height=12 cursor="pointer" testId="swatch"
-            button "Painted" press=record("P") testId="painted" appearance="none" width=100 height=24 disabled=(log == "-LBBP")
-            box testId="ground" width=100 height=24 background-color="-exact-fill"
-            box display="flex" role="button" press=record("S") pointer-events="none" aria-label="Frame" width=40 height=24:
-              column width=12 height=12 cursor="pointer" pointer-events="auto" testId="inner"
-            box display="flex" role="button" press=record("R") aria-label="Row" width=120 height=24:
-              input type="checkbox" switch aria-label="Switch" testId="switch" width=100 height=24
-            box display="flex" role="button" press=record("V") aria-label="Preview" width=60 height=24:
-              scroll testId="preview" width=60 height=24:
-                text "Words"
-          text `Grades: ${count}` testId="grades"
-          button "Good" press=grade testId="good" -exact-accepts-first-click=false
-          button "Play" press=record("A") testId="play"
+$title          text `Grades: ${count}` testId="grades"
+          button "Good" press=grade testId="good" -exact-accepts-first-click=false $listener
+          button "Play" press=record("L") testId="play"
           button "Below" press=record("L") testId="below" margin-top=50
           text(log, testId="log")
-"#,
+"#
+        .replace(
+            "$title",
+            if pointer {
+                title
+            } else {
+                "          box height=28\n"
+            },
+        )
+        .replace(
+            "$listener",
+            if pointer {
+                r#"pointerdown=record("")"#
+            } else {
+                ""
+            },
+        ),
     )
     .unwrap();
     exercise_window(
         app.path(),
-        &workspace_root().join("target/macos-title"),
+        &workspace_root().join(if pointer {
+            "target/macos-title"
+        } else {
+            "target/macos-activation"
+        }),
         "Title",
         include_str!("TitleWindow.swift"),
         true,
