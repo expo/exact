@@ -483,7 +483,12 @@ fn seeded_viewport_bridges_match_their_fields() {
         ),
         (
             "PointersNative",
-            &["pointer: string", "hover: string", "anyPointer: string[]", "anyHover: string"],
+            &[
+                "pointer: string",
+                "hover: string",
+                "anyPointer: string[]",
+                "anyHover: string",
+            ],
         ),
     ] {
         let dex = [format!("exact.android.{class}")].into();
