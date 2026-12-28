@@ -878,7 +878,7 @@ component Inbox:
         assert!(!links.contains("-exact-system-orange"));
         for name in ["-exact-tertiary-fill", "-exact-system-green"] {
             let id = roles::role(name).unwrap();
-            let op = if apple {
+            let op = if host == UIKit {
                 let role = roles::role_of(id).unwrap();
                 format!("background({:?})", [role.light, role.dark])
             } else {
