@@ -126,6 +126,7 @@ fn changes_colours(plan: &Plan) -> bool {
 
 /// The code storage and evaluator features an archive needs for this plan.
 pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
+    use exact_core_plan::BindingKey;
     exact_plan::code_links::Archive {
         paged: plan.needs_code_paging(),
         defaults: !plan.declared_defaults().is_empty(),
@@ -147,6 +148,10 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         text_language: exact_core_plan::text_language(plan),
         text_size_limit: exact_core_plan::text_size_limit(plan),
         decoration_ink: exact_core_plan::decoration_ink(plan),
+        numerals: plan
+            .bindings
+            .iter()
+            .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
         dials: plan.has_dials(),
@@ -312,15 +317,18 @@ fn link_product<const EMIT: bool>(
         base_links,
         with_images,
         EMIT && host != AdmissionHost::AndroidCanvas,
+        false,
         intents,
         sites,
     )?;
     let used = &admission.used;
     let has = |key: &str| used.contains_key(key);
     let android = host == AdmissionHost::AndroidCanvas;
-    let leaves_app = has("command.openURL") || has("command.share");
+    let leaves_app = has("command.openURL") || has("command.share") || has("command.showFile");
     if android && leaves_app && !exact_core_plan::ANDROID_URL_BRIDGE {
-        return Err("Android openURL and share require --cfg exact_android_open_url".into());
+        return Err(
+            "Android openURL, share and showFile require --cfg exact_android_open_url".into(),
+        );
     }
     native::require_presenters(p, native_target)?;
     let any = reach != Reach::Plan;
@@ -342,6 +350,9 @@ fn link_product<const EMIT: bool>(
     if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
+    if any || exact_core_plan::uses_safe_alignment(p) {
+        out.push_str(exact_plan::code_links::SAFE_ALIGNMENT);
+    }
     if any || exact_core_plan::uses_fixed(p) {
         out.push_str(exact_plan::code_links::FIXED_BOXES);
     }
@@ -357,6 +368,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || host == AdmissionHost::UIKit && has("style.max_text_size") {
         out.push_str(exact_plan::code_links::TEXT_SIZE_LIMIT);
+    }
+    if any || has("style.content_transition") {
+        out.push_str(exact_plan::code_links::NUMERALS);
     }
     if any || has("style.text_decoration_color") {
         out.push_str(exact_plan::code_links::DECORATION_INK);
@@ -752,7 +766,9 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || (host == AdmissionHost::UIKit || android) && has("command.showPicker")
+            || host == AdmissionHost::UIKit
+                && (has("command.openURL.reply") || has("command.canOpenURL"))
+            || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
                 && (plan_uses_element_scroll(p)

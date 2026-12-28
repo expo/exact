@@ -108,6 +108,7 @@ pub fn check_ios_product(
     }
     if canvas || has_world {
         check(selection::canvas_size_classes(plan).filter(|_| canvas));
+        check(classify::unlinked_list_pins(plan));
         check(classify::unlinked_list_selection(plan));
         check(classify::unlinked_geometry(plan));
     }
@@ -115,6 +116,9 @@ pub fn check_ios_product(
         check(classify::tier2_atom_faces(plan));
     }
     if !standalone {
+        if manifest.maps_spotlight() {
+            check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
+        }
         check(classify::unlinked_wakelock(plan));
         check(classify::unlinked_sounds(plan));
         check(classify::unlinked_field_decorations(plan));
@@ -197,7 +201,10 @@ pub fn check_ios_product(
     for (site, name) in styles {
         let action = touch_action_refusal(plan, site, name);
         let touch_binding = action.as_ref().map(|&(id, _)| id);
-        let style = name.replace('_', "-");
+        let style = match name {
+            "content_transition" => "-exact-content-transition".into(),
+            _ => name.replace('_', "-"),
+        };
         let binding = touch_binding.or_else(|| style_binding(plan, site, name));
         refusals.push(IosAdmissionRefusal {
             nodes: binding.map(|_| NodesId(site)).into_iter().collect(),
@@ -220,6 +227,7 @@ pub fn check_ios_product(
                     transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
                 }
                 "transform_origin" => SCALE_ORIGIN_HINT.into(),
+                "content_transition" => exact_apple_stamp::classify::NUMERIC_HINT.into(),
                 "overflow_wrap" => WRAP_HINT.into(),
                 _ => format!("remove `{style}` from this node"),
             }),
@@ -267,7 +275,7 @@ pub fn check_ios_product(
         Ok(_) => None,
     }
     .filter(is_new);
-    let info_keys = modules::info_keys(&manifest.json, exact_module_schema::Target::Ios);
+    let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),

@@ -217,6 +217,8 @@ pub struct Sites {
     pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
+    /// First explicit placement on a sheet route.
+    pub sheet_placement: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
     /// Calls that can share app files. A computed list has no literal entries.
@@ -224,6 +226,8 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// A grip that offers both copy and move.
+    pub reorder_copy: Option<Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
     pub drag_files: Vec<Span>,
     /// What the source says about the paths in them.

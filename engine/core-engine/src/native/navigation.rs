@@ -11,6 +11,10 @@ const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_tit
 const TITLE_SEGMENTS: bool =
     cfg!(any(not(exact_core_product), exact_title_segments)) && !cfg!(exact_android_canvas);
 
+/// Only UIKit takes a page's choice among the stops of its route.
+const SHEET_STOPS: bool = cfg!(any(not(exact_core_product), exact_sheet_stops))
+    && !cfg!(any(exact_host_appkit, exact_android_canvas));
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct NavProps {
     pub(crate) facts: u32,
@@ -128,7 +132,7 @@ impl crate::publication::Projection {
     ) -> Result<(), String> {
         let reader = core.reader();
         let backs = if let Some(nav) = with_bar::<SELECT, _>(self.nav.as_mut()) {
-            nav.publish(&reader, numbers, &mut self.tables.sides, pushed, plan)?
+            nav.publish(core, &reader, numbers, &mut self.tables.sides, pushed, plan)?
         } else {
             Vec::new()
         };
@@ -220,8 +224,8 @@ impl Navigation {
             None
         };
         let scrolls = matches!(node_type, NodeType::ScrollView | NodeType::List);
-        let implicit_background =
-            (route.is_some() || (scrolls && name.is_some())) && site.implicit_background(plan);
+        let implicit_background = (route.is_some() || (scrolls && name.is_some()))
+            && site.implicit_background(plan, route.is_some());
         Ok(NavUpdate {
             props: NavProps {
                 facts,
@@ -357,6 +361,7 @@ impl Navigation {
 
     pub(super) fn publish(
         &mut self,
+        core: &exact_core::CoreSession,
         reader: &ReaderProjection,
         numbers: &NodeNumbers,
         sides: &mut Sides,
@@ -540,7 +545,8 @@ impl Navigation {
                 if r.key
                     .and_then(|key| sides.entries.get(&key))
                     .is_some_and(|(entry, _)| {
-                        entry.node == r.node && self.column_routes.contains(&entry.route)
+                        entry.node == r.node
+                            && (entry.modal_group != 0 || self.column_routes.contains(&entry.route))
                     })
                 {
                     let implicit = |id| {
@@ -554,7 +560,7 @@ impl Navigation {
                 } else {
                     0
                 };
-            let mut grabber = 0;
+            let (mut grabber, mut available) = (0, 0);
             let (selected, serial) = r
                 .key
                 .and_then(|key| {
@@ -571,6 +577,18 @@ impl Navigation {
                         grabber = word
                             .with_str(exact_core_plan::native_tables::grabber)
                             .unwrap_or_default();
+                    }
+                    if SHEET_STOPS {
+                        if let Some(Value::Str(words)) = props.get(PropId::NavigationDetent as u16)
+                        {
+                            let page_owned = core
+                                .declaration(row.id)
+                                .and_then(|id| plan.nodes.get(id as usize))
+                                .is_some_and(|n| exact_core_plan::native_tables::owns_page_stops(plan, &n));
+                            if !page_owned {
+                                available = words.with_str(|words| plan.sheet_stop_set(route, words));
+                            }
+                        }
                     }
                     // UIKit places its sheets itself and compares the whole word.
                     #[cfg(all(
@@ -625,6 +643,12 @@ impl Navigation {
                     selected,
                     serial,
                     grabber,
+                    #[cfg(any(
+                        exact_sheet_stops,
+                        not(exact_core_product),
+                        not(any(target_os = "ios", target_os = "android"))
+                    ))]
+                    available,
                 ),
                 title,
             );

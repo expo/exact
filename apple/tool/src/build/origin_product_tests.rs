@@ -184,6 +184,7 @@ fn origin_archive_matches_the_swift_readers() {
         let mut selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
             markdown_runs: false,
+            list_pins: false,
             list_selection: false,
             geometry: false,
             code: Default::default(),
@@ -201,6 +202,7 @@ fn origin_archive_matches_the_swift_readers() {
             conditional_pan: false,
             slider_limits: false,
             keyboard_context: false,
+            shared_labels: false,
             suggestions: false,
         };
         let native = press_detail || context_events || access_focus || apple_backdrop;

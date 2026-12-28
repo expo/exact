@@ -126,8 +126,19 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
     FloatVideo(Option<Id>),
+    /// The path of a file of the app, which the host checks, and the name that its viewer shows,
+    /// empty for the name of the file.
+    #[cfg(exact_show_file)]
+    ShowFile(Box<(String, String)>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    /// The receiver of a URL result, the address and whether to query without opening.
+    #[cfg(any(not(exact_core_product), exact_url_results))]
+    UrlResult {
+        id: Id,
+        url: Box<str>,
+        query: bool,
+    },
     /// The focus interval of the press, then the file's name, a NUL and the command's `id`, and
     /// the text.
     #[cfg(exact_mac_text_export)]
@@ -684,6 +695,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(exact_canvas_capture)]
             "captureScreenshot" => !authored && n == 3,
+            #[cfg(exact_show_file)]
+            "showFile" => !authored && n == 2,
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             "requestPictureInPicture" | "exitPictureInPicture" => {
                 (apple || cfg!(exact_video_picture))
@@ -695,6 +708,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if name.starts_with(exact_plan::REVEAL_THEN) => reveal_targets,
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
+            #[cfg(any(not(exact_core_product), exact_url_results))]
+            "canOpenURL" | "openURL" if n == 2 => apple && !appkit && !authored,
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
@@ -795,8 +810,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .and_then(|id| numbers.held(id).or_else(|| session.reader().number(id)));
                     Share(share(args, node))
                 }
+                #[cfg(exact_show_file)]
+                ("showFile", [path, title]) => {
+                    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+                    ShowFile(Box::new((text(path), text(title))))
+                }
                 #[cfg(any(not(exact_core_product), exact_video_picture))]
                 ("exitPictureInPicture", []) => FloatVideo(None),
+                #[cfg(any(not(exact_core_product), exact_url_results))]
+                ("canOpenURL" | "openURL", [url, id]) => {
+                    let (Some(url), Some(id)) = (url.as_str(), id.as_str()) else {
+                        continue;
+                    };
+                    UrlResult {
+                        id: id.into(),
+                        url: url.into(),
+                        query: name == "canOpenURL",
+                    }
+                }
                 ("openURL", [url]) => {
                     let Some(url) = url.as_str() else { continue };
                     OpenUrl(url.to_owned())
@@ -1275,8 +1306,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             return false;
                         }
                         let kind = item.node.kind;
+                        // AppKit has a panel for files alone.
                         kind == Kind::File as u32
                             || !file_only
+                                && !cfg!(exact_host_appkit)
                                 && [
                                     Kind::Date,
                                     Kind::Time,
@@ -1424,6 +1457,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }))
                 }))),
                 OpenUrl(url) => Some(OpenUrl(url)),
+                #[cfg(any(not(exact_core_product), exact_url_results))]
+                UrlResult { id, url, query } => {
+                    target(&id).filter(|t| t.unique).map(|t| UrlResult {
+                        id: t.node,
+                        url,
+                        query,
+                    })
+                }
+                #[cfg(exact_show_file)]
+                ShowFile(file) => Some(ShowFile(file)),
                 #[cfg(exact_mac_text_export)]
                 TextExport(token, request) => Some(TextExport(token, request)),
                 SetScheme(s) => Some(SetScheme(s)),

@@ -21,6 +21,8 @@ pub(super) fn uses_show_picker(plan: &Plan) -> bool {
 
 pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
     "scrolldragend requires a standalone UIKit app. Use scrollend when movement stops.";
+pub(super) const SNAP_CHANGE_REFUSAL: &str =
+    "scrollsnapchange requires a standalone UIKit app. Use scroll and scrollend to track the final offset.";
 
 type Refusal = (&'static str, &'static str);
 
@@ -39,17 +41,25 @@ pub(super) fn select(
     let captured = reloadable && !limited;
     let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
     let mut directed = false;
-    let unsupported_reply = exact_core_plan::any_command(plan, |name, n| {
+    let mut query = false;
+    let mut reply = false;
+    exact_core_plan::any_command(plan, |name, n| {
         select_text |= name == "selectText";
         replace_text |= name == "setRangeText";
         format |= name == "format";
         range |= name == "setSelectionRange" && n == 3;
         directed |= name == "setSelectionRange" && n == 4;
-        name == "openURL" && n == 2
+        query |= name == "canOpenURL";
+        reply |= name == "openURL" && n == 2;
+        false
     });
-    reject_if!(unsupported_reply => (
+    reject_if!(limited && query => (
+        "command.canOpenURL",
+        "canOpenURL requires a standalone UIKit app. Offer a web link here.",
+    ));
+    reject_if!(limited && reply => (
         "command.openURL.reply",
-        "UIKit cannot report whether openURL(url, id) opened; call openURL(url)",
+        "openURL(url, id) requires a standalone UIKit app. Offer a web link here.",
     ));
     reject_if!(directed => (
         "command.setSelectionRange.direction",
@@ -58,7 +68,8 @@ pub(super) fn select(
     let share = captured || uses_share(plan);
     let reveal_results = !plan.reveal_actions().is_empty();
     let selection_results = range && (captured || !plan.selection_actions().is_empty());
-    let open_url = captured || uses_open_url(plan);
+    let url_results = captured || query || reply;
+    let open_url = url_results || uses_open_url(plan);
     let flash =
         captured || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators");
     let show_picker = captured || uses_show_picker(plan);
@@ -68,6 +79,10 @@ pub(super) fn select(
         "setSelectionRange with then= needs an `input` or a `textarea` in the app",
     ));
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
+    reject_if!(limited && exact_core_plan::snap_changes(plan) => (
+        "handlers.event.scrollsnapchange",
+        SNAP_CHANGE_REFUSAL,
+    ));
     reject_if!(limited && crate::selection::scroll_drag_end(plan) => (
         "handlers.event.scrolldragend",
         SCROLL_DRAG_END_REFUSAL,
@@ -143,6 +158,7 @@ pub(super) fn select(
         selection_results,
         text_ranges,
         open_url,
+        url_results,
         flash,
         show_picker,
         player: exact_core_plan::any_command(plan, |name, _| {
@@ -230,6 +246,7 @@ pub(super) struct Commands {
     pub text_ranges: bool,
     pub scheme: bool,
     pub open_url: bool,
+    pub url_results: bool,
     pub flash: bool,
     pub show_picker: bool,
     pub player: bool,
@@ -290,6 +307,7 @@ pub(super) fn emit(
         );
     }
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(commands.url_results, "url-result/URLResult");
     sources.swift(commands.flash, "scroll/IndicatorFlash");
     sources.swift(commands.show_picker, "controls/ShowPicker");
     sources.swift(

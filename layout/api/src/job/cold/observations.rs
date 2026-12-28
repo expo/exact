@@ -35,6 +35,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         let mut measured = core::mem::take(&mut work.cold_obs.measured);
         let any_measured = work.cold_obs.any_measured;
         let hands_over = work.cold_obs.hands_over;
+        if !waits && self.state.deferred.part_written() {
+            self.write_asked_by(records.iter().map(|rec| rec.parent));
+        }
         let shared = if joins.is_some() || !waits && (self.state.any_standing || any_measured) {
             let own = joins.map(|joins| (serial, joins));
             let runs = base..self.state.pass_serial;
@@ -175,7 +178,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     orthogonal_flow: space.orthogonal_flow,
                     epoch: info.epoch,
                     max_content_only: rec.max_content_only,
-                    ..Default::default()
+                    ..IntrinsicInput::new(HeightKnown::First)
                 }
                 .normalize_for(
                     rec.child_solver,

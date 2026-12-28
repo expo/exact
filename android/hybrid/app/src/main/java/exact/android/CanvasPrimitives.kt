@@ -110,12 +110,17 @@ internal fun ExactCanvasView.drawPicture(canvas: Canvas, picture: Bitmap, node: 
     primitives.drawFittedBitmap(canvas, picture, node, w, h, rounded)
 }
 
-/** The picture is requested at the size of the layout, so it is the same one wherever its box lies between the pixels. */
-internal fun ExactCanvasView.imageBitmap(node: SceneNode): Bitmap? {
+/**
+ * The picture is requested at the size of the layout, so it is the same one wherever its box lies between the pixels.
+ * One that is not for the host to draw is null once the uniform renderer has it.
+ */
+internal fun ExactCanvasView.imageBitmap(node: SceneNode, draws: Boolean = true): Bitmap? {
     val requestW = (scene.keyboardMotion.imageWidth(node) ?: node.width) * density
     val requestH = (scene.keyboardMotion.imageHeight(node) ?: node.height) * density
     val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
-    val ready = scene.pictureFor(node, requestW, requestH) { w, h -> images.getOrFetch(node.imageUrl, w, h, fit) }
+    val ready = scene.pictureFor(node, requestW, requestH) { w, h ->
+        if (UNIFORM && !draws) images.getUnlessGiven(node.imageUrl, w, h, fit) else images.getOrFetch(node.imageUrl, w, h, fit)
+    }
     val sharp = if (SHARED_ELEMENTS) scene.shared.picture(node, ready) else ready
     return if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp
 }

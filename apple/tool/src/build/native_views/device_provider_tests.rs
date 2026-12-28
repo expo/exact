@@ -875,8 +875,11 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         .arg(provider)
         .arg(sdk.join("ExactAppModules.swift"))
         .arg(sdk.join("ExactSDK.swift"))
+        .arg(sdk.join("UnsafeInteger.swift"))
         .arg(sdk.join("ExactTemporaryFiles.swift"))
+        .arg(sdk.join("ExactFileSnapshot.swift"))
         .arg(sdk.join("ExactPickedFiles.swift"))
+        .arg(root.join("modules/apple-runtime/UnsafeInteger.swift"))
         .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
         .arg(root.join("apple/scene/PickedFiles.swift"))
         .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
@@ -1205,8 +1208,13 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
             swift()
                 .args(["ExactModules.o", "ExactSDK.swift", "-o", name])
                 .args(
-                    ["ExactAppModules", "ExactTemporaryFiles", "ExactPickedFiles"]
-                        .map(|file| runtime.join(format!("{file}.swift"))),
+                    [
+                        "ExactAppModules",
+                        "ExactTemporaryFiles",
+                        "ExactFileSnapshot",
+                        "ExactPickedFiles",
+                    ]
+                    .map(|file| runtime.join(format!("{file}.swift"))),
                 )
                 .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
                 .arg(root.join("apple/scene/PickedFiles.swift"))

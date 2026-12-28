@@ -110,7 +110,7 @@ impl BoxGeometry {
 
     /// Whether the grid's own maximum can keep its height below its rows'.
     pub(super) fn has_maximum_height(&self) -> bool {
-        self.basis[1].is_none() && self.repeat_limits[1][1] != LayoutUnit::MAX
+        self.repeat_limits[1][1] != LayoutUnit::MAX
     }
 
     /// Whether nothing keeps the block size below the content's.
@@ -211,6 +211,15 @@ impl BoxGeometry {
                 edges[a] = edges[a] + gap + gap;
             }
         }
+        // A height that the grid has, or takes from the box around it, lets its minimum count.
+        let asked_late = match kind {
+            QuestionKind::Intrinsic(input) => input.height_known == HeightKnown::Late,
+            _ => false,
+        };
+        let late = asked_late
+            && space.fixed[1].is_none()
+            && !style.size[1].reads_basis(calc)
+            && style.min_size[1].reads_basis(calc);
         let mut limits = [[LayoutUnit::ZERO, LayoutUnit::MAX]; 2];
         let mut repeat_limits = limits;
         let mut basis = [None; 2];
@@ -226,16 +235,20 @@ impl BoxGeometry {
             // those of the other axis through a ratio. A percentage of a
             // height is none.
             // The width that a grid takes from its content follows its height limits, also where
-            // the question leaves out its preferred height.
-            let measures_width = axis == 1 && matches!(kind, QuestionKind::Intrinsic(_));
+            // the question leaves out its preferred height. Its width limits hold where a column
+            // fits it to its content, which leaves out its preferred width.
+            let holds = match kind {
+                QuestionKind::Intrinsic(_) => axis == 1,
+                _ => axis == 0,
+            };
             let constrain =
-                (measures_width || !space.ignore_own_size[axis]) && !space.ignore_own_bounds[axis];
+                (holds || !space.ignore_own_size[axis]) && !space.ignore_own_bounds[axis];
             if constrain || style.grid_container.auto_repeat != [None, None] {
                 let counts =
                     |limit: &LengthValue| constrain || axis == 0 || !limit.reads_basis(calc);
                 let min = space
                     .border_minimum(style, axis, box_edges[axis], calc)?
-                    .filter(|_| counts(&style.min_size[axis]))
+                    .filter(|_| counts(&style.min_size[axis]) && !(late && axis == 1))
                     .map_or(LayoutUnit::ZERO, |v| {
                         (v - edges[axis]).max(LayoutUnit::ZERO)
                     });
@@ -426,8 +439,8 @@ pub(crate) fn default_item_alignment(parent: &BoxStyle) -> [(AlignSelf, bool); 2
     let container = &parent.grid_container;
     let w = parent.writing;
     [
-        resolve_alignment(container.justify_items, AlignSelf::Normal, 0, w, w),
-        resolve_alignment(container.align_items, as_self(parent.align_items), 1, w, w),
+        resolve_alignment(container.justify_items, 0, w, w),
+        resolve_alignment(given_or(container.align_items, parent.align_items), 1, w, w),
     ]
 }
 
@@ -439,21 +452,29 @@ pub(crate) fn item_alignment(
     let container = &parent.grid_container;
     let item = &child.grid_item;
     let auto = GridAlignment::default();
-    let inherit = |own, default| if own == auto { default } else { own };
-    let (value, fallback) = if axis == 0 {
-        (
-            inherit(item.justify_self, container.justify_items),
-            AlignSelf::Normal,
-        )
-    } else if item.align_self == auto && child.align_self != AlignSelf::Auto {
-        (GridAlignment::Standard(child.align_self), AlignSelf::Normal)
+    let value = if axis == 0 {
+        if item.justify_self == auto {
+            container.justify_items
+        } else {
+            item.justify_self
+        }
+    } else if item.align_self != auto {
+        item.align_self
+    } else if child.align_self != AlignSelf::Auto {
+        child.align_self.into()
     } else {
-        (
-            inherit(item.align_self, container.align_items),
-            as_self(parent.align_items),
-        )
+        given_or(container.align_items, parent.align_items)
     };
-    resolve_alignment(value, fallback, axis, parent.writing, child.writing)
+    resolve_alignment(value, axis, parent.writing, child.writing)
+}
+
+/// A grid's own `align-items`, or the one it shares with flex containers.
+fn given_or(own: GridAlignment, shared: AlignItems) -> GridAlignment {
+    if own == GridAlignment::default() {
+        as_self(shared)
+    } else {
+        own
+    }
 }
 
 pub(crate) fn prefers_intrinsic_endpoint(size: LengthValue) -> bool {
@@ -961,7 +982,7 @@ pub(super) fn inline_content(space: &ConstraintSpace, epoch: Epoch) -> Intrinsic
         definite_block: space.fixed[1].map(|v| v.0),
         ignore_preferred_inline_size: true,
         ignore_inline_bounds: true,
-        ..space.intrinsic_input(epoch)
+        ..space.intrinsic_input(epoch, HeightKnown::First)
     }
 }
 
@@ -1365,8 +1386,8 @@ pub(super) fn block_reads_percentage(style: &BoxStyle, calc: &CalcTable) -> bool
 
 /// Whether a descendant can make the item's width depend on its height, as one with a ratio
 /// or a column that wraps does. In a block, only a child that asks for that height reads it, and
-/// vertical text, whose lines are as long, only where `known_row`: the row has a fixed maximum.
-pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, known_row: bool) -> bool {
+/// vertical text, whose lines are as long, only where `can_be_low`: the item can be lower than it.
+pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, can_be_low: bool) -> bool {
     let reads = |node| ctx.tree.hints(node).intrinsic_depends_on_block != 0;
     let style = ctx.tree.style(item.node);
     let calc = ctx.tree.calc_table();
@@ -1379,7 +1400,7 @@ pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, known_row: 
                     || if inner.writing.mode.is_vertical() == style.writing.mode.is_vertical() {
                         block_reads_percentage(inner, calc) || inner.uses_stretch(1)
                     } else {
-                        known_row
+                        can_be_low
                     })
         })
 }
