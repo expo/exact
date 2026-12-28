@@ -660,3 +660,30 @@ mod painted {
         assert!(pixels(&window) == pixels(&fresh));
     }
 }
+
+#[test]
+fn only_the_named_focused_field_takes_a_range() {
+    for tag in ["input", "textarea"] {
+        let mut window = Window::open(&format!(
+            r#"component App:
+  state draft = "😀猫B"
+  action choose:
+    focus("draft")
+    setSelectionRange("draft", 2, 3, "backward")
+    setSelectionRange("other", 0, 1)
+  view:
+    column:
+      {tag} id="draft" bind=draft aria-label="Draft" width=200 height=40
+      input id="other" value="neighbour" aria-label="Other"
+      button "Choose" press=choose testId="choose"
+"#
+        ));
+        for _ in 0..2 {
+            window.click("choose");
+            let active = window.active();
+            assert_eq!(active.face.field.node, window.node("draft"));
+            assert_eq!(window.display.host.take_field_range(), Some(([2, 3], true)));
+            assert_eq!(window.display.host.take_field_range(), None);
+        }
+    }
+}

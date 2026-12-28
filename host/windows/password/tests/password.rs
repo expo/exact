@@ -32,7 +32,7 @@ fn seeded_password_mask_never_uses_input_as_display_text() {
     for n in [8, 64] {
         let input = "a\u{301}👩‍🚀東".repeat(n);
         let mut password = Password::new(FIELD, 9, &input, 1024).unwrap();
-        password.select(2..7).unwrap();
+        assert_eq!(password.select_command([2, 7]).unwrap(), 1..2);
         let mask = password.mask();
         let expected = "•".repeat(3 * n);
         assert_ne!(input, expected);

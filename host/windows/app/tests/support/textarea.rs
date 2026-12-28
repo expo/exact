@@ -431,3 +431,46 @@ fn seeded_a_closed_section_keeps_the_selection_and_undo_of_its_field() -> Result
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn action_selects_and_typing_replaces_only_the_named_word() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state line = "😀猫B"
+  state note = "😀犬C"
+  action first:
+    focus("line")
+    setSelectionRange("line", 2, 3)
+  action second:
+    focus("note")
+    setSelectionRange("note", 2, 3, "backward")
+  view:
+    column:
+      input id="line" bind=line aria-label="Line" width=200 height=32
+      textarea id="note" bind=note aria-label="Note" width=200 height=60
+      button "First" press=first
+      button "Second" press=second
+      text `Both ${line} ${note}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        for (button, word, result) in [
+            ("First", "猫", "Both 😀xB 😀犬C"),
+            ("Second", "犬", "Both 😀xB 😀xC"),
+        ] {
+            window.press(button)?;
+            let editor = until("the selected word", || {
+                let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+                let element = window.client.ElementFromHandle(child).ok()?;
+                let text: IUIAutomationTextPattern =
+                    element.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+                let range = text.GetSelection().ok()?.GetElement(0).ok()?;
+                (range.GetText(-1).ok()?.to_string() == word).then_some(child)
+            });
+            PostMessageW(Some(editor), WM_CHAR, WPARAM(b'x'.into()), LPARAM(1))?;
+            window.shows(result);
+        }
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

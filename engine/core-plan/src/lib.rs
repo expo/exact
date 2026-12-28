@@ -891,6 +891,10 @@ impl Links {
         self.with_provider(links::SURFACE_ERRORS, linked)
     }
 
+    pub const fn with_windows_fields(self, linked: bool) -> Self {
+        self.with_provider(links::WINDOWS_FIELDS, linked)
+    }
+
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
         self.with_provider(CLIPBOARD_WRITER, linked)
     }
@@ -1090,6 +1094,12 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
+            if host == AdmissionHost::Portable
+                && self.property_mask & links::WINDOWS_FIELDS != 0
+                && key == "command.setSelectionRange"
+            {
+                return Some(Lower::Metadata);
+            }
             #[cfg(feature = "scroll-spacing")]
             let spacing = self.native.is_some_and(|tables| tables.scroll_spacing);
             #[cfg(not(feature = "scroll-spacing"))]

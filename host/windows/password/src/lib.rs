@@ -29,6 +29,11 @@ impl Password {
         self.document.set_limit(units);
     }
 
+    pub fn select_command(&mut self, offsets: [u32; 2]) -> Result<Range<usize>, Refused> {
+        self.select(self.document.command_range(offsets))?;
+        Ok(self.mask().selection)
+    }
+
     pub fn select(&mut self, at: Range<usize>) -> Result<(), Refused> {
         let mut valid = self
             .document

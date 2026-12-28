@@ -137,6 +137,16 @@ impl Document {
         self.selection.clone()
     }
 
+    /// Clamp an action's UTF-16 offsets to the live text. A split pair belongs
+    /// to the character starting at the preceding boundary.
+    pub fn command_range(&self, offsets: [u32; 2]) -> Range<usize> {
+        let [start, end] = offsets.map(|offset| {
+            let unit = self.units().min(offset as usize);
+            self.text.char_to_utf16_cu(self.text.utf16_cu_to_char(unit))
+        });
+        start.min(end)..end
+    }
+
     pub fn composition(&self) -> Option<Range<usize>> {
         // A Windows anchor can stay inside a replacement, even between
         // surrogate halves. Keep the anchor for the next edit but expose

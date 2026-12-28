@@ -259,6 +259,7 @@ pub enum Aimed {
     feature = "desktop-audio",
     feature = "pages",
     feature = "range-text",
+    feature = "native-fields",
     feature = "reader"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {

@@ -403,3 +403,17 @@ fn seeded_wheel_runs_bound_replay_even_at_extreme_distances() {
         assert!(pending.steps().eq(std::iter::repeat_n(step, 505)));
     }
 }
+
+#[test]
+fn an_action_selects_whole_characters_in_the_live_document() {
+    let mut doc = Document::new(FIELD, 1, "😀猫B").unwrap();
+    assert_eq!(doc.command_range([1, 10]), 0..4);
+    assert_eq!(doc.command_range([3, 2]), 2..2);
+    doc.select(doc.command_range([2, 3])).unwrap();
+    let mut word = [0];
+    doc.read(doc.selection(), &mut word).unwrap();
+    assert_eq!(String::from_utf16(&word).unwrap(), "猫");
+    let edit = doc.replace(doc.selection(), "a").unwrap().unwrap();
+    assert_eq!(edit.replaced, 2..3);
+    assert_eq!(doc.selection(), 3..3);
+}

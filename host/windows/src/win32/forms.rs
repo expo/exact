@@ -32,7 +32,7 @@ use windows::{
 #[derive(Default)]
 pub(crate) struct Pending {
     last: Option<Shown>,
-    next: Option<Shown>,
+    next: Option<(Shown, Option<([u32; 2], bool)>)>,
 }
 
 /// Send the editor again. It takes the person's text size when it is placed.
@@ -44,15 +44,23 @@ pub(super) fn renew(targets: &crate::Targets) {
 /// Give the window the editor that the frame just shown needs.
 pub(super) fn publish<C: crate::Sources>(
     handle: usize,
-    display: &Display<C>,
+    display: &mut Display<C>,
 ) -> std::result::Result<(), String> {
     let shown = display.forms();
     let mut pending = display.view.targets.forms.lock().unwrap();
-    if pending.last.as_ref() == Some(&shown) {
+    let range = display.host.take_field_range();
+    if range.is_none() && pending.last.as_ref() == Some(&shown) {
         return Ok(());
     }
     pending.last = Some(shown.clone());
-    let notify = pending.next.replace(shown).is_none();
+    // A newer frame may reach the window before it installs the command.
+    let range = range.or_else(|| {
+        let (old, range) = pending.next.as_ref()?;
+        let a = old.active.as_ref()?;
+        let b = shown.active.as_ref()?;
+        (a.face.field == b.face.field && a.published == b.published).then_some((*range)?)
+    });
+    let notify = pending.next.replace((shown, range)).is_none();
     drop(pending);
     if notify {
         unsafe { PostMessageW(Some(HWND(handle as _)), INSTALL, WPARAM(0), LPARAM(0)) }
@@ -327,10 +335,13 @@ impl Editor {
 
     unsafe fn install(&self, port: &Port) -> Result<()> {
         let next = port.targets.forms.lock().unwrap().next.take();
-        let Some(Shown {
-            mounted,
-            mut active,
-        }) = next
+        let Some((
+            Shown {
+                mounted,
+                mut active,
+            },
+            range,
+        )) = next
         else {
             return Ok(());
         };
@@ -409,6 +420,20 @@ impl Editor {
         if let Some(at) = click.filter(|&at| open.active.borrow().takes(at)) {
             self.click.take();
             open.press(at);
+        }
+        if let Some((offsets, backward)) = range {
+            let current = self
+                .kept
+                .borrow()
+                .get(&open.control.id)
+                .is_some_and(|kept| {
+                    !kept.draft.waits()
+                        && kept.draft.serial() == open.active.borrow().published.serial
+                });
+            if current && open.held.borrow().is_none() && GetFocus() == open.control.hwnd {
+                open.control.select_range(offsets, backward)?;
+                open.follow.set(true);
+            }
         }
         // An app write is painted by now, and no message to the editor has to follow.
         if !self.busy.get() {

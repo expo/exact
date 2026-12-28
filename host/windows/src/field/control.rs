@@ -333,6 +333,23 @@ impl Control {
         Ok(())
     }
 
+    #[cfg(feature = "forms")]
+    pub(crate) unsafe fn select_range(&self, offsets: [u32; 2], backward: bool) -> Result<()> {
+        if !self.writable() {
+            return Ok(());
+        }
+        let store = self.store();
+        if let Some(private) = &self.private {
+            let Ok(range) = private.password.borrow_mut().select_command(offsets) else {
+                return Ok(());
+            };
+            store.select_directed(range, backward)?;
+        } else {
+            store.select_command(offsets, backward)?;
+        }
+        self.paint()
+    }
+
     #[cfg(feature = "range-text")]
     pub(crate) unsafe fn replace_range(
         &self,

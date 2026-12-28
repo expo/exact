@@ -403,6 +403,8 @@ const POINTER: &[EventKind] = &[
 const COMMANDS: &[(&str, u64)] = &[
     ("focus", 0),
     ("focus", 1),
+    ("setSelectionRange", 3),
+    ("setSelectionRange", 4),
     ("preventDefault", 0),
     ("scrollIntoView", 4),
     ("showModal", 1),
@@ -1098,6 +1100,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 format!("Remove `motion(…, then={action})` from the Windows entry. Windows plays no transition, so each change already shows at once: do what `{action}` does in this action."),
                 None,
             );
+        } else if name.starts_with(exact_plan::SELECTION_THEN) {
+            report.refuse("Remove `then=` from `setSelectionRange` on Windows. The field cannot report the result.".into(), None);
         } else if let Some(action) = exact_plan::command_result(name) {
             report.refuse(
                 format!("Windows does not run `{action}` when a command names it in `then=` yet."),
@@ -1295,6 +1299,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         return Ok(Runner::Plain);
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+        .with_windows_fields(true)
         .with_clipboard_writer(true)
         .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
     match supported(links.admit_selected::<true>(plan)) {
