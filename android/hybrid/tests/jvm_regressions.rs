@@ -1522,3 +1522,9 @@ fn camera_waits_for_close_and_keeps_review_until_retake() {
     }
     provider::check("CameraTest", "exact.local.camera", &sources);
 }
+
+#[test]
+#[ignore = "compiles the installed gallery provider against a controllable MediaStore"]
+fn gallery_publishes_only_complete_images() {
+    provider::run("gallery", "Gallery");
+}

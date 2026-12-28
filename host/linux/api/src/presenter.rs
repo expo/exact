@@ -10,6 +10,8 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
+pub const DROP_REPAIR: &str = "On Linux, `dropAccept` is one type of your app, such as `x-exact/card`. It takes no list. Give a drag source in the same app that type. A window takes no files, text or links from other apps.";
+
 /// These windows take only the commands of their game or their activities.
 pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     if exact_core_link::plan_closes_window(plan) {
@@ -69,6 +71,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
@@ -258,6 +261,8 @@ pub enum DataWindow {
     Local,
     Reads,
     Sends,
+    #[cfg(feature = "script")]
+    Script,
     /// An app.ts that sends requests, whose replies can be files of the app.
     #[cfg(feature = "script")]
     ScriptHttp,
@@ -280,6 +285,12 @@ impl DataWindow {
                 MotionWindow::Sends,
                 "sends-transfer-v3",
                 "exact-linux-sends-transfer",
+            ),
+            #[cfg(feature = "script")]
+            Self::Script => (
+                MotionWindow::Script,
+                "script-transfer-v1",
+                "exact-linux-script-transfer",
             ),
             #[cfg(feature = "script")]
             Self::ScriptHttp => (
@@ -594,11 +605,12 @@ impl App {
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
                 let motion = interactions(plan, false).motion;
-                if !super::script::sends(module) {
-                    return MotionWindow::Script.presenter(motion);
-                }
+                let window = match super::script::sends(module) {
+                    true => DataWindow::ScriptHttp,
+                    false => DataWindow::Script,
+                };
                 let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
-                return DataWindow::ScriptHttp.presenter(motion, transfer);
+                return window.presenter(motion, transfer);
             }
             #[cfg(feature = "script")]
             Some(Payload::Documents(..)) => {

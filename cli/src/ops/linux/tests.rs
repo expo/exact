@@ -131,6 +131,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         MotionWindow(Window::Script),
         ScriptHttp,
         MotionWindow(Window::ScriptHttp),
+        DataTransfer(DataWindow::Script),
         DataTransfer(DataWindow::ScriptHttp),
         Facts,
         TimedFacts,
@@ -284,13 +285,6 @@ export async function label(name: string): Promise<string> { return (await read(
         .replace(").name;", ").name + fetch(\"https://a.test\");");
     write("app.ts", &sends);
     refused("native modules");
-    write("app.ts", calls);
-    let copies = std::fs::read_to_string(root.join("app.contract")).unwrap();
-    write(
-        "app.contract",
-        &copies.replace("    send", "    copyText(\"a\")\n    send"),
-    );
-    refused("copyText");
 }
 
 #[test]
@@ -366,6 +360,63 @@ export const save = (): string => String(fetch("https://a.test/", {{}}).status);
                 assert!(!granted, "{grant}: {error}");
                 assert!(error.contains("`fs.read app:/data`"), "{error}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_presenter_opens_only_whole_drag_lines_that_it_can_use() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.mail","name":"Mail"}}"#,
+    );
+    let source = r#"component App:
+  state saved = "a.pdf"
+  mutation reply as shape string
+  action go:
+    send reply = save()
+  view:
+    column:
+      button "Save" press=go
+      link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a.pdf"], names=["Report.pdf"]):
+        text "Report"
+"#;
+    let http = r#"import { fetch } from "exact:http";
+export const grants = `net.fetch https://a.test
+fs.read app:/data/mail`;
+export const save = (): string => String(fetch("https://a.test/", {}).status);"#;
+    let card = source.replace(
+        r#"files=["app:/data/mail/a.pdf"], names=["Report.pdf"]"#,
+        r#"text="Report""#,
+    );
+    let plain = r#"export const save = (): string => "a.pdf";"#;
+    for (source, script, runner, valid) in [
+        (source, http, "exact-linux-script-http-transfer", true),
+        (&card, http, "exact-linux-script-http-transfer", false),
+        (&card, plain, "exact-linux-script-transfer", false),
+    ] {
+        write("app.contract", source);
+        write("app.ts", script);
+        let (mut app, plan, _) = super::compile(dir.path(), false, None).unwrap();
+        assert_eq!(app.provider(&plan).runner(), runner);
+        open(&app, &plan, dir.path()).unwrap();
+        for (line, whole) in [
+            ("fs.read app:/data/mail", true),
+            ("fs.read", false),
+            ("fs.write app:/data/mail", false),
+        ] {
+            app.drag_reads = line.into();
+            let opened = open(&app, &plan, dir.path());
+            assert_eq!(
+                opened.is_ok(),
+                valid && whole,
+                "{runner} {line}: {opened:?}"
+            );
         }
     }
 }
@@ -722,7 +773,11 @@ fn with(source: &str, extra: &str) -> String {
 }
 
 /// Open a package as the program of its presenter does.
-fn open(app: &super::api::App, plan: &exact_plan::Plan, worker: &Path) -> Result<(), String> {
+pub(super) fn open(
+    app: &super::api::App,
+    plan: &exact_plan::Plan,
+    worker: &Path,
+) -> Result<(), String> {
     use super::api::{self, DataWindow, MotionWindow as Window, Provider::*};
     use sha2::{Digest, Sha256};
     let bytes = api::encode(app, plan)?;
@@ -735,6 +790,9 @@ fn open(app: &super::api::App, plan: &exact_plan::Plan, worker: &Path) -> Result
         }
         ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
             api::script::decode_sending::<false>(&bytes, provider).map(drop)
+        }
+        DataTransfer(DataWindow::Script) => {
+            api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
         Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
             api::decode_desktop::<false, true>(&bytes).map(drop)
@@ -1076,6 +1134,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-script-http", "context menu"),
         ("exact-linux-script-http", "text command"),
         ("exact-linux-script-http-transfer", "drag"),
+        ("exact-linux-script-transfer", "drag"),
         ("exact-linux-script-motion", "swipe and a text command"),
         ("exact-linux-timed-queries", "context menu"),
         ("exact-linux-updates", "translation"),
@@ -1186,6 +1245,20 @@ export const heading = (s: string) => s + fetch("https://a.test/", {}).status;"#
             reason.contains("scheduleLocal") && reason.contains("account partition"),
             "{reason}"
         );
+        json["packages"] = serde_json::json!(["@exact/clipboard"]);
+        json["grants"] = serde_json::json!(["clipboard.write"]);
+        fs::write(root.join("app.json"), json.to_string()).unwrap();
+        let copies = body.replace(
+            r#"post(id="one", title=summary, tapUrl="/")"#,
+            "writeUrl(url=summary)",
+        );
+        fs::write(
+            root.join("app.contract"),
+            format!("use writeUrl from \"@exact/clipboard\"\n{copies}"),
+        )
+        .unwrap();
+        let reason = build().err().unwrap();
+        assert_eq!(reason, "Use the clipboard with a device-local collection on Linux. Omit the account partition.");
     }
 }
 
@@ -1342,7 +1415,7 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
             fs::write(root.join("app.contract"), body).unwrap();
             super::compile(root, false, None)
         };
-        let row = super::api::providers::ReminderLinks::select(collection, script);
+        let row = super::api::providers::WindowServices::select(true, collection, script);
         assert_eq!(row.lock, lock);
         assert_eq!(row.features.contains(&"origin"), collection);
         assert_eq!(row.features.contains(&"script"), script);
@@ -1352,7 +1425,7 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
             assert!(accepted.err().unwrap().contains("EXACT_TS_TOOLS_DIR"));
         } else {
             let (app, plan, _) = accepted.unwrap();
-            let linked = super::api::providers::ReminderLinks::for_app(&app, &plan).unwrap();
+            let linked = super::api::providers::WindowServices::for_app(&app, &plan).unwrap();
             assert_eq!(linked.lock, lock);
         }
         let page = "type Page = { hasFocus: bool }\ncomponent Notes:\n  resource page = exactPage() as shape Page";
@@ -1389,14 +1462,9 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
             .replace("component Notes:", "component Notes:\n  mutation pasted as shape ClipboardText\n  action paste:\n    send pasted = readText()")
             .replace("button \"Remind\"", "button \"Paste\" press=paste\n      button \"Remind\"");
         let reading = format!("use readText, ClipboardText from \"@exact/clipboard\"\n{reading}");
-        match build(&reading).err() {
-            None => assert!(!collection && !script, "{lock} links a clipboard reader"),
-            Some(reason) => assert!(
-                reason.contains(
-                    "omit any clipboard call but writeText from an app with collections or app.ts"
-                ),
-                "{lock} gave {reason:?}"
-            ),
+        if !script || exact_js_ts_build::Tools::resolve().is_ok() {
+            let (app, plan, _) = build(&reading).unwrap();
+            open(&app, &plan, root).unwrap();
         }
     }
 }
