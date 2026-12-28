@@ -149,6 +149,10 @@ pub unsafe extern "C" fn Java_exact_android_CollectionNative_bind(
     declaration: JByteArray,
     files: JString,
 ) {
+    if app == 0 {
+        throw_refusal(env, "A collection requires an Android app session");
+        return;
+    }
     let app = &*(app as *const crate::window::AndroidApp);
     let Some(declaration) = read_byte_array(env, declaration) else {
         return;

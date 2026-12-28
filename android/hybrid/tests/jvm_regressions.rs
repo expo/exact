@@ -5,6 +5,9 @@
 mod audio_host;
 #[path = "jvm/bound_shapes.rs"]
 mod bound_shapes;
+#[cfg(exact_collection)]
+#[path = "jvm/collection.rs"]
+mod collection;
 #[path = "jvm/host_classes.rs"]
 mod host_classes;
 #[path = "jvm/plain_video.rs"]
