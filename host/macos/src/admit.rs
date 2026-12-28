@@ -434,6 +434,14 @@ pub(super) fn plan_refusals(
         ));
     }
     out.extend(refusals.into_values());
+    match exact_apple_tool::admit::reads_audio_level(plan) {
+        Err(message) => out.push(keyed("module.playbackLevel", message)),
+        Ok(true) if is_origin => out.push(keyed(
+            "module.playbackLevel",
+            "Build a standalone Mac app to read playbackLevel.",
+        )),
+        _ => {}
+    }
     if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
         let refusal = if !exact_core_link::plan_uses_video(plan)
             && !exact_core_plan::native_tables::uses_audio(plan)

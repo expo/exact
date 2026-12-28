@@ -1,10 +1,17 @@
 import AVFoundation
 @_spi(Playback) import ExactAppModules
 import MediaToolbox
-import UIKit
 import os
 
 import enum ExactModules.ModuleCallError
+
+#if os(macOS)
+  import AppKit
+  private let playbackActivation = NSApplication.didBecomeActiveNotification
+#else
+  import UIKit
+  private let playbackActivation = UIScene.didActivateNotification
+#endif
 
 /// The peaks that a player took from its file, one for every 10 ms of the file's time. A tap writes
 /// them on the player's own thread, a little before the sound is heard.
@@ -191,7 +198,7 @@ extension SessionView: ExactPlaybackLevels {
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let center = NotificationCenter.default
         let observers = [
-          AVPlayer.rateDidChangeNotification, UIScene.didActivateNotification,
+          AVPlayer.rateDidChangeNotification, playbackActivation,
         ].map { center.addObserver(forName: $0, object: nil, queue: nil) { _ in wake.yield() } }
         defer { observers.forEach(center.removeObserver) }
         var waiting = wakes.makeAsyncIterator()

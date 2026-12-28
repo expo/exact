@@ -104,6 +104,40 @@ fn foreground_audio_loops_pauses_and_releases_on_retirement() {
 
 #[test]
 fn the_level_of_a_sound_follows_its_file() {
+    check_simulator_probe(&level_probe(&player(None)), "audio level passed");
+}
+
+#[test]
+fn mac_playback_levels_follow_the_file_and_stop_with_the_reader() {
+    let player = include_str!("../../../video/AudioPlayer.swift");
+    let source = level_probe(&format!(
+        "enum SceneNativeEvent {{ case play, waiting, playing, pause, ended, mediaerror, timeupdate, durationchange }}\n{player}"
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Level.swift");
+    let bin = dir.path().join("level");
+    fs::write(&file, source).unwrap();
+    let built = std::process::Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-target",
+            "arm64-apple-macos15.0",
+        ])
+        .arg(file)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert!(std::process::Command::new(bin).status().unwrap().success());
+}
+
+fn level_probe(player: &str) -> String {
     let level = include_str!("../../../video/AudioLevel.swift")
         .replace("@_spi(Playback) import ExactAppModules\n", "")
         .replace("import enum ExactModules.ModuleCallError\n", "");
@@ -112,21 +146,18 @@ fn the_level_of_a_sound_follows_its_file() {
         ..Default::default()
     }
     .swift();
-    check_simulator_probe(
-        &format!(
-            "{level}\n{policy}{}\n{}\n{}",
-            player(None),
-            include_str!("../../../image-pipeline/ExactAppFiles.swift"),
-            include_str!("../AudioLevel.swift").replace(
-                "clip.mp4",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../host/macos/tests/mail/clip.mp4"
-                )
+    format!(
+        "{level}\n{policy}{}\n{}\n{}",
+        player,
+        include_str!("../../../image-pipeline/ExactAppFiles.swift"),
+        include_str!("../AudioLevel.swift").replace(
+            "clip.mp4",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../host/macos/tests/mail/clip.mp4"
             )
-        ),
-        "audio level passed",
-    );
+        )
+    )
 }
 
 #[test]

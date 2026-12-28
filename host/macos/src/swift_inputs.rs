@@ -119,6 +119,10 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
         (s.audio, "apple/video/AudioPlayer.swift"),
+        (
+            s.archive_plan.playback.audio_level,
+            "apple/video/AudioLevel.swift",
+        ),
         (s.video_part, "apple/video/VideoPart.swift"),
         (s.video_picture, "apple/video/VideoPicture.swift"),
         (s.video_reports, "apple/video/VideoReports.swift"),
@@ -160,4 +164,72 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     sources.extend(shadow.then(|| work.join("ShadowWire.swift")));
     sources.extend(s.tier2.then(|| work.join("ExglWire.swift")));
     sources
+}
+
+#[test]
+fn only_a_named_sound_can_supply_playback_levels() {
+    use crate::{admit_plan, select::select_for_plan, MacosAppConfig};
+    use exact_module_schema::local::media::PACKAGE_ID;
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        serde_json::json!({"app":{"id":"org.exact.note","name":"Note"},"packages":[PACKAGE_ID]})
+            .to_string(),
+    )
+    .unwrap();
+    let entry = app.join("app.contract");
+    let check = |plan: &exact_plan::Plan, reads: bool| {
+        let selected = select_for_plan(plan, &MacosAppConfig::defaults_for("Note"), true);
+        let sources = host_sources(&selected, app, selected.archive_plan.app_modules);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("AudioLevel.swift")),
+            reads
+        );
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_audio_level"),
+            reads
+        );
+    };
+    check(
+        &contract::compile("component App:\n  view:\n    audio \"assets/note.wav\" id=\"note\"\n")
+            .unwrap(),
+        false,
+    );
+    for id in ["note", "missing"] {
+        fs::write(
+            &entry,
+            format!(
+                r#"use playbackLevel from "{PACKAGE_ID}"
+component App:
+  resource peak = playbackLevel(id="{id}") as shape number
+  view:
+    column:
+      audio "assets/note.wav" id="note"
+      text `${{peak}}`
+"#
+            ),
+        )
+        .unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+        else {
+            panic!("expected a standalone app")
+        };
+        let admission = admit_plan(&plan, app, false);
+        if id == "missing" {
+            assert!(admission
+                .unwrap_err()
+                .iter()
+                .any(|r| r.message.contains("playbackLevel needs a sound")));
+            continue;
+        }
+        admission.unwrap();
+        check(&plan, true);
+    }
 }

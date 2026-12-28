@@ -2017,8 +2017,8 @@ records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
 [where packages run](#where-packages-run). The same iOS and Android apps
 can record video and take photos. All four hosts support the
-[`audioLevel` stream](#show-a-live-recording-level). On the web, iOS and
-Android, [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
+[`audioLevel` stream](#show-a-live-recording-level). On all four hosts,
+[`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
 
 | Operation | Options | Result | Grants |
@@ -2342,7 +2342,7 @@ component App:
 
 #### Show the level of a playing sound
 
-On the web and in a standalone iOS or Android app without collections,
+On the web and in a standalone iOS, macOS or Android app without collections,
 `playbackLevel(id="…")` reads how loud an `audio` is at the moment that is
 heard, about every 60 ms. Silence is 0 and full scale is 1. On iOS, the app must
 also omit Canvas drawers, `surfaces` and `worlds`. Add `@exact/media` to
@@ -2371,9 +2371,9 @@ of the device. It is 0 at a pause, at the end and while the sound waits for
 its file. A slow view gets the latest value. In a list, give the `audio` of
 each row its own `id`, such as `id=note.id`.
 
-An iOS app that reads a level measures each of its sounds as the player decodes
-it. For an HLS playlist, use a URL ending in `.m3u8` and build with the iOS 27
-SDK or later. On earlier systems the resource fails and the sound plays on.
+On iOS and macOS, the player measures each sound as it decodes it. For an HLS
+playlist, use a URL ending in `.m3u8` and build with the iOS or macOS 27 SDK
+or later. On earlier systems the resource fails and the sound plays on.
 
 When a sound starts to play, a web page or an Android app also reads its file
 for the level. Until it has that part of the file, the level is 0. The resource

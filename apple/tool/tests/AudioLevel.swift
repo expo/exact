@@ -3,9 +3,17 @@ enum ModuleCallError: Error { case declaredRefusal(reason: String) }
 @MainActor protocol ExactPlaybackLevels: AnyObject {
   func playbackLevels(_ id: String) -> AsyncThrowingStream<Double, any Error>
 }
-final class SessionView: UIView {
+#if os(macOS)
+  typealias LevelView = NSView
+  final class SceneAudioView: NSView {
+    let audio = AudioPlayer()
+  }
+#else
+  typealias LevelView = UIView
+#endif
+final class SessionView: LevelView {
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: 1)
-  var views: [UInt32: UIView] = [:]
+  var views: [UInt32: LevelView] = [:]
 }
 @MainActor private var looks = 0
 @MainActor private var names = [(1, "spare"), (2, "note"), (3, "none"), (1, "both"), (2, "both")]
@@ -154,11 +162,14 @@ struct AudioLevel {
         audio.configure(source: url, flags: flags, volume: 1, rate: 1)
       }
       set(0)
-      for second in 0..<5 {
+      wait("playlist did not start") { audio.player!.timeControlStatus == .playing }
+      // A live playlist can start near its end.
+      let first = 2 * Int(ceil(audio.player!.currentTime().seconds / 2))
+      for second in first..<(first + 5) {
         wait("playlist stalled") { audio.player!.currentTime().seconds >= Double(second) + 0.5 }
         precondition(stream.failure == nil)
         let peak = stream.levels.last!
-        print("playlist", second, peak)
+        print("playlist", audio.player!.currentTime().seconds, peak)
         precondition(second.isMultiple(of: 2) ? peak > 0.2 : peak < 0.01)
       }
       set(4)
@@ -225,7 +236,7 @@ struct AudioLevel {
     turn(0.3)
     precondition(audio.player!.rate != 0 && either.levels == [0], "a level in the background")
     audio.resume()
-    NotificationCenter.default.post(name: UIScene.didActivateNotification, object: nil)
+    NotificationCenter.default.post(name: playbackActivation, object: nil)
     wait("no level after the return") { either.levels.contains { $0 > 0 } }
 
     let renamed = Heard()
