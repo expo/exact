@@ -1289,7 +1289,7 @@ const cases = {
   ...sourceCases({channel: CHANNEL, backend, install, openTab, pressed, text, until, held,
     site: (mode, name, source, app) => {
       const manifest = {...MANIFEST};
-      if (name === 'clipboard') {
+      if (name === 'clipboard' || name === 'clipboard-ts') {
         manifest.packages = [clipboardPackage];
         manifest.grants = ['clipboard.write'];
       } else if (name === 'standalone') {

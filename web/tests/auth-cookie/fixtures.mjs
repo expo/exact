@@ -97,6 +97,14 @@ export function create(tag, el) { el.textContent = seen }`,
         return {ready: Promise.resolve(true), send(topic, text) { options.onRecord({text}, ++n) }, close() {}}
       }`,
     }, 'world'],
+    ...[['writeUrl', 'url: label'], ['writePng', 'png: new Uint8Array([1])']].map(([op, args]) => [
+      op, send('copy(account.subject)'), {packages: [clipboard.name], grants: ['clipboard.write']},
+      `import {${op}} from "${clipboard.name}"
+export async function copy(label: string) {
+  await ${op}({${args}})
+  return label
+}`, op, clipboard.name,
+    ]),
     ['clipboard-read', `use readText, ClipboardText, writeText from "${clipboard.name}"\n` +
       READING.replace('  view:', `  mutation pasted as shape ClipboardText
   action paste:

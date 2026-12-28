@@ -219,20 +219,32 @@ component Reader:
       button "Leave" press=leave testId="leave"
       button "Enter" press=enter testId="enter"
 `;
-      const tab = await open(context, violations, page => page.addInitScript(() => {
-        window.writes = [];
-        Object.defineProperty(navigator, 'clipboard', {value: {
-          async writeText(text) {
-            writes.push(text);
-            if (!text) await new Promise(resolve => { window.resume = resolve; });
-          },
-          async write([item]) {
-            writes.push(await (await item.getType('text/plain')).text());
-            if (writes.length === 2) throw new DOMException('Blocked', 'NotAllowedError');
-            if (writes.length === 4) await new Promise(resolve => { window.finish = resolve; });
-          },
-        }});
-      }), 'clipboard', contract, {});
+      const hold = held(), started = held();
+      const tab = await open(context, violations, async page => {
+        await page.route('**/auth/session', async route => {
+          started.release();
+          await hold.promise;
+          await route.continue();
+        }, {times: 1});
+        await page.addInitScript(() => {
+          window.writes = [];
+          Object.defineProperty(navigator, 'clipboard', {value: {
+            async writeText(text) {
+              writes.push(text);
+              if (!text) await new Promise(resolve => { window.resume = resolve; });
+            },
+            async write([item]) {
+              writes.push(await (await item.getType('text/plain')).text());
+              if (writes.length === 2) throw new DOMException('Blocked', 'NotAllowedError');
+              if (writes.length === 4) await new Promise(resolve => { window.finish = resolve; });
+            },
+          }});
+        });
+      }, 'clipboard', contract, {});
+      await started.promise;
+      await pressed(tab, 'plain');
+      assert.deepEqual(await tab.evaluate(() => writes), []);
+      hold.release();
       await until(tab, 'A', 'subject');
       await pressed(tab, 'plain');
       await pressed(tab, 'rich');
@@ -257,6 +269,54 @@ component Reader:
       await pressed(tab, 'queued');
       await tab.waitForFunction(() => writes.includes('B'));
       await tab.evaluate(() => resume());
+    };
+
+    cases[`${mode} binds clipboard imports in app.ts to the confirmed login`] = async (context, violations) => {
+      const contract = `type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+component Reader:
+  resource account = exactAccount() as shape Account
+  mutation copied as shape string
+  mutation change as shape Outcome
+  action copy:
+    send copied = save(account.subject)
+  action enter:
+    send change = exactSignIn()
+  view:
+    column:
+      text account.subject testId="subject"
+      text (copied ?? "") testId="result"
+      text (failure(copied)?.message ?? "") testId="error"
+      button "Copy" press=copy testId="copy"
+      button "Enter" press=enter testId="enter"
+`;
+      const entry = `import {writeText, writeHtml} from "${clipboardPackage}"
+export async function save(label: string) {
+  await writeText({text: label})
+  return await writeHtml({html: label, text: label})
+}`;
+      const tab = await open(context, violations, page => page.addInitScript(() => {
+        window.writes = [];
+        Object.defineProperty(navigator, 'clipboard', {value: {
+          async writeText(text) {
+            writes.push(text);
+            if (text === 'A') await new Promise(resolve => { window.resume = resolve; });
+          },
+          async write([item]) {
+            writes.push(await (await item.getType('text/plain')).text());
+          },
+        }});
+      }), 'clipboard-ts', contract, entry);
+      await until(tab, 'A', 'subject');
+      await pressed(tab, 'copy');
+      await tab.waitForFunction(() => window.resume || document.querySelector('[data-testid=error]').textContent);
+      assert.equal(await text(tab, 'error'), '');
+      await pressed(tab, 'enter');
+      await until(tab, 'B', 'subject');
+      await tab.evaluate(() => resume());
+      await pressed(tab, 'copy');
+      await until(tab, 'B', 'result');
+      assert.deepEqual(await tab.evaluate(() => writes), ['A', 'B', 'B']);
     };
 
     cases[`${mode} partitions drafts without TypeScript and closes storage at sign-out`] = async (context, violations) => {

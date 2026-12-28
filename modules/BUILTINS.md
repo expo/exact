@@ -481,9 +481,12 @@ component App:
 completes. Add the `clipboard.write` grant to `app.json`. The app does not
 need to list `@exact/clipboard`.
 
-On the web, a Copy button also works on a page with account sign-in.
-To show whether the browser allowed the copy, send [`writeHtml`](PACKAGES.md#exactclipboard)
-to a mutation and check `failed` on that mutation.
+On web pages with account sign-in, use `copyText` from a Contract action.
+You can also import `writeText` or `writeHtml` from the
+[clipboard package](PACKAGES.md#exactclipboard) in Contract or in a default
+`app.ts` source. To show whether the browser allowed the copy in Contract,
+send `writeHtml` to a string mutation and check `failed` on that mutation.
+Clipboard reads are unavailable on account pages.
 
 iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
