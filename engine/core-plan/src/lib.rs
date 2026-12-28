@@ -221,8 +221,6 @@ pub use exact_scroll_placement::{
 pub use state::hooks::{
     geometry_record, ActionHook, CanonicalPlanOptions, Geometry, RangeReader, RootSettings,
 };
-#[cfg(not(exact_core_product))]
-pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
@@ -238,6 +236,8 @@ pub use state::{
     ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
+#[cfg(not(exact_core_product))]
+pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 
 /// Internal command carrying the dialog that follows a committed blur.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
@@ -580,6 +580,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a controller needs a system gesture preference.
+pub fn gesture_edges(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::DeferredGestureEdges)
+}
+
 /// Whether a select presents its options on an inline wheel.
 pub fn select_wheel(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SelectWheel)
@@ -686,6 +691,11 @@ pub fn two_states(plan: &Plan) -> bool {
                     });
                 }) || found)
         })
+}
+
+/// Whether a button or link opens a hint.
+pub fn interest_hints(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Interestfor)
 }
 
 /// Whether an element has a description that assistive technology reads after its name.
@@ -869,6 +879,11 @@ impl Links {
             self.property_mask &= !bit;
         }
         self
+    }
+
+    /// The presenter reports the failure of an app's own canvas.
+    pub const fn with_surface_errors(self, linked: bool) -> Self {
+        self.with_provider(links::SURFACE_ERRORS, linked)
     }
 
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
@@ -1146,17 +1161,19 @@ impl Links {
                 .or_else(|| metadata(clipboard_writer && key == "command.copyText"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
+                .or_else(|| metadata(REVEAL_RESULTS && host == AdmissionHost::Gtk && key == "command.setSelectionRange.then"))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
+                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragend"))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
-                .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))
+                .or_else(|| metadata(RANGE_FRAMES && (apple || host == AdmissionHost::Gtk) && key == "stdlib.rangeFrame"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
@@ -1326,6 +1343,10 @@ impl Links {
         admission.require_supported()
     }
 }
+#[cfg(exact_fixed_boxes)]
+mod fixed;
+#[cfg(exact_fixed_boxes)]
+pub use tags::contains_fixed;
 pub mod lists;
 mod rows;
 mod support;
@@ -1337,7 +1358,7 @@ use rows::Sources;
 #[cfg(not(exact_core_no_std))]
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
-pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
+pub use translate::{fixed_position, href, mount_order, uses_fixed, valid_href_scheme};
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;

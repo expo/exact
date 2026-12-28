@@ -14,6 +14,10 @@ final class PadModule: ExactModule {
         for (name, button) in profile.buttons {
           hear("\(kind).\(name)") { button.setValue($0) }
         }
+        if let shoulder = profile.buttons[GCInputRightShoulder] {
+          hear("hold") { if $0 == 1 { shoulder.setValue(1) } }
+          hear("release") { if $0 == 1 { shoulder.setValue(0) } }
+        }
         let pad = profile.dpads[GCInputDirectionPad]
         hear("\(kind).Left") { pad?.setValueForXAxis(-$0, yAxis: 0) }
         hear("\(kind).Up") { pad?.setValueForXAxis(0, yAxis: $0) }

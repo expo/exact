@@ -80,6 +80,8 @@ struct Interface {
 pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/pencil/src/schema.rs"]
+pub mod pencil;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
 #[path = "../../packages/shader/src/schema.rs"]
@@ -91,6 +93,7 @@ pub use maps::PACKAGE_ID as MAPS;
 pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+const PENCIL_PROVIDER: &str = "local/@exact/pencil";
 pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
 
 /// A standard view whose plan row pins the package's declaration as `schema:<slice>:<digest>`.
@@ -102,7 +105,13 @@ pub struct StandardView {
     pub name: &'static str,
 }
 
-const STANDARD_VIEWS: [StandardView; 2] = [
+const STANDARD_VIEWS: [StandardView; 3] = [
+    StandardView {
+        package: pencil::PACKAGE_ID,
+        provider: PENCIL_PROVIDER,
+        slice: "core",
+        name: "pencil-interaction",
+    },
     StandardView {
         package: webview::PACKAGE_ID,
         provider: BROWSER_PROVIDER,
@@ -184,7 +193,10 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER) {
+    if matches!(
+        id,
+        MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER | PENCIL_PROVIDER
+    ) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);
@@ -351,7 +363,7 @@ struct Workspace {
     bound: Option<PathBuf>,
 }
 
-/// The shapes a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
+/// The named types a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
 fn references<'a>(ty: &'a TypeRef, shapes: &[ShapeDecl], out: &mut Vec<&'a str>) {
     match ty {
         TypeRef::Named { name } => out.push(name),
@@ -362,11 +374,23 @@ fn references<'a>(ty: &'a TypeRef, shapes: &[ShapeDecl], out: &mut Vec<&'a str>)
     }
 }
 
-fn import_shapes(dst: &mut Interface, src: &Interface, name: &str) -> Result<(), String> {
+fn import_types(dst: &mut Interface, src: &Interface, name: &str) -> Result<(), String> {
     let mut todo = vec![name];
     let mut seen = BTreeSet::new();
     while let Some(n) = todo.pop() {
         if !seen.insert(n) {
+            continue;
+        }
+        let origin = src.origins.get(n).unwrap_or(&src.schema.package_id);
+        if let Some(declared) = src.schema.enums.iter().find(|e| e.name == n) {
+            if let Some(existing) = dst.schema.enums.iter().find(|e| e.name == n) {
+                if existing != declared || dst.origins.get(n) != Some(origin) {
+                    return Err(format!("ambiguous type {n}"));
+                }
+            } else {
+                dst.schema.enums.push(declared.clone());
+                dst.origins.insert(n.to_owned(), origin.clone());
+            }
             continue;
         }
         let shape = src
@@ -375,7 +399,6 @@ fn import_shapes(dst: &mut Interface, src: &Interface, name: &str) -> Result<(),
             .iter()
             .find(|s| s.name == n)
             .ok_or_else(|| format!("{} exports no type {n}", src.schema.package_id))?;
-        let origin = src.origins.get(n).unwrap_or(&src.schema.package_id);
         if let Some(existing) = dst.schema.shapes.iter().find(|s| s.name == n) {
             if existing != shape || dst.origins.get(n) != Some(origin) {
                 return Err(format!("ambiguous type {n}"));
@@ -476,7 +499,7 @@ impl Workspace {
                         n.name
                     ));
                 }
-                import_shapes(&mut unit, other, &n.name)
+                import_types(&mut unit, other, &n.name)
                     .map_err(|e| format!("{}: {e}", file.display()))?;
             }
         }
@@ -494,6 +517,7 @@ impl Workspace {
         unit.schema
             .validate()
             .map_err(|errors| format!("{}: {}", file.display(), errors[0]))?;
+        parse::named_defaults(&unit).map_err(|e| format!("{}: {e}", file.display()))?;
         self.stack.pop();
         self.cache.insert(id.into(), unit);
         Ok(())
@@ -755,6 +779,7 @@ pub fn records_presence(package: &str, option: &str) -> bool {
     match package {
         clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
         media::PACKAGE_ID => media::VIDEO_OPTIONS.contains(&option),
+        passkeys::PACKAGE_ID => option == passkeys::IMMEDIATE,
         NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
         _ => false,
     }
@@ -826,6 +851,7 @@ pub fn provider_interface(id: &str) -> &str {
             | location::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
+            | pencil::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
@@ -1203,21 +1229,45 @@ pub fn location_provider(
     )
 }
 
+pub fn immediate_passkeys(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|row| {
+        provider_interface(plan.str(row.package)) == passkeys::PACKAGE_ID
+            && plan.str(row.declared) == passkeys::GET
+            && passes(plan.str(row.substitute), passkeys::IMMEDIATE)
+    })
+}
+
 pub fn passkeys_provider(
     plan: &exact_plan::Plan,
     id: &str,
     schema: ModuleSchema,
 ) -> Result<ModuleSchema, String> {
-    linked_slice(
+    let mut linked = linked_slice(
         plan,
         id,
         schema,
         &[
             (passkeys::CORE, passkeys::CALLS),
+            (passkeys::SUPPORT, &[passkeys::SUPPORTED]),
+            (passkeys::DETAILS, &[passkeys::SIGNAL]),
             (passkeys::CAPABILITIES, &[passkeys::PROBE]),
         ],
         include_bytes!("../../registry/declarations/passkeys.json"),
-    )
+    )?;
+    if !immediate_passkeys(plan) {
+        for part in linked.slices.iter_mut().flat_map(|s| &mut s.contributions) {
+            if let BundleContribution::AdapterSources { paths, .. } = part {
+                for path in paths {
+                    match path.as_str() {
+                        "swift/Immediate.swift" => *path = "swift/Standard.swift".into(),
+                        "android/Immediate.kt" => *path = "android/Standard.kt".into(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    Ok(linked)
 }
 
 pub fn reminder_provider(

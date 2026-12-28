@@ -270,7 +270,7 @@ Without a domain code, `failure(x).code` uses one of the six
 | --- | --- |
 | `offline` | A request the source made reached no server (no connection, DNS, TLS, a reset, the driver's `fail fetch`) and the source let the rejection through |
 | `timeout` | A request reached its source's `timeout`, its deadline in `app.ts` (`exactTimeout`, let through) or the host's own limit |
-| `refused` | The host refused a request outside the app's grants or limits (admission, or a response over its size limit), let through |
+| `refused` | A request exceeded the app's grants or limits and the source let the refusal through. On the web, this code also covers a module operation that Contract calls directly if the operation throws [without a valid `code`](../../../modules/AUTHORING.md#choose-the-public-interface). |
 | `shape` | The answer is outside the resource's declared shape |
 | `storage` | A storage call failed (a coded storage refusal: `denied`, `full`, `EBUSY`, a filesystem error, storage unavailable here), let through |
 | `error` | Anything else: the source's own error (a TypeScript `throw` or rejection, a Rust source's `Err`), an aborted request, a host that cannot make it, a module over its time budget |
@@ -501,7 +501,7 @@ Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
-  wired into the core evaluator. `rangeFrame` and `scrollMetrics` answer on iOS and macOS.
+  wired into the core evaluator. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS and macOS.
   `frame`, `measure` and `langOf` answer on every host. On the web, iOS, macOS, Android
   and Linux, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text). `exact check`
@@ -687,7 +687,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 ### Input, time and device steps
 
 Use `burst` when the next input must reach the app before a reply. Indent one or
-more plain taps, edits or key presses. Each runs in its own turn and sees the
+more plain taps, edits, key presses or `emit` steps. Each runs in its own turn and sees the
 previous turn’s writes and focus changes. The test holds replies, including
 fixture failures, until the last input commits. It then waits for data once.
 A request assertion after the block sees requests from the whole block.
@@ -710,11 +710,11 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `tap "<id>" drag DX DY [from X Y] [press MS] [over MS] [hold MS]` | One finger's drag, from the node's middle or a point from its top left, for a node with its own `pointerdown`, `pointermove` or `pointerup` action. The elements around the node hear the touch too, until a handler calls `stopPropagation()`. Without such an action, a `scroll`, a `list` or a box that scrolls by its `overflow` scrolls by a drag that names no point and no time, if a finger in its middle would scroll it and do nothing else. Each axis moves by its part of the drag and stops at its end, and an axis that does not scroll stays in place. The box would not scroll if its overflow on the axis of the drag is `hidden`, `clip` or `visible`, if another element covers the box or takes the drag inside it, or if the box or an element under the finger has a drag, pan or pointer action, `refresh`, `scrollsnapchange`, `scroll-snap-type`, `touch-action` or `keyboardDismissMode`. The clock moves by `press` and `over` before the move and by `hold` before the release. Any other drag makes the test `unknown`. | `tap "talk" drag 0 -80 press 1500 hold 100` |
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
-| `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
+| `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls and for a date or time input, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
 | `type "<id>" key "<key>"` | Runs the `keycapture` handlers around the focused control, then its `keydown` handler and those around it, each once. A `keydown` handler that takes only the key’s name ends the route, as on iOS and macOS. So does `stopPropagation()`. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Runs the field's `paste` action, if it has one, then adds the text to the end of the value that the action left. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
-| `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
+| `pick "<id>" "<path>"…`, `pick "<id>" cancel`, `pick "<id>" error` | Chooses JPEG or PNG files under the test file's directory for a file input, cancels its picker, or fails the copy of the chosen files, which runs only the input's `error` action. `error` needs a hostless test. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
 | `defer send SLOT` | Keeps replies to the named mutation pending, in every component that declares one with that name. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending until the source's `timeout`, which ends the send. | `defer send saved` |
@@ -757,7 +757,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
 | `expect no failures` | No unexpected resource or send failures and no refused commits since the last check. | `expect no failures` |
-| `expect request METHOD "<url>" [JSON]` | The app released exactly this request since the last launch, input or check of this kind. | `expect request GET "https://api.example.com/meals"` |
+| `expect request METHOD "<url>" [JSON]`, `expect request METHOD "<url>" file "<path>" [bytes START END]` | The app released exactly this request since the last launch, input or check of this kind. With `file`, its body is the bytes of a file under the test file's directory, from `START` up to but not including `END`, or all of them. | `expect request GET "https://api.example.com/meals"` |
 | `expect stored secret "<name>" none` | Check that the case's secret store lacks this declared name. | `expect stored secret "auth.token" none` |
 | `expect no requests` | The app released none since then. | `expect no requests` |
 | `expect fetch "<prefix>" [method METHOD] times == N` | Counts the app's matching requests. | `expect fetch "https://api.example.com/" method GET times == 1` |
@@ -838,16 +838,30 @@ bring an element into view. `exact test` and `exact verify` report the test as `
 | `tap "<id>" dragenter OFFER…`, `tap "<id>" drop OFFER… [refused]` | Holds an offer over the node, or drops it there. An offer is `text "<text>"`, `url "<url>"`, `file "<path>"` or `item "<type>" "<data>"`. A path starts at the test file's directory and stays inside it. `refused` passes only if the node declines the offer. | `tap "inbox" drop file "note.txt" text "Soup"` |
 | `tap "<id>" drag DX DY [OPTION]… [then DX DY [OPTION]…]…` | A drag of up to eight moves by one finger, or by the left button with `mouse`. | `tap "card" drag 0 120 press 500 over 300 then 40 0 hold 100` |
 | `tap "<id>" drag to "<id>" [at X Y] [OPTION]…` | Drags to the middle of another node, or to a point from its top left. | `tap "card" drag to "bin" at 10 10 mouse` |
+| `tap "<id>" pinch SCALE [at X Y]` | Two fingers land around the node's middle or the point, move until their distance is `SCALE` times what it was, and lift. They spread as far as the visible part of the node allows. | `tap "photo" pinch 2 at 10 10` |
 | `type "<id>" key "<key>" down`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Sends one half of a key press or holds the key. `down` and `for` need the focus in the node. A held key does not repeat. | `type "game" key "ArrowLeft" for 200` |
 | `type "<id>" copy`, `type "<id>" cut` | Selects the node's text, then copies or cuts it. | `type "draft" copy` |
 
-`at`, `modifiers`, `hover`, `dblclick` and `wheel` can end with `expect refusal`.
+`at`, `modifiers`, `hover`, `dblclick`, `wheel` and `pinch` can end with `expect refusal`.
 
 A drag's options are `mouse`, `from X Y`, `press MS` and `into keyboard`, once each in the
-first move, and `over MS`, `hold MS` and `during "<op>"…` once in each move. `during` comes
-last in its move and takes `tree`, `layout`, `state`, `logs`, `screenshot`, `clock` and up to
-32 of `expect state`, `expect tree` and `expect text`. No command runs `into keyboard` or
-`during` yet.
+first move, and `over MS`, `hold MS` and `during "<op>"…` once in each move.
+
+`during` comes last in its move. Its checks run when the pointer arrives, before `hold` and
+before it lifts. In a browser it takes `clock data`, `clock settle`, `clock +MS` and up to 32 of
+`expect state`, `expect tree` and `expect text`. After a failed check the drag still ends and the
+test goes on. The grammar also accepts `tree`, `layout`, `state`, `logs` and `screenshot`, which
+no command runs.
+
+```contract-test
+test "The card follows the finger" on web:
+  tap "card" drag 40 0 during "expect state left == 40" then -40 0
+  expect state left == 0
+```
+
+`into keyboard` is for a finger that ends on the software keyboard, so `mouse` cannot stand with
+it. The focus must be in a text field, and the drag can end below the page. The test's browser
+shows no keyboard, so the page keeps its size.
 
 In a browser the times in a drag or in `for` pass both for the person and on the page's
 clock, up to 20,000 milliseconds each. A finger's drag scrolls the page unless the node sets
@@ -858,13 +872,12 @@ test as `unknown` before launch if it has an `on` list, a gesture listed below o
 held key or key phase. The other forms below fail when the test reaches
 them. Both `exact verify` and `exact test web` report unsupported steps as `unknown`.
 
-`pinch` and `mediasession` can end with `expect refusal`.
+`mediasession` can end with `expect refusal`.
 
 | Form | Rule | Example |
 | --- | --- | --- |
 | `seed N` | Sets `exactTime().seed` at launch to a whole number from 0 through 4294967295. | `seed 7` |
 | `fresh ["<path>"]` | Empties the development data service at launch and loads rows from the file if given. | `fresh "seed.json"` |
-| `tap "<id>" pinch SCALE [at X Y]` | Pinches about the node's middle or the point. | `tap "photo" pinch 2 at 10 10` |
 | `tap "<id>" mediasession "<action>" [SECONDS]` | Sends `play`, `pause`, `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack` or `stop`. Only the seeks take seconds, and `seekto` needs them. | `tap "player" mediasession "seekto" 600` |
 | `clock MS` | Moves the clock to this reading. | `clock 5000` |
 | `clock held [RESOURCE]… [BOUND]` | Waits in real time for the replies to held requests, 20 s unless a bound in `s` or `ms` follows. | `clock held meals 5s` |

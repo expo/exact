@@ -307,6 +307,7 @@ impl Lowerer<'_> {
             self.styles.get(name).map(Vec::as_slice)
         });
         let inherited_ws = self.with_style_defaults(tag, parent_tag, expanded);
+        self.check_carried(&inherited_ws, tag)?;
         let extra_len = inked.len()
             + usize::from(painted_group.is_some())
             + usize::from(surfaced.is_some())
@@ -328,7 +329,7 @@ impl Lowerer<'_> {
                 if let Some(sites) = &mut self.sites {
                     sites.dialog_bind.get_or_insert(a.span);
                 }
-                if self.profile == Profile::Terminal || self.cx.shortcut_platform == Some("tvos") {
+                if self.cx.shortcut_platform == Some("tvos") {
                     return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
                 }
                 let mut owner = arm;

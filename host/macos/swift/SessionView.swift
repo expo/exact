@@ -65,7 +65,7 @@ final class SessionView: SessionViewBase {
   var wakeStorage, imageLoaderStorage, vectorStoreStorage, fontRegistryStorage: AnyObject?
   var originStartupStorage, toolbarHostStorage, controlServerStorage: AnyObject?
   var menuHostStorage, dialogHostStorage, dragDropHostStorage: AnyObject?
-  var workspaceStorage, boxShadowHostStorage, canonicalStorage: AnyObject?
+  var workspaceStorage, boxShadowHostStorage: AnyObject?
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
   let fileDrops = MacFileDrops()
@@ -977,7 +977,7 @@ final class SessionView: SessionViewBase {
         content.layer?.backgroundColor = (own ?? .windowBackgroundColor).cgColor
       }
     }
-    let still = stillMacCanonical(self)
+    let still = stillMacCanonical(self, content)
     cacheMacDisplay(self, content, area, picture)
     for (layer, contents) in still { layer.contents = contents }
     if bare { content.layer?.backgroundColor = nil }
@@ -988,7 +988,8 @@ final class SessionView: SessionViewBase {
   /// Whether the picture holds the pixels of every Metal world. With `complete`, a visible world
   /// without a frame at its size throws and leaves the file alone.
   func captureSnapshotPNG(to url: URL, complete: Bool = false) throws -> Bool {
-    let content = routeSheets.front?.contentView ?? self
+    let front = macInputWindow(self)
+    let content = (front === window ? frontAppDialog(self) : front?.contentView) ?? self
     content.layoutSubtreeIfNeeded()
     guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
       throw CocoaError(.fileWriteUnknown)

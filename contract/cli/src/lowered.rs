@@ -15,8 +15,8 @@ mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
 use host_checks::{alternates, icon_rows, multiple_selects, selection_actions, sidebar_tabs};
-pub(crate) use selected::CheckedSelection;
 use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
+pub(crate) use selected::{infer_selected_types, CheckedSelection};
 
 type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
 
@@ -1298,7 +1298,7 @@ fn compile_file_as_shared<'a>(
         observe_icon_paths: cx.observed_paths.is_some() || cache_key.is_some(),
         capture_framing_census: false,
         record_reads: cache_key.is_some(),
-        in_canvas: Default::default(),
+        in_box: Default::default(),
     };
     let mut captured = contract_lower::LowerCapture::default();
     let result = match analysis {

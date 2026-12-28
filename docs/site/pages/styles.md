@@ -964,9 +964,9 @@ Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They chan
 - The value belongs to a `column` or a `row` that does not wrap, not to a grid. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
 - On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
 
-## Pin a header or button on the web
+## Pin a header or button to the window
 
-Use `position="fixed"` to keep a box in view while the document scrolls. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
+Use `position="fixed"` to keep a box in view while the page, or a `scroll` around it, moves. It works on the web and in Linux windows. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
 
 ```contract
 component App:
@@ -981,9 +981,9 @@ component App:
 
 A fixed box creates a stacking context. Set `z-index` on the box to place it above other content. Use `inset=0` to fill the viewport or `inset-inline-end=16` to follow the reading direction.
 
-A transform, perspective, filter, backdrop filter or a transition of a transform or filter on an ancestor pins the box to that ancestor. A dialog, popover or sheet also pins its fixed descendants. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
+An ancestor with a transform (`translate`, `scale`, `rotate` or `transform`) or a transition of one contains its fixed descendants. So does a dialog, popover or sheet. The fixed boxes move with that ancestor when the page scrolls. On the web, perspective, filters, backdrop filters and transitions of filters also contain fixed boxes. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
 
-Native hosts refuse `position="fixed"`. Use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
+iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
 
 ## Safe areas and layout regions
 
@@ -1000,7 +1000,7 @@ Native hosts refuse `position="fixed"`. Use `position="absolute"` directly insid
 
 An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
 
-Do not add `keyboardHeight` to an iOS page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. Only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
+Do not add `keyboardHeight` to an iOS or Android page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. On iOS only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 
 ```contract
 style Screen:
@@ -1105,9 +1105,23 @@ Declare the hatch and the data key in `app.json`:
 
 To adapt the transcript to its position, read `exactGeometry("transcript")`. When UIKit arranges the panes, `arrangement.inFront` tells you whether the transcript overlaps the player from above. In a split, `arrangement.axis` is `"horizontal"` or `"vertical"`. In an overlay the axis is `none`. Without a mounted arrangement, `arrangement` is `none`.
 
-To position a bar, read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` reports `"leading"`, `"trailing"` or `"unspecified"`. On iOS 27.2 and later, with the iOS 27.2 SDK or later, `observations.barGuide` gives the four insets from the page edges to the space UIKit reserves for the bar. The guide sits at the bottom when the side is unspecified. If the guide is absent, use the safe area.
+Read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` gives UIKit’s [preferred edge](https://developer.apple.com/documentation/uikit/uitraitcollection/verticalbaredge), even when the bar is hidden. Resolve it in the controller view’s effective layout direction.
 
-Build with Xcode 27.1 or later. The prebuilt iOS host cannot hold this hatch, so `exact build ios` stops with `build.stamp-refused`. Use `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or [build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app).
+| Preferred edge | Left to right | Right to left |
+| --- | --- | --- |
+| `"leading"` | Left | Right |
+| `"trailing"` | Right | Left |
+| `"unspecified"` | No preference | No preference |
+
+On [iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo#Vertical-controls), keep the same pose and switch from English to Arabic. A rail on the right stays there as the preferred edge changes from `"trailing"` to `"leading"`. Read `observations.bar.left` and `observations.bar.right` for the width in points of the tab rail or sidebar beside the page. Both are zero if there is none. An absent measurement means the width is unknown.
+
+Use the safe area to keep content clear. Unequal insets alone cannot tell you whether a bar is visible. Adding the bar width to the safe area can count the same space twice.
+
+To position your own bar on iOS 27.2 or later with the iOS 27.2 SDK or later, use `observations.barGuide`. Its four insets measure from the page edges to the space UIKit reserves for a bar, even when no bar is visible. The guide sits at the bottom when the side is unspecified. If the guide is absent, use the safe area.
+
+Build on a Mac with Xcode 27.1 or later and a CLI built from an Exact checkout. There, `exact build ios --sdk simulator` and `exact build ios --sdk device --unsigned` link the whole app with the hatch. The Simulator app is written to `.exact/build/ios/simulator/`.
+
+The prebuilt iOS hosts cannot hold this hatch. With an installed toolchain or `--host-pack`, both builds stop with `build.stamp-refused`. The hatch alone does not make `exact dev ios` [link the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout). It opens this app in its prebuilt development host, which lacks the hatch.
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. Earlier iOS versions and the other four hosts use the app's own layout. Windows refuses `hatch` and `data-pane-layout`. To support it too, put the panes in a component and [give Windows its own file](#give-a-platform-its-own-styles) without the two attributes.
 

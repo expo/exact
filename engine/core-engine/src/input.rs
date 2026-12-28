@@ -53,6 +53,8 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         },
         #[cfg(feature = "context-input")]
         ContextMenu => EventKind::Contextmenu,
+        #[cfg(feature = "intersections")]
+        Intersect { .. } => EventKind::Intersect,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
@@ -370,7 +372,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
         };
         #[cfg(all(
-            any(feature = "form-controls", feature = "context-input"),
+            any(
+                feature = "form-controls",
+                feature = "context-input",
+                feature = "intersections"
+            ),
             exact_dynamic_host,
             not(exact_native)
         ))]
@@ -383,7 +389,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if c.edge != exact_engine_api::ContactEdge::Down);
             #[cfg(not(feature = "contact-input"))]
             let ends = false;
+            // Nobody gives this input, so an inert or a disabled element hears it too.
+            #[cfg(feature = "intersections")]
+            let ends = ends || matches!(action, FieldAction::Intersect { .. });
             let kind = match action {
+                #[cfg(feature = "intersections")]
+                FieldAction::Intersect { .. } => None,
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
                 FieldAction::Hover(_) => None,
@@ -637,7 +648,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let value = if carried::control_is(Some(props), control, "range") {
                         match text.trim().parse::<f64>() {
                             Ok(n) if n.is_finite() => Value::Number(n),
-                            _ => return Verdict::CommitRefused,
+                            _ => {
+                                #[cfg(not(exact_core_product))]
+                                {
+                                    let reason = refusal::Reason::Named(controls::RANGE_TAKES);
+                                    self.log.refused.push((self.recorded(), reason));
+                                }
+                                return Verdict::CommitRefused;
+                            }
                         }
                     } else {
                         Value::str(text)
@@ -1078,7 +1096,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.deliver_action(
                     id,
                     event_kind,
-                    Some(Value::str(crate::forms::COPY_FAILED)),
+                    Some(Value::str(controls::COPY_FAILED)),
                     writes,
                 )
             }
@@ -1127,12 +1145,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 if kind == NativeEvent::Contextmenu {
                     #[cfg(any(exact_host_appkit, exact_context_events))]
-                    return match gesture_commit::parse_core_gesture_commit(
-                        kind,
-                        value,
-                        [0.; 2],
-                        self.pointer_names(),
-                    ) {
+                    return match self.gesture_args(target, kind, value, [0.; 2]) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
                     };
@@ -1175,6 +1188,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let record = released.unwrap_or(value);
+                // The listener can be a page or an ancestor of the focused control.
+                let mut focus = Some(target.node);
+                let mut record = record;
+                if exact_core_plan::EVENT_FACTS {
+                    if let Some(rest) = record.strip_prefix("\n@") {
+                        let Some((node, chord)) = rest.split_once('\n') else {
+                            return Verdict::AppRefused;
+                        };
+                        focus = match node {
+                            "" => None,
+                            _ => match node.parse::<u32>() {
+                                Ok(id) => Some(id),
+                                Err(_) => return Verdict::AppRefused,
+                            },
+                        };
+                        record = chord;
+                    }
+                }
                 let (locks, record) = crate::carried::split_locks(record);
                 let Some(mut event) = crate::carried::parse_keyboard_event(record) else {
                     return Verdict::AppRefused;
@@ -1187,7 +1218,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let session = self.session.as_mut().unwrap();
                     // The answer to an earlier event says nothing about this key.
                     session.drain_named_commands("preventDefault");
-                    let focused = session.reader().resolve(target.node);
+                    let focused =
+                        focus.and_then(|n| self.view.numbers.resolve(&session.reader(), n));
                     event.1 =
                         exact_core_plan::with_facts(event.1, session.key_facts(focused, locks));
                 }

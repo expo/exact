@@ -756,6 +756,7 @@ object PlainStubParityTest {
         "ChildOrderStubKt.class",
         "CompositionStubKt.class",
         "ContextPressStubKt.class",
+        "InterestStubKt.class",
         "DescriptionStubKt.class",
         "DialPaintsStubKt.class",
         "DialogBackdropStubKt.class",
@@ -898,6 +899,7 @@ object PlainStubParityTest {
                 "ElementActionsStubKt",
                 "AccessSetsStubKt",
                 "ButtonValueStubKt",
+                "InterestStubKt",
                 "DescriptionStubKt",
                 "SharedElementsStub",
                 "ExitMotionStub",
@@ -1091,7 +1093,7 @@ object PlainStubParityTest {
             "finishInterruptedPan",
             "refreshLayoutPans",
             "includePan",
-            "hasLayoutPan",
+            "keepPanStart",
             "choosePan",
         ] {
             assert!(!code.contains(helper), "listener-free host kept {helper}");

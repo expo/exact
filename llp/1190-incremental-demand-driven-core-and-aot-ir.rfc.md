@@ -2172,10 +2172,15 @@ accepts a replacement plan.
 
 A plan can also ask what a key or a press was meant for and what sent it:
 `target`, `defaultPrevented`, `MouseEvent.pointerType` and the lock keys.
-Android and Linux answer. The engine finds the `target` of a press in the
+AppKit, UIKit, Android and Linux answer. The engine finds the `target` of a press in the
 shown scene and that of a key from the focus. The modifier byte of a press
 adds the pointer in bits 4 and 5 (0 mouse, 1 touch, 2 pen) and Caps Lock
 and Num Lock in bits 6 and 7. A key carries its lock keys before the chord.
+An Apple presenter keeps the focus of the first press for the matching release, also after a repeat.
+When the focus differs from the listener, the presenter prefixes
+the chord with a line break, `@`, the focused node number and a line break.
+An empty number means no focus. The engine resolves it through the shown
+node numbers. The presenter still addresses the listener.
 A product whose plan reads none of these fields links none of this code
 (`exact_event_facts`), and an older presenter refuses such a plan.
 
@@ -2199,7 +2204,9 @@ that the host has yet to report. The engine subtracts the displayed
 border once in either case. A dialog command carries the same release
 through its press handler before testing `preventDefault()`.
 
-AppKit admits `pointerdown`, `pointermove` and `pointerup` on the native input path. Validate the shown slot, generation and listener for each event. Decode seven finite numbers in at most 256 bytes and reject invalid button transitions, pressure outside 0 through 1 and modifier masks outside four bits. The primary mouse has pointer id 1. Its button is 0 on down and up and −1 on motion. Supply the typed `PointerEvent` only when the resolved handler has a parameter after its bound arguments.
+A read of `PointerEvent.samples` on UIKit or the web adds a list of points for the event's `pointerId`. A point has the listener's padding-box coordinates and a host timestamp in milliseconds. A press and a normal lift carry one point each. A move carries the measured points in time order, including the event position once. A context menu or cancellation carries none, including a cancellation delivered to `pointerup`. UIKit sends at most 64 points per native input. Reject nonfinite coordinates, decreasing or negative times and a last sample that disagrees with the event. Check `touch_batches_preserve_the_corner_and_refuse_malformed_points`.
+
+AppKit admits `pointerdown`, `pointermove` and `pointerup` on the native input path. Validate the shown slot, generation and listener for each event. Decode at most 256 bytes with seven finite numbers, an optional character range and, when the app reads movement, a semicolon and two finite deltas in viewport points. When the app reads the target, a move or release of a drag ends with `!` and the node that holds the pointer. Without it, find the innermost element at the point. Reject invalid button transitions, pressure outside 0 through 1 and unknown device codes in the modifier byte. The flags use the same bits as a press. The primary mouse has pointer id 1. Its button is 0 on down and up and −1 on motion. Supply the typed `PointerEvent` only when the resolved handler has a parameter after its bound arguments.
 
 Measure the old AppKit list window and restore the anchor before choosing its next bounds. Use the same bounds for mounting and feedback. For a step up to one viewport, use at most one viewport of any buffer clipped by the document edge to keep rows already mounted at the opposite edge.
 
