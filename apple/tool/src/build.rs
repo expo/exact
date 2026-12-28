@@ -802,13 +802,7 @@ fn build_at(
         if hooks.slider {
             emit_slider_limits(hooks.slider_limits, companion, &mut header, &mut registry);
         }
-        if hooks.suggestions {
-            let prefix = if companion { "exact_images_" } else { "exact_" };
-            header += &format!(
-                "const uint8_t *{prefix}snapshot_suggestion(const void *, uint32_t, size_t *);\n"
-            );
-            registry += &format!("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {prefix}snapshot_suggestion(scene.raw, id, $0) }} }}\n");
-        }
+        hooks.emit_field_strings(companion, &mut header, &mut registry);
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
@@ -1208,7 +1202,12 @@ fn build_at(
         if own.config.motion_transaction
             && (hooks.transform || hooks.gestures || hooks.vector_motion)
         {
-            header += "bool exact_revision_still(const void *);\n";
+            if companion {
+                header += "bool exact_images_revision_still(const void *);\n";
+                registry += "let exact_revision_still = exact_images_revision_still\n";
+            } else {
+                header += "bool exact_revision_still(const void *);\n";
+            }
             sources.swift(true, "transform/MotionTransaction");
             if hooks.vector_motion {
                 registry += r#"
@@ -1323,6 +1322,9 @@ import ExactVectors
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
     let keep_world = keeps && own.packages.selected();
+    let packages = keeps
+        .then(|| linked::packages(&mut own.packages, app_dir, &out))
+        .transpose()?;
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
             share_code: share_code.as_ref(),
@@ -1379,7 +1381,7 @@ import ExactVectors
         },
         sources,
         action,
-        keeps,
+        packages,
     )?;
     if let (Some(stage), Some(_)) = (stage, &result) {
         let record = stage.path().join("product.json");

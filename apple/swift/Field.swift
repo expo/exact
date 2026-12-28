@@ -436,7 +436,7 @@ extension SessionView: UITextFieldDelegate {
       }
       if textInputChangeDraftPending(id) && !fieldCompletion(field, .maySettleInput) { continue }
       dirtyFields[id] = nil
-      if let field = field as? UITextField { settleFieldDelivery(id, field) }
+      settleFieldDelivery(id, field)
       guard let value = fieldValues[id] else { continue }
       writeTextInput(id, field, value, from: edit.text, source: edit.source)
       repaintLine(field)

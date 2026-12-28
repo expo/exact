@@ -1060,6 +1060,35 @@ fn a_dragged_slider_moves_the_colours_that_follow_its_dial() {
     }
 }
 
+/// A slider in an open dialog follows the pointer when an element before the dialog has the
+/// dialog's `id` as its `testId`.
+#[cfg(feature = "slider")]
+#[test]
+fn a_slider_moves_in_a_dialog_that_shares_its_name() {
+    let source = r#"component App:
+  state level = 0
+  action pick(value: number):
+    level = value
+  view:
+    column:
+      text "Label" testId="sound"
+      text `${level}` testId="level"
+      button "Open" command="show-modal" commandfor="sound" testId="open"
+      dialog id="sound" width=220 height=60 aria-label="Sound":
+        input type="range" min=0 max=100 value=level input=pick aria-label="Level" testId="range" width=200 height=20
+"#;
+    let mut host = support::boot(source, (320, 200));
+    host.press(host.find("open").unwrap()).unwrap();
+    host.frame().unwrap();
+    let track = shown(&host, "range");
+    let y = track.y as f32 + track.h as f32 / 2.;
+    host.pointer_down(track.x as f32 + track.w as f32 / 2., y)
+        .unwrap();
+    host.pointer_up((track.x + track.w) as f32, y).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "level"), "100");
+}
+
 /// Each control and each paint in the design's accent has it at the value of the dial, in a light
 /// and a dark window: the frame is the one of an app that names the two colours.
 #[cfg(feature = "slider")]

@@ -427,7 +427,7 @@ final class SessionView: UIView {
   func imageFace(_ id: UInt32) {}
   func worldFace(_ id: UInt32) {}
   func glyphTextFace(_ id: UInt32) {}
-  func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
+  func baseAccessibility(_ root: UInt32?, forAutomation: Bool, inside: Bool) -> [Any] { [] }
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
   func clearDepartingLayers() {}

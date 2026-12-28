@@ -230,6 +230,7 @@ impl Recipe {
             (!canvas, "exact_search_tokens"),
             (!canvas, "exact_show_picker"),
             (!canvas, "exact_live_options"),
+            (!canvas || app.keyboard_context, "exact_keyboard_context"),
             (!canvas, "exact_suggestions"),
             (!canvas, "exact_slider_limits"),
             (!canvas, "exact_switch_control"),

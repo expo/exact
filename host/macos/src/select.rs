@@ -254,6 +254,7 @@ selection_flags! {
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         writing_suggestions: true [hint] from selection::writing_suggestions(plan),
+        vertical_input: true [hint] from exact_core_link::plan_uses_vertical_input(plan),
         field_length: true from selection::field_length(plan),
         field_graphemes: true from selection::field_graphemes(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
@@ -304,6 +305,7 @@ selection_flags! {
         clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
         bar_axis: false,
+        back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
@@ -493,6 +495,7 @@ selection_flags! {
         status_items: true,
         search_menu: true,
         menu_submenus: true => "macMenuSubmenus" from menu_submenus(plan),
+        menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
         menu_groups: true => "macMenuGroups" from menu_groups(plan),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
@@ -648,6 +651,7 @@ selection_flags! {
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
         list_delete: true from handles(plan, &[Delete]),
+        list_menus: false from exact_core_plan::lists::uses_menu(plan),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         audio: false [hint] from exact_core_plan::native_tables::uses_audio(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
@@ -843,21 +847,22 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
 }
 
 fn menu_groups(plan: &Plan) -> bool {
-    if !selection::has_role(plan, &["group"])
-        || !selection::has_role(plan, &["menu"])
-        || !(selection::menu_commands(plan)
-            || selection::native_property(plan, &[PropId::ContextPopover]))
-    {
+    (selection::menu_commands(plan) || selection::native_property(plan, &[PropId::ContextPopover]))
+        && role_inside(plan, "group", "menu")
+}
+
+fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
+    if !selection::has_role(plan, &[child]) || !selection::has_role(plan, &[parent]) {
         return false;
     }
     let mut index = exact_core_plan::ComponentCache::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     plan.nodes.iter().any(|node| {
-        can_have_role(plan, &node, "group")
+        can_have_role(plan, &node, child)
             && mounts
                 .ancestors(&node)
                 .into_iter()
-                .any(|id| can_have_role(plan, &plan.node(id), "menu"))
+                .any(|id| can_have_role(plan, &plan.node(id), parent))
     })
 }
 

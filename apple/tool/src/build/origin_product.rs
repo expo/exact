@@ -264,6 +264,7 @@ pub(super) fn command(
     let needs_native = selected.list_selection
         || selected.markdown_runs
         || selected.slider_limits
+        || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
         || hooks.select_control
@@ -353,6 +354,11 @@ pub(super) fn command(
             selected.slider_limits,
             "-slider-limits",
             "exact_slider_limits",
+        ),
+        (
+            selected.keyboard_context,
+            "-keyboard-context",
+            "exact_keyboard_context",
         ),
         (selected.suggestions, "-suggestions", "exact_suggestions"),
         (selected.bundle_version, "-version", "exact_bundle_version"),

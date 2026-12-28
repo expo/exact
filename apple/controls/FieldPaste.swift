@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func verticalPaste<T>(_ input: T) -> ((String) -> String)? { nil }
+
 // UIKit adds an Undo step for a whole paste even when the field refuses it or shortens it. That
 // step reaches past the end of the text, and Undo then ends the app. A field that can do either
 // inserts the pasted text itself, so the step names what was inserted.
@@ -14,7 +16,7 @@ extension SessionView: UITextPasteDelegate {
 
   func syncFieldPaste(_ input: TextInputView, _ flags: UInt32) {
     guard let field = input as? any UITextPasteConfigurationSupporting else { return }
-    let own = !permitsEdit(flags) || lengthLimit(input) != nil
+    let own = !permitsEdit(flags) || lengthLimit(input) != nil || verticalPaste(input) != nil
     if own != (field.pasteDelegate === self) { field.pasteDelegate = own ? self : nil }
   }
 
@@ -30,10 +32,11 @@ extension SessionView: UITextPasteDelegate {
     let origin = input.textInputStart
     let start = max(0, input.offset(from: origin, to: range.start))
     let replaced = max(0, input.offset(from: origin, to: range.end) - start)
+    let value = verticalPaste(input)?(text.string) ?? text.string
     let kept =
       lengthLimit(input).map {
-        $0.fitting(text.string, $0.units - input.textInputText.utf16.count + replaced)
-      } ?? text.string
+        $0.fitting(value, $0.units - input.textInputText.utf16.count + replaced)
+      } ?? value
     guard !kept.isEmpty || replaced > 0 else { return range }
     forgetFieldLength(input)
     input.replace(range, withText: kept)

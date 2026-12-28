@@ -108,6 +108,21 @@ pub(crate) fn collection_product(
         || config.store
         || crate::build::app_has_worlds(dir)? =>
         "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from the macOS account collection `{name}`.");
+    use exact_core_plan::{native_tables::literal_string, BindingKey};
+    for binding in plan
+        .bindings
+        .iter()
+        .filter(|b| b.is_prop(exact_schema::PropId::Target))
+    {
+        let placement = match literal_string(plan, binding.expr) {
+            Some("_exact_tab") => "tab",
+            Some("_exact_separate") => "separate",
+            _ => continue,
+        };
+        return Err(format!(
+            r#"The macOS account collection `{name}` cannot open `window="{placement}"`. Use an internal link with `target="_blank"` and no press handler."#
+        ));
+    }
     reject_if!(selected.hrefs =>
         "In the macOS account collection `{name}`, use an internal link with target=\"_blank\" and no press handler, or a button with openWindow.");
     reject_if!(selected.native_events
@@ -167,6 +182,55 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    let mut cache = Default::default();
+    let mounts = std::cell::LazyCell::new(|| exact_core_plan::Mounts::new(plan, &mut cache));
+    let enclosing_popover = |node: &exact_plan::NodesRow| {
+        mounts
+            .ancestors(node)
+            .into_iter()
+            .find(|&id| last_prop(plan, &plan.node(id), PropId::Popover).is_some())
+    };
+    // Follow only menus reachable from a status or context opener. A page
+    // popover can have the same kinds of controls without AppKit tracking it.
+    let native_menus = std::cell::LazyCell::new(|| {
+        let mut roots = Vec::new();
+        let mut targets = Vec::new();
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        for (i, node) in plan.nodes.iter().enumerate() {
+            let id = exact_plan::NodesId(i as u32);
+            if inactive_site(plan, id) {
+                continue;
+            }
+            if last_prop(plan, &node, PropId::Popover).is_some() {
+                if let Some(name) = last_prop(plan, &node, PropId::Id) {
+                    roots.push((id, name));
+                }
+            }
+            targets.extend(last_prop(plan, &node, PropId::ContextPopover));
+            let Some(target) = last_prop(plan, &node, PropId::Popovertarget) else {
+                continue;
+            };
+            if last_prop(plan, &node, PropId::MenuPlacement).is_some_and(|b| {
+                exact_core_plan::native_tables::binding_uses_menu_placement(plan, &b, "status")
+            }) {
+                targets.push(target);
+            } else if let Some(owner) = enclosing_popover(&node) {
+                children.entry(owner).or_default().push(target);
+            }
+        }
+        let mut menus = BTreeSet::new();
+        while let Some(target) = targets.pop() {
+            for (id, name) in &roots {
+                if !menus.contains(id)
+                    && exact_apple_stamp::popovers::may_target(plan, &target, name)
+                {
+                    menus.insert(*id);
+                    targets.extend(children.remove(id).unwrap_or_default());
+                }
+            }
+        }
+        menus
+    });
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
         if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
@@ -287,6 +351,18 @@ pub(super) fn plan_refusals(
             .map(exact_scene::Kind::role)
             .or_else(|| hosts_spinbutton(plan, &node).then_some(Role::Spinbutton));
         let check = |word: &str| match Role::authored(word) {
+            Ok(Some(Role::Menuitemcheckbox | Role::Menuitemradio))
+                if last_prop(plan, &node, PropId::Popovertarget).is_none()
+                    && last_prop(plan, &node, PropId::Commandfor).is_none()
+                    && exact_core_plan::handles(plan, &node, exact_plan::EventKind::Press)
+                    && enclosing_popover(&node).is_some_and(|id| native_menus.contains(&id)) =>
+            {
+                refuse(
+                    format!("host.macos.persistent-{word}"),
+                    format!("AppKit dismisses the native menu when a `{word}` action runs."),
+                    r#"Give the row a popovertarget and popovertargetaction="hide", or use an ordinary popover="auto" with role="checkbox" controls."#,
+                )
+            }
             Ok(Some(Role::Spinbutton)) if role != Some(Role::Spinbutton) => refuse(
                 "host.macos.unpresented-role.spinbutton".into(),
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),

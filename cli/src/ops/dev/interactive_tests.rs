@@ -666,9 +666,33 @@ fn a_mac_app_keeps_running_until_an_edit_changes_it() {
     let bundles = || fs::read_dir(&runner.cache_dir).unwrap().flatten();
     let kept = bundles().filter(|entry| entry.file_name().to_string_lossy().contains(".gen-"));
     assert_eq!(kept.count(), 1);
-    write("app.contract", &view("Second"));
+    write(
+        "app.contract",
+        "use { Caption } from \"./label.contract\" by platform\ncomponent App:\n  view:\n    Caption()\n",
+    );
+    let caption = |text| view(text).replace("component App:", "component Caption:");
+    write("label.contract", &caption("Base caption"));
     runner.reload(&mut inputs).unwrap();
     assert_ne!(pid(&runner), first);
+    let mut expect = |label: &str| {
+        inputs.rebuild(false, |inputs| runner.reload(inputs).unwrap());
+        let path = runner
+            .current_bundle
+            .as_ref()
+            .unwrap()
+            .join("Contents/Resources/plan.bin");
+        let plan = fs::read(path).unwrap();
+        assert!(
+            plan.windows(label.len())
+                .any(|part| part == label.as_bytes()),
+            "{label}"
+        );
+    };
+    expect("Base caption");
+    write("label.macos.contract", &caption("Native caption"));
+    expect("Native caption");
+    fs::remove_file(app.path().join("label.macos.contract")).unwrap();
+    expect("Base caption");
 }
 
 #[test]
@@ -946,6 +970,201 @@ fn dev_preview_respects_the_string_table_read_limit() {
         .err()
         .unwrap();
     assert_eq!(errors[0].id, "strings-table", "{errors:?}");
+}
+
+#[test]
+fn ios_follows_the_drawers_current_path_dependencies() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let data = app.join("data");
+    let sibling = temp.path().join("palette");
+    for dir in [&data, &sibling] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.colors","name":"Colors"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    canvas surface=rectangle(2) width=12 height=12\n",
+    )
+    .unwrap();
+    fs::write(
+        sibling.join("Cargo.toml"),
+        "[package]\nname='palette'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let color = sibling.join("src/lib.rs");
+    fs::write(&color, "pub const COLOR:u32=1;").unwrap();
+    let manifest = "[package]\nname='drawing'\nversion='0.1.0'\n[workspace]\n[package.metadata.exact]\ndata-source='Drawing'\n";
+    fs::write(
+        data.join("Cargo.toml"),
+        format!("{manifest}[dependencies]\npalette={{path='../../palette'}}\n"),
+    )
+    .unwrap();
+    fs::write(data.join("src/lib.rs"), "pub use palette::COLOR;").unwrap();
+    let mut watch = InputWatch::new(&app);
+    watch.opens(Some("ios"));
+    watch.rebuild(true, |inputs| observe_ios(inputs, &app));
+    let mut poll = || {
+        let mut builds = 0;
+        watch.rebuild(false, |inputs| {
+            builds += 1;
+            observe_ios(inputs, &app);
+        });
+        builds
+    };
+    assert_eq!(poll(), 0);
+    fs::write(&color, "pub const COLOR:u32=2;").unwrap();
+    assert_eq!(poll(), 1);
+    fs::write(data.join("Cargo.toml"), manifest).unwrap();
+    fs::write(data.join("src/lib.rs"), "pub const COLOR:u32=3;").unwrap();
+    assert_eq!(poll(), 1);
+    fs::write(color, "pub const COLOR:u32=4;").unwrap();
+    assert_eq!(poll(), 0);
+}
+
+#[test]
+fn a_web_refresh_keeps_the_missing_ios_override_under_observation() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap();
+    fs::create_dir(app.join(".parts")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.caption","name":"Caption"}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("app.contract"),"use { Caption } from \"./.parts/label.contract\" by platform\ncomponent App:\n  view:\n    Caption()\n").unwrap();
+    let caption = "component Caption:\n  view:\n    text \"Base\"\n";
+    fs::write(app.join(".parts/label.contract"), caption).unwrap();
+    let mut inputs = InputWatch::new(&app);
+    let refresh = |inputs: &mut InputWatch| {
+        observe_ios(inputs, &app);
+        inputs.observe(SourceTarget::Web, vec![], true);
+    };
+    inputs.rebuild(true, refresh);
+    let path = app.join(".parts/label.ios.contract");
+    for add in [true, false] {
+        if add {
+            fs::write(&path, caption.replace("Base", "Native")).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        let mut rebuilt = false;
+        inputs.rebuild(false, |inputs| {
+            rebuilt = true;
+            refresh(inputs);
+        });
+        assert!(rebuilt, "adding override = {add}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links a standalone app with the Simulator SDK"]
+fn a_standalone_link_compares_swift_settings_across_label_edits() {
+    const INSIDE: &str = "EXACT_TEST_SWIFT_SETTINGS";
+    if std::env::var_os(INSIDE).is_none() {
+        let test = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--nocapture", "--exact"])
+            .arg(thread::current().name().unwrap())
+            .env(INSIDE, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8(test.stderr).unwrap();
+        assert!(test.status.success(), "{log}");
+        let builds = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("exact (iOS): "))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            builds,
+            [
+                "linking the app: no earlier link to keep",
+                "the app keeps its linked executable",
+                "linking the app: Swift package manifest changed",
+                "linking the app: @exact/clipboard uses C headers outside the Swift snapshot",
+            ],
+            "{log}"
+        );
+        return;
+    }
+    let app = meter();
+    let dir = app.path();
+    let provider = dir.join("modules/meter/ios/Meter.swift");
+    let kit = provider.parent().unwrap().join("SDK/MeterKit");
+    fs::create_dir_all(kit.join("Sources/MeterKit")).unwrap();
+    let setting = |flag| {
+        fs::write(
+            kit.join("Package.swift"),
+            format!(
+                r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "MeterKit",
+  products: [.library(name: "MeterKit", targets: ["MeterKit"])],
+  targets: [.target(name: "MeterKit", swiftSettings: [.define("{flag}")])])
+"#
+            ),
+        )
+        .unwrap();
+    };
+    setting("FIRST");
+    fs::write(
+        kit.join("Sources/MeterKit/Reading.swift"),
+        "#if FIRST\npublic let reading = 1\n#else\npublic let reading = 2\n#endif\n",
+    )
+    .unwrap();
+    let swift = fs::read_to_string(&provider)
+        .unwrap()
+        .replace("\"ready\"", "String(reading)");
+    fs::write(&provider, format!("import MeterKit\n{swift}")).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let snapshot = out.path().join("swift-snapshot");
+    fs::create_dir(&snapshot).unwrap();
+    fs::write(snapshot.join("Old.swift"), "invalid").unwrap();
+    let database = dir.join(".exact/build/ios/work/ExactEditor/compile_commands.json");
+    let authored = provider.canonicalize().unwrap();
+    let link = || {
+        exact_apple_tool::build::actor::link_interactive(dir, out.path()).unwrap();
+        assert!(!snapshot.exists());
+        let commands = fs::read_to_string(&database).unwrap();
+        assert!(!commands.contains("swift-snapshot"), "{commands}");
+        let entries: Vec<Value> = serde_json::from_str(&commands).unwrap();
+        assert!(
+            entries.iter().any(|e| e["file"] == json!(authored)),
+            "{commands}"
+        );
+    };
+    link();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, source.replace("\"Read\"", "\"Read again\"")).unwrap();
+    link();
+    setting("SECOND");
+    link();
+
+    let manifest = dir.join("app.json");
+    let mut app: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    app["packages"] = json!(["local/meter", "@exact/clipboard"]);
+    app["grants"] = json!(["clipboard.write"]);
+    fs::write(manifest, app.to_string()).unwrap();
+    let copy = source
+        .replace(
+            "  action start:",
+            "  mutation copied as shape string\n  action start:",
+        )
+        .replace(
+            "    send answer",
+            "    send copied = writeHtml(html=\"<b>Read</b>\")\n    send answer",
+        );
+    fs::write(
+        entry,
+        format!("use writeHtml from \"@exact/clipboard\"\n{copy}"),
+    )
+    .unwrap();
+    link();
 }
 
 #[cfg(target_os = "macos")]
