@@ -393,7 +393,6 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) -> Option<FrameAnswer> {
         let node = q.node;
         let stack = core::mem::take(&mut work.stack);
-        debug_assert!(work.joins.is_none(), "{node:?} is asked in a resized root");
         let records = core::mem::take(&mut work.cold_obs.records);
         let bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
         let kept = core::mem::take(&mut work.cold_obs.kept);
@@ -413,18 +412,36 @@ impl<T: LayoutTree> Asking<'_, T> {
             self.state.deferred.collecting = None;
             self.apply_waiting();
         }
-        debug_assert!(!self.state.holds_patched(node), "{node:?} is handed over");
         // These frames record at once, and the fast run around them may still wait. The records
         // that they read can be older than a resize that waits: an edit then climbs further.
         let collecting = self.state.deferred.collecting.take();
         self.state.txn.framed |= collecting.is_some();
         // The fast run records the answer. A rollback drops that record if it still waits.
         self.state.txn.note_cached(node);
+        // The boxes inside record this run at once. In a pass that asks the box again, the
+        // second run joins the first.
+        let handed_over = self.state.txn.handed_over.iter().rev();
+        let before = (handed_over.filter(|h| h.0 == node && h.2 > base)).map(|h| h.2);
+        let joins = before.last();
+        let outer = core::mem::replace(&mut work.joins, joins);
+        let beside = self.state.deferred.beside_waiting;
+        self.state.deferred.beside_waiting |=
+            collecting.is_some() && self.state.any_patched_descendant;
         let answer = self.answer_whole(work, q, budget);
+        self.state.deferred.beside_waiting = beside;
+        work.joins = outer;
         self.state.deferred.collecting = collecting;
         let run = core::mem::replace(&mut self.state.last_root_run_serial, last_run);
+        // The fast run that records it can still decline as a whole. The general one in its place
+        // then finds this layout in the cache.
+        // On a page without an edit the next resize records most of this again.
+        let noted = run != 0 && self.state.any_patched_descendant;
+        if let Some(FrameAnswer::Layout(id)) = answer.filter(|_| noted) {
+            debug_assert!((self.state.txn.handed_over.last()).is_none_or(|last| last.1 < id));
+            self.state.txn.handed_over.push((node, id, run));
+        }
         debug_assert!(
-            run <= base || run > first,
+            runs::recorded(run, base + 1..=first, joins),
             "{node:?} has a run of the pass that waits"
         );
         #[cfg(debug_assertions)]
@@ -435,6 +452,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         sink.pass_serial = core::mem::replace(&mut self.state.pass_serial, base);
         (sink.records, sink.bookmarks, sink.kept) = (records, bookmarks, kept);
         (sink.measured, sink.any_measured) = (measured, any_measured);
+        sink.hands_over = true;
         // Without this the box counts as laid out by an unknown run, and an edit inside it does
         // not stop there.
         sink.last_serial = run;
@@ -508,8 +526,8 @@ impl<T: LayoutTree> Asking<'_, T> {
     }
 
     /// Answers `q` whole, with the frames above those already on the stack, for a run whose
-    /// budget has no end. `None` when the answer is refused or
-    /// provisional: the box that asked is then answered by a frame itself.
+    /// budget has no end. `None` when the answer is refused or provisional, or a box in it cannot be
+    /// renewed after an edit: the box that asked is then answered by a frame itself.
     #[inline(never)]
     pub(super) fn answer_whole(
         &mut self,
@@ -523,7 +541,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         let mut next = Some(q);
         loop {
             let refused = match next.take() {
-                Some(q) => self.ask(work, q, Some(budget)).is_err(),
+                // A box that was asked for its widths counts as new, and an absolute box in it can
+                // still have its answer from before the edit.
+                Some(q) => {
+                    !self.state.renew(self.tree, q.node) || self.ask(work, q, Some(budget)).is_err()
+                }
                 None if work.stack.len() == base => break,
                 None => match self.state.step_top(work, self.tree, budget) {
                     FrameStep::Continue => false,

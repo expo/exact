@@ -1621,6 +1621,11 @@
                       "minLength": 1,
                       "description": "What the parameter means and what it takes, for a caller choosing a value: App Intents' parameter description, the input schema's description on the web."
                     },
+                    "prompt": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The question Siri asks when this value is missing."
+                    },
                     "entity": {
                       "type": "string",
                       "minLength": 1,
@@ -1639,6 +1644,15 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "openOnFailure": {
+                    "type": "boolean",
+                    "description": "Offer to open the app when the tool's fails when condition holds."
+                  },
+                  "systemImage": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The SF Symbol for the App Shortcut created by phrases."
+                  },
                   "phrases": {
                     "type": "array",
                     "items": {
@@ -2307,16 +2321,29 @@
               "description": "Typed NSAppTransportSecurity settings."
             },
             "resources": {
-              "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",
+              "description": "Copy app files under Resources/ or install one executable under Helpers/. Use bin for a target in rust.module.package.",
               "type": "array",
               "items": {
-                "type": "object",
-                "required": ["from", "to"],
-                "additionalProperties": false,
-                "properties": {
-                  "from": { "type": "string", "minLength": 1 },
-                  "to": { "type": "string", "minLength": 1 }
-                }
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["from", "to"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "from": { "type": "string", "minLength": 1 },
+                      "to": { "type": "string", "minLength": 1 }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["bin", "to"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "bin": { "type": "string", "minLength": 1 },
+                      "to": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                ]
               }
             },
             "urlSchemes": {
@@ -2362,6 +2389,14 @@
               "pattern": "^([1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|2100000000)$",
               "x-hint": "Use a decimal string from 1 to 2100000000 without leading zeros.",
               "description": "The version code for a direct APK. Overrides app.buildNumber."
+            },
+            "abis": {
+              "type": "array",
+              "items": { "enum": ["arm64-v8a", "armeabi-v7a"], "x-hint": "Use arm64-v8a or armeabi-v7a." },
+              "minItems": 1,
+              "uniqueItems": true,
+              "default": ["arm64-v8a"],
+              "description": "Native libraries to include in a direct Android APK built from source."
             },
             "minSdkVersion": {
               "type": "integer",

@@ -160,6 +160,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
+| [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
@@ -1015,6 +1016,27 @@ and clears a selection in it.
 The [example](schema/src/local/install/reading-text/sentence.contract)
 also hides the readings again. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
+
+## Select text in a photo
+
+Run `exact module install live-text` in the app directory. Give the view a
+photo in the app’s data, cache or temporary directory.
+
+```contract
+use live-text from "local/live-text"
+
+component App:
+  view:
+    live-text(src="app:/data/page.jpg", width="100%", height=360)
+```
+
+The view fits the whole photo inside its bounds. Where Live Text is
+available, select a word to use system actions such as Copy or Look Up.
+The selection stays on the device. On unsupported hardware the photo
+still appears. Use a different path for each page. A change of `src`
+clears the selection and cancels pending analysis. An unreadable file or
+one larger than 32 MiB leaves the view empty. The longest decoded edge
+is at most 4096 pixels.
 
 ## Port a label scanner
 
@@ -4555,6 +4577,25 @@ as in [Shop’s UIKit provider](../apps/shop/modules/item-entry/ios/ItemEntry.sw
 Return a `WKWebView` from `view`. Load `props.url` on the first update and
 when it changes.
 
+When the page fills a route, let the navigation bar follow the page as
+it scrolls. In your widget instance, return the web view’s scroll view
+even while the document is loading.
+
+```swift
+override var view: UIView { webView }
+override var contentScrollView: UIScrollView? { webView.scrollView }
+```
+
+Put the widget directly under the route. A widget whose root is a
+`UIScrollView` already supplies that view. An override can return a scroll
+view inside the widget. Exact waits for that view to scroll vertically
+before attaching it to the bar. This keeps the large title expanded while
+WebKit lays out the first page. No navigation observer is needed.
+
+If two views compete, use `navigationScroll` to name a Contract scroller.
+That choice takes precedence. See
+[Duo Lab’s hosted page](../apps/duo-lab/modules/guide-list/ios/GuideList.swift).
+
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
 [navigation delegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate)
@@ -5149,6 +5190,27 @@ warning.
 On Apple, use `self.context.present(call)` to receive the presenter and
 a single-use reply. Use `withSDKResult` for a dedicated callback channel.
 Return cleanup code that unregisters the callback or dismisses the view.
+
+`ExactAudioHold` is available only on iOS. In a Swift provider that imports
+`ExactModules`, guard its use when sharing code with other Apple platforms.
+
+```swift
+#if os(iOS)
+let hold = try ExactAudioHold(.voicePrompt)
+#endif
+```
+
+Keep one hold per player or utterance. Use `.voicePrompt` for a spoken
+prompt and `.ambient` for autoplay that follows the silent switch. Stop the player
+before calling `hold.end()` in cancellation and completion callbacks. Capture
+that player's hold in each callback so a late reply cannot end the next one.
+Dropping the last reference also ends the hold.
+
+Equal policies share the session. A conflicting policy, including an active
+media recording, throws `ModuleCallError.busy`. Skip autoplay in that case.
+The last release notifies other apps and restores the previous category,
+mode and options. If another player has changed these settings directly,
+the release leaves them alone.
 
 On iOS, an Attach button inside a Contract sheet can use the same
 `try await self.context.present(context) { presenter, reply in … }` as a

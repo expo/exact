@@ -225,12 +225,15 @@ fn letter_spacing(px: f32) -> LayoutUnit {
     finite.and_then(px_unit).unwrap_or(LayoutUnit::ZERO)
 }
 
-fn features(letter_spacing: LayoutUnit) -> FeatureSetId {
-    if letter_spacing == LayoutUnit::ZERO {
-        FeatureSetId(0)
-    } else {
-        FeatureSetId::SPACED
-    }
+/// `numeric` is a face's options for digits and capitals, whose first bit is `tabular-nums`.
+fn features(letter_spacing: LayoutUnit, numeric: u8) -> FeatureSetId {
+    let spaced = letter_spacing != LayoutUnit::ZERO;
+    let asked = [
+        (spaced, FeatureSetId::SPACED),
+        (numeric & 1 != 0, FeatureSetId::TABULAR),
+    ];
+    let asked = asked.into_iter().filter(|(asked, _)| *asked);
+    asked.fold(FeatureSetId(0), |all, (_, one)| all.with(one))
 }
 
 fn overflow_wrap(code: u8) -> OverflowWrap {
@@ -276,7 +279,7 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle, lang: Lang) ->
             font: face_font_id(style.text.face, size),
             size,
             weight,
-            features: features(letter_spacing),
+            features: features(letter_spacing, style.text.face.numeric),
         },
         white_space,
         text_wrap,
@@ -308,7 +311,7 @@ fn run_text_style(base: &TextStyle, run: &OwnedTextRun, lang: Lang) -> TextStyle
             font,
             size,
             weight: run.weight,
-            features: features(letter_spacing),
+            features: features(letter_spacing, run.face.numeric),
         },
         white_space: white_space(run.whitespace),
         overflow_wrap: overflow_wrap(run.overflow_wrap),

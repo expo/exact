@@ -1,6 +1,36 @@
 //! What `exact build macos --plan` checks without building.
 use super::*;
 
+fn permits_helper(options: &MacosBuildOptions) -> bool {
+    use exact_toolchain_api::DistributionProfile::Direct;
+    !options.unsigned && matches!(options.profile, None | Some(Direct))
+}
+
+/// Check a distribution mode that cannot sign a nested executable.
+pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
+    if let Some(reason) = crate::resources::helper_blocker(app_dir, false, false, false)? {
+        return Err(reason.into());
+    }
+    Ok(())
+}
+
+pub(super) fn admit_helpers(
+    app: &Path,
+    options: &MacosBuildOptions,
+    use_pack: bool,
+) -> Result<(), BuildError> {
+    let signed_direct = permits_helper(options);
+    if signed_direct && !use_pack {
+        return Ok(());
+    }
+    let reason = crate::resources::helper_blocker(app, signed_direct, options.release, use_pack)
+        .map_err(BuildError::Admission)?;
+    if let Some(reason) = reason {
+        return Err(BuildError::Admission(reason.into()));
+    }
+    Ok(())
+}
+
 pub(super) fn account_signing() -> String {
     format!("{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle.")
 }
@@ -35,9 +65,15 @@ pub fn record_signing_plan(
     let config = configured(app_dir, options)?;
     result["info_plist"] = serde_json::json!(config.info_keys);
     // Plans inspect destinations without opening any resource files.
-    let helper = crate::resources::declares_helper(app_dir).map_err(BuildError::Admission)?;
-    if helper && !permits_helper(options) {
-        blockers.push(HELPER_SIGNING.into());
+    if let Some(reason) = crate::resources::helper_blocker(
+        app_dir,
+        permits_helper(options),
+        options.release,
+        use_pack,
+    )
+    .map_err(BuildError::Admission)?
+    {
+        blockers.push(reason.into());
     }
     let (plan, map, envelope, account) = compile_mapped_app(None, app_dir, None)?;
     let (whole, sites) = match map.unpruned() {

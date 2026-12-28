@@ -14,10 +14,15 @@ mod product;
 fn properties() -> impl Iterator<Item = PropId> {
     let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
+    let window = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_WINDOW_REQUESTS").is_some();
     let invokers = opens_invokers() || env::var_os("CARGO_CFG_EXACT_INVOKERS").is_some();
     PropId::ALL
         .into_iter()
         .filter(move |&id| interest || id != PropId::Interestfor)
+        .filter(move |&id| {
+            window || !matches!(id, PropId::Screencapture | PropId::Screenbrightness)
+        })
         .filter(move |&id| {
             invokers
                 || !matches!(
@@ -330,6 +335,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
+    println!("cargo:rustc-check-cfg=cfg(exact_window_requests)");
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     product::fixed_boxes();
@@ -523,6 +529,9 @@ fn main() {
     }
     if !selected.dials {
         tables.retain(|t| t["name"] != "dials");
+    }
+    if !selected.surface_colors {
+        tables.retain(|t| t["name"] != "surface_colors");
     }
     if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);

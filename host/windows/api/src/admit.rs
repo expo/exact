@@ -360,7 +360,7 @@ const STATUS: &[PropId] = {
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
-    "button", "submit", "progress", "checkbox", "switch", "range", "select",
+    "button", "submit", "progress", "checkbox", "radio", "switch", "range", "select",
 ];
 
 /// The single-line fields. Each edits plain text and differs in its keyboard.
@@ -695,6 +695,12 @@ impl Report<'_> {
                 }
                 continue;
             }
+            if binding.is_prop(PropId::Name)
+                && kind == NodeType::Control
+                && literal(self.plan, node, PropId::Type) == Some("radio")
+            {
+                continue;
+            }
             // The compiler marks an option with two texts by its rows.
             if binding.is_prop(PropId::Rows)
                 && exact_core_plan::option_lines(self.plan).any(|option| option == id)
@@ -799,7 +805,7 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if matches!(prop, PropId::KeyboardAccessory | PropId::TextAxis) => {
+                        None if matches!(prop, PropId::KeyboardAccessory | PropId::TextAxis | PropId::Screencapture | PropId::Screenbrightness) => {
                             exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
@@ -1021,12 +1027,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
-    }
-    for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
-        report.refuse(
-            "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
-            Some(AdmissionSite::Node(id)),
-        );
     }
     for (index, handler) in plan.handlers.iter().enumerate() {
         if !EVENTS.contains(&handler.event) {

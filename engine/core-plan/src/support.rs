@@ -104,6 +104,18 @@ pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
 pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
 pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
+pub(crate) const WINDOW_REQUESTS: bool = HOST_TOOL || cfg!(exact_window_requests);
+/// An app that asks nothing of its window carries no name of a request.
+#[cfg(all(exact_core_product, not(exact_window_requests)))]
+const _: () = {
+    use crate::vocab::PropId::{Screenbrightness, Screencapture};
+    let mut at = 0;
+    while at < crate::catalog::PROPS.len() {
+        let id = crate::catalog::PROPS[at].0;
+        assert!(id != Screencapture as u16 && id != Screenbrightness as u16);
+        at += 1;
+    }
+};
 pub(crate) const KEYBOARD_ACCESSORY: bool =
     cfg!(any(not(exact_core_product), exact_keyboard_accessory));
 /// Whether a field can turn off inline predictions and Writing Tools.
@@ -138,6 +150,9 @@ pub(crate) fn screen(host: crate::AdmissionHost, key: &str, mask: u32) -> Option
 
 /// Host-specific columns have a storage kind even when another host refuses the key.
 pub(crate) fn held_kind(prop: u16) -> Option<K> {
+    if WINDOW_REQUESTS && prop == crate::vocab::PropId::Screenbrightness as u16 {
+        return Some(K::Float);
+    }
     carried(prop).or_else(|| {
         ((FIELD_PAINT && prop == crate::vocab::PropId::Decorations as u16)
             || (INLINE_ATOMS && prop == crate::vocab::PropId::AtomFaces as u16)
@@ -145,6 +160,7 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
                 && prop == crate::vocab::PropId::AudiovisualBackgroundPlaybackPolicy as u16)
             || (WAKE_ROWS && prop == crate::vocab::PropId::Wakelock as u16)
             || (ORIENTATION_ROWS && prop == crate::vocab::PropId::Orientationlock as u16)
+            || (WINDOW_REQUESTS && prop == crate::vocab::PropId::Screencapture as u16)
             || (cfg!(any(not(exact_core_product), exact_mac_type_select))
                 && prop == crate::vocab::PropId::TypeSelect as u16)
             || (KEYBOARD_ACCESSORY && prop == crate::vocab::PropId::KeyboardAccessory as u16)
@@ -213,6 +229,15 @@ pub(crate) fn lookup_for(
         "prop.atomFaces" if INLINE_ATOMS && apple_canvas => {
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
+        #[cfg(any(not(exact_core_product), exact_window_requests))]
+        "prop.screencapture" if WINDOW_REQUESTS && canvas => {
+            Some(Column(crate::vocab::PropId::Screencapture as u16, K::Str))
+        }
+        #[cfg(any(not(exact_core_product), exact_window_requests))]
+        "prop.screenbrightness" if WINDOW_REQUESTS && canvas => Some(Column(
+            crate::vocab::PropId::Screenbrightness as u16,
+            K::Float,
+        )),
         "prop.textAxis" if VERTICAL_INPUT && canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
@@ -239,7 +264,7 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.hidePopover" if !apple => None,
-        "style.symbol_effect" if !apple => None,
+        "style.symbol_effect" | "style.symbol_value" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"

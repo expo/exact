@@ -265,8 +265,11 @@ impl Accum<'_> {
     /// Whether the page draws nothing for the node and what is in it.
     fn omits(&mut self, s: &Snapshot, node: u32) -> bool {
         if self.part.apart.contains(&node) {
-            let faded = self.faded(s, node);
-            self.display.push(Drawing::apart(node, faded));
+            // The view of that part fades it by its own opacity.
+            let around = self.part.around(s, node).next();
+            let faded = around.and_then(|around| self.faded(s, around));
+            let within = clipper(s, self.part, node);
+            self.display.push(Drawing::apart(node, within, faded));
             return true;
         }
         let list = if layer(s, node) && self.part.top != Some(node) {
@@ -331,7 +334,7 @@ impl Accum<'_> {
 impl Drawing {
     /// Stands in the list where the view of another part is, over what is before it and under what
     /// is after it.
-    fn apart(node: u32, faded: Option<Arc<Faded>>) -> Self {
+    fn apart(node: u32, within: Option<u32>, faded: Option<Arc<Faded>>) -> Self {
         Self {
             node,
             rectangle: (0., 0., 0., 0.),
@@ -347,7 +350,7 @@ impl Drawing {
             drawn_by_role: None,
             unread: Some(APART),
             clip: Clip::Unclipped,
-            within: None,
+            within,
             faded,
         }
     }

@@ -107,10 +107,11 @@ pub(super) fn save_file_args(
     Ok(())
 }
 
-/// `share(title=, text=, html=, url=, files=)` (LLP 1069.003 D1; LLP 1125 D12):
+/// `share(title=, text=, html=, url=, files=, preview=)` (LLP 1069.003 D1; LLP 1125 D12):
 /// the Web Share API's member names, named only, at least one of `text`,
 /// `url` and `files`; each a string but `files`, a list of strings. `html` is
-/// a second version of `text`, which a receiver of plain text gets. A
+/// a second version of `text`, which a receiver of plain text gets. `preview`
+/// is the element that the sheet shows in place of what it sends. A
 /// literal file is an `app:/` path or an element's `"#id"`. Whether `url`
 /// is absolute and whether the grants cover a path are the host's to
 /// refuse: a value is not known here.
@@ -120,7 +121,7 @@ pub(super) fn share_args(
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
-    const NAMES: [&str; 5] = ["title", "text", "html", "url", "files"];
+    const NAMES: [&str; 6] = ["title", "text", "html", "url", "files", "preview"];
     let mut seen = BTreeSet::new();
     for arg in args {
         let Expr::NamedArg(name, value, at) = arg else {
@@ -134,7 +135,7 @@ pub(super) fn share_args(
             return err(
                 "type-share-argument",
                 format!(
-                    "`share` has no argument `{name}`; it takes title=, text=, html=, url= and files="
+                    "`share` has no argument `{name}`; it takes title=, text=, html=, url=, files= and preview="
                 ),
                 *at,
             );
@@ -157,6 +158,15 @@ pub(super) fn share_args(
                 format!("`{name}=` is a string, not `{t}`"),
                 value.span(),
             );
+        }
+        if let ("preview", Expr::Str(s, at)) = (name.as_str(), value.as_ref()) {
+            if s.strip_prefix('#').is_none_or(str::is_empty) {
+                return err(
+                    "type-share-argument",
+                    format!("`preview=` takes an element's `\"#id\"`, not \"{s}\""),
+                    *at,
+                );
+            }
         }
     }
     if seen.contains("html") && !seen.contains("text") {
@@ -186,6 +196,17 @@ pub(crate) fn share_send(
     span: Span,
 ) -> Result<Vec<Ty>, TypeError> {
     share_args(args, scope, shapes, span)?;
+    for arg in args {
+        if let Expr::NamedArg(name, _, at) = arg {
+            if name == "preview" {
+                return err(
+                    "type-share-argument",
+                    "only the web answers a `share`, and its sheet takes no `preview=`: call `share(…)` without `send`, or leave `preview=` out",
+                    *at,
+                );
+            }
+        }
+    }
     if *result != Ty::String {
         return err(
             "type-share-outcome",

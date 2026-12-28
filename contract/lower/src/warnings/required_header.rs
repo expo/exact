@@ -109,7 +109,7 @@ impl Spot {
     pub(super) fn block(self, node: &Node, first_root: bool) -> Result<Self, &'static str> {
         let named = matches!(node, Node::Let { .. } | Node::WithStyle { .. });
         match (node, self) {
-            (Node::Each { var, .. }, Self::Child) if outlet(var) => Ok(Self::Screen),
+            (Node::Each { var, .. }, Self::Child | Self::Screen) if outlet(var) => Ok(Self::Screen),
             (Node::Each { var, .. }, _) if outlet(var) => {
                 Err("a view around the `outlet` keeps iOS from finding its screens")
             }
