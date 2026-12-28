@@ -110,6 +110,32 @@ class SwipeScroll: SwipeScrollBase {
   let result = row.release(
     from: start, travel: origin - pan.location(in: nil).x, width: scroll.bounds.width)
   target = result.x
+  presentSwipe(host, scroll, row, target, result.press)
+}
+
+@MainActor func swipeOffsetWritten(_ host: SessionView, _ page: UIScrollView, _ target: CGPoint) {
+  if let scroll = page as? SwipeScroll {
+    scroll.updateRow()
+    if let row = scroll.row {
+      if abs(target.x - row.closed) < 1 {
+        scroll.tap?.detach()
+      } else {
+        presentSwipe(host, scroll, row, target.x, nil)
+      }
+      return
+    }
+  }
+  for root in sequence(first: page as UIView, next: \.superview) {
+    for case let tap as SwipeTap in root.gestureRecognizers ?? []
+    where tap.opened?.isDescendant(of: page) == true {
+      tap.dismiss()
+    }
+  }
+}
+
+@MainActor private func presentSwipe(
+  _ host: SessionView, _ scroll: SwipeScroll, _ row: SwipeRow, _ target: CGFloat, _ press: UInt32?
+) {
   guard
     let root = sequence(first: scroll as UIView, next: \.superview).first(where: {
       $0 === host || $0.next is UIViewController
@@ -117,9 +143,9 @@ class SwipeScroll: SwipeScrollBase {
   else { return }
   let tap = root.gestureRecognizers?.first { $0 is SwipeTap } as? SwipeTap
   if tap?.opened === scroll { tap?.detach() } else { tap?.opened?.close() }
-  if let id = result.press, let control = host.views[id] as? UIControl {
+  if let id = press, let control = host.views[id] as? UIControl {
     host.press(control)
-  } else if target != row.closed {
+  } else if abs(target - row.closed) >= 1 {
     let dismiss = SwipeTap(target: nil, action: nil)
     dismiss.cancelsTouchesInView = false
     dismiss.addTarget(dismiss, action: #selector(dismiss.dismiss))
@@ -139,9 +165,12 @@ private final class SwipeTap: UITapGestureRecognizer {
       .dropFirst()
     {
       observations.append(
-        page.observe(\.contentOffset, options: [.old, .new]) { [weak self] _, change in
+        page.observe(\.contentOffset, options: [.old, .new]) { [weak self] page, change in
           guard change.oldValue != change.newValue else { return }
-          MainActor.assumeIsolated { self?.dismiss() }
+          MainActor.assumeIsolated {
+            guard page.isDragging || page.isDecelerating else { return }
+            self?.dismiss()
+          }
         })
     }
   }

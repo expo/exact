@@ -20,11 +20,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if event == EventKind::Toggle
             && value == "open,closed"
             && self
-                .view
-                .scene
-                .snapshot()
-                .item(target.node)
-                .is_some_and(|item| item.node.kind == Kind::Scroll as u32)
+                .session
+                .as_ref()
+                .and_then(|session| session.node_site(id))
+                .is_some_and(|site| {
+                    exact_core_plan::swipes::has_swipe(&self.plan, &self.plan.node(site))
+                })
         {
             return self.set_swipe_open(id, target.generation, false, writes);
         }

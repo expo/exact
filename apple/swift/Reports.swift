@@ -120,10 +120,7 @@ func mainAxis(_ s: UIScrollView, at destination: CGPoint? = nil) -> (
   }
   guard changed(now.across) || (snapsAlong(scene, id, !now.across) && changed(!now.across))
   else { return }
-  host.reports.moved[id] = node.generation
-  host.enqueueScroll(
-    scroll, allowQuiet: false, interactive: scroll.isDragging || scroll.isDecelerating,
-    written: true)
+  host.enqueueScroll(scroll, allowQuiet: false, interactive: false, written: true)
 }
 
 extension SessionView: UIScrollViewDelegate {
@@ -290,7 +287,7 @@ extension SessionView: UIScrollViewDelegate {
     let id = UInt32(clamping: scroll.tag)
     let active =
       interactive
-      || (!ending
+      || (!ending && !written
         && (endRevealActive(scroll) || (scroll as? CompletionScroll)?.animatingOffset == true))
     // Flush the prior jump before a new gesture. The flush can replace the snapshot.
     if active && reports.pending[id]?.completed == true && views[id] === scroll {
@@ -335,7 +332,10 @@ extension SessionView: UIScrollViewDelegate {
     }
     if listens {
       // A jump has no end delegate call. Its queued position is already final.
-      if !active && (!reports.applying || written) {
+      if written {
+        reports.moved.removeValue(forKey: id)
+        completed = true
+      } else if !active && !reports.applying {
         completed = reports.moved.removeValue(forKey: id) == node.generation
       }
       if let pending = reports.pending[id], pending.completed,

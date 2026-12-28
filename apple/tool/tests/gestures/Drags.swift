@@ -277,13 +277,13 @@ final class Observe: XCTestCase {
       XCTAssertEqual(
         XCTWaiter.wait(for: [wait], timeout: 6), .completed, "\(message): \(log.label)", line: line)
     }
-    // The swipe content can be a layout-only row. After Eggs and Plums leave,
-    // each remaining row starts 52 points plus the 8 point gap below its neighbor.
     func rowFrame(_ row: String) -> CGRect {
-      let steps = ["ltr": 1, "rtl": 2, "Dal": 3, "Moved": 4, "Resized": 5]
-      let id = steps[row] == nil ? row : "Oats"
-      return app.descendants(matching: .any)[id].firstMatch.frame
-        .offsetBy(dx: 0, dy: CGFloat(steps[row] ?? 0) * 60)
+      let labels = [
+        "ltr": "Word ltr", "rtl": "Word rtl", "Moved": "Closed by its offset",
+        "Resized": "Closed by its actions",
+      ]
+      if let label = labels[row] { return app.staticTexts[label].frame }
+      return app.descendants(matching: .any)[row].firstMatch.frame
     }
     func drag(_ row: String, _ x: CGFloat, _ y: CGFloat = 0) {
       let frame = rowFrame(row)
@@ -337,6 +337,11 @@ final class Observe: XCTestCase {
     settle("a right-to-left row shows Delete at its left", [("Dal", "open")])
     app.staticTexts["Away"].tap()
     settle("its start is at the right", [("Dal", "closed")])
+    drag("Oats", -110)
+    settle("the card opens", [("Oats", "open")])
+    drag("rtl", 0, -70)
+    settle("the page closes the card", [("Oats", "closed")])
+    drag("rtl", 0, 70)
     drag("ltr", -150)
     settle("open before page scroll", [("ltr", "open")])
     drag("rtl", 0, -70)
@@ -354,6 +359,11 @@ final class Observe: XCTestCase {
       [
         ("Resized", "open"), ("end!", ""), ("Resized", "closed"), ("direct", "0"), ("smooth", "0"),
       ])
+    app.buttons["expose"].tap()
+    settle("the app opens a row", [("Moved", "open")])
+    drag("rtl", 0, -70)
+    settle("the page closes the written row", [("Moved", "closed")])
+    drag("rtl", 0, 70)
     drag("Rye", -110)
     settle("a row of a plain list opens", [("Rye", "open")])
     app.buttons["Rye-delete"].tap()

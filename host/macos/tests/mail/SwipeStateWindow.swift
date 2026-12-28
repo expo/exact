@@ -130,7 +130,14 @@ extension ExactMacAppDelegate {
     writes(" Moved:closed direct:40 smooth:40")
     drag("Resized", -120)
     logs(" end! Resized:open")
+    wheel("Resized", .began, 20)
+    wait()
     writes(" Resized:closed direct:0 smooth:0")
+    click("expose")
+    logs(" Moved:open")
+    page.contentView.scroll(to: NSPoint(x: 0, y: 40))
+    logs(" Moved:closed")
+    page.contentView.scroll(to: .zero)
 
     // AppKit scrolls the row of a list itself, from the window server's events.
     func slide(_ name: String, from start: CGFloat, to end: CGFloat) {

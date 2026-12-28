@@ -11,6 +11,8 @@ component App:
     direct = left
   action movedSmooth(left: number, top: number, e: ScrollEvent):
     smooth = left
+  action expose:
+    place = 80
   action ended:
     log = `${log} end!`
   action directEnd:
@@ -23,7 +25,7 @@ component App:
     items = items.filter(i => i != item)
   action changed(item: string, event: ToggleEvent):
     log = `${log} ${item}:${event.newState}`
-    if item == "Moved" || item == "Resized":
+    if (item == "Moved" && place != 80) || item == "Resized":
       waiting = event.newState == "open"
   action pick(word: string):
     log = `${log} ${word}!`
@@ -38,7 +40,10 @@ component App:
     after(700, shut)
   view:
     column width="100%" height="100%":
-      text "Away" testId="away" height=48
+      row height=48:
+        text "Away" testId="away"
+        button press=expose testId="expose":
+          text "Expose"
       text log testId="log" height=80
       scroll height=12 width=100 overflow-x="auto" overflow-y="hidden" scrollLeft=destination scroll=movedDirect scrollend=directEnd:
         text "Direct" width=240 flex-shrink=0
