@@ -2779,7 +2779,9 @@ and restored frames to the resulting frame minimum before starting the session.
 When a sidebar extends under the title bar, AppKit counts that area as
 content. For a page below the bar, add the difference between the frame
 height and the content layout height to the declared minimum. Recompute
-from the declaration whenever the toolbar changes. A page with
+from the declaration whenever the toolbar changes. Keep the top edge
+fixed when the window must grow to fit the page. A window at the resize
+limit follows the new limit when the toolbar goes away. A page with
 `viewport-fit="cover"` uses the whole frame and needs no allowance.
 
 `menus::settings_link_opens_and_reuses_its_own_window` checks clicks,

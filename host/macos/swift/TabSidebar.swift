@@ -153,7 +153,18 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     guard tall else { return }
     let inset = below.isActive ? window.frame.height - window.contentLayoutRect.height : 0
     let height = minimumHeight + inset
-    if window.contentMinSize.height != height { window.contentMinSize.height = height }
+    guard window.contentMinSize.height != height else { return }
+    window.contentMinSize.height = height
+    if window.frame.height < window.minSize.height {
+      window.setFrame(minimumFrame(window, window.frame), display: false)
+    }
+  }
+
+  private func minimumFrame(_ window: NSWindow, _ original: NSRect) -> NSRect {
+    var frame = original
+    frame.origin.y = frame.maxY - window.minSize.height
+    frame.size.height = window.minSize.height
+    return frame
   }
 
   override func viewDidLayout() {
@@ -185,7 +196,11 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
         owner.toolbar.removeItem(at: 0)
       }
     }
-    showMacToolbar(window, owner.toolbar, !owner.toolbar.items.isEmpty)
+    let atMinimum = window.frame.height == window.minSize.height
+    showMacToolbar(window, owner.toolbar, !owner.toolbar.items.isEmpty) { before in
+      updateMinimum(window)
+      if atMinimum { before = minimumFrame(window, before) }
+    }
   }
 
   private func icon(_ name: String) -> NSImage? {

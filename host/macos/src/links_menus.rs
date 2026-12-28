@@ -271,7 +271,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         @MainActor r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
-    hooks! { swift, selected.dialogs && selected.native_hints && selected.archive_plan.popover_side;
+    hooks! { swift, selected.dialogs && selected.native_hints && selected.popover_movement;
         "followAppNamedBoxes(_ host: SessionView, _ snapshot: Snapshot)" =>
             "(host.dialogHostStorage as? MacDialogHost)?.stack.forEach { $0.movePopover?(snapshot) }";
     }
@@ -310,11 +310,15 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             include_str!("../swift/PopoverSide.swift")
         } else {
             r#"@inline(__always) func macPopoverEdge(_: Snapshot, _: UInt32, _: UInt32?, _: NSView) -> NSRectEdge? { nil }
-@inline(__always) func macPopoverMovement(_: SessionView, _: Snapshot, _: UInt32, _: UInt32, _: MacPopoverHost.Anchor, _: NSView?, _: NSPopover?) -> ((Snapshot) -> Void)? { nil }
 @inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: UInt32?, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
   NSPoint(x: rect.minX, y: rect.maxY + 6)
 }
 "#
+        },
+        if selected.popover_movement {
+            include_str!("../swift/PopoverMovement.swift")
+        } else {
+            "@inline(__always) func macPopoverMovement(_: SessionView, _: Snapshot, _: UInt32, _: UInt32, _: MacPopoverHost.Anchor, _: NSView?, _: NSPopover?) -> ((Snapshot) -> Void)? { nil }\n"
         },
         if selected.archive_plan.popover_anchor {
             include_str!("../swift/PopoverAnchor.swift")
