@@ -1392,7 +1392,6 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let bound = selects.contains(&"-list-selection") || geometry;
         selected.account_images = bound;
         selected.account_secrets = selects.contains(&"-secrets");
-        let archive = selected.archive;
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
@@ -1404,7 +1403,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         };
         let account = delivery::AccountArchive {
             catalogue: &catalogue,
-            archive,
+            archive: selected.archive,
             origin: &selected,
             press_detail: false,
             pointer_events: true,
@@ -1441,7 +1440,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 &app.0,
                 (target, false),
                 (&catalogue, "shown"),
-                (false, archive, &hooks),
+                (false, selected.archive, &hooks),
             )?;
             archives.push(origin);
         }
