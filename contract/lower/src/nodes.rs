@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod checks;
+
 use crate::button_spinner::is_progress;
 use crate::class::omitted_style_rows;
 use crate::state_looks::StateLooks;
@@ -327,26 +329,7 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
-        if tag == "dialog" {
-            if let Some(pos) = expanded.iter().position(|a| a.name == "bind") {
-                let a = expanded.to_mut().remove(pos);
-                if let Some(sites) = &mut self.sites {
-                    sites.dialog_bind.get_or_insert(a.span);
-                }
-                if self.cx.shortcut_platform == Some("tvos") {
-                    return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
-                }
-                let mut owner = arm;
-                while let Some(id) = owner {
-                    let plan = self.b.plan();
-                    let region = plan.region(plan.arm(id).region);
-                    if region.kind == exact_plan::RegionKind::Each {
-                        return err("lower-attr-tag", "Put the dialog with `bind` outside the repeated rows, beside their container.", a.span);
-                    }
-                    owner = region.arm;
-                }
-            }
-        }
+        self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
@@ -371,33 +354,8 @@ impl Lowerer<'_> {
             scope,
             (*span, *instance),
         )?;
-        decorations::check_field(tag, expanded)?;
+        self.check_field_and_menu(tag, parent_tag, expanded, span, &t)?;
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
-        if let Some(atoms) = atoms::check_field(tag, expanded)? {
-            if let Some(sites) = &mut self.sites {
-                sites.atoms.get_or_insert(atoms);
-                if !expanded.iter().any(|a| a.name == "atomFaces") {
-                    sites.undrawn_atoms.get_or_insert(atoms);
-                }
-                let has = |name| expanded.iter().any(|a| a.name == name);
-                let styled = atoms::is_markdown(expanded) || has("atompress");
-                if tag == "textarea" && styled {
-                    sites.apple_atoms.get_or_insert(atoms);
-                }
-            }
-        }
-        values::check_paragraph_dirs(tag, expanded)?;
-        menus::check_menu_remove(expanded, parent_tag.is_none())?;
-        menus::check_menu_keys(expanded, parent_tag.is_none())?;
-        self.anchors.record(
-            expanded,
-            self.cx.shortcut_platform,
-            t.node_type != NodeType::Head,
-        )?;
-        menus::check_invoker(tag, expanded)?;
-        crate::tips::check(&mut self.cx, expanded, *span)?;
-        crate::alert_parts::check_authored(expanded)?;
-        tags::check_exclusion(&t, expanded, self.parent_positioned)?;
         // @ref LLP 1121 D3 — a motion token an expansion carried in (a
         // component's prop, a sheet) is written in before the longhands
         // compose with their shorthand.
@@ -441,55 +399,7 @@ impl Lowerer<'_> {
         }
         self.check_svg(tag, parent_tag, expanded)?;
         let vertical =
-            shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
-        if vertical.is_some() {
-            shorthands::check_vertical_spacing(expanded)?;
-            // A class choice can already have split logical pairs into physical sides.
-            if let Some(class) = attrs.iter().find(|a| a.name == "class") {
-                let tree = contract_syntax::class::fold_expr(&class.value);
-                for (name, _) in contract_syntax::class::style_names(&tree) {
-                    if let Some(rows) = self.styles.get(name) {
-                        shorthands::check_vertical_spacing(rows)?;
-                    }
-                }
-            }
-        }
-        shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
-        // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
-        let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
-        crate::images::check_tag(tag, expanded, self.cx.shortcut_platform)?;
-        if inline_image {
-            crate::images::check_box_in_text(expanded)?;
-        }
-        if let Some(a) = expanded.iter().find(|a| a.name == "vertical-align") {
-            if !inline_image && !matches!(tag.as_str(), "th" | "td") {
-                return err(
-                    "lower-attr-tag",
-                    format!(
-                        "`vertical-align` aligns an `image` in a paragraph's text or a table cell's content, not `{tag}`"
-                    ),
-                    a.span,
-                );
-            }
-        }
-        // @ref LLP 1034 §8 — an inline run paints in its paragraph's
-        // scheme: no host gives a run an appearance of its own.
-        if in_text && matches!(tag.as_str(), "text" | "strong" | "em" | "time") {
-            if let Some(a) = expanded.iter().find(|a| a.name == "color-scheme") {
-                return Err(LowerError {
-                            id: "lower-attr-tag",
-                            message: "`color-scheme` on an inline `text` run: a run paints in its paragraph's scheme; set it on the paragraph or a box above".into(),
-                            span: a.span,
-                        });
-            }
-            if let Some(a) = expanded.iter().find(|a| a.name == "truncationchange") {
-                return Err(LowerError {
-                    id: "lower-attr-tag",
-                    message: "`truncationchange` on an inline `text` run: the whole paragraph is cut, not a run of it. Put it on the paragraph".into(),
-                    span: a.span,
-                });
-            }
-        }
+            self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
         // Inside an `svg`, `svg` is a viewport and `text` is SVG text
         // (LLP 1055.000 D4, D11).
@@ -564,24 +474,7 @@ impl Lowerer<'_> {
             Some((text, _)) => (std::slice::from_ref(text), &[][..]),
             None => (positional.as_slice(), children),
         };
-        search::check_results(tag, parent_tag, expanded)?;
-        search::check_placement(tag, self.in_header, expanded)?;
-        if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {
-            if let Some(sites) = &mut self.sites {
-                sites.bar_axis.get_or_insert(axis.span);
-            }
-            if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {
-                return Err(LowerError {
-                    id: "lower-attr-tag",
-                    message: "Use `-exact-bar-axis` on a button in an iOS header or bottom toolbar. Remove it elsewhere.".into(),
-                    span: axis.span,
-                });
-            }
-        }
-        search::check_scopes(tag, self.in_header, expanded)?;
-        controls::check_slider_values(kind, expanded)?;
-        controls::check_suggestions(tag, kind, expanded)?;
-        crate::overflow::check_clip_margin(tag, expanded)?;
+        self.check_control_attributes(tag, parent_tag, expanded, kind)?;
         let popup = controls::pushed_select(tag, expanded, self.cx.ios_target)?;
         let expanded = popup.as_deref().unwrap_or(expanded);
         controls::check_link_interactions(tag, t.node_type, expanded)?;
@@ -1049,7 +942,163 @@ impl Lowerer<'_> {
         let flex = tags::flex_container(tag, expanded);
         self.element_children = !children.is_empty();
         let mut row_choices = std::collections::BTreeMap::new();
-        include!("nodes/element_attributes.in");
+        for (index, a) in expanded.iter().enumerate() {
+            let first_binding = bindings.len();
+            if let Some(e) = flex.and_then(|f| tags::multicol_on_flex(f, a).err()) {
+                self.errors.push(e);
+                continue;
+            }
+            if (is_module && native::leftover(tag, a))
+                || refused.contains(&a.name.as_str())
+                || a.name == menu_rows::INDICATOR
+                || a.name == "gesture"
+                || dataset::paint_part(&a.name)
+                || dataset::authored(tag, &a.name)
+            {
+                continue;
+            }
+            let own;
+            let native = self.cx.native_scene;
+            let a = match disclosure::own(tag, a, native)
+                .or_else(|| crate::a11y_merge::details(a, native))
+            {
+                Some(None) => continue,
+                Some(Some(renamed)) => {
+                    own = renamed;
+                    &own
+                }
+                None => a,
+            };
+            if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a, self.in_header) {
+                self.errors.push(e);
+                continue;
+            }
+            let scoped = self.hint_ids.scoped(a, *instance, arm);
+            if let Err(e) = self.attr(
+                tag,
+                payload_control,
+                (scoped.as_ref().unwrap_or(a), expanded),
+                scope,
+                locals,
+                &mut bindings,
+                &mut handlers,
+                &mut surface,
+                Some(*instance),
+                &font,
+            ) {
+                if e.id != "forma-unknown-token" || !self.cx.refused_colors.contains(&e.span) {
+                    self.errors.push(native::name_the_fix(n, e));
+                }
+            }
+            if let Some(origins) = &mut origins {
+                // A folded state part's (LLP 1121 D8): its class's where
+                // the class wrote every state row in it.
+                let (class_len, folded) = match &states {
+                    Some(s) if s.early.contains(&index) => (s.class_len, Some(false)),
+                    Some(s) => (
+                        s.class_len,
+                        (index >= s.base_len).then(|| s.by_class[index - s.base_len]),
+                    ),
+                    None => (class_len, None),
+                };
+                let class = class_label.is_some();
+                let pressed = states
+                    .as_ref()
+                    .is_some_and(|s| index >= s.pressed || s.early.contains(&index));
+                // Where an author wrote it (LLP 1122 D6; the source map
+                // checks the name at the place against the source). A
+                // conditional class and folded state keep their choices in
+                // the separate development selection program.
+                // A written row's origin is its place's: a class's row is
+                // one of the class's attributes, whatever a rewrite (an
+                // animation composed, a grouped list's rows inserted) did
+                // to its position, a state part's row included. A row the
+                // compiler wrote goes by position as before.
+                let positioned = class
+                    && (folded == Some(true)
+                        || folded.is_none() && index >= sheet_len && index < class_len);
+                let (in_class, sheet_row) = match a.written {
+                    true => (class && class_spans.contains(&a.span), false),
+                    false => (positioned, folded.is_none() && index < sheet_len),
+                };
+                let written = (a.written && folded.is_none()).then(|| crate::Written {
+                    span: a.span,
+                    name: a.name.clone(),
+                });
+                let origin = if in_class {
+                    let label = class_label.clone().expect("class attribute");
+                    let written = written.filter(|_| !label.contains('/'));
+                    Origin::Class(label, written)
+                } else if sheet_row {
+                    Origin::Tag
+                } else {
+                    Origin::Own(written)
+                };
+                // A folded state row (LLP 1122): its base's attribute
+                // where an author wrote it, and each part folded over it, each the class's
+                // by its span.
+                let fold = (states.as_ref())
+                    .filter(|s| index >= s.base_len && index < s.pressed)
+                    .map(|s| &s.folds[index - s.base_len]);
+                let choice = match fold {
+                    Some(f) => f
+                        .selection
+                        .as_ref()
+                        .filter(|c| !c.inputs.is_empty() || c.candidates.len() > 1),
+                    None => class_choices.get(&a.name),
+                };
+                for b in &bindings[first_binding..] {
+                    if b.kind == BindingKind::Style {
+                        row_choices.remove(&b.id);
+                        if let Some(c) = choice {
+                            row_choices.insert(b.id, c.clone());
+                        }
+                    }
+                }
+                let origin = match fold {
+                    Some(fold) => {
+                        let class_of = |span: &Span| {
+                            class_label.as_ref().filter(|_| class_spans.contains(span))
+                        };
+                        let base = fold.base.as_ref().map(|(span, name)| {
+                            let w = crate::Written {
+                                span: *span,
+                                name: name.clone(),
+                            };
+                            Box::new(match class_of(span) {
+                                Some(label) => Origin::Class(
+                                    label.clone(),
+                                    (!label.contains('/')).then_some(w),
+                                ),
+                                None => Origin::Own(Some(w)),
+                            })
+                        });
+                        let parts = (fold.parts.iter())
+                            .map(|(state, span)| Origin::State {
+                                of: Box::new(match class_of(span) {
+                                    Some(label) => Origin::Class(label.clone(), None),
+                                    None => Origin::Own(None),
+                                }),
+                                state,
+                                span: *span,
+                            })
+                            .collect();
+                        Origin::Folded { base, parts }
+                    }
+                    None => origin,
+                };
+                // `:active`'s, lowered to the press paint: where it is written.
+                let origin = match pressed {
+                    true => Origin::State {
+                        of: Box::new(origin),
+                        state: "active",
+                        span: a.span,
+                    },
+                    false => origin,
+                };
+                origins.resize(bindings.len(), origin);
+            }
+        }
         // @ref LLP 1116.006 D2 — no box where no split shows it (the web shell shows it).
         if routes::split_placeholder(expanded).is_some() {
             let none = self.fixed(true, "none");
