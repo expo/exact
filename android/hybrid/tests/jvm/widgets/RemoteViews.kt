@@ -3,6 +3,7 @@ package android.widget
 import android.app.PendingIntent
 import android.content.Resources
 import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.util.SizeF
 
 /** Records what the launcher would do. */
@@ -26,6 +27,9 @@ class RemoteViews private constructor(val layout: String, val sizes: Map<SizeF, 
     fun setTextViewText(id: Int, text: CharSequence) { set["text"] = listOf(text.toString()) }
     fun setTextViewTextSize(id: Int, unit: Int, size: Float) { set["size"] = listOf(size) }
     fun setContentDescription(id: Int, text: CharSequence) { set["name"] = listOf(text.toString()) }
+    fun setImageViewResource(id: Int, resource: Int) {}
+    fun setIcon(id: Int, method: String, light: Icon, dark: Icon) { set["picture"] = listOf(light.bitmap, dark.bitmap) }
+    fun setCharSequence(id: Int, method: String, value: CharSequence) { set[method] = listOf(value.toString()) }
     fun setImageViewBitmap(id: Int, bitmap: Bitmap) { set["picture"] = listOf(bitmap) }
     fun setChronometer(id: Int, base: Long, format: String?, started: Boolean) { set["base"] = listOf(base, started) }
     fun setChronometerCountDown(id: Int, down: Boolean) { set["down"] = listOf(down) }

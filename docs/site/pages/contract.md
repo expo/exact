@@ -470,7 +470,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. On the web and Linux, [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:
@@ -1416,7 +1416,9 @@ component DishRow(dish: Dish, busy: bool, failed: bool, take: action(string)):
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
-- A server that limits the bytes of a text refuses a longer one every time, so "Try again" does not help. `maxlength` counts UTF-16 code units, and one can take 3 bytes in UTF-8. Set `maxlength` to a third of the limit, or count the bytes before the send:
+- A server that limits the bytes of a text refuses a longer one every time, so "Try again" does not help. `maxlength` counts UTF-16 code units, and one can take 3 bytes in UTF-8. Set `maxlength` to a third of the limit, or count the bytes of the text that you send.
+
+  Text can grow when the app changes it before the send. Set `maxlength` to a sixth of the limit for `toUpperCase`, a ninth for `foldAccents` or `normalize`, and a 33rd for `normalize` with `"NFKC"` or `"NFKD"`. If the app makes several of these changes, use the smallest fraction. To count the bytes instead, pass the changed text to this function:
 
   ```text
   fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll("%", "").length - encodeURIComponent(text).length
@@ -1764,7 +1766,7 @@ This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or arou
 
 A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag.
 
-The web, iOS, macOS, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check` refuses `lang` for Windows and tvOS. Leave it out for those hosts, where `langOf` then gives the page’s language. If the app also runs on a host that accepts `lang`, put the section in a component and [use another file on one platform](#use-another-file-on-one-platform).
+The web, iOS, macOS, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check windows` and `contract build --target tvos` refuse `lang`. For those targets, [give the component its own file](#use-another-file-on-one-platform) without `lang`. On Windows, `langOf` gives the page’s language.
 
 #### Plural forms
 

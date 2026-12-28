@@ -326,6 +326,7 @@ fn excluded_arms_agree_with_mapped_lowering() {
         "p",
         "list listStyle=\"inset-grouped\"/section",
         "list listStyle=\"inset-grouped\"/section/row",
+        "list listStyle=\"inset-grouped\"/section/header",
         "column navigationKey=\"home\"/header",
         "column navigationKey=\"home\"",
     ] {
@@ -361,7 +362,7 @@ component Card(big: bool):
             !plan.strings.iter().any(|s| s.contains("discardedWord")),
             "{parents}"
         );
-        if parents == "column" {
+        if matches!(parents, "column" | "column navigationKey=\"home\"/header") {
             let invalid = source.replace("greeting}`", "greeting}` \"extra\"");
             let errors = compile(&invalid, false).err().unwrap();
             assert_eq!(errors[0].id, "lower-positional");

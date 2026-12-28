@@ -271,13 +271,13 @@ fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
             }
             packages.apple_sign_in = false;
             assert_eq!(
-                crate::plist::module_entitlements(&packages, "test.probe", true),
+                crate::plist::module_entitlements(&packages, "test.probe", true, &[]),
                 format!(
                     r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{keys}</dict></plist>"#
                 )
             );
             packages.apple_sign_in = true;
-            let xml = crate::plist::module_entitlements(&packages, "test.probe", true);
+            let xml = crate::plist::module_entitlements(&packages, "test.probe", true, &[]);
             assert!(xml.contains(&keys));
             assert_eq!(xml.matches("com.apple.developer.applesignin").count(), 1);
         }
@@ -357,6 +357,14 @@ component App:
         "{missing}"
     );
 
+    let mut mixed: serde_json::Value = serde_json::from_str(approved).unwrap();
+    mixed["host"]["macos"]["appGroups"] = serde_json::json!(["ABC1234567.shared"]);
+    fs::write(&manifest, mixed.to_string()).unwrap();
+    let mut blockers = Vec::new();
+    let mut result = serde_json::json!({});
+    super::record_signing_plan(&mut result, root, &Default::default(), false, &mut blockers)
+        .unwrap();
+    assert_eq!(blockers, [build(false, false, None)]);
     fs::write(&manifest, approved).unwrap();
     let result = plan(false, None);
     let xml = result["entitlements"].as_str().unwrap();
@@ -747,6 +755,19 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
     for key in written.keys().filter(fixed) {
         let error = app(serde_json::json!({(key.clone()): "x"})).err();
         assert!(error.is_some(), "an app can replace {key}");
+    }
+}
+
+#[test]
+fn app_group_checks_the_team_reported_by_codesign() {
+    let verify = |output: &str| super::plan::verify_team("ABC1234567.shared", output);
+    verify("Identifier=test.probe\nTeamIdentifier=ABC1234567\nSealed Resources=none").unwrap();
+    for output in [
+        "TeamIdentifier=XYZ1234567",
+        "Signature=adhoc\nTeamIdentifier=not set",
+        "",
+    ] {
+        assert!(verify(output).is_err());
     }
 }
 

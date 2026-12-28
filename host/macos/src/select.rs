@@ -271,6 +271,7 @@ selection_flags! {
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
         worker_haptics: false,
+        field_decorations: false [hint] from exact_core_plan::field_decorations(plan),
         inline_atoms: false from exact_core_plan::atom_faces(plan),
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         copy_image: true from exact_core_plan::copy_image_required(plan),
@@ -981,7 +982,6 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
-        && !s.canonical
         && release
         && s.scroll
         && !s.no_std

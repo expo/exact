@@ -608,14 +608,14 @@ extension SessionView {
       if let backNode = chrome?.back, cache.backByNode[backNode]?.controller === controller,
         let node = s.node(backNode)
       {
-        let identifier = barIdentifier(testIdentifier(backNode))
         let disabled = node.flags & SceneFlag.disabled != 0
         let explicit: ExactSceneLabel? = s.row(backNode, .label)
         let name = explicit == nil ? "" : s.name(backNode)
         let label = name.allSatisfy(\.isWhitespace) ? nil : name
-        if disabled || identifier != nil || label != nil {
+        if disabled || label != nil {
           backKey = ChromeBackKey(
-            id: backNode, testId: identifier, label: label, disabled: disabled)
+            id: backNode, testId: barIdentifier(testIdentifier(backNode)), label: label,
+            disabled: disabled)
         }
       }
     #endif
@@ -727,7 +727,6 @@ extension SessionView {
         if let spinner { showBarSpinner(spinner, in: barButton) }
         projectChromeBadge(self, id, barButton)
       }
-      // Identifiers can arrive after projection. Only Back changes its button when one arrives.
       barButton.accessibilityIdentifier = barIdentifier(testIdentifier(id))
       barButton.owner = controller
       cache.itemsByNode[id] = barButton
