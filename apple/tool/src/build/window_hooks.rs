@@ -1445,6 +1445,32 @@ pub(crate) fn attach_effect_hosts(
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
+    attach_colours(hooks, plan, canvas, reloadable, sources);
+    hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
+    hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
+    hooks.transform = !canvas && (reloadable || hooks.uses_transform);
+    hooks.scroll_edge = enabled(exact_core_link::plan_uses_scroll_edge);
+    sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
+    sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
+    sources.swift(hooks.transform, "transform/TransformHost");
+    let timing = hooks.transform || hooks.vector_motion;
+    sources.swift(timing, "transform/TransitionTiming");
+    sources.swift(hooks.vector_motion, "vectors/Timing");
+    sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
+}
+
+#[cfg(test)]
+#[path = "geometry_tests.rs"]
+mod geometry_tests;
+
+pub(crate) fn attach_colours(
+    hooks: &mut super::SwiftHooks,
+    plan: &exact_plan::Plan,
+    canvas: bool,
+    reloadable: bool,
+    sources: &mut Vec<PathBuf>,
+) {
+    let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
     if reloadable {
         hooks.vector_colours = crate::build::system_colours::all();
     } else if !canvas {
@@ -1464,19 +1490,4 @@ pub(crate) fn attach_effect_hosts(
     sources.swift(accent, "accent/AccentPaint");
     let moves = enabled(exact_core_link::accent_follows_dial);
     sources.swift(moves, "accent/WindowAccent");
-    hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
-    hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
-    hooks.transform = !canvas && (reloadable || hooks.uses_transform);
-    hooks.scroll_edge = enabled(exact_core_link::plan_uses_scroll_edge);
-    sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
-    sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
-    sources.swift(hooks.transform, "transform/TransformHost");
-    let timing = hooks.transform || hooks.vector_motion;
-    sources.swift(timing, "transform/TransitionTiming");
-    sources.swift(hooks.vector_motion, "vectors/Timing");
-    sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
 }
-
-#[cfg(test)]
-#[path = "geometry_tests.rs"]
-mod geometry_tests;

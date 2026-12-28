@@ -13,7 +13,8 @@
 //! the final link. It refuses `format`, since it does not bind the Markdown editor.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
-//! [Bindings::required_flags].
+//! [Bindings::required_flags]. For a plan with drawings, embed [Bindings::vectors] as
+//! `vectors.bin` and select the vector catalogue in the session archive and scene headers.
 //!
 //! ```
 //! # fn example(plan: &exact_plan::Plan) -> exact_apple_tool::Result<()> {
@@ -54,6 +55,8 @@ pub struct Host {
 pub struct Bindings {
     /// Append these declarations to your bridging header.
     pub header: String,
+    /// The baked UIKit drawings for the bundle, absent when the plan has none.
+    pub vectors: Option<Vec<u8>>,
     /// Compile this file alongside your session view and registry.
     pub swift: String,
     /// Include these C declarations where the gesture bridge sees them.
@@ -388,10 +391,18 @@ impl Host {
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
+        let mut sources = Vec::new();
+        swift_hooks::window_hooks::attach_colours(hooks, plan, false, false, &mut sources);
+        let mut selected = Selected::default();
+        let vectors = selected
+            .vector_data(plan, false, false)
+            .map_err(Failure::check)?;
+        hooks.vectors = vectors.is_some();
         let mut bindings = Bindings {
+            vectors,
             header: String::new(),
             swift: String::from("import UIKit\n"),
-            required_sources: Vec::new(),
+            required_sources: sources,
             required_flags: swift_defines(swift_link::host_defines(hooks, &flags))
                 .chain(swift_defines([
                     (hooks.field && flags.field_change, "FIELD_CHANGE"),
@@ -423,6 +434,7 @@ impl Host {
             gesture_header: link_or(hooks.gestures, GESTURE_BRIDGE_C_HEADER, ""),
         };
         for (selected, flag) in [
+            (hooks.vectors, SWIFT_VECTORS),
             (hooks.images, SWIFT_IMAGES),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
@@ -435,6 +447,29 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        if hooks.vectors {
+            selected.select_vector_features(plan);
+            let uikit = &selected.config.uikit;
+            files.swift(true, "vectors/Host");
+            files.group("vectors/swift", &["VectorRecord", "VectorView"]);
+            files.swift(uikit.vector_gradients, "vectors/swift/VectorGradients");
+            files.swift(hooks.vector_loops, "vectors/swift/VectorLoops");
+            if hooks.vector_motion {
+                files.group("vectors/swift", &["VectorMotion", "VectorDashes"]);
+                files.swift(true, "vectors/Timing");
+                files.swift(true, "transform/TransitionTiming");
+            }
+            let colours = !hooks.vector_colours.is_empty();
+            if colours {
+                *swift += &super::system_colours::swift(&hooks.vector_colours);
+            }
+            bindings.required_flags.extend(swift_defines([
+                (uikit.vector_clips, "VECTOR_CLIPS"),
+                (uikit.vector_gradients, "VECTOR_GRADIENTS"),
+                (hooks.vector_motion, "VECTOR_DASHES"),
+                (colours, "VECTOR_SYSTEM_COLOURS"),
+            ]));
+        }
         files.swift(self.title_sizing, "embedding/TitleSurface");
         files.swift(self.title_sizing, "embedding/TitleFit");
         files.swift(self.title_sizing, "swift/FittingWidth");

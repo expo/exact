@@ -1187,3 +1187,71 @@ fn embedded_keyboard_context_links_the_reader_and_override() {
         .swift
         .contains("override var textInputContextIdentifier"));
 }
+
+#[test]
+fn embedded_colours() {
+    use crate::build::{swift_hooks, system_colours};
+    let drawing = plan(
+        r#"column background-color="AccentColor":
+      dialog id="sheet":
+        text "Details"
+      view background-color="-exact-secondary-grouped-background"
+      svg width=20 height=20:
+        rect width=20 height=20 fill="Canvas""#,
+    );
+    let plain = plan(r##"view background-color="#112233""##);
+    for (plan, painted) in [(&drawing, true), (&plain, false)] {
+        let bindings = host_without("").emit(plan).unwrap();
+        let (mut hooks, mut sources) = Default::default();
+        swift_hooks::window_hooks::attach_effect_hosts(
+            &mut hooks,
+            plan,
+            false,
+            false,
+            &mut sources,
+        );
+        for file in ["AccentPaint.swift", "SystemBackground.swift"] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), painted, "{file}");
+            assert_eq!(
+                bindings
+                    .required_sources
+                    .iter()
+                    .filter(|p| p.ends_with(file))
+                    .count(),
+                usize::from(painted),
+                "{file}"
+            );
+        }
+        for file in [
+            "vectors/Host.swift",
+            "VectorRecord.swift",
+            "VectorView.swift",
+        ] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                painted,
+                "{file}"
+            );
+        }
+        assert_eq!(
+            bindings
+                .required_flags
+                .iter()
+                .any(|s| s == "VECTOR_SYSTEM_COLOURS"),
+            painted
+        );
+        assert_eq!(bindings.vectors.is_some(), painted);
+        if painted {
+            assert_eq!(
+                bindings.vectors.unwrap(),
+                exact_apple_stamp::vectors::bake(plan).unwrap()
+            );
+            assert!(bindings
+                .swift
+                .contains(&system_colours::swift(&hooks.vector_colours)));
+            assert!(bindings
+                .swift
+                .contains(&system_colours::backgrounds(&hooks.background_colours)));
+        }
+    }
+}
