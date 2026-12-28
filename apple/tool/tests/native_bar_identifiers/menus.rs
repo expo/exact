@@ -310,6 +310,31 @@ pub(super) fn link_menu() -> Probe {
     scene.decorated = false
   }
 
+  /// The row that opens a submenu follows the rules of the other rows without a label of its own.
+  @MainActor static func checkSubmenuName(_ host: SessionView, _ scene: Snapshot, _ button: SceneButton) {
+    (scene.binding, scene.decorated, scene.label) = (2, true, "Lake")
+    (scene.opener, scene.alternative, scene.detail) = ("  ", "Folder", "Day trip")
+    let menu = OpenMenu(host, button, button)
+    var shown = menu.items.first as! UIMenu
+    func renamed(_ change: () -> Void) -> Bool {
+      change()
+      let next = menu.refresh(host, shown)
+      defer { shown = next }
+      return next !== shown
+    }
+    check(shown.title == "Lake" && shown.accessibilityLabel == "Folder Lake" && requestsImage(shown),
+          "a submenu lost the name or the request of its symbol")
+    check(renamed { scene.face = ExactSceneButtonFace(image_placement: 1, flags: 256) }
+          && shown.title == "Lake Day trip" && shown.accessibilityLabel == "Folder Lake Day trip",
+          "a submenu lost half of its title")
+    check(renamed { scene.opener = "Lake Day trip" } && shown.accessibilityLabel == nil,
+          "an open submenu kept its old name")
+    check(renamed { (scene.opener, scene.label, scene.detail) = (nil, " ", nil) }
+          && shown.accessibilityLabel == "Folder", "a submenu without a title has a blank in its name")
+    (scene.binding, scene.decorated, scene.face) = (4, false, nil)
+    (scene.opener, scene.label, scene.alternative, scene.detail) = ("Collections", "Lake", nil, "Day trip")
+  }
+
   /// The input ahead of a waiting link menu can change its title. No menu is on screen here, so
   /// a stand-in for `updateVisibleMenu` holds the one that is open.
   @MainActor static func checkLateTitle(_ host: SessionView, _ scene: Snapshot, _ open: () -> UIMenu) {
@@ -376,13 +401,17 @@ pub(super) fn link_menu() -> Probe {
     check(plain.accessibilityLabel == nil, "an empty label suppressed the accessible title")
     scene.label = "Lake"
     scene.authored = nil
-    scene.horizontal = true
+    // The symbol after the texts of a block.
+    scene.face = ExactSceneButtonFace(image_placement: 2)
+    let trailing = firstAction()
+    check(trailing.title == "Lake" && trailing.subtitle == "Day trip", "a trailing symbol joined the two labels")
+    scene.face = ExactSceneButtonFace(image_placement: 2, flags: 256)
     let horizontal = firstAction()
     check(horizontal.title == "Lake Day trip" && horizontal.subtitle == nil,
           "side by side labels became a subtitle")
     let barRow = (barMenuElements(host, 7, host.item).first as! UIMenu).children.first as! UIAction
     check(barRow.title == horizontal.title && barRow.subtitle == nil, "a bar row split one title")
-    scene.horizontal = false
+    scene.face = nil
     let unlabeled = firstAction()
     check(unlabeled.title == "Lake" && unlabeled.subtitle == "Day trip" && unlabeled.accessibilityLabel == nil,
           "a derived name masked the title and subtitle")
@@ -435,6 +464,7 @@ pub(super) fn link_menu() -> Probe {
       let informative = !(alt ?? "").isEmpty
       check(row.accessibilityLabel == (informative ? "\(alt!) \(title) Day trip" : nil),
             "the image lost its alternative")
+      check(requestsImage(row) == informative, "wrong request for the menu symbol")
       #if compiler(>=6.4)
       if #available(iOS 27, *) {
         check(row.preferredImageVisibility == (informative ? .visible : .automatic),
@@ -445,6 +475,14 @@ pub(super) fn link_menu() -> Probe {
       check(firstAction().accessibilityLabel == "Destination", "the image overrode the row name")
       scene.authored = nil
     }
+    (scene.symbol, scene.alternative, scene.label) = ("folder", "Folder", " ")
+    check(firstAction().accessibilityLabel == "Folder Day trip", "a blank text reached the row name")
+    scene.symbolHidden = true
+    let hiddenSymbol = firstAction()
+    check(hiddenSymbol.image != nil && hiddenSymbol.accessibilityLabel == nil && !requestsImage(hiddenSymbol),
+          "a symbol hidden from accessibility named its row")
+    (scene.symbolHidden, scene.alternative) = (false, nil)
+    checkSubmenuName(host, scene, button)
     (scene.symbol, scene.label, scene.checked) = ("star", "Lake", false)
     scene.authored = "Trip"
     scene.detail = nil
@@ -832,7 +870,7 @@ pub(super) fn link_menu() -> Probe {
     .unwrap();
     let swift = repo_root().join("apple/swift");
     prepare(
-        "k-mac-menu-rows",
+        "link_menu",
         &[
             &swift.join("BarMenu.swift"),
             &swift.join("BarSelection.swift"),
@@ -1155,6 +1193,54 @@ pub(super) fn link_menu() -> Probe {
                 anchor: "snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
                 replacement: "$active ? snapshot.text(id) : snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
                 failure: "blank text hid the menu title",
+            },
+            Mutation {
+                file: "MenuLabels.swift",
+                anchor: "(face?.flags ?? 0) & 256 == 0",
+                replacement: "($active ? face?.image_placement != 2 : (face?.flags ?? 0) & 256 == 0)",
+                failure: "a trailing symbol joined the two labels",
+            },
+            Mutation {
+                file: "MenuLabels.swift",
+                anchor: "if texts.count == 2, ",
+                replacement: "if texts.count == 2, $active || ",
+                failure: "side by side labels became a subtitle",
+            },
+            Mutation {
+                file: "MenuLabels.swift",
+                anchor: "!$0.isEmpty",
+                replacement: "($active || !$0.isEmpty)",
+                failure: "a submenu without a title has a blank in its name",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "preferMenuImage(action)",
+                replacement: "if !$active { preferMenuImage(action) }",
+                failure: "wrong request for the menu symbol",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "preferMenuImage(group)",
+                replacement: "if !$active { preferMenuImage(group) }",
+                failure: "a submenu lost the name or the request of its symbol",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "group.accessibilityLabel = menuName",
+                replacement: "group.accessibilityLabel = $active ? nil : menuName",
+                failure: "a submenu lost the name or the request of its symbol",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "a.title == b.title && a.accessibilityLabel == b.accessibilityLabel",
+                replacement: "a.title == b.title && ($active || a.accessibilityLabel == b.accessibilityLabel)",
+                failure: "an open submenu kept its old name",
+            },
+            Mutation {
+                file: "MenuSymbol.swift",
+                anchor: "state & SceneState.hidden == 0",
+                replacement: "($active || state & SceneState.hidden == 0)",
+                failure: "a symbol hidden from accessibility named its row",
             },
             Mutation {
                 file: "ButtonMenu.swift",

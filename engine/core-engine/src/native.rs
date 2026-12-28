@@ -709,6 +709,12 @@ impl Dialogs {
         }
         for (&node, root) in &self.roots {
             let mut lines = Vec::new();
+            let menu = cfg!(exact_host_appkit)
+                && self.parts.get(&node).is_some_and(|(props, _)| {
+                    props
+                        .string(StringProperty::RoleTokens)
+                        .is_some_and(|role| role == "menu")
+                });
             let mut stack: Vec<_> = item_at(node)?.children.iter().copied().rev().collect();
             while let Some(child) = stack.pop() {
                 if self.roots.contains_key(&child) {
@@ -728,9 +734,11 @@ impl Dialogs {
                     || menus.openers.contains_key(&child)
                     || menus.actions.contains(&child)
                     || menus.dialogs.contains(&child)
-                    // A two-line button can lower to a pressable. AppKit still needs the
-                    // action that closes this menu, including its destructive style.
-                    || cfg!(exact_host_appkit) && hides && item.node.kind == Kind::Pressable as u32
+                    // A button with an image or two texts can lower to a pressable. It is
+                    // still a row of its AppKit menu.
+                    || cfg!(exact_host_appkit)
+                        && item.node.kind == Kind::Pressable as u32
+                        && (hides || menu)
                     // A styled button is drawn as a box and is still the alert's action.
                     || matches!(root.kind, 0 | 2)
                         && authored.is_some_and(|(props, pressed)| {

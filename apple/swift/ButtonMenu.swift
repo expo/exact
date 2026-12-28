@@ -235,7 +235,8 @@ private func sameMenuItems(_ a: [UIMenuElement], _ b: [UIMenuElement]) -> Bool {
   a.count == b.count
     && zip(a, b).allSatisfy { a, b in
       if let a = a as? UIMenu, let b = b as? UIMenu {
-        return a.identifier == b.identifier && a.title == b.title
+        return a.identifier == b.identifier
+          && a.title == b.title && a.accessibilityLabel == b.accessibilityLabel
           && sameMenuItems(a.children, b.children)
       }
       guard let a = a as? UIAction, let b = b as? UIAction else { return false }
@@ -370,7 +371,7 @@ func menuElements(
         identifier: UIMenu.Identifier(OpenMenu.submenu + key), children: submenu)
       if !alt.isEmpty {
         preferMenuImage(group)
-        if name.isEmpty { group.accessibilityLabel = alt + " " + title }
+        if name.isEmpty { group.accessibilityLabel = menuName(alt, title) }
       }
       sections[sections.count - 1].items.append(group)
       continue
@@ -408,8 +409,7 @@ func menuElements(
     if !name.isEmpty {
       action.accessibilityLabel = name
     } else if !alt.isEmpty {
-      action.accessibilityLabel = [alt, title, action.subtitle].compactMap { $0 }.joined(
-        separator: " ")
+      action.accessibilityLabel = menuName(alt, title, action.subtitle)
     }
     sections[sections.count - 1].items.append(action)
   }

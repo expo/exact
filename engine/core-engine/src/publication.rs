@@ -586,36 +586,18 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, face);
             }
         }
-        // Menu labels stack in a block. Keep explicit leading placement (1) distinct
-        // from the default (0), even for a button with no image or a custom face.
+        // A menu stacks the two texts of a row unless its author wrote a horizontal direction.
+        // The image placement cannot say so: a block with a trailing symbol has one too.
         #[cfg(exact_native)]
         if self.dialogs
+            && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
             && matches!(kind, Kind::Button | Kind::Pressable)
-            && computed_style.as_deref().is_some_and(|s| {
-                use exact_core::style_ir::{FlexDirection, StylePropId};
-                (s.display == Display::Flex && s.written(StylePropId::DISPLAY)
-                    || s.written(StylePropId::FLEX_DIRECTION))
-                    && matches!(
-                        s.flex_direction,
-                        FlexDirection::Row | FlexDirection::RowReverse
-                    )
-            })
-            && (carried_ref.is_some_and(|set| {
-                set.get(PropId::Popovertargetaction as u16).is_some()
-                    || set.get(PropId::Commandfor as u16).is_some()
-            }) || row.properties.role().is_some_and(|role| {
-                use exact_scene::Role;
-                role == Role::Menuitem as u32
-                    || role == Role::Menuitemcheckbox as u32
-                    || role == Role::Menuitemradio as u32
-            }))
-            && core.reader().child_order(row.id).len() >= 2
+            && computed_style.as_deref().is_some_and(helpers::written_row)
+            && helpers::in_popover(core, row.id)
         {
             let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
             face.node = node;
-            if face.image_placement == 0 {
-                face.image_placement = 1;
-            }
+            face.flags |= 1 << 8;
         }
         #[cfg(not(exact_native))]
         let has_material = carried_ref

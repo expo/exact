@@ -949,12 +949,21 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
           button press=pick("date") popovertarget="m" popovertargetaction="hide" testId="date":
             text "Date"
             text "Newest"
+            image "symbol:sf/calendar" alt=""
         column role="group" aria-labelledby="mine" testId="presets":
           text "Your presets" id="mine"
           button press=pick("any") popovertarget="m" popovertargetaction="hide" testId="any" appearance="none" flex-direction="row":
             image "symbol:sf/folder" alt="Folder"
             text "Any"
             text "folder"
+        button popovertarget="n" testId="more" flex-direction="row":
+          text "Other"
+          text "orders"
+      column id="n" role="menu" popover="auto":
+        button "Size" press=pick("size") popovertarget="n" popovertargetaction="hide"
+      button press=pick("title") testId="outside" flex-direction="row":
+        text "First"
+        text "Second"
 "#;
     for (from, to) in [
         ("action=\"hide\" testId=\"date\"", "action=\"show\""),
@@ -997,14 +1006,14 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
         h.scene.item(any).unwrap().node.kind,
         exact_scene::Kind::Pressable as u32
     );
-    assert_eq!(
-        h.scene
-            .row::<exact_scene::ButtonFace>(any)
-            .unwrap()
-            .0
-            .image_placement,
-        1
-    );
+    // Only a written row joins two texts. The symbol after the texts of a block does not.
+    let horizontal = |h: &mut Host, id: &str| {
+        let node = h.node(id);
+        let face = h.scene.row::<exact_scene::ButtonFace>(node);
+        face.is_some_and(|(face, _)| face.flags & 256 != 0)
+    };
+    assert!(horizontal(&mut h, "any") && horizontal(&mut h, "more"));
+    assert!(!horizontal(&mut h, "outside"));
     for (choice, order) in [("title", 1), ("date", 2), ("any", 0), ("title", 1)] {
         let row = h.node(choice);
         assert_eq!(h.scene.row::<DialogPart>(row).unwrap().0.owner, menu);
@@ -1012,16 +1021,8 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
         h.apply(&Op::Present);
         let opener = h.scene.row::<Invocation>(open).unwrap().0;
         assert_eq!((opener.target, opener.menu_order), (menu, order));
-        let date = h.node("date");
-        assert!(!matches!(
-            h.scene
-                .row::<exact_scene::ButtonFace>(date)
-                .map(|(face, _)| face.image_placement),
-            Some(1 | 2)
-        ));
-        let title = h.node("title");
-        let face = h.scene.row::<exact_scene::ButtonFace>(title).unwrap().0;
-        assert_eq!(face.image_placement, if choice == "date" { 3 } else { 1 });
+        assert!(!horizontal(&mut h, "date"));
+        assert_eq!(horizontal(&mut h, "title"), choice != "date");
         assert_eq!(h.scene.name(menu), Some(format!("Sorting by {choice}")));
         assert_eq!(h.scene.name(open).as_deref(), Some("Sort"));
     }

@@ -1135,17 +1135,23 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }
-    let images =
-        selected.archive_plan.images && (selected.collects_menu_rows() || selected.status_items);
-    swift_sources!(swift; images => [
-        include_str!("../../../apple/scene/MenuImage.swift"),
-        include_str!("../swift/MenuSymbol.swift")
-    ] else "@inline(__always) func preferMenuImage(_ item: NSMenuItem, informative: Bool) {}\n");
-    if selected.collects_menu_rows() {
-        swift.push_str(include_str!("../../../apple/scene/MenuLabels.swift"));
-        if !images {
-            swift.push_str("func macRowSymbol(_ snapshot: Snapshot, _ id: UInt32) -> (NSImage?, String) { (nil, \"\") }\n");
-        }
+    let rows = selected.collects_menu_rows();
+    let images = selected.archive_plan.images;
+    swift_sources! { swift;
+        images && (rows || selected.status_items) => [include_str!("../swift/MenuSymbol.swift")];
+        rows && images => [include_str!("../../../apple/scene/MenuImage.swift")];
+        rows && !images => ["func macRowSymbol(_ snapshot: Snapshot, _ id: UInt32) -> (NSImage?, String) { (nil, \"\") }\n\
+             @inline(__always) func preferMenuImage(_ item: NSMenuItem, informative: Bool) {}\n"];
+        rows => [
+            include_str!("../../../apple/scene/MenuLabels.swift"),
+            include_str!("../swift/MenuRow.swift")
+        ] else r#"struct MacMenuRow {
+  let title: String
+  let nodeId: UInt32
+  let enabled, destructive, checked: Bool
+  @inline(__always) func item(_: Selector) -> NSMenuItem { NSMenuItem() }
+}
+"#;
     }
     hooks! { swift, selected.collects_menu_rows();
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
@@ -1175,16 +1181,16 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
       continue
     }
     guard part?.part == 4 || role == .menuitem || role == .menuitemcheckbox || role == .menuitemradio else { continue }
-    let name = snapshot.name(sub)
+    let name = snapshot.name(sub).trimmingCharacters(in: .whitespacesAndNewlines)
     let fallback = name.isEmpty ? snapshot.text(sub) : name
     let (title, subtitle) = menuLabels(snapshot, sub, fallback: fallback, hidden: snapshot.displayNone)
-    let label = (snapshot.row(sub, .label) as ExactSceneLabel?) == nil ? "" : name
     let (image, alt) = macRowSymbol(snapshot, sub)
-    let full = [alt, title, subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+    let labelled = !name.isEmpty && (snapshot.row(sub, .label) as ExactSceneLabel?) != nil
+    let label = labelled ? name : menuName(alt, title, subtitle)
     let authored: ExactSceneAuthored? = snapshot.row(sub, .authored)
     items.append(MacMenuRow(
       title: title.isEmpty ? "Action" : title, subtitle: subtitle,
-      label: label.isEmpty ? (full.isEmpty ? nil : full) : label,
+      label: label.isEmpty ? nil : label,
       image: image, informative: !alt.isEmpty, nodeId: sub,
       enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
       destructive: (part?.style ?? 0) == 2,

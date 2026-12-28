@@ -50,6 +50,10 @@ component App:
         hr
         button press=pin popovertarget="tools" popovertargetaction="hide" testId="favorite" disabled=muted:
           text "Pin message"
+        button press=pin popovertarget="tools" popovertargetaction="hide":
+          text "Archive"
+          text "Personal"
+          image "symbol:sf/folder" alt="Folder"
         button press=bringBack popovertarget="tools" popovertargetaction="hide":
           text "Show window"
       button press=putAway testId="hide":

@@ -10,12 +10,12 @@ func menuLabels(_ snapshot: Snapshot, _ child: UInt32, fallback: String, hidden:
     let value = snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)
     if !value.isEmpty { texts.append(value) }
   }
-  guard texts.count == 2 else {
-    return (texts.isEmpty ? fallback : texts.joined(separator: " "), nil)
-  }
   let face: ExactSceneButtonFace? = snapshot.row(child, .buttonface)
-  if face?.image_placement == 1 || face?.image_placement == 2 {
-    return (texts.joined(separator: " "), nil)
-  }
-  return (texts[0], texts[1])
+  if texts.count == 2, (face?.flags ?? 0) & 256 == 0 { return (texts[0], texts[1]) }
+  return (texts.isEmpty ? fallback : texts.joined(separator: " "), nil)
+}
+
+/// The accessible name of a row without a label of its own.
+func menuName(_ parts: String?...) -> String {
+  parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
 }

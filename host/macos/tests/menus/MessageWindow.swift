@@ -68,6 +68,35 @@ extension ExactMacAppDelegate {
       #endif
     }
     checkLater("Today", stacked: true, informative: true)
+    let captions: [(title: String, subtitle: String?, label: String, informative: Bool)] = [
+      ("Note", "Today", "Memo Note Today", true),
+      ("Soon Monday", nil, "Soon Monday", false),
+      ("By role", nil, "By role", false),
+      ("Shown", nil, "Named", true),
+      ("Blank", nil, "Star Blank", true),
+      ("Other days", nil, "Folder Other days", true),
+    ]
+    let others = more.submenu!.items.dropFirst()
+    keys.check(others.count == captions.count, "wrong reminder rows \(others.map(\.title))")
+    for (item, row) in zip(others, captions) {
+      if #available(macOS 14.4, *) {
+        keys.check(
+          item.title == row.title && item.subtitle == row.subtitle,
+          "caption \(item.title), \(item.subtitle ?? "-") instead of \(row)")
+      }
+      keys.check(
+        item.accessibilityLabel() == row.label,
+        "label \(item.accessibilityLabel() ?? "-") instead of \(row)")
+      keys.check((item.image == nil) == (row.title == "By role"), "wrong symbol on \(row)")
+      #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+          keys.check(
+            item.preferredImageVisibility == (row.informative ? .visible : .automatic),
+            "wrong symbol visibility on \(row)")
+        }
+      #endif
+    }
+    keys.check(others.last?.submenu?.items.map(\.title) == ["Friday"], "lost the deep submenu")
     keys.check(command("o", 31) && result() == "later", "nested shortcut failed")
     keys.send("i", [])
     keys.check(result() == "keep", "printable i gave \(String(describing: result()))")

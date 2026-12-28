@@ -22,7 +22,7 @@ final class SceneButton: UIButton {
 enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2, nativeContextMenu: UInt32 = 4 }
 enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2, hidden: UInt32 = 4 }
 enum Event { case activate, contextmenu }
-struct ExactSceneButtonFace { var image_placement: UInt32 }
+struct ExactSceneButtonFace { var image_placement: UInt32, flags: UInt32 = 0 }
 struct ExactSceneLabel {}
 struct ExactSceneHref {}
 let barMenuTap: UInt32 = 1 << 30
@@ -65,6 +65,9 @@ final class Snapshot {
   var detail: String?
   var symbol = "star"
   var alternative: String?
+  var symbolHidden = false
+  /// The label of the row that opens the submenu.
+  var opener: String? = "Collections"
   /// The row that opens the submenu has a symbol and `detail` too.
   var decorated = false
   var title: String?
@@ -107,7 +110,7 @@ final class Snapshot {
   func explicitLabel(_ id: UInt32) -> String? {
     switch id {
     case 2, 4: return title
-    case 3: return "Collections"
+    case 3: return opener
     case 14: return alternative
     case 20: return "Library"
     default: return authored
@@ -121,10 +124,10 @@ final class Snapshot {
     !inert(id) && node(id)?.generation == generation
   }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
-  var horizontal = false
+  var face: ExactSceneButtonFace?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
-    case .buttonface: return horizontal ? ExactSceneButtonFace(image_placement: 1) as? T : nil
+    case .buttonface: return face as? T
     case .invocation:
       if id == 7 || id == 10 { return ExactSceneInvocation(target: binding, menu_order: order) as? T }
       if id == 3, let submenu { return ExactSceneInvocation(target: submenu) as? T }
@@ -140,6 +143,7 @@ final class Snapshot {
     case .dialogpart: return id == 4 ? nil : ExactSceneDialogPart(owner: id == 3 ? 2 : 4) as? T
     case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
     case .authored:
+      if id == 14 && symbolHidden { return ExactSceneAuthored(state: SceneState.hidden) as? T }
       let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0
       return ExactSceneAuthored(state: state) as? T
     }
@@ -200,3 +204,13 @@ extension SessionView {
     UIImage(systemName: source)
   }
 }
+
+/// Records the request, which UIKit has a property for only from version 27.
+@MainActor func preferMenuImage(_ item: UIMenuElement) {
+  objc_setAssociatedObject(item, imageRequest, true, .OBJC_ASSOCIATION_RETAIN)
+  preferMenuImage(item, informative: true)
+}
+@MainActor func requestsImage(_ item: UIMenuElement) -> Bool {
+  objc_getAssociatedObject(item, imageRequest) != nil
+}
+private let imageRequest = unsafeBitCast(Snapshot.self, to: UnsafeRawPointer.self)

@@ -36,13 +36,19 @@ extension ExactMacAppDelegate {
       )
     }
     guard let initial = tools.menu,
-      initial.items.map(\.title) == ["Mute", "", "Pin message", "Show window"],
+      initial.items.map(\.title) == ["Mute", "", "Pin message", "Archive", "Show window"],
       initial.items[1].isSeparatorItem, initial.items[0].state == .off, initial.items[2].isEnabled
     else {
       fatalError(
         "status menu \(String(describing:tools.menu?.items)) rows \(collectAppContextMenuItems(scene,find("tools")))"
       )
     }
+    let archive = initial.items[3]
+    precondition(archive.image != nil && archive.accessibilityLabel() == "Folder Archive Personal")
+    if #available(macOS 14.4, *) { precondition(archive.subtitle == "Personal") }
+    #if compiler(>=6.4)
+      if #available(macOS 27, *) { precondition(archive.preferredImageVisibility == .visible) }
+    #endif
     window.performClose(nil)
     guard !applicationShouldTerminateAfterLastWindowClosed(NSApp), !host.retired, !window.isVisible,
       let action = direct.action, let target = direct.target,
