@@ -40,7 +40,7 @@ pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
     ios_calls_requested, ios_entitlements, mounts_routes, refused_background_modes,
     requests_background_audio, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
-    LAUNCH,
+    LAUNCH, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -878,8 +878,10 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG)
-        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
+            matches!(target, "ios" | "android")
+        }
+        (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
@@ -996,9 +998,13 @@ pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
 }
 
 /// The Swift files of `@exact/clipboard` that only some calls of a slice need, with those calls.
-const CLIPBOARD_FILES: [(&str, &[&str]); 5] = [
+const CLIPBOARD_FILES: [(&str, &[&str]); 6] = [
     ("swift/ReadText.swift", &[clipboard::READ_TEXT]),
-    ("swift/Sanitizer.swift", &[clipboard::WRITE_HTML]),
+    (
+        "swift/Sanitizer.swift",
+        &[clipboard::WRITE_HTML, clipboard::WRITE_PNG],
+    ),
+    ("swift/WritePng.swift", &[clipboard::WRITE_PNG]),
     (
         "swift/Write.swift",
         &[

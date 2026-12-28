@@ -404,12 +404,11 @@ fn selected_release(
         let (unit, files) = Workspace::read_inputs(&app, id, &[target])?;
         check_operation_modes(plan, &unit.schema)?;
         if target.is_apple() {
-            let sdk = app
-                .join("modules")
-                .join(slug(id)?)
-                .join(target.as_str())
-                .join("SDK");
-            uses_swift_sdk |= files.iter().any(|file| file.starts_with(&sdk));
+            let root = app.join("modules").join(slug(id)?);
+            uses_swift_sdk |= [target.as_str(), "apple"].iter().any(|folder| {
+                let sdk = root.join(folder).join("SDK");
+                files.iter().any(|file| file.starts_with(&sdk))
+            });
         }
         let pkg = id.to_string();
         let library = if rust::selected(&unit.schema, target) {
@@ -490,8 +489,8 @@ fn selected_release(
     };
     let mut result =
         solve_closure(&schemas.iter().collect::<Vec<_>>(), &plan).map_err(|e| e[0].to_string())?;
-    if target == Target::Ios {
-        check_ios_background(&manifest, &result.grants)?;
+    if target.is_apple() {
+        apple::check_apple_grants(&manifest, &result.grants, target)?;
     }
     let surface = result
         .artifact_surfaces
@@ -554,8 +553,8 @@ pub fn release_record(
         }
         let manifest = read_manifest(app)?;
         let mut fixed = !info_keys(&manifest, target)?.is_empty() || !routes(&manifest)?.is_empty();
+        apple::check_apple_grants(&manifest, &BTreeSet::new(), target)?;
         if target == Target::Ios {
-            check_ios_background(&manifest, &BTreeSet::new())?;
             fixed |= ios_background_audio(&manifest, [], plays_media(plan))?;
         }
         // An update cannot change what the build fixed, so that needs a record too.

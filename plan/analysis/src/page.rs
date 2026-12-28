@@ -2,8 +2,8 @@
 pub use exact_plan::page::*;
 use exact_plan::{bytecode::Instruction, Opcode, Plan, StrId};
 
-/// Whether `ops[at]` is a `share`, for a mutation or not, or a sound command that never runs on `host`: an `if` around it
-/// tests an `exactPage()` field that has one value there.
+/// Whether `ops[at]` is a `share`, for a mutation or not, a `showFile` or a sound command that never runs on `host`: an
+/// `if` around it tests an `exactPage()` field that has one value there.
 pub fn skips_command(plan: &Plan, ops: &[Instruction], at: usize, host: &str) -> bool {
     skips_with_file_sharing(plan, ops, at, host, host == "web")
 }
@@ -21,7 +21,7 @@ pub fn skips_with_file_sharing(
     let skipped = match op.op {
         Opcode::Command => {
             let name = plan.str(StrId(op.args[0] as u32));
-            name == "share" || exact_plan::SOUND_COMMANDS.contains(&name)
+            matches!(name, "share" | "showFile") || exact_plan::SOUND_COMMANDS.contains(&name)
         }
         Opcode::Send => plan.str(StrId(op.args[1] as u32)) == exact_plan::SHARE_SEND,
         _ => false,

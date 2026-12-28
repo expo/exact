@@ -172,23 +172,19 @@ pub(super) fn solve_simple_flex(
         }
     }
     let height = c_inner[1].map(|_| Definite(c_definite[1]));
-    let mut lines = LineBreaks::Keep;
+    let mut lines_break = false;
     if s.flex_wrap == FlexWrap::Wrap && a == 1 {
         cold_path();
         if !height_sets_lines(tree, info, bounds.size[1], height) {
             cold.note_misfit(node);
             return None;
         }
-        if c_inner[0].is_some() {
-            lines = LineBreaks::Fit;
-        } else if s.gap[1].reads_basis(calc) {
-            // The gap counts only at a definite height.
-            lines = LineBreaks::Break;
-        }
+        // The gap counts only at a definite height.
+        lines_break = c_inner[0].is_none() && s.gap[1].reads_basis(calc);
     }
     if bounds.max[1].is_some() && !c_definite[1] && holds_wrapping_column(tree, ctx.arena, node) {
         // The maximum can leave a column inside less than its content's height.
-        lines = LineBreaks::Break;
+        lines_break = true;
     }
     let col_max_content = a == 1
         && c_inner[0].is_none()
@@ -241,7 +237,7 @@ pub(super) fn solve_simple_flex(
         abs_count,
         reads_height: info.hints.intrinsic_depends_on_block != 0,
         has_image,
-        lines,
+        lines_break,
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {

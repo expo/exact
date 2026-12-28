@@ -298,7 +298,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("-exact-lift-shape", "a draggable link"),
     ("-exact-lift-background", "a draggable link"),
     ("draggable", "`link` with `href` and `dataTransfer`"),
-    ("dataTransfer", "`link` with `href` and `draggable`"),
+    ("dataTransfer", "`link` with `href` and `draggable`, or a macOS `reorderFor` grip"),
     ("dragstart", "a draggable `link` with `dataTransfer`"),
     ("dragend", "a draggable `link` with `dataTransfer`"),
     (crate::media::VIDEO_POLICY, "`video`"),

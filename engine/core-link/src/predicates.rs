@@ -453,18 +453,28 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
     })
 }
 
-/// The system colours that backgrounds name, each one plus its role in the schema. Where state
+/// The system colours that text and boxes name, each one plus its role in the schema. Where state
 /// decides, these are the tokens of the design and the names in the expression. A role that the
 /// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
     use crate::style::{parse_with_roles, Roles};
-    use exact_core_plan::{guarded_forms, literal_value, paint::PaintValue, Declaration::Paint};
+    use exact_core_plan::{guarded_forms, literal_value};
     use exact_kernel_style::style::roles;
     let read = |p: &Plan, b: &BindingsRow, v: &Value| parse_with_roles(p, b, v, Roles::Scene);
     let _batch = crate::style::theme_batch::enter(p);
     let mut found = Vec::new();
     for b in p.bindings.iter() {
-        if !b.is_style(StyleId::BackgroundColor) {
+        if !matches!(
+            b.style_id(),
+            Some(
+                StyleId::BackgroundColor
+                    | StyleId::TextColor
+                    | StyleId::BorderColorTop
+                    | StyleId::BorderColorRight
+                    | StyleId::BorderColorBottom
+                    | StyleId::BorderColorLeft
+            )
+        ) {
             continue;
         }
         if let Some(v) = literal_value(p, &b) {
@@ -481,20 +491,32 @@ pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
             crate::style::open_roles(p, &b, read, &mut fallback, false);
         }
     }
-    let role = |declaration: &crate::Declaration| match declaration {
-        Paint(op) => match op.value {
-            PaintValue::Role(role) => Some(role),
-            _ => None,
-        },
-        _ => None,
-    };
     let system = |&role: &u8| {
         roles::role_of(role - 1).is_some_and(|row| {
             !row.ios.starts_with('@') && crate::style::fixed_role_pair(p, row.name).is_none()
         })
     };
-    let found = found.iter().flat_map(crate::Declaration::in_modes);
-    found.filter_map(role).filter(system).collect()
+    let mut colours = std::collections::BTreeSet::new();
+    for declaration in found.iter().flat_map(crate::Declaration::in_modes) {
+        #[cfg(exact_theme_modes)]
+        if let crate::Declaration::Set(crate::StyleValue::ModeColor(row, true)) = declaration {
+            let row = &p.theme[usize::from(*row) - 1];
+            use exact_core_plan::modes::{slices, INK};
+            for name in slices(p, row) {
+                if let Some(role) = read(p, &INK, &Value::str(name))
+                    .as_ref()
+                    .and_then(crate::style_entries::colour_role)
+                    .filter(system)
+                {
+                    colours.insert(role);
+                }
+            }
+        }
+        if let Some(role) = crate::style_entries::colour_role(declaration).filter(system) {
+            colours.insert(role);
+        }
+    }
+    colours
 }
 
 fn each_expanded(p: &Plan, b: &BindingsRow, value: &Value, check: impl Fn(&Value) -> bool) -> bool {

@@ -628,6 +628,7 @@ fn reorder_releases_lend_one_complete_payload_without_allocating() {
     for extra in [0, 1] {
         let pad = "a".repeat(REORDER_DROP_MAX_PAYLOAD_BYTES - escaped.len() + extra);
         let kind = GestureCommitKind::ReorderDrop(Box::new(ReorderDropCommit {
+            copy: false,
             item_key: format!("{pad}é\"\\\u{08}\u{0c}\n\r\t\u{01}"),
             before_key: None,
             from_list_id: "L".into(),
