@@ -216,6 +216,45 @@ fn a_wrapping_column_keeps_the_lines_by_its_ratio_in_a_row() {
     );
 }
 
+/// A percentage gap between an item's lines follows the height by the item's ratio, 13⅓px here. The
+/// item keeps it where it is already as high as the row gets, at a percentage width too if the row
+/// has a given width. Both browsers lay it out so.
+#[test]
+fn an_item_keeps_the_gap_by_its_ratio_in_a_row() {
+    let of_height = |height| {
+        let mut s = style(Display::Block);
+        s.size[1] = px(height);
+        node(s, vec![])
+    };
+    let mut item = flex(FlexDirection::Column);
+    item.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    item.gap[1] = LengthValue::Percent(0.1);
+    let last = |around: &BoxStyle, row: &BoxStyle, item: &BoxStyle| {
+        let boxes_in = vec![of_height(0.), of_height(50.)];
+        let row = node(row.clone(), vec![node(item.clone(), boxes_in)]);
+        let mut page = style(Display::Block);
+        page.size[0] = px(80.);
+        let root = node(page, vec![node(around.clone(), vec![row])]);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        *general.last().unwrap()
+    };
+    let [column, row] = [FlexDirection::Column, FlexDirection::Row].map(flex);
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(80.))];
+    let kept = [0., 1.328125, 40., 50.];
+    for width in [px(40.), LengthValue::Percent(0.5)] {
+        item.size[0] = width;
+        for around in [&style(Display::Block), &grid, &column] {
+            assert_eq!(last(around, &row, &item), kept);
+        }
+    }
+    let mut low = row.clone();
+    low.size[1] = px(30.);
+    assert_eq!(last(&column, &low, &item), [0., 3., 40., 27.]);
+}
+
 /// A row lays an item with a ratio out again at the row's height only if a box in the item reads
 /// that height. An edit that takes the last reader away tells the row, though the item keeps its
 /// size.
