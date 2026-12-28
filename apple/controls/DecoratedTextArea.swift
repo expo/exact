@@ -4,12 +4,6 @@ import UIKit
   (area as? DecoratedTextArea)?.edited()
 }
 
-extension SessionView {
-  func retireDecorations(_ input: TextInputView) {
-    (input as? DecoratedTextArea)?.stopObservingComposition()
-  }
-}
-
 /// TextKit discards rendering attributes as it lays out edited fragments.
 /// Restore paint there without editing the backing string or typing attributes.
 class DecoratedTextArea: DecoratedTextAreaBase {
@@ -38,7 +32,7 @@ class DecoratedTextArea: DecoratedTextAreaBase {
 
   deinit { composition.map(CFRunLoopObserverInvalidate) }
 
-  fileprivate func stopObservingComposition() {
+  func stopObservingComposition() {
     composition.map(CFRunLoopObserverInvalidate)
     composition = nil
   }
@@ -61,7 +55,11 @@ class DecoratedTextArea: DecoratedTextAreaBase {
       let host = textInputHost, let scene = host.snapshot, let id = UInt32(exactly: tag),
       host.views[id] === self
     else { return }
+    let wire = stringBytes {
+      exact_snapshot_side_text(scene.raw, SceneTable.fielddecorations.rawValue, UInt64(id), $0)
+    }
     if markedTextRange != nil {
+      guard !spans.isEmpty || !wire.isEmpty else { return }
       clearDecorations(layout)
       // A same-text commit can skip both the edit and selection callbacks.
       composition = CFRunLoopObserverCreateWithHandler(
@@ -74,9 +72,6 @@ class DecoratedTextArea: DecoratedTextAreaBase {
       CFRunLoopAddObserver(CFRunLoopGetMain(), composition, .commonModes)
       return
     }
-    let wire = stringBytes {
-      exact_snapshot_side_text(scene.raw, SceneTable.fielddecorations.rawValue, UInt64(id), $0)
-    }
     defer { textChanged = false }
     if wire == appliedWire {
       guard textChanged, !spans.isEmpty else { return }
@@ -84,18 +79,13 @@ class DecoratedTextArea: DecoratedTextAreaBase {
       paint(layout, in: nil)
       return
     }
-    let width = MemoryLayout<ExactSceneFieldSpan>.stride
-    guard let data = Data(base64Encoded: wire), data.count.isMultiple(of: width) else {
+    guard let decoded = fieldSpans(wire) else {
       host.refuse("Invalid field decoration spans")
       return
     }
     clearDecorations(layout)
     appliedWire = wire
-    spans = data.withUnsafeBytes { bytes in
-      stride(from: 0, to: bytes.count, by: width).map {
-        bytes.loadUnaligned(fromByteOffset: $0, as: ExactSceneFieldSpan.self)
-      }
-    }
+    spans = decoded
     if !installed {
       installed = true
       let validate = layout.renderingAttributesValidator
@@ -107,39 +97,8 @@ class DecoratedTextArea: DecoratedTextAreaBase {
     paint(layout, in: nil)
   }
 
-  private func range(_ span: ExactSceneFieldSpan, _ layout: NSTextLayoutManager) -> NSTextRange? {
-    let end = min(Int(span.end), textStorage.length)
-    guard Int(span.start) < end, let content = layout.textContentManager,
-      let a = content.location(content.documentRange.location, offsetBy: Int(span.start)),
-      let b = content.location(content.documentRange.location, offsetBy: end)
-    else { return nil }
-    return NSTextRange(location: a, end: b)
-  }
-
   private func paint(_ layout: NSTextLayoutManager, in fragment: NSTextRange?) {
     guard markedTextRange == nil else { return }
-    for span in spans {
-      guard var range = range(span, layout) else { continue }
-      if let fragment {
-        guard let part = range.intersection(fragment) else { continue }
-        range = part
-      }
-      if span.flags & 1 != 0 {
-        layout.addRenderingAttribute(
-          .foregroundColor, value: controlColour(span.light, span.dark), for: range)
-      }
-      if span.flags & 2 != 0 {
-        let background = controlColour(span.background_light, span.background_dark)
-        layout.addRenderingAttribute(.backgroundColor, value: background, for: range)
-      }
-      if span.flags & 8 != 0 {
-        layout.addRenderingAttribute(
-          .underlineStyle, value: NSUnderlineStyle.single.rawValue, for: range)
-      }
-      if span.flags & 16 != 0 {
-        layout.addRenderingAttribute(
-          .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, for: range)
-      }
-    }
+    layout.paintField(spans, textStorage.length, fragment, controlColour)
   }
 }

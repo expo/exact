@@ -383,6 +383,16 @@ pub(super) fn plan_refusals(
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
     }
+    if is_origin {
+        out.extend(
+            exact_apple_stamp::classify::unlinked_field_decorations(plan)
+                .map(|(key, message)| keyed(key, message)),
+        );
+    } else if let Err(message) =
+        exact_core_link::check_decorations(plan, exact_core_plan::AdmissionHost::AppKit)
+    {
+        out.push(keyed("prop.decorations", message));
+    }
     let atoms = if is_origin {
         exact_apple_stamp::classify::unlinked_atom_faces(plan)
     } else {

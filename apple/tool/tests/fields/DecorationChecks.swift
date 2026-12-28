@@ -6,6 +6,7 @@ import UIKit
   private var failures: [String] = []
   private var stage = 0
   private var attempts = 0
+  private var lineStep = 0
   private var committed = false
   private let stages: [(text: String, paint: Range<Int>, caret: Int?)] = [
     ("hi @sam", 3..<7, nil),
@@ -39,8 +40,10 @@ import UIKit
     attempts += 1
     let expected = stages[stage]
     guard let host, host.acknowledgement == nil,
-      let area = host.views.values.compactMap({ $0 as? DecoratedTextArea }).first,
-      area.text == expected.text, host.fieldValues[UInt32(area.tag)] == expected.text,
+      let area = host.views.values.compactMap({ $0 as? DecoratedTextArea }).first(where: {
+        $0.text == expected.text
+      }),
+      host.fieldValues[UInt32(area.tag)] == expected.text,
       host.dirtyFields[UInt32(area.tag)] == nil
     else {
       if attempts == 80 {
@@ -72,6 +75,10 @@ import UIKit
     }
     switch stage {
     case 0:
+      if lineStep < 4 {
+        checkLine(host)
+        return
+      }
       let ink = firstInk(area)
       host.controlFace(UInt32(area.tag))
       if ink == nil || firstInk(area) !== ink { failures.append("repainted unchanged spans") }
@@ -152,6 +159,86 @@ import UIKit
       return
     }
     stage += 1
+    attempts = 0
+    later()
+  }
+
+  private func checkLine(_ host: SessionView) {
+    guard let line = host.views.values.compactMap({ $0 as? UITextField }).first
+    else {
+      failures.append("missing line or plain editor")
+      finish()
+      return
+    }
+    let expected = ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @あam"][lineStep]
+    let id = UInt32(line.tag)
+    guard host.fieldValues[id] == expected, line.text == expected, host.dirtyFields[id] == nil
+    else {
+      if attempts >= 80 {
+        failures.append("line step \(lineStep) got \(line.text ?? "")")
+        finish()
+      } else {
+        later()
+      }
+      return
+    }
+    let ink = controlColour(0xd520_52ff, 0xff85_adff).resolvedColor(with: line.traitCollection)
+    for index in 0..<expected.utf16.count {
+      let attributes = line.attributedText!.attributes(at: index, effectiveRange: nil)
+      let color = (attributes[.foregroundColor] as? UIColor)?.resolvedColor(
+        with: line.traitCollection)
+      if (color == ink) != (index >= 3) || (attributes[.backgroundColor] != nil) != (index == 3) {
+        failures.append("line step \(lineStep) paint at \(index)")
+      }
+    }
+    switch lineStep {
+    case 0:
+      guard
+        let plain = host.views.values.compactMap({ $0 as? DecoratedTextArea }).first(where: {
+          $0.text == "plain"
+        })
+      else {
+        failures.append("missing plain field")
+        finish()
+        return
+      }
+      plain.becomeFirstResponder()
+      plain.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+      host.controlFace(UInt32(plain.tag))
+      if plain.markedTextRange == nil || plain.composition != nil {
+        failures.append("plain composition")
+      }
+      plain.unmarkText()
+      line.becomeFirstResponder()
+      line.selectedTextRange = line.textInputRange(NSRange(location: 7, length: 0))
+      line.insertText("7")
+    case 1:
+      if line.textInputSelection != NSRange(location: 8, length: 0) {
+        failures.append("line caret")
+      }
+      let selection = NSRange(location: 3, length: 2)
+      line.selectedTextRange = line.textInputRange(selection)
+      host.controlFace(id)
+      line.copy(nil)
+      if line.textInputSelection != selection || UIPasteboard.general.string != "@s"
+        || UIPasteboard.general.types.contains(where: { $0 == "public.rtf" || $0 == "public.html" })
+      {
+        failures.append("line selection or copy")
+      }
+      line.undoManager?.undo()
+    case 2:
+      line.selectedTextRange = line.textInputRange(NSRange(location: 4, length: 1))
+      line.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+      host.controlFace(id)
+      if line.markedTextRange == nil { failures.append("line lost composition") }
+      line.unmarkText()
+    default:
+      if line.textInputSelection != NSRange(location: 5, length: 0) {
+        failures.append("commit caret")
+      }
+      line.resignFirstResponder()
+    }
+    lineStep += 1
     attempts = 0
     later()
   }

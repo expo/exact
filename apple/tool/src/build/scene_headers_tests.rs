@@ -459,29 +459,45 @@ fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
         .map(|line| line.split(" decorations=").next().unwrap())
         .collect::<Vec<_>>()
         .join("\n");
-    for (text, decorated) in [(plain.as_str(), false), (source, true)] {
+    let input = source.replace("textarea", "input");
+    for (text, decorated) in [
+        (plain.as_str(), false),
+        (source, true),
+        (input.as_str(), true),
+    ] {
         let plan = contract::compile(text).unwrap();
         assert_eq!(!plan.theme.is_empty(), decorated);
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
-        assert_eq!(own.config.uikit.field_decorations, decorated);
+        assert_eq!(own.config.field_decorations, decorated);
         let mut hooks = SwiftHooks {
             field: true,
-            textarea: true,
-            field_decorations: own.config.uikit.field_decorations,
+            textarea: crate::selection::textarea(&plan),
+            field_decorations: own.config.field_decorations,
             ..Default::default()
         };
         let mut sources = Vec::new();
         hooks.select_editors(false, false, &mut sources);
         let mut links = String::new();
         hooks.emit(&mut links);
-        assert_eq!(links.contains("DecoratedTextArea"), decorated);
+        assert_eq!(
+            links.contains("DecoratedTextArea"),
+            decorated && hooks.textarea
+        );
+        assert_eq!(links.contains("UITextField)?.applyDecorations"), decorated);
+        for name in ["FieldSpans.swift", "DecoratedField.swift"] {
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with(name)),
+                decorated,
+                "{name}"
+            );
+        }
         assert_eq!(
             sources
                 .iter()
                 .any(|s| s.ends_with("DecoratedTextArea.swift")),
-            decorated
+            decorated && hooks.textarea
         );
         own.config.catalogue = "rust-native".into();
         own.config.target = "aarch64-apple-ios".into();

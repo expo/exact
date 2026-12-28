@@ -45,7 +45,7 @@ impl SwiftHooks {
             "accent/CaretColour",
         );
         let textarea = self.field && enabled(selection::textarea);
-        self.field_decorations = config.uikit.field_decorations;
+        self.field_decorations = config.field_decorations;
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
             let pads_runs = enabled(exact_core_plan::pads_runs);
