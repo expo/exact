@@ -91,9 +91,11 @@ final class Surface: KeyBox {
   override var isFirstResponder: Bool { typing }
 }
 final class Key: UIKey {
-  override var keyCode: UIKeyboardHIDUsage { .keyboardA }
-  override var characters: String { "a" }
-  override var charactersIgnoringModifiers: String { "a" }
+  var usage = UIKeyboardHIDUsage.keyboardA
+  var typed = "a"
+  override var keyCode: UIKeyboardHIDUsage { usage }
+  override var characters: String { typed }
+  override var charactersIgnoringModifiers: String { typed }
   override var modifierFlags: UIKeyModifierFlags { modifiers }
 }
 nonisolated(unsafe) var modifiers: UIKeyModifierFlags = []
@@ -124,6 +126,18 @@ struct Repeat {
   }
 
   static func main() {
+    let key = Key()
+    for (hid, typed, expected) in [
+      (0x1e, "1", "1\nDigit1"), (0x59, "1", "1\nNumpad1"), (0x62, "0", "0\nNumpad0"),
+      (0x28, "\r", "Enter\nEnter"), (0x58, "\r", "Enter\nNumpadEnter"),
+      (0x57, "+", "+\nNumpadAdd"), (0x63, ",", ",\nNumpadDecimal"),
+    ] as [(UIKeyboardHIDUsage.RawValue, String, String)] {
+      key.usage = UIKeyboardHIDUsage(rawValue: hid)!
+      key.typed = typed
+      let payload = keyboardPayload(key, repeated: false, composing: false)
+      check(payload == "\(expected)\nfalse\nfalse", "HID \(hid): \(payload)")
+    }
+
     let first = "a KeyA false false"
     let again = "a KeyA true false"
     func ends(_ message: String, _ stop: (Surface, Set<UIPress>) -> Void) {

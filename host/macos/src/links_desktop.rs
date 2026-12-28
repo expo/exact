@@ -456,6 +456,11 @@ struct NativeGradient {
             include_str!("../../../apple/excerpt/Excerpt.swift")
         } else {
             include_str!("../../../apple/excerpt/Plain.swift")
+        },
+        if selected.archive_plan.share_preview {
+            include_str!("../../../apple/share-preview/Preview.swift")
+        } else {
+            include_str!("../../../apple/share-preview/None.swift")
         }
     ] else r#"
 struct MacShare {
