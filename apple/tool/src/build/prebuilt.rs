@@ -767,7 +767,7 @@ pub(super) fn stamp_with<'a>(
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;
-    super::stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
+    super::stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
     publication::stage_font_stacks(&bundle, &plan)?;
     if kind.draws() {
         fs::write(
