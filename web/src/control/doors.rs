@@ -210,6 +210,10 @@ pub(crate) fn cold_doors(
                         "/*control.point*/",
                         &crate::active::events::hold_point(cold.press_point),
                     )
+                    .replace(
+                        "/*control.focused*/",
+                        pick(cold.focuses, "e.focused=document.activeElement;"),
+                    )
                     .replace("/*control.pressed*/", pressed)
                     .replace(
                         "/*control.label*/",

@@ -128,6 +128,8 @@ pub(crate) struct ColdControls {
     pub queued: bool,
     /// One of those buttons is a `label` around a control.
     pub labelled: bool,
+    /// The action of one of them moves the focus.
+    pub focuses: bool,
     /// A visit that the history restores can show another page, or other state of its pages,
     /// than that document.
     pub reopens: bool,

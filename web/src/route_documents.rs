@@ -60,7 +60,7 @@ pub(crate) struct Out {
     pub(crate) colds: BTreeMap<String, control::ColdControls>,
     /// Nodes selected by at least one independently scripted document.
     pub(crate) local_sites: Vec<bool>,
-    /// The documents that keep early presses or choices if they turn out large.
+    /// The documents that can keep early presses or choices (`project_early`).
     pub(crate) early: BTreeSet<String>,
 }
 

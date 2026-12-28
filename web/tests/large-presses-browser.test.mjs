@@ -369,6 +369,9 @@ component App:
   action look:
     n = n + 10
     focus("field")
+  action mark:
+    n = n + 10
+    selectText("words")
   action edit(value: string):
     draft = value
   action seen:
@@ -383,14 +386,21 @@ component App:
       button "Add" press=add contextmenu=ask testId="menu"
       button "Add" press=add testId="add"
       button "Look" press=look testId="look"
+      button "Next" press=look retainFocus=true testId="next"
+      button "Mark" press=mark testId="mark"
       button "Go" press=go testId="go"
       button "Home" press=home testId="home"
       if top(nav).name == "home":
         button "Open" press=go testId="open"
       input id="field" value=draft input=edit testId="draft" aria-label="Draft"
       input aria-label="Free" testId="free"
+      input id="words" value="some words" aria-label="Words" testId="words"
       text \`\${top(nav).name}\${from} \${n}\` testId="at"
 `;
+// Lock closes the first page from the next visit on.
+const guarded = trips.replaceAll(' render=build', '').replace('  home "/"\n', '  home "/"\n    when open else redirect other\n')
+  .replace('  state n = 0\n', '  state n = 0\n  state open = true persist\n  action lock:\n    open = false\n')
+  .replace('      button "Go" press=go', '      button "Lock" press=lock testId="lock"\n      button "Go" press=go');
 // Each move of these pages slides. The first page draws every visit, and the second only the top one.
 const moves = `routes nav:
   home "/":
@@ -484,7 +494,7 @@ beforeAll(async () => {
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     range: rangeOnly + filler, kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
     form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
-    asking: asking(form) + filler, trips: trips + filler, commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
+    asking: asking(form) + filler, trips: trips + filler, guarded: guarded + filler, commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
   })]) {
     const app = join(work, 'app-' + name);
     mkdirSync(app);
@@ -719,7 +729,19 @@ for (const engine of engines) test(`${engine}: an early press moves to another p
   // A person who has moved on keeps the focus, and the rest of the action still runs.
   const on = [watch, 'look', page => page.getByTestId('free').click()];
   expect(await run(trips, on)).toEqual(['home 10', 1, 'free', 0]);
-  const taken = once(trips, 'own===document.body||n.contains(own)?aim:()=>{}', 'aim');
+  // Next leaves the focus in the field where the person types, and its action can still move it.
+  const typing = page => page.getByTestId('free').pressSequentially('a');
+  expect(await run(trips, [watch, typing, 'next'])).toEqual(['home 10', 1, 'draft', 1]);
+  expect(await run(trips, [watch, 'next', typing])).toEqual(['home 10', 1, 'free', 0]);
+  // The guard names another page, so the presses on the first one are dropped.
+  const closed = {before: ['lock', page => page.evaluate(() => history.replaceState(null, '', '/'))]};
+  expect((await run(pages.guarded, ['add', 'go'])).slice(0, 2)).toEqual(['other 1', 2]);
+  expect((await run(pages.guarded, ['add', 'go'], closed)).slice(0, 2)).toEqual(['other 0', 2]);
+  const marked = () => document.readyState === 'complete' && [document.activeElement.dataset.testid, getSelection().toString()];
+  const mark = async early => (await visit(engine, trips, early, [], marked))[0];
+  expect(await mark(['mark'])).toEqual(['words', 'some words']);
+  expect(await mark(['mark', page => page.getByTestId('free').click()])).toEqual(['free', '']);
+  const taken = once(trips, 'own===e.focused||own===document.body||n.contains(own)?aim:()=>{}', 'aim');
   expect(await run(taken, on), 'a focus that is taken').toEqual(['home 10', 1, 'draft', 1]);
 }, 120000);
 

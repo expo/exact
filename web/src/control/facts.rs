@@ -73,6 +73,7 @@ impl ColdControls {
             pressed: self.pressed,
             queued: keeps && self.pressed,
             labelled: keeps && self.labelled,
+            focuses: keeps && self.focuses,
             picked: self.picked,
             // A press reads the text that a field had, so the page keeps that text too.
             picks: self

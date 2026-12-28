@@ -27,7 +27,7 @@ pub(crate) struct Presses {
     /// The start changes no loop and no condition, so each element stays what it is.
     still: bool,
     /// An action of a kept press moves the focus.
-    focuses: bool,
+    pub(crate) focuses: bool,
 }
 
 pub(crate) fn presses<'a>(plan: &'a Plan) -> &'a Presses {
@@ -402,7 +402,8 @@ pub(crate) fn forget(cold: ColdControls) -> &'static str {
 /// button in a loop or a condition can stand for something else or be gone, so its press counts
 /// only if it is the first. A press that uses the route counts only on the visit that the document
 /// showed. The browser has already run a button's own command, so this calls the action and does
-/// not click again. A person who has moved the focus since a press keeps it.
+/// not click again. A person who has moved the focus since a press keeps it. A button need not take
+/// the focus itself, for example one with `retainFocus`, so the recorder notes where it was.
 pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     let media = cold.logged("if(e.call){e(refused);continue;}");
     let presses = presses(plan);
@@ -423,7 +424,7 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
         presses.focuses,
         (
             ",aim=focusById,own=document.activeElement",
-            "focusById=own===document.body||n.contains(own)?aim:()=>{};try{n.onclick(e);}finally{focusById=aim;}",
+            "focusById=own===e.focused||own===document.body||n.contains(own)?aim:()=>{};try{n.onclick(e);}finally{focusById=aim;}",
         ),
     );
     let run = if run.is_empty() { "n.onclick(e);" } else { run };
