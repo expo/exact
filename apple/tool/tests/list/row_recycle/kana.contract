@@ -7,6 +7,9 @@ component App:
   derive entries = (moved ? ["さ", "sa", "shi", "su", "た", "w-42", "word-0"] : swapped ? ["か", "word-0", "さ", "sa", "shi", "su", "た", "w-42"] : ["か", "w-42", "さ", "sa", "shi", "su", "た", "word-0"]).concat(tail)
   action move:
     moved = !moved
+  action jump:
+    motion(transition="none")
+    moved = !moved
   action swap:
     swapped = !swapped
   action correct:
@@ -14,6 +17,7 @@ component App:
   view:
     column width="100%":
       button "Move" press=move testId="move"
+      button "Jump" press=jump testId="jump"
       button "Swap" press=swap testId="swap"
       button "Correct" press=correct testId="correct"
       text (match selected { case some(id) => `Selected ${id}`, case none => "-" }) testId="detail"

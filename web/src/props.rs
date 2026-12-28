@@ -147,6 +147,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
+        P::KeyboardContext => NotYet("Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
@@ -319,6 +320,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
         P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
+        P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
+        P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),
         P::MaxZoom => Attribute(crate::scroll_zoom::ATTRIBUTE, Printer::Number, Target::Any),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),

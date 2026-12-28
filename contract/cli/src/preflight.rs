@@ -334,6 +334,7 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                 (package, name),
                 (local::clipboard::PACKAGE_ID, local::clipboard::CHANGES)
                     | (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (local::bluetooth::PACKAGE_ID, _)
                     | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
                     | (
                         local::language_model::PACKAGE_ID,
@@ -347,6 +348,7 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                         local::media::PACKAGE_ID,
                         local::media::LEVEL | local::media::PLAYBACK_LEVEL
                     )
+                    | (local::calls::PACKAGE_ID, "callEvents")
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }
@@ -1012,7 +1014,9 @@ impl ModuleRequirements {
             }
             if android {
                 for permission in &row.android_permissions {
-                    if nonempty(&manifest["permissions"][permission]).is_none() {
+                    if Manifest::requires_android_permission(manifest, name, permission)
+                        && nonempty(&manifest["permissions"][permission]).is_none()
+                    {
                         issues.named(
                             "manifest-android-permission-missing",
                             format!("/permissions/{}", segment(permission)),

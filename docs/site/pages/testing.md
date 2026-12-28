@@ -480,6 +480,20 @@ End with `close at 101` for a clean close or `error at 101` for a broken connect
 
 Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. An event `at 0` that opens its own stream again would repeat forever, so the test fails after 1,000 starts at one time. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local module or standard package stream named `samples`, use `expect sent samples times == 1`.
 
+A chat app could send earlier messages with a new prompt and still make just one call. In a hostless test, check the prompt against a synthetic value as well as counting subscriptions.
+
+```contract-test
+test "Keep the prompt isolated":
+  answer events "answer" with [at 0 {"state":"complete","text":"OK"}]
+  tap "ask"
+  clock settle
+  expect text "reply" == "OK"
+  expect sent promptStreaming times == 1
+  expect sent promptStreaming.0.prompt == "Only this sentence."
+```
+
+For a local module or standard package stream, `0` selects the options record of the latest subscription. Follow its fields and list indices as in `expect state`. You can check the call after the stream closes. The check fails if the app has made no subscription since launch or the last `reload`. A mismatch names the path and hides both values.
+
 Resources that read a `latest-value` stream of a local module or standard package with the same arguments [share one call](../../@main/modules/AUTHORING.md#share-one-observation-between-a-list-and-its-count), as they do in the app. Name one of them in `answer events`, and each value reaches all of them in one turn. Here `page` and `all` both ask for every bird, and `detail` watches one bird while the two counts agree.
 
 ```contract-test
@@ -1060,7 +1074,7 @@ test "Two fingers enlarge the photo" on web:
 - `no-runtime-error`: no input made the engine fail.
 - `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit, so an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
 - `urls`: each state the walk reached matches a cold open at its URL. When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
-- `reachability`: the walk reached every declared route.
+- `reachability`: the walk or a passing test in `app.test.contract` reached every declared route. The walk types nothing and gets no answers, so it cannot sign in with a form. In an app with a [guard](sign-in.md#show-screens-only-to-signed-in-people), write a test that signs in and opens each page behind it. Until then the claim is `unknown` and names the pages that are left. One of them can be the not-found page: open an address that no route has.
 - `controls`: every control has a role and a name.
 - `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
 - `single-results`: replies arrive late, twice and newer first.

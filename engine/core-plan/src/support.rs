@@ -94,6 +94,7 @@ pub(crate) const FIND_ROWS: bool = cfg!(any(not(exact_core_product), exact_docum
 pub(crate) const LOST_ROWS: bool = cfg!(any(not(exact_core_product), exact_reader_lost));
 pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
 pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
+pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
 /// No native host answers `motion("id", then=action)` yet, so no host tool admits it.
 pub(crate) const MOTION_RESULTS: bool = cfg!(exact_motion_results);
@@ -106,6 +107,8 @@ pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
 pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
 pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
+pub(crate) const KEYBOARD_CONTEXT: bool =
+    cfg!(any(not(exact_core_product), exact_keyboard_context));
 pub(crate) const WINDOW_REQUESTS: bool = HOST_TOOL || cfg!(exact_window_requests);
 /// An app that asks nothing of its window carries no name of a request.
 #[cfg(all(exact_core_product, not(exact_window_requests)))]
@@ -165,6 +168,7 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
             || (WINDOW_REQUESTS && prop == crate::vocab::PropId::Screencapture as u16)
             || (cfg!(any(not(exact_core_product), exact_mac_type_select))
                 && prop == crate::vocab::PropId::TypeSelect as u16)
+            || (KEYBOARD_CONTEXT && prop == crate::vocab::PropId::KeyboardContext as u16)
             || (KEYBOARD_ACCESSORY && prop == crate::vocab::PropId::KeyboardAccessory as u16)
             || (WRITING_SUGGESTIONS && prop == crate::vocab::PropId::WritingSuggestions as u16)
             || (WHEEL_ROWS && prop == crate::vocab::PropId::NavigationHistory as u16))
@@ -200,6 +204,9 @@ pub(crate) fn lookup_for(
         #[cfg(any(not(exact_core_product), exact_mac_type_select))]
         "prop.typeSelect" if appkit => {
             Some(Column(crate::vocab::PropId::TypeSelect as u16, K::Str))
+        }
+        "prop.keyboardContext" if KEYBOARD_CONTEXT && host == crate::AdmissionHost::UIKit => {
+            Some(Column(crate::vocab::PropId::KeyboardContext as u16, K::Str))
         }
         "prop.keyboardAccessory" if KEYBOARD_ACCESSORY && host == crate::AdmissionHost::UIKit => {
             Some(Column(

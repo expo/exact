@@ -1112,7 +1112,7 @@ fn kana_move() -> Result<()> {
         for part in ["move", "enter", "correctedSlide"] {
             slides(part, check == "kana");
         }
-        for part in ["correction", "afterRefusal", "anchor"] {
+        for part in ["jump", "correction", "afterRefusal", "anchor"] {
             slides(part, false);
         }
         for fact in ["scroll", "scrollBack", "refused", "selected"] {

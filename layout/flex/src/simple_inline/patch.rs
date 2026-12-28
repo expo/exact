@@ -1,7 +1,7 @@
 //! Reuse of earlier layouts and chunk-shared incremental patching for `simple_inline` flex.
 use super::height_readers::reads_incoming_percent;
 use super::solve_simple_flex;
-use super::support::{height_sets_width, prebuilt_info, ContainerMetrics, SimpleItem};
+use super::support::{height_sets_width, prebuilt_info, ContainerMetrics, LineBreaks, SimpleItem};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -222,6 +222,7 @@ pub(super) fn try_patch_prev_flex(
         reads_height: info.hints.intrinsic_depends_on_block != 0,
         // A patch lays out no leaf again.
         has_image: false,
+        lines: LineBreaks::Keep,
     };
     let (stands, old_h, old_bl, laid_out) = ctx.arena.with_space(pf, |f, kept| {
         let ok = f.node == node

@@ -22,7 +22,7 @@ if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resol
     sys.exit(1)
 
 recipe = root / "android/hybrid"
-inputs = [recipe / "build.sh", recipe / "host-products.sh", recipe / "plan-features.sh",
+inputs = [recipe / "build.sh", recipe / "host-sources.sh", recipe / "host-products.sh", recipe / "plan-features.sh",
           recipe / "provider-flags.sh", recipe / "abis.sh", recipe / "rust-queries.sh", recipe / "sounds.sh",
           recipe / "widgets.sh", recipe / "icons.sh", recipe / "offline.sh", recipe / "compile/compile-only.txt",
           java, jdk / "lib/modules", Path(stdlib), Path(android)]

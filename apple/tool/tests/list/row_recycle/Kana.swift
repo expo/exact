@@ -87,6 +87,13 @@ private enum KanaProbe {
     await until { model(word) == 40 }
     await pause(800)
 
+    // This update turns transitions off.
+    press("jump")
+    await until { model(word) == 200 }
+    result["jump"] = await watch(word, 200, 200, still: ["さ", "sa", "word-0"])
+    press("jump")
+    await until { model(word) == 40 }
+
     // word-0 stands just below the visible part and trades places with a visible word.
     press("swap")
     await until { model(next) == 40 }

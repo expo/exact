@@ -11,6 +11,11 @@ const DUMP: &str = "/sdcard/exact-uniform-probe.xml";
 /// A button that its author did not style, on white.
 const FACE: [u8; 3] = [239; 3];
 const PURPLE: [u8; 3] = [128, 0, 128];
+const GOLD: [u8; 3] = [255, 204, 0];
+/// The last row of the list, with a text field in it.
+const FIELD: &str = "        row height=40 flex-shrink=0 background-color=\"#ffcc00\":
+          input value=\"Ada\" readonly=true width=120 aria-label=\"Name\" color=\"#000000\" \
+    background-color=\"#ffcc00\"\n";
 const WEB: &str = "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
     title=\"Web\" sandbox=\"\" width=\"100%\" height=100\n";
 
@@ -103,10 +108,22 @@ fn the_drawing_is_where_the_host_says() {
     let serial = serial.as_str();
     let stage = TempStage::new("exact-uniform");
     let app = stage.path().join("app");
-    fs::create_dir(&app).unwrap();
+    fs::create_dir_all(app.join("assets/fonts")).unwrap();
     let shared = root.join("apple/tool/tests/uniform/app.contract");
     // The page that opens is the last of the file. It has a web page too, beneath the canvas.
     let page = fs::read_to_string(shared).unwrap() + WEB;
+    let blue = "          text \"Blue\"\n";
+    assert_eq!(page.matches(blue).count(), 1);
+    let page = page.replace(blue, &format!("{blue}{FIELD}"));
+    // One text is in a font of the app.
+    let font = root.join("uniform/text/fonts/InterVariable.ttf");
+    fs::copy(font, app.join("assets/fonts/Own.ttf")).unwrap();
+    let own = page.replace(
+        "text \"Purple\"",
+        "text \"Purple\" font-family=\"Own, serif\"",
+    );
+    assert_ne!(own, page);
+    let page = format!("font \"Own\" = \"assets/fonts/Own.ttf\"\n\n{own}");
     fs::write(app.join("app.contract"), page).unwrap();
     let manifest = format!(
         r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform"}}"#
@@ -140,11 +157,37 @@ fn the_drawing_is_where_the_host_says() {
     ];
     check(serial, first);
 
+    // A finger pulls the list past its start and holds it. Android stretches its rows.
+    let [[_, top, ..], [_, below, ..]] = find(serial, ["text=\"Red\"", "text=\"Green\""]);
+    let row = below - top;
+    let ends = |screen: &Screen| {
+        let x = screen.width as i32 * 9 / 10;
+        (top..).find(|y| screen.at(x, *y) != [255, 0, 0]).unwrap() - top
+    };
+    assert_eq!(ends(&Screen::take(serial)), row);
+    // What is over the list is not here.
+    let x = Screen::take(serial).width / 10;
+    let touch = |does: &str, y: i32| format!("input motionevent {does} {x} {}", top + y);
+    let mut pull = vec![touch("DOWN", row / 2)];
+    pull.extend((1..=10).map(|step| touch("MOVE", row / 2 + step * row / 2)));
+    // One command, because a finger that rests before it moves can mean something else.
+    assert!(adb(serial, &["shell", &pull.join(";")]).0);
+    let stretched = ends(&Screen::take(serial));
+    assert!(stretched > row + 2, "{stretched} and {row}");
+    assert!(adb(serial, &["shell", &touch("UP", row / 2 + 5 * row)]).0);
+    let end = Instant::now() + Duration::from_secs(5);
+    while ends(&Screen::take(serial)) != row {
+        assert!(Instant::now() < end, "it stays stretched");
+    }
+
     // The list goes to its end, under what is over it.
     let [x, y, ..] = find(serial, ["text=\"Green\""])[0].map(|at| at.to_string());
     let up = (y.parse::<i32>().unwrap() - 300).to_string();
-    adb(serial, &["shell", "input", "swipe", &x, &y, &x, &up, "300"]);
-    let moved = [("Blue", [0, 0, 255]), yellow, ("Purple", PURPLE)];
+    for _ in 0..2 {
+        adb(serial, &["shell", "input", "swipe", &x, &y, &x, &up, "300"]);
+    }
+    let ada = ("Ada", GOLD);
+    let moved = [("Blue", [0, 0, 255]), ada, yellow, ("Purple", PURPLE)];
     check(serial, moved);
 
     // A dialog has a window of its own, and is drawn again when it opens again.

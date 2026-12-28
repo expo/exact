@@ -49,6 +49,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "scroll",
     "search",
     "select-wheel",
+    "share-outcome",
     "title",
 ];
 
@@ -211,6 +212,7 @@ fn swift_files_are_formatted() {
         "swift",
         "scene",
         "share",
+        "share-files",
         "widgets",
         "controls",
         "auth/swift",

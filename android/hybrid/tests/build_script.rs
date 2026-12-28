@@ -1,13 +1,17 @@
 //! Runs shell functions of `build.sh` with stand-in tools and files. Together the tests whose names
 //! contain `packaged` exceed the 3.5 s measurement limit of a blocking unit, so they run hourly.
 
+const BUILD: &str = concat!(
+    include_str!("../build.sh"),
+    include_str!("../host-sources.sh")
+);
+
 #[cfg(unix)]
 #[test]
 fn packaged_native_library_must_match_the_link_recipe() {
-    let script = include_str!("../build.sh");
-    let start = script.find("android_recipe() {").unwrap();
-    let end = script[start..].find("\nout_apk=").unwrap();
-    let helper = &script[start..start + end];
+    let start = BUILD.find("android_recipe() {").unwrap();
+    let end = BUILD[start..].find("\nout_apk=").unwrap();
+    let helper = &BUILD[start..start + end];
     let probe = format!(
         r#"set -eu
 {helper}
@@ -156,7 +160,7 @@ done
 
 #[test]
 fn apk_contract_build_selects_android_package_admission() {
-    let script = include_str!("../build.sh").replace("\\\n", " ");
+    let script = BUILD.replace("\\\n", " ");
     let command = script
         .lines()
         .find_map(|line| line.split_once("host_tool contract"))
@@ -170,7 +174,7 @@ fn apk_contract_build_selects_android_package_admission() {
 #[cfg(unix)]
 #[test]
 fn document_activity_selection_follows_the_staged_manifest() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../host-sources.sh");
     let (_, cases) = script.split_once("case \"$base\" in").unwrap();
     let (cases, _) = cases.split_once("esac").unwrap();
     let stage = std::env::temp_dir().join(format!("exact-document-{}", std::process::id()));
@@ -207,10 +211,9 @@ printf '%s' "$f""#
 #[cfg(unix)]
 #[test]
 fn a_scene_row_selects_its_own_link_tool_here_and_in_an_installed_toolchain() {
-    let script = include_str!("../build.sh");
     let part = |from: &str, to: &str| {
-        let start = script.find(from).unwrap();
-        &script[start..start + script[start..].find(to).unwrap()]
+        let start = BUILD.find(from).unwrap();
+        &BUILD[start..start + BUILD[start..].find(to).unwrap()]
     };
     let rows = part("scene_cfg=\"\"", "\n# A pill");
     let select = part("link_cfg=\"--cfg exact_android_canvas", "\nlink_dir=");
@@ -257,12 +260,11 @@ echo "app$rustflags""#
 #[cfg(unix)]
 #[test]
 fn a_selection_builds_a_small_link_tool_unless_a_kit_ships_it() {
-    let script = include_str!("../build.sh");
-    let start = script
+    let start = BUILD
         .find("        export CARGO_TARGET_DIR=\"$link_dir\"")
         .unwrap();
-    let end = start + script[start..].find("\n    )").unwrap();
-    let build = &script[start..end];
+    let end = start + BUILD[start..].find("\n    )").unwrap();
+    let build = &BUILD[start..end];
     let run = |kit: &str| {
         let probe = format!(
             "link_dir=dir link_cfg=cfg stage=s link_extra_flags= export_kit={kit}
@@ -285,14 +287,13 @@ host_tool() {{ :; }}
 #[cfg(unix)]
 #[test]
 fn a_build_that_compiles_the_host_again_says_why() {
-    let script = include_str!("../build.sh");
-    let from = script.find("# Cargo compiles the host again").unwrap();
+    let from = BUILD.find("# Cargo compiles the host again").unwrap();
     let to = from
-        + script[from..]
+        + BUILD[from..]
             .find("\nif [ \"$abis\" != arm64-v8a ]")
             .unwrap();
-    let block = &script[from..to];
-    let done = script.lines().find(|l| l.contains(": > \"$compiled\""));
+    let block = &BUILD[from..to];
+    let done = BUILD.lines().find(|l| l.contains(": > \"$compiled\""));
     let done = done.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let build_as = |hosts: &str, flags: &str, links: &str| {
@@ -343,7 +344,7 @@ fn a_build_that_compiles_the_host_again_says_why() {
 #[cfg(unix)]
 #[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
     let helper = &helper[..helper.find("\n}").unwrap() + 2];
     let play = &script[..script.find("\nrun_locked_cdylib_build()").unwrap()];
@@ -469,7 +470,7 @@ world_game=plant-life
 #[cfg(unix)]
 #[test]
 fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let part = |from: &str, to: &str| {
         let part = &script[script.find(from).expect(from)..];
         &part[..part.find(to).expect(to) + to.len()]
@@ -534,7 +535,7 @@ done
 fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let block = |start| {
         script[script.find(start).unwrap()..]
             .split_once("\n\n")
@@ -726,7 +727,7 @@ for profile in release web; do test "$(args app_java)" = "$plain"; done
 #[cfg(unix)]
 #[test]
 fn android_build_selects_matching_tools_or_reports_the_install_command() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let selection =
         include_str!("../kotlin.sh").replace("/Applications/Android Studio.app", "$root/Studio");
     let checks = &selection[selection
@@ -897,13 +898,17 @@ mod host_products;
 mod link_flags;
 
 #[cfg(unix)]
+#[path = "build_script/plan_features.rs"]
+mod plan_features;
+
+#[cfg(unix)]
 #[path = "build_script/widgets.rs"]
 mod widgets;
 
 #[cfg(unix)]
 #[test]
 fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
-    let build = include_str!("../build.sh");
+    let build = BUILD;
     let section = |start, end| {
         build
             .split_once(start)
@@ -975,6 +980,7 @@ has_hover_look=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_markdown_field=0
 has_video_poster=0
 has_scene_admission=0
 material_sp=0
@@ -1169,7 +1175,7 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
 #[cfg(unix)]
 #[test]
 fn gesture_keyboard_disclosure_and_tap_position_sources_follow_their_own_flags() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../host-sources.sh");
     let (_, choices) = script.split_once("case \"$base\" in").unwrap();
     let choices = choices.split_once("esac").unwrap().0;
     let select = format!(
@@ -1243,6 +1249,7 @@ echo "$f"
             "has_reveal_results",
             "lists/RevealResults.kt",
         ),
+        ("ImageFadeStub.kt", "has_image_fade", "paint/ImageFade.kt"),
         (
             "ScrollZoomStub.kt",
             "has_scroll_zoom",
@@ -1322,89 +1329,6 @@ echo "$f"
     }
 }
 
-/// The script asks about the plan once and reads the answers in the same order.
-#[cfg(unix)]
-#[test]
-fn a_plan_with_sizing_titles_selects_their_layout() {
-    let script = include_str!("../build.sh");
-    assert!(script.contains("\n. \"$root/android/hybrid/plan-features.sh\"\n"));
-    let questions = include_str!("../plan-features.sh");
-    let flags = &script[script.find("for option in").unwrap()..];
-    let flags = &flags[..flags.find("\ndone").unwrap()];
-    let stage = std::env::temp_dir().join(format!("exact-plan-flags-{}", std::process::id()));
-    std::fs::create_dir(&stage).unwrap();
-    let build = |asked: &str| {
-        let probe = format!(
-            r#"set -eu
-plan_answers() {{
-    for question in "$@"; do
-        case "$question" in --*) [ "$question" = "{asked}" ] && printf '1 ' || printf '0 ' ;; esac
-    done
-    echo
-}}
-rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_live_updates=0
-{questions}
-{flags}
-done
-printf '%s' "$rustflags""#
-        );
-        let out = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .env("stage", &stage)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
-    };
-    let built = [
-        "--has-sizing-titles",
-        "--has-select",
-        "--has-live-options",
-        "--has-option-groups",
-        "--has-option-lines",
-        "--has-toggles",
-        "--has-slider",
-        "--has-pull-refresh",
-        "--has-scroll-zoom",
-        "--has-reveal-results",
-        "--has-scroll-metrics",
-        "--has-page-scroll",
-        "--has-own-spinbutton",
-        "--has-text-selection",
-        "--has-selection-events",
-        "--has-text-groups",
-        "--has-resize",
-        "--has-load-sizes",
-        "",
-    ]
-    .map(build);
-    std::fs::remove_dir_all(&stage).unwrap();
-    assert_eq!(
-        built,
-        [
-            "--cfg exact_sizing_titles ",
-            "--cfg exact_select_control ",
-            "--cfg exact_live_options ",
-            "--cfg exact_option_groups ",
-            "--cfg exact_option_lines ",
-            "--cfg exact_android_toggles --cfg exact_control_label ",
-            "--cfg exact_android_slider --cfg exact_slider_text ",
-            "--cfg exact_pull_refresh ",
-            "--cfg exact_scroll_zoom ",
-            "--cfg exact_reveal_results ",
-            "--cfg exact_scroll_metrics ",
-            "--cfg exact_page_scroll ",
-            "--cfg exact_own_spinbutton --cfg exact_slider_text ",
-            "--cfg exact_android_selection ",
-            "--cfg exact_selection_events ",
-            "--cfg exact_android_groups ",
-            "--cfg exact_geometry_observers ",
-            "--cfg exact_load_sizes ",
-            ""
-        ]
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn play_export_has_each_selected_debug_library_and_gets_its_name_after_the_check() {
@@ -1457,7 +1381,7 @@ test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
 #[cfg(unix)]
 #[test]
 fn the_build_takes_the_newest_ndk_and_the_keep_rules_of_the_libraries() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let line = script.find("\nndk=$(").expect("NDK selection");
     let ndk = script[line + 1..].lines().next().unwrap();
     let start = script.find("        for rules in ").expect("keep rules");

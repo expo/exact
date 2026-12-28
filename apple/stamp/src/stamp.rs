@@ -284,6 +284,7 @@ pub fn assemble(
     let bundle_path = output.path().join(&bundle_name);
     let mut plist_opts = compiled.plist;
     plist_opts.app_accent = exact_core_link::app_accent(&compiled.plan);
+    plist_opts.accent_follows_dial = exact_core_link::accent_follows_dial(&compiled.plan);
     // A prebuilt host opens the location it reads, and an app without routes has only the root.
     let routed = compiled.plan.router.is_some();
     plist_opts.start_location = plist_opts.start_location.filter(|_| routed);
@@ -351,7 +352,7 @@ pub fn assemble(
         compiled.classification.privacy_manifest.as_bytes(),
     )?;
     write("hello.plan", &compiled.plan_bytes)?;
-    crate::drag_files::stage_drag_reads(&bundle_path, &compiled.plan, &compiled.map)
+    crate::drag_files::stage_file_reads(&bundle_path, &compiled.plan, &compiled.map, None)
         .map_err(|e| StampError::new("stamp.drag-files", e))?;
     if let Some(stacks_json) = crate::plist::serialize_custom_font_stacks(&compiled.plan) {
         write("font-stacks.json", &stacks_json)?;

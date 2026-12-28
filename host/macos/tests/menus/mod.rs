@@ -90,6 +90,44 @@ fn accessory_status_window_on_main() {
     accessory_window(false);
 }
 
+#[test]
+#[ignore = "shows nonactivating panels from a kept accessory window"]
+fn route_panels() {
+    let app = tempfile::tempdir().unwrap();
+    let source = include_str!("Panel.contract").to_owned()
+        + &include_str!("accessory.contract").replace("component App:", "component Accessory:");
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/desktop-window"],
+        "host":{"macos":{"activationPolicy":"accessory","window":{"keepRunning":true}}}}"#,
+    )
+    .unwrap();
+    let ws = workspace_root();
+    let module = "modules/desktop-window";
+    let dest = app.path().join(module);
+    std::fs::create_dir_all(dest.join("macos")).unwrap();
+    let src = ws.join("host/macos/tests/package").join(module);
+    for file in ["module.contract", "macos/DesktopWindow.swift"] {
+        std::fs::copy(src.join(file), dest.join(file)).unwrap();
+    }
+    let (plan, _) = exact_macos::build::compile_app_plan(app.path()).unwrap();
+    let origin = exact_macos::admit_plan(&plan, app.path(), true).unwrap_err();
+    let refusal = origin
+        .iter()
+        .find(|r| r.key.as_deref() == Some("host.macos.route-panel"))
+        .unwrap();
+    assert_eq!(refusal.sites.len(), 2);
+    assert!(refusal.guidance.as_deref().unwrap().contains("standalone"));
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-meter"),
+        "Meter",
+        include_str!("Meter.swift"),
+        false,
+    );
+}
+
 fn links_hide_others(out: &std::path::Path, name: &str) -> bool {
     let shipped = std::fs::read(out.join(format!("{name}.app/Contents/MacOS/{name}"))).unwrap();
     let name = b"hideOtherApplications:";
@@ -558,6 +596,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
     let app = include_str!("links/app.contract");
     let config = MacosAppConfig::defaults_for("Links");
     let plain = app
+        .replace(r#" window="tab""#, "")
+        .replace(r#" window="separate""#, "")
         .replace(r#" target="_blank""#, "")
         .replace(r#" target="compose""#, "")
         .replace(r#" target="cover""#, "")
@@ -578,6 +618,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
             true,
         ),
         (local, r#" window="new""#, true, false),
+        (local, r#" window="tab""#, true, false),
+        (local, r#" window="separate""#, true, false),
         (local, r#" window="reuse""#, true, false),
         (local, r#" window="auto""#, true, false),
         ("https://example.org/", r#" target="_blank""#, false, false),
@@ -594,7 +636,8 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
         let selected = select_for_plan(&plan, &config, true);
         let found = (selected.multi_window, selected.named_windows);
         assert_eq!(found, (windows, named), "{href} {target:?}");
-        let (header, _) = exact_macos::links::emit_links(&selected);
+        let (header, swift) = exact_macos::links::emit_links(&selected);
+        assert_eq!(swift.contains("saveFrame(of: self)"), named);
         assert_eq!(header.contains("exact_app_for_window("), windows);
     }
     let no_names = app
@@ -737,13 +780,17 @@ fn a_japanese_app_keeps_one_edit_menu_across_windows() {
 #[ignore = "exercises link activation and target reuse in offscreen AppKit windows"]
 fn settings_link_opens_and_reuses_its_own_window() {
     let ws = workspace_root();
-    let _home = exercise_window(
+    let home = build_window_fixture(
         &ws.join("host/macos/tests/menus/links"),
         &ws.join("target/macos-link-window"),
         "Links",
         include_str!("links/LinkWindow.swift"),
-        false,
+        WindowMode::Visible,
     );
+    run_window(&home, "Links", ["--exact-background"]);
+    for preference in ["manual", "always"] {
+        run_window(&home, "Links", ["-AppleWindowTabbingMode", preference]);
+    }
 }
 
 #[test]

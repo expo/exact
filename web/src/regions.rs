@@ -31,8 +31,8 @@ pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
     admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
-    guarded_frames, guarded_page, opening_guards, own_selection, reads_entry_fragment, share_url,
-    stack_views,
+    guarded_frames, guarded_page, guards_need_data_split, opening_guards, own_selection,
+    reads_entry_fragment, share_url, stack_views,
 };
 use loader::*;
 use name_guards::*;

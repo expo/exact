@@ -90,6 +90,16 @@ extension ExactMacAppDelegate {
     wait("original order") { top(word) == 40 }
     advance(1)
 
+    // This update turns transitions off.
+    press("jump")
+    wait("order after the jump") { top(word) == 200 }
+    present()
+    rests("w-42", "さ", "sa", "word-0")
+    press("jump")
+    wait("order before the jump") { top(word) == 40 }
+    present()
+    rests("w-42", "さ", "sa", "word-0")
+
     // word-0 stands just below the visible part and trades places with a visible word.
     guard let entering = view("word-0"), top(entering) == 280 else { fatalError("no next word") }
     press("swap")

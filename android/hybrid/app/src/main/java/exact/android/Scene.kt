@@ -307,6 +307,7 @@ class SceneState : CanvasOwner() {
         if (BOX_SHADOWS) removeShadow(node)
         if (BORDER_PATTERNS) removeBorderPattern(node)
         if (IMAGE_BLUR) removeImageBlur(node)
+        if (IMAGE_FADES) removeStandIn(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
         if (HOVER_LOOK) removeHover(node)
@@ -355,6 +356,7 @@ class SceneState : CanvasOwner() {
         if (SCROLL_SNAP) clearSnap()
         if (DATE_PICKERS) clearPickers(hardReset)
         if (SELECT_MENUS) clearSelects(hardReset)
+        if (FILE_INPUTS && hardReset) clearFileInputs()
         imageNodesByUrl.clear()
         if (NATIVE_CONTROLS) forgetControls()
         editableIds.clear()
@@ -815,6 +817,7 @@ class SceneState : CanvasOwner() {
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (BORDER_PATTERNS) readBorderPattern(node, buf)
                 if (IMAGE_BLUR) readImageBlur(node, buf)
+                if (IMAGE_FADES) readStandIn(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
                 if (CONTEXT_MENUS) node.readContext(buf)
                 if (POINTER_EVENTS) node.readPointer(buf)
@@ -838,7 +841,11 @@ class SceneState : CanvasOwner() {
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
                     8 -> if (SELECT_MENUS) readSelect(node, buf) else error("unexpected select")
-                    else -> if (SLIDERS && tag == 10) readSlider(node, buf) else error("unexpected field_hints tag $tag")
+                    else -> if (SLIDERS && tag == 10) readSlider(node, buf) else if (FILE_INPUTS && tag == 15) {
+                        check(mask and MASK_TEXT_STR != 0)
+                        readFileInput(node, buf)
+                        null
+                    } else error("unexpected field_hints tag $tag")
                 }
             }
 
@@ -1113,6 +1120,7 @@ class SceneState : CanvasOwner() {
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
         if (SELECT_MENUS) reconcileMenu()
+        if (FILE_INPUTS) reconcileFileInputs()
         return commands
     }
 
@@ -1285,7 +1293,7 @@ class SceneState : CanvasOwner() {
     fun columnOf(id: Int): SceneEntry? =
         if (entryByNode.isEmpty()) null else entryByNode[id]?.takeIf { it.colW > 0f && it.modalGroup == 0 }
 
-    /** The visit identifier of the nearest enclosing `SceneEntry` for `nodeId`, or `0L` if unrouted. */
+    /** The visit of the nearest page around `nodeId`. It is `0L` in an app's first page, and also outside of all pages. */
     fun enclosingEntryVisit(nodeId: Int): Long {
         var cur = nodeId
         var depth = 0
@@ -1301,7 +1309,6 @@ class SceneState : CanvasOwner() {
     }
 
     fun hasEntryVisit(visit: Long): Boolean {
-        if (visit == 0L) return false
         for (i in 0 until entries.size) {
             if (entries[i].visit == visit) return true
         }

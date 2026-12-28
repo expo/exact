@@ -1,9 +1,11 @@
 //! One view: the scene it is given, and what is drawn of it.
 use crate::{
+    bitmap::Bitmap,
     letters::{Drawn, Font},
     surface::{Gpu, Look, Surface},
 };
 use exact_gpu_device::Size;
+use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
 use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
@@ -13,6 +15,7 @@ use exact_vector::shapes;
 use std::{
     collections::{HashMap, HashSet},
     ffi::{CString, c_char, c_int},
+    sync::Arc,
 };
 
 /// The number of the page among what a view shows.
@@ -39,8 +42,7 @@ pub fn log(text: &str) {
 }
 
 enum Kept {
-    /// The pixels of the host's bitmap, their colours multiplied by their alpha.
-    Bitmap([u32; 2], Vec<u8>),
+    Bitmap(Bitmap),
     /// A PNG of this size.
     Png([u32; 2], Vec<u8>),
 }
@@ -48,7 +50,7 @@ enum Kept {
 impl Encoded for Kept {
     fn decode(&self) -> Picture {
         match self {
-            Self::Bitmap(size, pixels) => Picture::from_premultiplied(*size, pixels.clone()),
+            Self::Bitmap(bitmap) => Picture::from_premultiplied(bitmap.size, bitmap.pixels()),
             Self::Png(size, file) => Picture {
                 size: *size,
                 pixels: png(file).unwrap_or_else(|| vec![0; (size[0] * size[1] * 4) as usize]),
@@ -96,6 +98,8 @@ pub struct View {
     /// The engine's faces of Android's fonts, by their index, and those that were opened.
     faces: Vec<String>,
     fonts: HashMap<u32, Option<Font>>,
+    /// The app's own fonts by the names of their faces, and those that it does not have.
+    own: HashMap<String, Option<Font>>,
     /// The letters that the host is to draw, and the one that it draws.
     wanted: Vec<LetterKey>,
     drawing: Option<LetterKey>,
@@ -127,6 +131,7 @@ impl View {
             workers: Workers::start(|| ()),
             faces: vec![],
             fonts: HashMap::new(),
+            own: HashMap::new(),
             wanted: vec![],
             drawing: None,
             scrolled: HashMap::new(),
@@ -138,6 +143,20 @@ impl View {
             beneath: HashSet::new(),
             said: HashSet::new(),
         })
+    }
+
+    /// The first of these faces that is in the app and that the host has not given.
+    pub fn face<'a>(&self, faces: impl IntoIterator<Item = &'a String>) -> Option<&'a String> {
+        let lacks = |face: &&String| Font::is_app(face) && !self.own.contains_key(*face);
+        faces.into_iter().find(lacks)
+    }
+
+    /// Gives a font of the app, by the name of its face: its file, its number in it and its axes.
+    pub fn font(&mut self, face: String, file: Option<Vec<u8>>, index: u32, axes: &str) {
+        let font = file.map(|file| Font::of(Arc::new(file), index, axes));
+        let font = font.unwrap_or_else(|| Err("the app has no such file".into()));
+        let font = font.map_err(|why| self.say(format!("the font {face}: {why}")));
+        self.own.insert(face, font.ok());
     }
 
     /// Takes the engine's faces from now on.
@@ -185,11 +204,14 @@ impl View {
         let face = Face::of(key.face).platform().expect("a face of Android");
         if !self.fonts.contains_key(&face) {
             let name = self.faces.get(face as usize);
-            let font = match name.ok_or_else(|| "a font without a name".into()) {
-                Ok(name) => Font::open(name),
-                Err(why) => Err(why),
+            let font = match name.map(|name| (name, self.own.get(name))) {
+                Some((_, Some(own))) => own.clone(),
+                Some((name, None)) => Font::open(name).map_err(|why| self.say(why)).ok(),
+                None => {
+                    self.say("a font without a name".into());
+                    None
+                }
             };
-            let font = font.map_err(|why| self.say(why)).ok();
             self.fonts.insert(face, font);
         }
         let Some(Some(font)) = self.fonts.get(&face) else {
@@ -220,13 +242,14 @@ impl View {
         Some(format!("{} {size} {name}", key.glyph))
     }
 
-    /// Gives that letter: its pixels, and its edges in CSS pixels right and down from the pen.
-    pub fn draw(&mut self, size: [u32; 2], pixels: Vec<u8>, edges: [f32; 4]) {
+    /// Gives that letter: a picture of it, and its edges in CSS pixels right and down from the pen.
+    pub fn draw(&mut self, bitmap: Bitmap, edges: [f32; 4]) {
         let Some(key) = self.drawing.take() else {
             return;
         };
-        let number = self.pictures.insert(&format!("letter {key:?}"), size);
-        self.workers.insert(number, Kept::Bitmap(size, pixels));
+        let source = format!("letter {key:?}");
+        let number = self.pictures.insert(&source, bitmap.size);
+        self.workers.insert(number, Kept::Bitmap(bitmap));
         self.pictures.letter(key, Letter::Picture(number, edges));
         self.again();
     }
@@ -259,11 +282,19 @@ impl View {
         self.again();
     }
 
-    /// Gives the pixels of the picture that the scene names by `source`, or new ones of it.
-    pub fn picture(&mut self, source: &str, size: [u32; 2], pixels: Vec<u8>) {
-        let number = self.pictures.insert(source, size);
-        self.workers.insert(number, Kept::Bitmap(size, pixels));
+    /// Gives the picture that the scene names by `source`, or a new one of it.
+    pub fn picture(&mut self, source: &str, bitmap: Bitmap) {
+        self.forget(source);
+        let number = self.pictures.insert(source, bitmap.size);
+        self.workers.insert(number, Kept::Bitmap(bitmap));
         self.again();
+    }
+
+    /// Forgets a picture that the scene names no more.
+    pub fn forget(&mut self, source: &str) {
+        if let Some(number) = self.pictures.remove(source) {
+            self.workers.remove(number);
+        }
     }
 
     pub fn scroll(&mut self, node: u32, to: [f32; 2]) {
@@ -338,11 +369,11 @@ impl View {
     fn take(&mut self) {
         let surfaces = &mut self.surfaces;
         self.workers.give(|key, pixels| {
-            for surface in surfaces.values_mut() {
-                if surface.asked.remove(&key) {
-                    surface.tiles.give(key, pixels.clone());
-                }
-            }
+            let asked = surfaces.values_mut();
+            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
+            let Some(first) = asked.next() else { return };
+            asked.for_each(|tiles| tiles.give(key, pixels.clone()));
+            first.give(key, pixels);
         });
     }
 
@@ -497,10 +528,12 @@ impl View {
     pub fn shown(&self, node: u32) -> Vec<i32> {
         let surface = self.surfaces.get(&node);
         let Some((surface, look)) = surface.and_then(|it| Some((it, it.lowered?))) else {
-            return vec![0; 3];
+            return vec![0; 4];
         };
-        let (x, y, ..) = self.scene.window_frame(node).unwrap_or_default();
-        surface.shown([(x + look.by[0]) * look.scale, (y + look.by[1]) * look.scale])
+        surface.shown(node, |node| {
+            let (x, y, ..) = self.scene.window_frame(node).unwrap_or_default();
+            [(x + look.by[0]) * look.scale, (y + look.by[1]) * look.scale]
+        })
     }
 
     /// The textures that are gone, as [`Gpu::gone`] writes them.
@@ -508,8 +541,8 @@ impl View {
         self.gpu.gone()
     }
 
-    /// Takes the pixels of a tile's texture, once.
-    pub fn pixels(&mut self, texture: u32) -> Option<Vec<u8>> {
+    /// Takes the memory of a tile's texture, once.
+    pub fn tile(&mut self, texture: u32) -> Option<LayerMemory> {
         self.gpu.drawn.remove(&texture)
     }
 

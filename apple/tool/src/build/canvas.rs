@@ -31,6 +31,7 @@ pub(super) struct Configuration {
     pub(super) access_options: bool,
     pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
+    pub(super) access_disabled: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
     pub(super) apple_backdrop: bool,
@@ -42,6 +43,7 @@ pub(super) struct Configuration {
     pub(super) box_edges: bool,
     pub(super) inset_clip: bool,
     pub(super) text_size_limit: bool,
+    pub(super) keyboard_context: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -130,6 +132,7 @@ impl Configuration {
             box_edges: resident || crate::selection::box_edges(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),
             text_size_limit: resident || exact_core_plan::text_size_limit(plan),
+            keyboard_context: resident || crate::selection::keyboard_context(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
@@ -158,6 +161,7 @@ impl Configuration {
             access_options: exact_core_plan::access_options(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
+            access_disabled: crate::selection::access_disabled(plan),
         }
     }
 
@@ -193,6 +197,7 @@ impl Configuration {
             self.access_options = true;
             self.accessibility_actions = true;
             self.access_focus = true;
+            self.access_disabled = true;
             self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))

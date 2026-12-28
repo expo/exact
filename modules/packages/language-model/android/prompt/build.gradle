@@ -43,24 +43,44 @@ dependencies {
         runtimeClasspath 'androidx.concurrent:concurrent-futures:1.1.0'
     }
     if (findProperty('partner') in ['maps', 'both']) {
-        runtimeClasspath('org.maplibre.gl:android-sdk-opengl:13.6.1') {
+        runtimeClasspath('org.maplibre.gl:android-sdk-opengl:13.6.1!!') {
             exclude group: 'androidx.fragment'
         }
     }
     if (findProperty('partner') in ['push', 'both']) {
-        runtimeClasspath 'com.google.firebase:firebase-messaging:26.0.1'
+        runtimeClasspath 'com.google.firebase:firebase-messaging:26.0.1!!'
     }
     if (findProperty('passkeys') == 'signal') {
-        runtimeClasspath('androidx.credentials:credentials-play-services-auth:1.6.0') {
+        runtimeClasspath('androidx.credentials:credentials-play-services-auth:1.6.0!!') {
             exclude group: 'androidx.biometric'
         }
     } else if (findProperty('passkeys') == 'immediate') {
-        runtimeClasspath('androidx.credentials:credentials:1.6.0') {
+        runtimeClasspath('androidx.credentials:credentials:1.6.0!!') {
             exclude group: 'androidx.biometric'
         }
     }
-    runtimeClasspath 'com.google.mlkit:genai-prompt:1.0.0'
-    runtimeClasspath 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    runtimeClasspath 'com.google.mlkit:genai-prompt:1.0.0!!'
+    runtimeClasspath 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2!!'
 }
 
 tasks.register('jar', Jar)
+
+// A local module can use this project as its android/SDK. Keep only the
+// provider's dependencies on exactLanguageModel and take their versions
+// from the full runtime, including the module's additions in sdk.gradle.
+if (file('sdk.gradle').isFile()) {
+    def runtime = configurations.runtimeClasspath
+    configurations {
+        exactLanguageModel {
+            canBeConsumed = false
+            runtime.attributes.keySet().each { key ->
+                attributes.attribute(key, runtime.attributes.getAttribute(key))
+            }
+            runtime.excludeRules.each { rule -> exclude(group: rule.group) }
+            dependencies.addAll(runtime.dependencies)
+            dependencyConstraints.addAll(runtime.dependencyConstraints)
+            shouldResolveConsistentlyWith(runtime)
+        }
+    }
+    apply from: 'sdk.gradle'
+}

@@ -16,6 +16,8 @@ private func stopGradientEnds(_: some Sequence<CALayer>) {}
   false
 }
 
+@inline(__always) private func skipsTransitions(_: some UIView) -> Bool { false }
+
 /// A row that trades places in one revision, and where its list showed the wrapper before.
 struct RowMove {
   let row: UInt32
@@ -420,6 +422,7 @@ private final class PresentationPolicy {
   // A replacement takes its starting point from the displayed presentation.
   // `shift` is how far the wrapper of a row has moved from where the list showed it.
   func finish(in host: SessionView, transformsOnly: Bool = false, shift: CGPoint = .zero) {
+    let still = skipsTransitions(host)
     var next: [CALayer] = []
     if let view { next.append(view.layer) }
     #if APPEARANCE
@@ -430,7 +433,7 @@ private final class PresentationPolicy {
       layers = next
     }
     if !transformsOnly, let background, let target = layers.last {
-      background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled)
+      background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled, still: still)
     }
     if row.transitions == 64 { return }
     // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
@@ -474,6 +477,7 @@ private final class PresentationPolicy {
         if !layout && old == value && !joins { return }
         if timing.duration + timing.delay <= 0 { return cancel() }
         guard let old, old + displacement != value || joins else { return }
+        if still { return cancel() }
         let live = previous == nil ? nil : layer.presentation()?.value(forKeyPath: key) as? CGFloat
         let from = (live ?? old) + displacement
         // Reversing during the delay can return to the value still on screen.

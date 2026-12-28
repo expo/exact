@@ -1059,3 +1059,38 @@ fn a_dragged_slider_moves_the_colours_that_follow_its_dial() {
         assert_eq!(page(&host), page(&boot(support::dial::fixed(hue))), "{hue}");
     }
 }
+
+/// Each control and each paint in the design's accent has it at the value of the dial, in a light
+/// and a dark window: the frame is the one of an app that names the two colours.
+#[cfg(feature = "slider")]
+#[test]
+fn controls_take_the_accent_that_follows_a_dial() {
+    let boot = |plan, dark| {
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 400)).unwrap();
+        host.set_dark(dark);
+        host.frame().unwrap();
+        host
+    };
+    let slide = |host: &mut Host, part: f32| {
+        let track = shown(host, "hue");
+        let y = track.y as f32 + track.h as f32 / 2.;
+        host.pointer_down(track.x as f32 + track.w as f32 * 0.25, y)
+            .unwrap();
+        host.pointer_up(track.x as f32 + track.w as f32 * part, y)
+            .unwrap();
+        host.frame().unwrap();
+    };
+    let frame = |host: &Host| host.presented().unwrap().frame.clone();
+    for dark in [false, true] {
+        let mut host = boot(support::dial::accents(None), dark);
+        for (part, hue) in [(0.5, 180), (1., 360)] {
+            let mut twin = boot(support::dial::accents(Some(hue)), dark);
+            slide(&mut host, part);
+            slide(&mut twin, part);
+            let [ours, theirs] = [&host, &twin].map(frame);
+            let same = ours.pixels.iter().zip(&theirs.pixels);
+            let differ = same.filter(|(a, b)| a != b).count();
+            assert_eq!(differ, 0, "pixels at {hue}, dark {dark}");
+        }
+    }
+}

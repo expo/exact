@@ -67,6 +67,8 @@ extension SessionView {
       reports.applying = true
       defer { reports.applying = wasApplying }
     #endif
+    let endMotionUpdate = beginMotionUpdate(self, revision)
+    defer { endMotionUpdate() }
     applyingRevision = true
     defer { applyingRevision = false }
     defer { refreshSuggestions(self) }
@@ -968,6 +970,10 @@ private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func applyRadioGroups(
   _: some UIView, _: Snapshot, _: Bool, _: [UInt32], _: @autoclosure () -> Set<UInt32>
 ) {}
+@inline(__always) private func beginMotionUpdate(_: some UIView, _: SceneRevision) -> () -> Void {
+  {}
+}
+
 private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64, _: Bool) -> Bool {
   false
 }

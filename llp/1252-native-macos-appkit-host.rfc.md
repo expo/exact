@@ -119,6 +119,40 @@ its own links even when the initial view is a single label.
 
 #### App-owned Swift code and resources
 
+On macOS the desktop window provider can call
+`try context.setRoute(path, in: container)` with an empty view it owns.
+The host validates the destination and opens a rooted session under the
+owning window's `ExactApp`. Route guards apply on every open.
+The host compares each request with the last requested path because
+the worker may still be publishing an earlier one. The child inherits
+the app's appearance and follows scheme changes. Passing `nil`, closing
+the module, changing accounts or calling `close()` inside the child
+retires the session and removes its view. A child cannot embed another
+route. The module owns presentation and the host never registers the
+container as a document window.
+`native_panel_sessions` checks the session identity, guard redirect,
+recursive mount refusal and a reply after unmount.
+
+The desktop window provider in `host/macos/tests/package/modules/desktop-window`
+owns one nonactivating panel per name in a session. Copy the folder to
+`modules/desktop-window`, list `local/desktop-window` in the app's
+`packages` and import `use route-panel from "local/desktop-window"`.
+A conditional mount shows the panel and leaving the branch dismisses it.
+The provider hides the panel when AppKit removes the child view.
+A later route update can show it again. Origin apps lack the shared
+`ExactApp` this provider requires.
+
+```contract
+if held:
+  route-panel panelName="meter" route=path("hud", phase) chrome="clear" level="statusBar"
+```
+
+Omit both options for a floating utility panel. Clear chrome leaves the
+route at full opacity. The status bar level requests AppKit's ordering.
+Protected system windows can still cover the panel. The `route_panels`
+check sends a key press and release with the main window hidden, samples
+the capsule and its corners, then dismisses a second panel on a timer.
+
 The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer directory
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
@@ -2747,8 +2781,15 @@ and restored frames to the resulting frame minimum before starting the session.
 
 `menus::settings_link_opens_and_reuses_its_own_window` checks clicks,
 menu commands, keys, pane titles, reopening and distinct names at one URL.
-At the minimum frame it checks for 820 by 540 points of content with and
-without a title bar and after reopening Settings.
+A `host.macos.window.named` entry overrides the four content dimensions by
+link target. Reserve `main` for the defaults on `host.macos.window`.
+Resolve missing dimensions against those defaults before validation.
+Check group membership in `close()` because AppKit detaches the tab before
+`windowWillClose`. A tab never saves the group’s frame as its own.
+For protocol links, visit the background tabs of a window immediately
+after its selected tab. The test checks a 540 by 560 opening size and
+540 by 520 minimum for Settings while other names retain the 820 by 540
+minimum.
 `mail::list_windows_on_appkit` and `mail::list_windows_on_main` check page
 names, navigation of an existing window and sign-out on both engine paths.
 
