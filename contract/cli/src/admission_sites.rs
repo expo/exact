@@ -837,6 +837,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(
+            sites
+                .image_fade
+                .and_then(|span| crate::module_targets::image_fade_refusal(target, span)),
+        );
         if let Some(error) = sites
             .list_action
             .and_then(|span| crate::module_targets::list_action_refusal(target, span))

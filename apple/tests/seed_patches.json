@@ -2489,8 +2489,8 @@
         "flattens-corners"
       ],
       "infrastructure": false,
-      "find": "      let s = radiusScale(r, w, h)\n",
-      "replace": "      if seeded(\"flattens-corners\") {\n        return CGPath(rect: CGRect(x: x, y: y, width: w, height: h), transform: nil)\n      }\n      let s = radiusScale(r, w, h)\n"
+      "find": "    let radii = paintRadii(p)\n",
+      "replace": "    let radii: Radii = seeded(\"flattens-corners\") ? Array(repeating: (0, 0), count: 4) : paintRadii(p)\n"
     },
     {
       "file": "Style.swift",

@@ -745,13 +745,14 @@ fn only_a_shared_background_links_descendant_tracking() {
 
 #[test]
 fn inset_clip_shares_one_activation_per_control_with_press_detail() {
-    for press_detail in [false, true] {
+    for (press_detail, press_activation) in [(false, false), (true, true), (false, true)] {
         let hooks = SwiftHooks {
             appearance: true,
             button: true,
             text_controls: true,
             inset_clip: true,
             press_detail,
+            press_activation,
             ..Default::default()
         };
         let mut links = String::new();
@@ -760,7 +761,7 @@ fn inset_clip_shares_one_activation_per_control_with_press_detail() {
             let method = format!("extension {class} {{\n  override func accessibilityActivate()");
             assert_eq!(links.matches(&method).count(), 1, "{class}");
         }
-        assert_eq!(links.contains("guard hasLeafClip(self)"), !press_detail);
+        assert_eq!(links.contains("guard hasLeafClip(self)"), !press_activation);
         assert!(links.contains("leafClipContains(self, point)"));
     }
 }

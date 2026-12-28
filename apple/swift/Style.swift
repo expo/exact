@@ -545,7 +545,7 @@ extension SessionView {
         #endif
       }
     }
-    let bounds = paintBounds(id, view)
+    var bounds = paintBounds(id, view)
     // A glass press can temporarily extend the clip past the native port.
     let rect = CGRect(
       x: CGFloat(r.x) - border, y: CGFloat(r.y) - border,
@@ -567,14 +567,15 @@ extension SessionView {
       ? boundsClip(CGRect(origin: .zero, size: rect.size), inner, rect.size) : nil
     // The native layer draws the continuous shoulder. Keep the local path
     // for hit testing, which also reads shape masks on circular boxes.
-    mask.frame = continuous == nil ? bounds : rect
     mask.backgroundColor = continuous == nil ? nil : UIColor.black.cgColor
     mask.fillColor = continuous == nil ? UIColor.black.cgColor : nil
     mask.cornerRadius = continuous?.radius ?? 0
     if let continuous {
+      bounds = rect.offsetBy(dx: bounds.minX, dy: bounds.minY)
       mask.cornerCurve = .continuous
       mask.maskedCorners = continuous.corners
     }
+    mask.frame = bounds
     let clip = continuous == nil ? rect : mask.bounds
     mask.path =
       inner.map { roundedBoxPath(clip.minX, clip.minY, clip.width, clip.height, $0, inset: true) }

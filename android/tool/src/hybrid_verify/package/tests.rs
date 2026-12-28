@@ -731,6 +731,7 @@ unzip -q "$stage/app-classes.jar" -d "$stage/archive"
     assert!(plain.contains("BorderPatternStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
     assert!(plain.contains("ImageBlurStubKt"));
+    assert!(plain.contains("ImageFadeStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
     assert!(plain.contains("KeyframesStubKt"));

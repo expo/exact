@@ -533,9 +533,11 @@ impl Lowerer<'_> {
             _ => {}
         }
         // HTML's names: an `optgroup`'s heading, and an `option`'s state that CSS calls `:checked`.
+        // A field's `placeholder` is a text, and an image's is a picture.
         let own = match (tag, a.name.as_str()) {
             ("optgroup", "label") => Some(exact_kernel_style::PropId::AccessibilityLabel),
             ("option", "selected") => Some(exact_kernel_style::PropId::Checked),
+            ("image", "placeholder") => Some(exact_kernel_style::PropId::ImagePlaceholder),
             _ => None,
         };
         let known = own
@@ -1089,24 +1091,19 @@ impl Lowerer<'_> {
                         sites.button_value.get_or_insert(a.span);
                     }
                 }
-                if prop == PropId::Lang {
-                    if let Some(sites) = &mut self.sites {
-                        sites.text_language.get_or_insert(a.span);
-                    }
-                }
-                if prop == PropId::ScrollClipMargin {
-                    if let Some(sites) = &mut self.sites {
-                        sites.scroll_clip_margin.get_or_insert(a.span);
-                    }
-                }
-                if prop == PropId::MaxZoom {
-                    if let Some(sites) = &mut self.sites {
-                        sites.max_zoom.get_or_insert(a.span);
-                    }
-                }
-                if matches!(prop, PropId::EnabledMin | PropId::EnabledMax) {
-                    if let Some(sites) = &mut self.sites {
-                        sites.slider_limits.get_or_insert(a.span);
+                if let Some(sites) = &mut self.sites {
+                    let first = match prop {
+                        PropId::Lang => Some(&mut sites.text_language),
+                        PropId::ScrollClipMargin => Some(&mut sites.scroll_clip_margin),
+                        PropId::MaxZoom => Some(&mut sites.max_zoom),
+                        PropId::ImagePlaceholder | PropId::FadeDuration => {
+                            Some(&mut sites.image_fade)
+                        }
+                        PropId::EnabledMin | PropId::EnabledMax => Some(&mut sites.slider_limits),
+                        _ => None,
+                    };
+                    if let Some(first) = first {
+                        first.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::Multiple && control == Some("date multiple") {

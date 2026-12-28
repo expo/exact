@@ -731,10 +731,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_core_plan::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
         fn keep<I, T, F>(command: &crate::HostCommand<I, T, F>) -> bool {
             use crate::HostCommand::{OpenUrl, Share};
+            #[cfg(any(not(exact_core_product), exact_share_results))]
+            if matches!(command, crate::HostCommand::ShareTicket(_)) {
+                return false;
+            }
             !matches!(command, OpenUrl(_)) && !(NATIVE_SHARE && matches!(command, Share(_)))
         }
         if const { SELECT & HOST_COMMANDS == 0 || !(ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
             return;
+        }
+        #[cfg(any(not(exact_core_product), exact_share_results))]
+        if DATA && NATIVE_SHARE {
+            // A reset can precede the command drain. Retiring the head of a queue
+            // can release another share from the same login.
+            loop {
+                self.collect_share_sends(None);
+                let shares: Vec<_> = self
+                    .window
+                    .command_calls
+                    .extract_if(.., |(source, _)| *source == exact_plan::SHARE_SEND)
+                    .collect();
+                if shares.is_empty() {
+                    break;
+                }
+                for (_, capability) in shares {
+                    self.land_reply(&capability, None, None, true);
+                }
+            }
         }
         let window = &mut self.window;
         window.pending_host_commands.retain(keep);
