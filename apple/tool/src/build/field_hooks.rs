@@ -1,8 +1,9 @@
-//! What the fields of an app link.
+//! What fields and selectable paragraphs link.
 use super::super::{captured_inputs, core_archive::CoreArchivePlan, SwiftFiles};
 use super::SwiftHooks;
 use crate::selection;
-use exact_plan::Plan;
+use exact_core_plan::AdmissionHost;
+use exact_plan::{EventKind, Plan};
 use std::path::PathBuf;
 
 /// The app and the host whose fields are selected.
@@ -18,6 +19,23 @@ pub(in super::super) struct FieldScope<'a> {
 }
 
 impl SwiftHooks {
+    pub(super) fn select_paragraph_reports(
+        &mut self,
+        plan: &Plan,
+        reloadable: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.paragraph_selection = reloadable
+            || exact_core_plan::paragraph_readers::<{ u32::MAX }>(plan, AdmissionHost::UIKit).any(
+                |id| exact_core_plan::handles(plan, &plan.node(id), EventKind::Selectionchange),
+            );
+        sources.swift(self.paragraph_selection, "selection/ParagraphSelection");
+        sources.swift(
+            self.paragraph_selection && (reloadable || selection::selection_actions(plan)),
+            "selection/ParagraphMenu",
+        );
+    }
+
     pub(in super::super) fn emit_field_strings(
         &self,
         companion: bool,
