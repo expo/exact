@@ -196,18 +196,27 @@ pub(super) fn inline_use(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
 ) -> Result<Vec<Node>, SyntaxError> {
+    let (node, destinations) = match node {
+        Node::Use { name, children, .. } if name == routes::ROUTE_GROUP => {
+            (&children[0], &children[1..])
+        }
+        _ => (node, &[][..]),
+    };
     let Node::Use { name, .. } = node else {
         unreachable!("inline_use only receives uses")
     };
     let Some(prepared) = prepare_use(node, subst, ctx) else {
         return Ok(Vec::new());
     };
-    let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
-    let outer_instance = std::mem::replace(&mut ctx.instance, prepared.instance);
-    // The child's `provide` section covers its whole view, after
-    // the fill took the use site's (LLP 1035.005.000 D9).
     let outer_provides = ctx.provides.len();
     ctx.provides.extend(prepared.provides);
+    if !destinations.is_empty() && !matches!(destinations[0], Node::Each { .. }) {
+        let body = inline_nodes(destinations, subst, ctx);
+        ctx.provides.truncate(outer_provides);
+        return body;
+    }
+    let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
+    let outer_instance = std::mem::replace(&mut ctx.instance, prepared.instance);
     ctx.depth += 1;
     ctx.path.push(name.clone());
     let records = ctx.records;
@@ -219,16 +228,15 @@ pub(super) fn inline_use(
     ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
-    ctx.provides.truncate(outer_provides);
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    Ok(finish_use(
-        name,
-        node.span(),
-        &prepared.resources,
-        body?,
-        ctx,
-    ))
+    let mut body = finish_use(name, node.span(), &prepared.resources, body?, ctx);
+    // A pushed destination is a sibling screen in the same provider scope.
+    if !destinations.is_empty() {
+        body.extend(inline_nodes(destinations, subst, ctx)?);
+    }
+    ctx.provides.truncate(outer_provides);
+    Ok(body)
 }
 
 #[inline(never)]

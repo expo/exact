@@ -751,3 +751,93 @@ fn route_fragments_link_authored_names_to_calls_and_relative_paths() {
         );
     }
 }
+
+#[test]
+fn a_pushed_field_edits_only_the_presenting_visit() {
+    use crate::vnext::{boot, exact_runner::Event, text_of, view_id, EmptySource};
+    let source = r#"
+routes nav:
+  edit "/" Editor:
+    meaning "/meaning" Meaning
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Editor(visitId: string):
+  state draft = "First"
+  derive valid = draft.length > 2
+  action change(value: string):
+    draft = value
+  action show:
+    nav = push(nav, path("meaning"))
+  action cancel:
+    nav = back(nav)
+  provide:
+    draft
+    valid
+    change
+  view:
+    column:
+      text `${draft} / ${valid}` testId=`draft-${visitId}`
+      button "Meaning" press=show testId=`show-${visitId}`
+      button "Cancel" press=cancel testId=`cancel-${visitId}`
+
+component Meaning(visitId: string):
+  inject:
+    draft: string
+    valid: bool
+    change: action(string)
+  action edit:
+    nav = push(nav, path("edit"))
+  view:
+    column:
+      input value=draft input=change aria-label="Meaning" testId=`input-${visitId}`
+      text `${draft} / ${valid}` testId=`check-${visitId}`
+      button "Edit again" press=edit testId=`edit-${visitId}`
+"#;
+    let (_, mut r) = boot(source, EmptySource);
+    for (id, event, first) in [
+        ("show-0", Event::Press, "First / true"),
+        ("input-1", Event::Input("A".into()), "A / false"),
+        ("input-1", Event::Input("One".into()), "One / true"),
+        ("edit-1", Event::Press, "One / true"),
+        ("show-2", Event::Press, "One / true"),
+        ("input-3", Event::Input("Two".into()), "One / true"),
+    ] {
+        r.dispatch(view_id(&r, id), event).unwrap();
+        assert_eq!(text_of(&r, "draft-0"), first);
+        assert_eq!(text_of(&r, "check-1"), first);
+    }
+    assert_eq!(r.host_back().unwrap(), Some(()));
+    assert_eq!(text_of(&r, "draft-2"), "Two / true");
+    r.dispatch(view_id(&r, "cancel-2"), Event::Press).unwrap();
+    assert_eq!(text_of(&r, "check-1"), "One / true");
+    r.dispatch(view_id(&r, "edit-1"), Event::Press).unwrap();
+    assert_eq!(text_of(&r, "draft-4"), "First / true");
+
+    let detached = source
+        .replace("    meaning", "    other \"/other\" Meaning\n    meaning")
+        .replace("path(\"edit\")", "path(\"other\")");
+    let (_, mut r) = boot(&detached, EmptySource);
+    r.dispatch(view_id(&r, "show-0"), Event::Press).unwrap();
+    r.dispatch(view_id(&r, "edit-1"), Event::Press).unwrap();
+    r.dispatch(view_id(&r, "input-2"), Event::Input("Alone".into()))
+        .unwrap();
+    assert_eq!(text_of(&r, "check-2"), "Alone / true");
+    assert_eq!(text_of(&r, "draft-0"), "First / true");
+
+    for wrong in [
+        source.replace("action(string)", "action(number)"),
+        source.replace("valid: bool", "valid: string"),
+    ] {
+        let error = contract::compile(&wrong).unwrap_err();
+        assert_eq!(error.id, "type-provide", "{error}");
+    }
+    let sibling = source.replace("    meaning", "  meaning");
+    assert_eq!(
+        contract::compile(&sibling).unwrap_err().id,
+        "syntax-missing-provide"
+    );
+}
