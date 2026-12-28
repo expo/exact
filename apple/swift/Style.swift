@@ -361,7 +361,8 @@ extension SessionView {
   #endif
   func packedColour(_ light: UInt32, _ dark: UInt32, in traits: UITraitCollection? = nil) -> UIColor
   {
-    rgbaColor((traits ?? traitCollection).userInterfaceStyle == .dark ? dark : light)
+    let (light, dark) = systemPair(self, light, dark)
+    return rgbaColor((traits ?? traitCollection).userInterfaceStyle == .dark ? dark : light)
   }
   func dynamicColor(_ light: UInt32, _ dark: UInt32) -> UIColor {
     let k = (UInt64(light) << 32) | UInt64(dark)
@@ -594,7 +595,8 @@ extension SessionView {
   }
   func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {
     guard let ink else { return .label }
-    return dynamicColor(ink.light, ink.dark)
+    let pair = systemPair(self, ink.light, ink.dark)
+    return dynamicColor(pair.0, pair.1)
   }
   // UIKit samples the front content at zero for its scroll edges. Positive
   // depths cover the edge, and moving the entire stack below zero changes
@@ -732,6 +734,9 @@ extension SessionView {
         if UniformPages.draws(view) { p.removeInk() }
       }
     #endif
+    if sheetMaterial(self, id) {
+      (p.background_light, p.background_dark) = (0, 0)
+    }
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     dimAccent(self, id, &p)
@@ -856,6 +861,7 @@ extension SessionView {
   func refreshStyles() {
     for id in Set(views.keys).union(layers.keys) { style(id) }
     refreshLinkedStyles(self)
+    refreshChromeBadges(self, nil, nil)
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
@@ -863,7 +869,9 @@ extension SessionView {
   ) {
     let traits = appearance ?? traitCollection
     let scheme = traits.userInterfaceStyle.rawValue
-    let colour: (UInt32, UInt32) -> UIColor = { self.packedColour($0, $1, in: traits) }
+    let colour: (UInt32, UInt32) -> UIColor = {
+      rgbaColor(traits.userInterfaceStyle == .dark ? $1 : $0)
+    }
     let key = ObjectIdentifier(layer)
     let patterns = borderPatternsHook(self, p)
     let resolved = fill?.resolvedColor(with: traits).cgColor
@@ -1117,6 +1125,7 @@ private func hasGlassRoom(_: (some UIView)?) -> Bool { false }
 private func clipMaterialCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
+private func refreshChromeBadges(_: some UIView, _: Set<UInt32>?, _: Set<UInt32>?) {}
 private func refreshLinkedStyles(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxEdgeFace(_ view: some UIView) -> UIView { view }
@@ -1161,6 +1170,9 @@ private func adjustSidebarPaint(_: some UIView, _: UInt32, _: inout ExactScenePa
 
 private func clearAccent(_: some UIView, _: UInt32) {}
 private func dimAccent(_: some UIView, _: UInt32, _: inout ExactScenePaint) {}
+private func systemPair(_: some UIView, _ light: UInt32, _ dark: UInt32) -> (UInt32, UInt32) {
+  (light, dark)
+}
 private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}
 private func resultParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func paintGroupedLines(_: some UIView, _: UInt32) {}
@@ -1188,6 +1200,8 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 @inline(__always) private func applyLeafClip(_: some UIView, _: UInt32) {}
 @inline(__always) private func leafClipContains(_: some UIView, _: CGPoint) -> Bool { true }
 @inline(__always) private func prepareLeafClip(_: some UIView, _: UInt32) {}
+
+private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
 
 @inline(__always) private func paintScrollMargin(
   _: some UIView, _: UInt32, _: SceneScroll?, _: ExactSceneClipRect?, _: CGFloat

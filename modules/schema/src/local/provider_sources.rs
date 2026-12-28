@@ -129,7 +129,7 @@ fn provider_files(
             Target::Tvos => false,
             _ => name.ends_with(".swift"),
         };
-        if (folder != "apple"
+        if ((folder != "apple" || name == "SDK")
             && matches!(target, Target::Ios | Target::Macos)
             && matches!(
                 name.as_str(),

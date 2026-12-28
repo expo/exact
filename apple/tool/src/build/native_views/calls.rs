@@ -181,7 +181,21 @@ pub(in crate::build) fn adapter(
         let method = codegen::swift_member(name);
         let arg = codegen::args_name(schema, op);
         let result = codegen::swift_type(&op.result, false);
-        let input = input(schema, &op.args);
+        let decode = match op.args.as_slice() {
+            // The bytes decode off the main actor, and the call can be cancelled meanwhile.
+            [field] if !field.optional && matches!(field.ty, TypeRef::Bytes { .. }) => {
+                let key = &field.name;
+                let label = codegen::swift_label(key);
+                format!(
+                    "{arg}({label}: try await ExactByteLayout.argument(bytes, named: {key:?}))
+    try Swift.Task.checkCancellation()"
+                )
+            }
+            _ => format!(
+                "try JSONDecoder().decode({arg}.self, from: {})",
+                input(schema, &op.args)
+            ),
+        };
         let activation = if op.requires_user_activation {
             r#"    guard context.userActivation && context.foreground else { throw ModuleCallError.presentationRefused }
 "#
@@ -191,7 +205,7 @@ pub(in crate::build) fn adapter(
         writeln!(
             out,
             r#"  case {name:?}:
-{activation}    let args = try JSONDecoder().decode({arg}.self, from: {input})
+{activation}    let args = {decode}
     try args.validate()
     let call: (CallContext, {arg}) async throws -> {result} = provider.{method}(context:args:)"#
         )
