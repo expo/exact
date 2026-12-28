@@ -44,5 +44,16 @@ final class Observe: XCTestCase {
     wait(for: [still], timeout: 10)
     toggle.tap()
     _ = try reading(near: 140)
+    // The Home button leaves the app in front on the simulated Duo.
+    XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()
+    // iOS can suspend the app before the first look.
+    let left = NSPredicate { _, _ in
+      MainActor.assumeIsolated { app.state != .runningForeground }
+    }
+    wait(for: [XCTNSPredicateExpectation(predicate: left, object: nil)], timeout: 10)
+    hinge.angle = 110 * .pi / 180
+    app.activate()
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    _ = try reading(near: 110)
   }
 }
