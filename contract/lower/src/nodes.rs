@@ -783,8 +783,9 @@ impl Lowerer<'_> {
             .any(|a| contract_syntax::state::state_of(&a.name).is_some());
         if run && (has_state_part || !named.rows.is_empty()) {
             let host = |a: &&Attr| {
-                contract_syntax::state::state_of(&a.name)
-                    .is_some_and(|(s, _)| matches!(s, "active" | "hover" | "focus-visible"))
+                contract_syntax::state::state_of(&a.name).is_some_and(|(s, _)| {
+                    matches!(s, "active" | "hover" | "focus-visible" | "has(:active)")
+                })
             };
             if let Some(a) = expanded.iter().chain(&named.rows).find(host) {
                 return err(

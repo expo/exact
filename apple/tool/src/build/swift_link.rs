@@ -557,6 +557,8 @@ pub(super) fn select_opt_in_hosts(
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
+        hooks.shared_press = reloadable || plan.looks.iter().any(|look| look.follows_controls());
+        sources.swift(hooks.shared_press, "motion/SharedPress");
         let (named, view) = if reloadable {
             (true, true)
         } else if animations {

@@ -714,3 +714,31 @@ fn gestures_select_measurement_and_feedback_independently() {
         );
     }
 }
+
+#[test]
+fn only_a_shared_background_links_descendant_tracking() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    for (state, reloadable, expected) in [
+        ("active", false, false),
+        ("has(:active)", false, true),
+        ("active", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    row:\n      :{state}:\n        background-color=\"red\"\n      button \"Go\"\n"
+        )).unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        let links = |file: &str| sources.iter().any(|path| path.ends_with(file));
+        assert!(links("MotionHost.swift"));
+        assert_eq!(links("SharedPress.swift"), expected);
+    }
+}

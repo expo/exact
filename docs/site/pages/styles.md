@@ -466,6 +466,7 @@ A state block restyles an element while it is in that state. Write it in a style
 | --- | --- | --- |
 | `:hover`, `:focus-visible` | The pointer is over the element, or it has keyboard focus. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `scale`, `outline` and its longhands |
 | `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale` |
+| `:has(:active)` | A descendant is pressed. | A literal `background-color` |
 | `:disabled`, `:checked` | `disabled` is true, or `checked`, `aria-checked`, `aria-selected` or `aria-pressed` is true. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `-exact-tint-color` |
 
 On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
@@ -508,7 +509,20 @@ A `:hover` look appears and goes away at once, unless the element has a [`transi
 | `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Yes |
+| `:has(:active)` | Yes | Yes | Refused | Refused | Refused |
 | `:disabled`, `:checked` | Yes | Yes | Yes | Yes | Yes |
+
+To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
+
+```contract
+row height=60 background-color="#ffffff":
+  :has(:active):
+    background-color="#b9ddff"
+  button "Pie" press=mark width=60 appearance="none"
+  button "Entry" press=openEntry flex=1 appearance="none"
+```
+
+On iOS the fill follows the buttons as you drag out and back in. It clears when the last press leaves, ends or is cancelled. The web uses the browser’s `:has(:active)` selector.
 
 ### A child in its parent's state
 

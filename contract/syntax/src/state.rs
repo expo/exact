@@ -1,8 +1,15 @@
 //! A state part's row as Contract carries it (LLP 1121 D8).
 
 /// The states a part may name: the runner's (`disabled`, `checked`) and the
-/// host's (`active`, `hover`, `focus-visible`).
-pub const STATES: [&str; 5] = ["active", "hover", "focus-visible", "disabled", "checked"];
+/// host's (`active`, `hover`, `focus-visible`, `has(:active)`).
+pub const STATES: [&str; 6] = [
+    "active",
+    "hover",
+    "focus-visible",
+    "disabled",
+    "checked",
+    "has(:active)",
+];
 
 /// The attribute a state part's row is carried as: `:disabled
 /// background-color` beside the node's own attributes, a name no author can
