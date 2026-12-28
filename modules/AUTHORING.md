@@ -163,6 +163,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`reading-text`](#put-readings-above-a-sentence) | web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
@@ -3513,6 +3514,10 @@ their operations. If the connection is lost before that, the view shows
 “View unavailable. Retry”. Load a file that the module fetches itself, such as
 a font or a WebAssembly binary, before the person needs it offline.
 
+A view also shows “View unavailable. Retry” when its `constructor` or
+`setProps` throws. Each time a view shows it, the browser console has the
+error.
+
 To run a worker of the app’s `modules/web`, write `import { moduleURL } from "exact:modules"`
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 `new URL("./model.bin", import.meta.url)` names the file beside it.
@@ -4808,16 +4813,19 @@ Registration events for these modules are deferred to 1.0. For one
 registration result on iOS or Android, remove the requirement, keep the app grant and call
 `subscribePush()` from [`@exact/notifications`](PACKAGES.md#exactnotifications).
 
-Local reminders need no push grant. On iOS and macOS, use `scheduleLocal`,
-also for a [set time](PACKAGES.md#remind-at-a-set-time),
-with `notifications.deliver` or request authorization directly from
-`UNUserNotificationCenter` in your provider. A standalone Android app
-without collections can use `scheduleLocal` with the same grant.
-On Linux, use `scheduleLocal`
-with the same grant in an app that meets its
-[Linux requirements](PACKAGES.md#exactnotifications). To post from your own
-Android provider, declare
-`android.permission.POST_NOTIFICATIONS` in the module's
+Local reminders need no push grant. In a standalone iOS, macOS or Android app
+without collections, use `scheduleLocal` with `notifications.deliver` to show a
+reminder now or at a [set time](PACKAGES.md#remind-at-a-set-time). On iOS,
+leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
+macOS, build from an Exact checkout.
+
+On Linux, use `scheduleLocal` with the same grant in an app that meets its
+[Linux requirements](PACKAGES.md#exactnotifications). `exact check` refuses a
+set time there.
+
+On iOS and macOS, your own provider can instead request authorization directly
+from `UNUserNotificationCenter`. To post from your own Android provider,
+declare `android.permission.POST_NOTIFICATIONS` in the module's
 `android/AndroidManifest.xml`, approve it in the app's `android.permissions`
 and request it from a foreground `present` operation.
 

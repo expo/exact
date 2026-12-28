@@ -191,6 +191,10 @@ fn start(
     let input = channels.input.clone();
     let store = root.join("data");
     let drawings = vector::decode(&app).unwrap();
+    let moves = matches!(
+        app.provider(envelope.plan()),
+        api::Provider::MotionWindow(_)
+    );
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
@@ -199,6 +203,7 @@ fn start(
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
+        let run = if moves { run::<true> } else { run::<false> };
         run(
             store,
             app,

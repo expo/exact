@@ -1167,39 +1167,8 @@ impl Session {
                         _ => {}
                     }
                 }
-                #[cfg(all(exact_native, any(feature = "box-shadows", not(target_os = "android"))))]
-                if let Some((_, wire)) = self.snapshot.row::<exact_scene::BoxShadow>(id) {
-                    let layers =
-                        exact_scene::shadow::decode_base64_wire(wire).expect("scene shadow");
-                    for layer in layers.iter().filter(|layer| !layer.drop || layer.glyph) {
-                        let rgba = shade(layer.light_rgba, layer.dark_rgba);
-                        // The scene stores sigma for glyphs. Canvas layers share the CSS blur length.
-                        let (tag, blur) = if layer.glyph {
-                            (0x82, 2.0 * layer.blur)
-                        } else {
-                            (0x80 | u8::from(layer.inset), layer.blur)
-                        };
-                        buf.push(tag);
-                        push_floats(
-                            &mut buf,
-                            [layer.offset_x, layer.offset_y, blur, layer.spread],
-                        );
-                        push_u32(&mut buf, rgba_to_argb(rgba));
-                    }
-                }
-                #[cfg(all(
-                    exact_native,
-                    any(feature = "border-patterns", not(target_os = "android"))
-                ))]
-                if let Some((border, _)) = self.snapshot.row::<exact_scene::BorderPattern>(id) {
-                    buf.push(0x21);
-                    push_u32(&mut buf, border.styles);
-                }
-                #[cfg(all(exact_native, any(feature = "image-blur", not(target_os = "android"))))]
-                if let Some((blur, _)) = self.snapshot.row::<exact_scene::ForegroundBlur>(id) {
-                    buf.push(0x22);
-                    push_floats(&mut buf, [blur.radius]);
-                }
+                #[cfg(exact_native)]
+                self.encode_box_paint(&mut buf, id, shade);
                 #[cfg(all(exact_native, any(feature = "hit-slop", not(target_os = "android"))))]
                 if let Some((s, _)) = self.snapshot.row::<exact_scene::Slop>(id) {
                     buf.push(0x20);
