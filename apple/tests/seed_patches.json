@@ -1023,8 +1023,8 @@
         "chrome-scroll"
       ],
       "infrastructure": false,
-      "find": "        let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)\n",
-      "replace": "        let reader = (column && seeded(\"chrome-scroll\")) ? nil : (scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded))\n"
+      "find": "        let reader =\n          scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)\n          ?? titleScroll(self, entry.node, c)\n",
+      "replace": "        let reader = (column && seeded(\"chrome-scroll\")) ? nil : (scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded) ?? titleScroll(self, entry.node, c))\n"
     },
     {
       "file": "Chrome.swift",
