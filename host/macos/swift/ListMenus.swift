@@ -52,15 +52,20 @@ func macListAllows(_ menus: MacMenuHost, _ scene: Snapshot, _ id: UInt32) -> Boo
     || commandList(host, scene, id).map { holdsSelection(scene, $0.node) } == true
 }
 
-/// Called right before a press, so the engine reads the two in order.
-func takeMacListKeys(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
-  guard takesListKeys(scene, id) else { return true }
+/// Called right before a press, so the engine reads the two in order. A result ends the press:
+/// `true` if it waits for the keys before it, which can move the selection.
+@MainActor func takeMacListKeys(
+  _ host: SessionView, _ scene: Snapshot, _ command: ExactSceneNode, shortcut: Bool
+) -> Bool? {
+  let id = command.node
+  guard takesListKeys(scene, id) else { return nil }
   guard let menus = host.menuHostStorage as? MacMenuHost else { return false }
-  if menus.lists.chosen == id { return true }
+  if menus.lists.chosen == id { return nil }
   guard let list = commandList(host, scene, id), holdsSelection(scene, list.node) else {
     return false
   }
-  return menus.captureKeys(of: list, scene)
+  if shortcut && host.shortcutInput.holdPress(host, id, command.generation) { return true }
+  return menus.captureKeys(of: list, scene) ? nil : false
 }
 
 /// Press with the keys that the menu took when it opened.

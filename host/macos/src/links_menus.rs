@@ -20,7 +20,7 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
     swift_sources!(swift; selected.list_menus => [
         &format!("let macListSelectedMask: UInt32 = {}\n", exact_scene::state::SELECTED),
         include_str!("../swift/ListMenus.swift")
-    ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: UInt32) -> Bool { true }
+    ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
     // `Menus.swift` is linked with each menu host.
     swift_sources!(swift; !selected.list_menus && selected.has_menu_host() => [r#"struct MacListMenus {
