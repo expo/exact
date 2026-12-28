@@ -378,3 +378,17 @@ fn clear_reading_hatch() -> exact_apple_tool::Result<()> {
         include_str!("../hatches/ClearReading.swift"),
     )
 }
+
+#[test]
+#[ignore = "pastes from another process without focusing the feed field"]
+fn text_paste_widget() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "field-widgets",
+        "native_views/widgets/app.contract",
+        "testPaste",
+        concat!(
+            include_str!("TextPasteTest.swift"),
+            include_str!("widgets/modules/text-paste/ios/PasteTarget.swift")
+        ),
+    )
+}

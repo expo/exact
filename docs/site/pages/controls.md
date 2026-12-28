@@ -192,6 +192,29 @@ A `buttonStyle` with a `background-color` is refused on every host (`lower-butto
 
 On standalone iOS, [add the system Clear button](access-hatches.md) to a plain field with `input bind=reading hatch="clear-reading"`.
 
+To paste text on iOS while the keyboard is closed, copy [the text-paste module](../../@main/apple/tool/tests/native_views/widgets/modules/text-paste) into `modules/text-paste/`. Add `"local/text-paste"` to `packages` in `app.json` and build the app with its Swift code. UIKit decides when Paste is available. The module declares one event.
+
+```contract modules/text-paste/module.contract
+module:
+  view text-paste:
+    event pasted(value: string)
+```
+
+Your action receives the first text item and can trim or validate it.
+
+```contract
+use text-paste from "local/text-paste"
+
+component Feed:
+  state address = ""
+  action acceptURL(value: string):
+    address = value.trim()
+  view:
+    row:
+      input bind=address aria-label="Feed URL" placeholder="Feed URL" flex=1
+      text-paste(pasted=acceptURL, width=100, height=44)
+```
+
 An `input` or `textarea` uses the host's default appearance until you give it a background, a border or a corner radius. The web, macOS, Android, Linux and Windows draw a box or a fill. iOS draws nothing around the text, like a new [`UITextField`](https://developer.apple.com/documentation/uikit/uitextfield/borderstyle-swift.property), so an empty field needs a `placeholder` or something that shows where it is.
 
 ```contract
