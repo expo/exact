@@ -264,6 +264,7 @@ impl Selected {
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());

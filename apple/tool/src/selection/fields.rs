@@ -9,7 +9,9 @@ use exact_schema::{ControlKind, NodeType, PropId, StyleId};
 
 pub(crate) fn suggestions(plan: &Plan) -> bool {
     use exact_core_plan::{suggests, SuggestionKind};
-    suggests(plan, SuggestionKind::Text) || suggests(plan, SuggestionKind::Date)
+    suggests(plan, SuggestionKind::Text)
+        || suggests(plan, SuggestionKind::Date)
+        || suggests(plan, SuggestionKind::Range)
 }
 
 /// Whether this Apple product needs date or time input.
