@@ -233,7 +233,9 @@ impl Approvals {
         }
         if parent == "queries/" && !matches!(node.tag_name().name(), "package" | "provider") {
             if node.tag_name() != "intent".into() {
-                return Err("Use an intent with one action, a package or a provider in queries.".into());
+                return Err(
+                    "Use an intent with one action, a package or a provider in queries.".into(),
+                );
             }
             let action = node
                 .first_element_child()

@@ -62,7 +62,10 @@ fn declare(root: &Path, category: &str) {
 fn library(root: &Path, jar: &[u8]) {
     let manifest = br#"<manifest package="androidx.car.app"/>"#;
     let aar = crate::hybrid_fixture::zip(
-        &[("AndroidManifest.xml", manifest, 0), ("classes.jar", jar, 0)],
+        &[
+            ("AndroidManifest.xml", manifest, 0),
+            ("classes.jar", jar, 0),
+        ],
         false,
         None,
     );
@@ -139,13 +142,22 @@ fn a_car_service_answers_only_car_hosts() {
             .output()
             .unwrap();
         let said = tools::diagnostic(&output.stderr);
-        if output.status.success() { Ok(()) } else { Err(said) }
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(said)
+        }
     };
     let sources = |names: &[&str]| -> Vec<_> { names.iter().map(|n| fixtures.join(n)).collect() };
 
     let doubles = dir.join("doubles");
     let files = [
-        "Android.kt", "Content.kt", "Packages.kt", "Os.kt", "Log.kt", "Validator.kt",
+        "Android.kt",
+        "Content.kt",
+        "Packages.kt",
+        "Os.kt",
+        "Log.kt",
+        "Validator.kt",
     ];
     compile(&sources(&files), &[&stdlib], &doubles).unwrap();
     let output = jdk
@@ -155,14 +167,20 @@ fn a_car_service_answers_only_car_hosts() {
         .current_dir(dir)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", tools::diagnostic(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        tools::diagnostic(&output.stderr)
+    );
     let class = |name: &str| fs::read(doubles.join(name)).unwrap();
     let entries = ["CarAppService", "CarAppService$1", "Session"].map(|name| {
         let entry = format!("androidx/car/app/{name}.class");
         let bytes = class(&entry);
         (entry, bytes)
     });
-    let entries = entries.each_ref().map(|(name, bytes)| (name.as_str(), bytes.as_slice(), 0));
+    let entries = entries
+        .each_ref()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice(), 0));
     let jar = crate::hybrid_fixture::zip(&entries, false, None);
 
     let root = dir.join("app");
@@ -219,7 +237,11 @@ fn a_car_service_answers_only_car_hosts() {
         let file = dir.join(format!("{out}.kt"));
         fs::write(&file, service).unwrap();
         let mut files = sources(&["Main.kt"]);
-        files.extend([staged.join("PoiCarAppService.kt"), staged.join("release.kt"), file]);
+        files.extend([
+            staged.join("PoiCarAppService.kt"),
+            staged.join("release.kt"),
+            file,
+        ]);
         compile(&files, &classpath, &dir.join(out))
     };
     let validator = SERVICE.replace(
@@ -249,8 +271,13 @@ fn a_car_service_answers_only_car_hosts() {
     });
     let mut run = jdk.command("java");
     let main = dir.join("main");
-    run.arg("-cp").arg(std::env::join_paths([&main, &library, &doubles, &stdlib]).unwrap());
+    run.arg("-cp")
+        .arg(std::env::join_paths([&main, &library, &doubles, &stdlib]).unwrap());
     let output = run.arg("MainKt").output().unwrap();
     let said = String::from_utf8_lossy(&output.stdout);
-    assert!(said.contains("car passed"), "{said}{}", tools::diagnostic(&output.stderr));
+    assert!(
+        said.contains("car passed"),
+        "{said}{}",
+        tools::diagnostic(&output.stderr)
+    );
 }

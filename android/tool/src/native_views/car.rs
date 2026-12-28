@@ -25,7 +25,10 @@ pub(super) fn declared(app: &Path, config: &serde_json::Value) -> Result<Option<
 /// permission.
 pub(super) fn is_service(component: &Component) -> bool {
     component.element == "service"
-        && component.attributes.get("exported").is_some_and(|v| v == "true")
+        && component
+            .attributes
+            .get("exported")
+            .is_some_and(|v| v == "true")
         && !component.attributes.contains_key("permission")
 }
 
