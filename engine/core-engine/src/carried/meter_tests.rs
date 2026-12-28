@@ -17,7 +17,8 @@ fn the_words_of_a_meter_fill_only_an_absent_text() {
     host.engine.open("/").unwrap();
     host.apply(&Op::Present);
     for (name, words) in [("words", Some("On track")), ("empty", None)] {
-        let set = host.engine.properties(host.node(name)).unwrap().carried();
+        let node = host.node(name);
+        let set = host.engine.properties(node).unwrap().carried();
         let read = |text: Option<&str>| meter_text(text.map(Into::into), set.as_deref()).unwrap();
         assert_eq!(read(None).as_deref(), words, "{name}");
         // An empty text marks a paragraph that AppKit reads as one selection.
