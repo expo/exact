@@ -10,6 +10,24 @@ import UIKit
     a: x.x - p.x, b: x.y - p.y, c: y.x - p.x, d: y.y - p.y, tx: p.x, ty: p.y)
 }
 
+@MainActor private func cardOutline(_ owner: UIView, _ row: UIView) -> UIBezierPath? {
+  let layer = owner.layer
+  if let mask = layer.mask as? CAShapeLayer, let path = mask.path {
+    let outline = UIBezierPath(cgPath: path)
+    outline.apply(basis(owner, row, mask.frame.origin))
+    return outline
+  }
+  guard layer.masksToBounds, layer.cornerRadius > 0 else { return nil }
+  // CACornerMask and UIRectCorner use the same four bits in UIKit coordinates.
+  let radius = layer.cornerRadius
+  let outline = UIBezierPath(
+    roundedRect: owner.bounds,
+    byRoundingCorners: UIRectCorner(rawValue: layer.maskedCorners.rawValue),
+    cornerRadii: CGSize(width: radius, height: radius))
+  outline.apply(basis(owner, row, .zero))
+  return outline
+}
+
 @MainActor func rowPreview(
   _ host: SessionView, _ link: LinkMenu, _ scene: Snapshot, _ opening: LinkMenu.PreviewID
 )
@@ -36,11 +54,8 @@ import UIKit
   let parameters = UIPreviewParameters()
   parameters.backgroundColor = .clear
   if grouped || swipe, let owner = swipe ? card.superview : card,
-    let mask = owner.layer.mask as? CAShapeLayer,
-    let path = mask.path
+    let outline = cardOutline(owner, row)
   {
-    let outline = UIBezierPath(cgPath: path)
-    outline.apply(basis(owner, row, mask.frame.origin))
     let bounds = CGPath(rect: row.bounds, transform: nil)
     parameters.visiblePath = UIBezierPath(cgPath: outline.cgPath.intersection(bounds))
   }

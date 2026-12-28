@@ -946,6 +946,12 @@ extension SessionView {
     section.addSubview(row)
     swipe.removeFromSuperview()
     section.layer.mask = nil
+    scene.parents[11] = 12
+    section.clipsToBounds = true
+    section.layer.cornerRadius = 24
+    section.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+    corners(0, 60, top: true, bottom: false)
+    section.clipsToBounds = false
     scene.parents[11] = 14
     check(highlight(next)?.view === row, "a direct list row lost its preview")
     final class Dismissal: NSObject, UIContextMenuInteractionAnimating {
