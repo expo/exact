@@ -61,24 +61,33 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
     }
 }
 
-/// The release editor in `app`, with a button for the note `other` whose action runs `line`.
+/// Add a link or a button that runs the given action to the release editor.
 #[cfg(test)]
 fn editor_with(app: &std::path::Path, line: &str) -> std::path::PathBuf {
+    if line.starts_with("link ") {
+        return editor_control(
+            app,
+            "",
+            &format!("        {line}:\n          text \"Other\"\n"),
+        );
+    }
+    editor_control(
+        app,
+        &format!("  action other:\n    {line}\n"),
+        "        button \"Other\" press=other\n",
+    )
+}
+
+fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::path::PathBuf {
     let notes = super::root().join("apps/notes/release");
     fs::copy(notes.join("app.json"), app.join("app.json")).unwrap();
     let mut source = fs::read_to_string(notes.join("app.contract")).unwrap();
     for (at, more) in [
-        (
-            "  action signOut:\n",
-            format!("  action other:\n    {line}\n"),
-        ),
-        (
-            "        button \"Sign out\"",
-            "        button \"Other\" press=other\n".into(),
-        ),
+        ("  action signOut:\n", action),
+        ("        button \"Sign out\"", control),
     ] {
         assert_eq!(source.matches(at).count(), 1);
-        source = source.replace(at, &(more + at));
+        source = source.replace(at, &format!("{more}{at}"));
     }
     let path = app.join("app.contract");
     fs::write(&path, source).unwrap();
@@ -124,7 +133,8 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
     let work = tempfile::tempdir().unwrap();
     for (line, several) in [
         ("nav = push(nav, path(\"note\", \"other\"))", false),
-        ("openWindow(path(\"note\", \"other\"))", true),
+        ("openWindow(path(\"note\", \"other\"), reuse=false)", true),
+        (r#"link href="/notes/42" target="_blank""#, true),
     ] {
         let app = tempfile::tempdir().unwrap();
         let path = editor_with(app.path(), line);
@@ -136,6 +146,9 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
             let selected = presented.select(&mut config, release);
             let (header, swift) = emit_links(&selected);
             let sources = host_sources(&selected, work.path(), false);
+            if line.starts_with("link ") {
+                assert!(!selected.hrefs, "account links must reach Core as presses");
+            }
             let begins = |name: &str| swift.contains(&format!("{name}.begin(in: host)"));
             let found = [
                 selected.archive_plan.account_windows,
@@ -190,6 +203,16 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
 /// and so does a window's name.
 #[test]
 fn a_macos_account_app_is_refused_the_windows_that_it_cannot_have() {
+    for link in [
+        r#"link href="https://example.org/" target="_blank""#,
+        r#"link href="/notes/42""#,
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let path = editor_with(app.path(), link);
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        let error = crate::admit::admit_collection(&compiled).unwrap_err();
+        assert!(error.contains("internal link"), "{error}");
+    }
     let opens = "openWindow(path(\"note\", \"other\"))";
     let stays = "nav = push(nav, path(\"note\", \"other\"))";
     let kept = |on: bool| {

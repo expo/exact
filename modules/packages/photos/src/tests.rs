@@ -46,6 +46,7 @@ fn picker_only_needs_zero_library_grants_and_valid_mediastore_uris_pass() {
                     target,
                     paths: vec![
                         "swift/ExactPhotos.swift".into(),
+                        "swift/Module.swift".into(),
                         "swift/PickerProvider.swift".into(),
                     ],
                 })
@@ -819,16 +820,26 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_photos_
     for (target, inputs) in &mut targets {
         match target {
             Target::Android => {
-                inputs.impl_files.insert(
-                    "android/PhotoSelection.kt".into(),
-                    ANDROID_SELECTION.as_bytes().to_vec(),
-                );
+                for (name, source) in [
+                    ("android/PhotoFiles.kt", ANDROID_FILES),
+                    ("android/PhotoSelection.kt", ANDROID_SELECTION),
+                ] {
+                    inputs
+                        .impl_files
+                        .insert(name.into(), source.as_bytes().to_vec());
+                }
             }
             Target::Ios => {
-                inputs.impl_files.insert(
-                    "swift/PickerProvider.swift".into(),
-                    include_bytes!("../swift/PickerProvider.swift").to_vec(),
-                );
+                inputs.impl_files.extend([
+                    (
+                        "swift/Module.swift".into(),
+                        include_bytes!("../swift/Module.swift").to_vec(),
+                    ),
+                    (
+                        "swift/PickerProvider.swift".into(),
+                        include_bytes!("../swift/PickerProvider.swift").to_vec(),
+                    ),
+                ]);
             }
             _ => {}
         }

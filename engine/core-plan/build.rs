@@ -545,6 +545,9 @@ fn main() {
     if !selected.dials {
         tables.retain(|t| t["name"] != "dials");
     }
+    if !selected.restoration_state {
+        tables.retain(|t| t["name"] != "restoration_state");
+    }
     if !selected.surface_colors {
         tables.retain(|t| t["name"] != "surface_colors");
     }

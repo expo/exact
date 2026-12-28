@@ -47,7 +47,7 @@ pub(super) fn desugar_binds(
         generated: Vec::new(),
         generated_states: Vec::new(),
         actions: action_params(c),
-        persist: c.persist.iter().map(|p| p.name.as_str()).collect(),
+        persist: &c.persist,
         states: c
             .states
             .iter()
@@ -85,7 +85,7 @@ struct Bindings<'a> {
     /// Dialog choices and decimal drafts.
     generated_states: Vec<crate::Binding>,
     actions: ActionParams,
-    persist: Vec<&'a str>,
+    persist: &'a [crate::Persist],
     states: BTreeMap<&'a str, &'a Expr>,
     setters: BTreeMap<(String, String), crate::Action>,
     list_press: Option<crate::Span>,
@@ -165,10 +165,13 @@ impl Bindings<'_> {
             return Err(invalid());
         }
         // A restored item would sit behind a closed dialog.
-        if self.persist.contains(&slot.as_str()) {
+        if let Some(p) = self.persist.iter().find(|p| p.name == *slot) {
+            let modifier = if p.restore { "restore" } else { "persist" };
             return Err(bind_error(
                 span,
-                format!("A dialog `bind` lasts for one opening. Remove `persist` from `{slot}`."),
+                format!(
+                    "A dialog `bind` lasts for one opening. Remove `{modifier}` from `{slot}`."
+                ),
             ));
         }
         let Some(Expr::Str(id, _)) = attrs.iter().find(|a| a.name == "id").map(|a| &a.value) else {
