@@ -323,7 +323,7 @@ const dark = { 295: 'oklch(0.8 0.15 295)', 120: 'oklch(0.8 0.15 120)' };
 
 const tints = page => page.evaluate(() => {
   const style = id => getComputedStyle(document.querySelector(`[data-testid=${id}]`));
-  const read = Object.fromEntries(['box', 'switch', 'level', 'own', 'dark'].map(id => [id, style(id).accentColor]));
+  const read = Object.fromEntries(['box', 'switch', 'level', 'own', 'dark', 'auto', 'alias'].map(id => [id, style(id).accentColor]));
   for (const id of ['done', 'ink', 'own-fill']) read[id] = style(id).backgroundColor;
   return { ...read, link: style('link').color };
 });
@@ -331,8 +331,8 @@ const tints = page => page.evaluate(() => {
 /** Every control and colour that takes the accent, at `hue`, in a `light` or a dark window. */
 const tinted = (hue, scheme) => {
   const accent = (scheme === 'dark' ? dark : accents)[hue];
-  const taken = Object.fromEntries(['box', 'switch', 'level', 'done', 'ink', 'link'].map(id => [id, accent]));
-  return { ...taken, own: 'rgb(204, 68, 17)', 'own-fill': 'rgb(204, 68, 17)', dark: dark[hue] };
+  const taken = Object.fromEntries(['box', 'switch', 'level', 'done', 'ink', 'link', 'alias'].map(id => [id, accent]));
+  return { ...taken, auto: 'auto', own: 'rgb(204, 68, 17)', 'own-fill': 'rgb(204, 68, 17)', dark: dark[hue] };
 };
 
 /** The pixels of the checkbox that have a green hue, which the accent has only after the drag. */

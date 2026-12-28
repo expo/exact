@@ -430,7 +430,7 @@ fn the_accent_is_judged_at_every_step() {
             let (l, c) = sides[side];
             let ink = exact_color::Wide::new(exact_color::Space::Oklch, [l, c, hue], 1.0);
             let ratio = exact_forma::ratio(&hex(ink.srgb8()), under[side]).unwrap();
-            (ratio, side == 1, hue)
+            ((ratio * 100.).floor() / 100., side == 1, hue)
         });
         read.reduce(|a, b| if b.0 < a.0 { b } else { a }).unwrap()
     };

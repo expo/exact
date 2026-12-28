@@ -1077,44 +1077,51 @@ component App
 fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
     use exact_terminal::{image::Protocol, ColorDepth, Rgb};
     let app = tempfile::tempdir().unwrap();
-    let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.55 0.2 hue)\n  AccentColor = oklch(0.55 0.2 hue)\n";
+    let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.55 0.2 hue)\n  AccentColor = oklch(0.55 0.2 hue)\n  same = AccentColor\n";
     std::fs::write(app.path().join("app.forma"), design).unwrap();
     let entry = app.path().join("app.contract");
     let source = r#"component App:
   action pick:
     setDial("hue", 25)
+  action teal:
+    setDial("hue", 190)
   view:
     column width="100%":
       text "Hue" color="ink"
       text "Accent" color="AccentColor"
-      button "Pick" press=pick
+      text "Ink" color="AccentColorText" background-color="AccentColor"
+      text "Alias" color="same"
+      row height="3lh" width="10ch" border="1px solid AccentColor"
+      button "Pick" press=pick aria-keyshortcuts="p"
+      button "Teal" press=teal aria-keyshortcuts="t"
 "#;
     std::fs::write(&entry, source).unwrap();
     let plan = contract::compile_path_terminal(&entry).unwrap();
-    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 4).unwrap();
-    let ink = |host: &mut Host, colors| {
+    exact_core_link::emit_terminal_module(&plan).unwrap();
+    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 10).unwrap();
+    let read = |host: &mut Host, colors| {
         host.set_capabilities(colors, Protocol::Blocks, (8, 16), false);
         let grid = &host.frame().grid;
-        assert_eq!(grid.cell(0, 0).style.fg, grid.cell(0, 1).style.fg);
-        grid.cell(0, 0).style.fg
+        let accent = grid.cell(0, 0).style.fg;
+        assert_eq!(grid.cell(0, 1).style.fg, accent);
+        assert_eq!(grid.cell(0, 2).style.bg, accent);
+        assert_eq!(grid.cell(0, 3).style.fg, accent);
+        assert_eq!(grid.cell(0, 4).style.fg, accent);
+        (accent, grid.cell(0, 2).style.fg)
     };
-    let read = |host: &mut Host| {
-        [
-            ColorDepth::TrueColor,
-            ColorDepth::Ansi16,
-            ColorDepth::Monochrome,
-        ]
-        .map(|c| ink(host, c))
+    let white = Some(Rgb(255, 255, 255));
+    let check = |host: &mut Host, full, reduced| {
+        assert_eq!(read(host, ColorDepth::TrueColor), (Some(full), white));
+        assert_eq!(read(host, ColorDepth::Ansi16).0, Some(reduced));
+        assert_eq!(read(host, ColorDepth::Monochrome), (None, None));
     };
+    check(&mut host, Rgb(126, 78, 215), Rgb(128, 128, 128));
+    host.handle_key(Key::Char('p')).unwrap();
+    check(&mut host, Rgb(204, 39, 46), Rgb(255, 0, 0));
+    host.handle_key(Key::Char('t')).unwrap();
     assert_eq!(
-        read(&mut host),
-        [Some(Rgb(126, 78, 215)), Some(Rgb(128, 128, 128)), None]
-    );
-    host.handle_key(Key::Named("Tab")).unwrap();
-    host.handle_key(Key::Named("Enter")).unwrap();
-    assert_eq!(
-        read(&mut host),
-        [Some(Rgb(204, 39, 46)), Some(Rgb(255, 0, 0)), None]
+        read(&mut host, ColorDepth::TrueColor),
+        (Some(Rgb(0, 146, 139)), Some(Rgb(0, 0, 0)))
     );
 }
 

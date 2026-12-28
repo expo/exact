@@ -36,7 +36,7 @@ const APP: &str = r##"component App:
 /// The accent of the design follows the dial. `parts` is what a dial has beyond `runtime`.
 fn accent(parts: &str) -> String {
     let design = DESIGN.replace("step=1  runtime", &format!("step=1  runtime{parts}"));
-    format!("{design}  AccentColor = light-dark(oklch(0.565 0.15 hue), oklch(0.8 0.15 hue))\n")
+    format!("{design}  AccentColor = light-dark(oklch(0.565 0.15 hue), oklch(0.8 0.15 hue))\n  tint = AccentColor\n")
 }
 
 fn accent_app() -> String {
@@ -50,6 +50,10 @@ fn accent_app() -> String {
       column accent-color="#cc4411":
         input type="checkbox" checked=true aria-label="Own" testId="own"
         text "Own" background-color="AccentColor" testId="own-fill"
+        column accent-color="auto":
+          input type="checkbox" checked=true aria-label="Auto" testId="auto"
+        column accent-color="tint":
+          input type="checkbox" checked=true aria-label="Alias" testId="alias"
       column color-scheme="dark":
         input type="checkbox" checked=true aria-label="Dark" testId="dark"
 "##

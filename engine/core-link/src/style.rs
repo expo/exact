@@ -295,15 +295,16 @@ impl Roles {
         match self {
             Self::Scene => true,
             Self::Accent { macos } => {
-                accent_use(id, macos).is_some()
-                    && !recoloured(plan, id)
-                    && plan
-                        .bindings
-                        .iter()
-                        .any(|b| b.is_style(StyleId::AccentColor))
+                accent_use(id, macos).is_some() && !recoloured(plan, id) && has_accent_scope(plan)
             }
         }
     }
+}
+
+fn has_accent_scope(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::AccentColor))
 }
 
 /// How a role follows `accent-color` on Apple's platforms; `None` for a role that does not.
@@ -1011,10 +1012,16 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = Roles::read(Some(column));
-    // A terminal draws no role. It has the accent as the colour that the design gives it.
+    // Terminal cells take pairs. The engine resolves accent roles under the implied root scope.
     #[cfg(exact_dials)]
     let allow_roles = match column {
-        Column::Terminal if value.as_str() == Some("AccentColor") && accent_follows_dial(plan) => {
+        Column::Terminal
+            if plan.has_dials()
+                && value
+                    .as_str()
+                    .is_some_and(|name| roles::role(name.trim()).is_some())
+                && has_accent_scope(plan) =>
+        {
             Roles::pairs(false)
         }
         _ => allow_roles,

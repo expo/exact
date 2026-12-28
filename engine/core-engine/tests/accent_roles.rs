@@ -395,7 +395,7 @@ const HUES: &str = r##"component App:
 
 /// `HUES` with a design. The first page has a dial, and the second one the accent at `hue` as
 /// two fixed colours, which its root and its `auto` name.
-fn hues(hue: Option<f64>) -> exact_plan::Plan {
+fn hues(view: &str, hue: Option<f64>) -> exact_plan::Plan {
     let (dial, accent) = match hue {
         None => (
             "runtime",
@@ -410,8 +410,8 @@ fn hues(hue: Option<f64>) -> exact_plan::Plan {
         "forma accent\n\ndials\n  hue: number = 295  in 0..360  step=1  {dial}\n\ntheme\n  AccentColor = {accent}\n  other = oklch(0.5 0.1 hue)\n  same = AccentColor\n"
     );
     let source = match hue {
-        None => HUES.replace("AUTO", "auto"),
-        Some(_) => HUES
+        None => view.replace("AUTO", "auto"),
+        Some(_) => view
             .replace("AUTO", &accent)
             .replace(
                 "main testId",
@@ -437,7 +437,7 @@ fn hued(hue: f64) -> [u32; 2] {
 /// `auto` under another accent goes back to the design's at the hue in force.
 #[test]
 fn an_accent_that_follows_a_dial_moves_every_control_and_colour() {
-    let (mut engine, mut scene) = open_plan(hues(None));
+    let (mut engine, mut scene) = open_plan(hues(HUES, None));
     for hue in [295., 100., 270.] {
         if hue != 295. {
             press(&mut engine, &mut scene, &hue.to_string());
@@ -451,7 +451,7 @@ fn an_accent_that_follows_a_dial_moves_every_control_and_colour() {
         }
         assert_eq!(text(&mut engine, &scene, "own-text"), [0xcc4411ff; 2]);
         // The rest of the scene is the one of a design with these two colours.
-        let (_, twin) = open_plan(hues(Some(hue)));
+        let (_, twin) = open_plan(hues(HUES, Some(hue)));
         let [ours, theirs] = [&scene, &twin].map(|scene| format!("{:#?}", scene.tables()));
         let lines = ours.lines().zip(theirs.lines());
         let differ: Vec<_> = lines.filter(|(a, b)| a != b).take(9).collect();
@@ -472,7 +472,7 @@ fn the_ink_on_an_accent_follows_its_hue() {
         });
         0.2126 * r + 0.7152 * g + 0.0722 * b
     };
-    let (mut engine, mut scene) = open_plan(hues(None));
+    let (mut engine, mut scene) = open_plan(hues(HUES, None));
     let mut inks = Vec::new();
     for hue in [100., 270.] {
         press(&mut engine, &mut scene, &hue.to_string());
@@ -492,4 +492,21 @@ fn the_ink_on_an_accent_follows_its_hue() {
         inks[0], inks[1],
         "the light accent is on both sides of the change"
     );
+}
+
+#[test]
+fn clearing_the_root_accent_restores_the_current_hue() {
+    for reset in [r#""auto""#, "none"] {
+        let view = HUES.replace(
+            "main testId",
+            &format!(r##"main accent-color=(picked == 0 ? "#e0218a" : {reset}) testId"##),
+        );
+        let (mut engine, mut scene) = open_plan(hues(&view, None));
+        assert_eq!(text(&mut engine, &scene, "text"), [0xe0218aff; 2]);
+        assert_eq!(text(&mut engine, &scene, "auto-text"), hued(295.));
+        press(&mut engine, &mut scene, "100");
+        assert_eq!(text(&mut engine, &scene, "text"), hued(100.), "{reset}");
+        press(&mut engine, &mut scene, "270");
+        assert_eq!(text(&mut engine, &scene, "text"), hued(270.), "{reset}");
+    }
 }

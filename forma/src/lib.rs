@@ -657,7 +657,7 @@ fn modes_of(design: &Design, tuple: usize) -> String {
 /// The lowest contrast of a design's accent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccentContrast {
-    /// WCAG's ratio.
+    /// WCAG's ratio, truncated to the same two places as a pair's.
     pub ratio: f64,
     /// Whether it falls in dark.
     pub dark: bool,
@@ -676,7 +676,7 @@ impl AccentContrast {
         let dial = ink.dial().or(under.dial()).map(|d| &design.dials[d]);
         let range = dial.and_then(|d| Some((d, Steps::of(d)?)));
         let mut keep = |v: f64, at: Option<&str>| {
-            let Some(ratio) = ratio_rgba(ink.at(v), under.at(v)) else {
+            let Some(ratio) = shown_ratio(ink, under, v) else {
                 return;
             };
             if lowest.as_ref().is_none_or(|l| ratio < l.ratio) {

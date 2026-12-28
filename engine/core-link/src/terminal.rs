@@ -1,5 +1,6 @@
 //! The links of a terminal session, dynamic or generated for one product (LLP 1211).
 
+use super::links::{loader_paint, paired, BOUND_ROWS};
 use super::{dynamic, emit_for, grid, parse_in, DYNAMIC_STYLES};
 use exact_core_plan::{Links, StyleColumn, StyleUnit};
 use exact_plan::Plan;
@@ -7,6 +8,7 @@ use std::fmt::Write;
 
 const TERMINAL_STYLES: StyleUnit = StyleUnit {
     grid: Some(grid::TERMINAL_LINK),
+    paint: Some(&const { paired(loader_paint::<BOUND_ROWS, true>()) }),
     typography: Some(exact_core_layout::terminal::with_typography),
     parse: parse_in::<5>,
     line_height: Some(exact_core_plan::LineHeights::with_theme(parse_in::<5>)),

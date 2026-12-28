@@ -117,7 +117,7 @@ pub(crate) fn unreachable(
             id: "forma-contrast",
             message: format!(
                 "`AccentColor` is {:.2}:1 under a prominent button's white label in {}: below {LABEL_CONTRAST}:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {})",
-                (low.ratio * 100.0).floor() / 100.0,
+                low.ratio,
                 low.place(),
                 u.at.line
             ),
@@ -136,7 +136,7 @@ pub(crate) fn unreachable(
             id: "forma-contrast",
             message: format!(
                 "`AccentColor` is {:.2}:1 as a link's text on the page in {}: below {TEXT_CONTRAST}:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so {} its {scheme} side or give the link a `color` (the first at line {})",
-                (low.ratio * 100.0).floor() / 100.0,
+                low.ratio,
                 low.place(),
                 if low.dark { "lighten" } else { "deepen" },
                 at.line
