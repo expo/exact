@@ -342,39 +342,43 @@ fn a_pan_that_starts_at_one_side() {
 }
 
 #[test]
-fn keyboard_accessory_needs_an_ios_textarea() {
-    for host in ["ios", "web", "android", "macos", "linux", "windows"] {
-        let (report, _) = run(
-            &format!("exact check {host}"),
-            &[
-                (
-                    "app.contract",
-                    br#"component App:
+fn keyboard_context_and_accessory_need_uikit() {
+    for (attribute, role) in [
+        ("-exact-keyboard-context", "definition"),
+        ("-exact-keyboard-accessory", "done"),
+    ] {
+        let source = format!(
+            r#"component App:
   state words = ""
   view:
-    textarea bind=words placeholder="Words" aria-label="Words" -exact-keyboard-accessory="done"
-"#,
-                ),
-                (
-                    "app.json",
-                    include_bytes!("../../../../apps/hello/app.json"),
-                ),
-            ],
+    textarea bind=words placeholder="Words" aria-label="Words" {attribute}="{role}"
+"#
         );
-        assert_eq!(
-            report.exit_code,
-            i32::from(host != "ios"),
-            "{host} {report:?}"
-        );
-        if host != "ios" {
-            assert!(
-                report
-                    .findings
-                    .iter()
-                    .any(|d| d.message.contains("-exact-keyboard-accessory")
-                        && d.message.contains("Omit")),
+        for host in ["ios", "web", "android", "macos", "linux", "windows"] {
+            let (report, _) = run(
+                &format!("exact check {host}"),
+                &[
+                    ("app.contract", source.as_bytes()),
+                    (
+                        "app.json",
+                        include_bytes!("../../../../apps/hello/app.json"),
+                    ),
+                ],
+            );
+            assert_eq!(
+                report.exit_code,
+                i32::from(host != "ios"),
                 "{host} {report:?}"
             );
+            if host != "ios" {
+                assert!(
+                    report
+                        .findings
+                        .iter()
+                        .any(|d| d.message.contains(attribute) && d.message.contains("Omit")),
+                    "{host} {report:?}"
+                );
+            }
         }
     }
 }

@@ -200,6 +200,7 @@ fn origin_archive_matches_the_swift_readers() {
             text_size_limit: false,
             conditional_pan: false,
             slider_limits: false,
+            keyboard_context: false,
             suggestions: false,
         };
         let native = press_detail || context_events || access_focus || apple_backdrop;

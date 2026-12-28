@@ -493,6 +493,7 @@ selection_flags! {
         status_items: true,
         search_menu: true,
         menu_submenus: true => "macMenuSubmenus" from menu_submenus(plan),
+        menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
         menu_groups: true => "macMenuGroups" from menu_groups(plan),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
@@ -843,21 +844,22 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
 }
 
 fn menu_groups(plan: &Plan) -> bool {
-    if !selection::has_role(plan, &["group"])
-        || !selection::has_role(plan, &["menu"])
-        || !(selection::menu_commands(plan)
-            || selection::native_property(plan, &[PropId::ContextPopover]))
-    {
+    (selection::menu_commands(plan) || selection::native_property(plan, &[PropId::ContextPopover]))
+        && role_inside(plan, "group", "menu")
+}
+
+fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
+    if !selection::has_role(plan, &[child]) || !selection::has_role(plan, &[parent]) {
         return false;
     }
     let mut index = exact_core_plan::ComponentCache::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     plan.nodes.iter().any(|node| {
-        can_have_role(plan, &node, "group")
+        can_have_role(plan, &node, child)
             && mounts
                 .ancestors(&node)
                 .into_iter()
-                .any(|id| can_have_role(plan, &plan.node(id), "menu"))
+                .any(|id| can_have_role(plan, &plan.node(id), parent))
     })
 }
 

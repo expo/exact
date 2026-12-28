@@ -983,9 +983,11 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
-        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. iOS, Linux and macOS report a failed import to the app."),
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux and macOS report a failed import to the app."),
         #[cfg(not(exact_core_product))]
         ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
+        #[cfg(not(exact_core_product))]
+        ("prop.keyboardContext", "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
         #[cfg(not(exact_core_product))]
         ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         #[cfg(not(exact_core_product))]

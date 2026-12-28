@@ -484,6 +484,36 @@ fn check_layout_and_press(
     errors.extend(second_press_refusal(plan, target, map));
 }
 
+fn check_window_placement(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    if target != "macos" {
+        use exact_core_plan::{native_tables::literal_string, node_bindings, BindingKey};
+        for (index, node) in plan.nodes.iter().enumerate() {
+            for b in node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Target)) {
+                let value = match literal_string(plan, b.expr) {
+                    Some("_exact_tab") => "tab",
+                    Some("_exact_separate") => "separate",
+                    _ => continue,
+                };
+                let at = map.and_then(|m| m.named_binding_source(index, "target"));
+                let mut error = CompileError::from(contract_lower::LowerError {
+                    id: "type-link-window",
+                    message: format!(
+                        r#"`window="{value}"` needs macOS. Use `window="new"` on `{target}`."#
+                    ),
+                    span: at.map_or_else(Span::default, |(_, span)| span),
+                });
+                error.file = at.map(|(file, _)| file.into());
+                errors.push(error);
+            }
+        }
+    }
+}
+
 fn check_node_features(
     plan: &Plan,
     target: &str,
@@ -511,6 +541,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(crate::pictures::refusals(plan, target, None));
     errors.extend(crate::surface_colors::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
+    check_window_placement(plan, target, None, &mut errors);
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
@@ -732,11 +763,20 @@ impl SourceMap {
         notes.filter_map(place).collect()
     }
 
-    /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
         target: &str,
         plan: &Plan,
+    ) -> Result<(), Vec<CompileError>> {
+        self.check_host_declarations(target, plan, true)
+    }
+
+    /// Only a link that survives platform and component selection can open a window.
+    pub(crate) fn check_host_declarations(
+        &self,
+        target: &str,
+        plan: &Plan,
+        selected: bool,
     ) -> Result<(), Vec<CompileError>> {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
         let sites = &map.sites;
@@ -750,6 +790,9 @@ impl SourceMap {
         errors.extend(crate::frames::refusals(full, target, Some(map)));
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
+        if selected {
+            check_window_placement(plan, target, Some(self), &mut errors);
+        }
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })

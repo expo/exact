@@ -892,6 +892,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if entry.checked { item.state = .on }
       menu.addItem(item)
     }
+    macMenuPalettes(snapshot, id, menu)
     return menu
   }
 
@@ -943,7 +944,11 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       while at >= 0 && UInt32(at) != link.menu { at = snapshot.parent(UInt32(at)) }
       guard at >= 0 else { return }
       if link.menu == context.menu { break }
-      guard let parent = item.parent, let owner = UInt32(exactly: parent.tag),
+      var invoker = item.parent
+      if #available(macOS 14, *), item.menu?.presentationStyle == .palette {
+        invoker = invoker?.parent
+      }
+      guard let parent = invoker, let owner = UInt32(exactly: parent.tag),
         macSubmenu(snapshot, owner) == link.menu
       else { return }
       item = parent

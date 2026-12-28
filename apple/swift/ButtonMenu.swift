@@ -236,7 +236,7 @@ private func sameMenuItems(_ a: [UIMenuElement], _ b: [UIMenuElement]) -> Bool {
   a.count == b.count
     && zip(a, b).allSatisfy { a, b in
       if let a = a as? UIMenu, let b = b as? UIMenu {
-        return a.identifier == b.identifier && a.title == b.title
+        return a.identifier == b.identifier && a.title == b.title && a.options == b.options
           && sameMenuItems(a.children, b.children)
       }
       guard let a = a as? UIAction, let b = b as? UIAction else { return false }
@@ -320,10 +320,18 @@ func menuElements(
   allowsGroup: Bool = true, pop: MenuSelection? = nil,
   valid: @escaping @MainActor (Snapshot) -> Bool
 ) -> [UIMenuElement] {
-  var sections: [(title: String, items: [UIMenuElement])] = [("", [])]
+  var sections: [(title: String, palette: Bool, items: [UIMenuElement])] = [("", false, [])]
   for (child, parent, title) in menuRows(snapshot, menu.node) {
     guard let child else {
-      sections.append((title, []))
+      let group: ExactSceneAuthored? = snapshot.row(parent, .authored)
+      let horizontal = (group?.state ?? 0) & SceneState.horizontalGroup != 0
+      let radios =
+        horizontal
+        && snapshot.children(parent).allSatisfy {
+          menuHidden(snapshot, $0) || snapshot.role($0) == .menuitemradio
+            || snapshot.node($0)?.kind == SceneKind.text.rawValue
+        }
+      sections.append((title, radios, []))
       continue
     }
     func menuState(_ scene: Snapshot) -> UInt32 {
@@ -333,7 +341,7 @@ func menuElements(
     let state = menuState(snapshot)
     guard let row = snapshot.node(child),
       let part: ExactSceneDialogPart = snapshot.row(child, .dialogpart),
-      part.owner == menu.node, part.part == 4,
+      part.owner == menu.node, part.part == 4 || part.part == 6,
       part.preferred == 0 || (snapshot.row(opener, .href) as ExactSceneHref?) == nil
     else { continue }
     let inert = row.flags | menu.flags | (snapshot.node(parent)?.flags ?? 0)
@@ -346,7 +354,7 @@ func menuElements(
     let key = "\(child).\(row.generation).\(symbol ?? "")"
     let current: @MainActor (Snapshot) -> Bool = { [weak host] live in
       guard let host, let owner: ExactSceneDialogPart = live.row(child, .dialogpart),
-        owner.owner == menu.node, owner.part == 4, owner.style == part.style,
+        owner.owner == menu.node, owner.part == part.part, owner.style == part.style,
         live.node(menu.node)?.generation == menu.generation,
         live.parent(child) == Int64(parent),
         parent == menu.node
@@ -354,7 +362,8 @@ func menuElements(
         live.acceptsTarget(child, generation: row.generation),
         let node = live.node(child), node.flags & SceneFlag.disabled == 0
       else { return false }
-      return menuState(live) == state
+      // A second tap may arrive on the action UIKit received before the last update.
+      return (part.part == 6 ? !menuHidden(live, child) : menuState(live) == state)
         && menuItemLabels(live, child) == (title, subtitle, name)
         && menuSymbol(host, live, child, render: false).key == symbol
     }
@@ -385,6 +394,7 @@ func menuElements(
     // UIKit shows no row for a submenu without choices, so a disabled one stands for it.
     let acts = binding == nil || opensDialog
     var attributes: UIMenuElement.Attributes = enabled && acts ? [] : .disabled
+    if part.part == 6 { attributes.insert(.keepsMenuPresented) }
     if part.style == 2 { attributes.insert(.destructive) }
     let checked = state & SceneState.checked != 0
     @MainActor func deliver(_ host: SessionView) {
@@ -414,14 +424,22 @@ func menuElements(
     if !name.isEmpty { action.accessibilityLabel = name }
     sections[sections.count - 1].items.append(action)
   }
-  let nonEmpty = sections.filter { !$0.items.isEmpty }
-  if nonEmpty.count <= 1 && nonEmpty.first?.title.isEmpty != false {
-    return nonEmpty.first?.items ?? []
+  let nonEmpty = sections.filter { !$0.items.isEmpty }.map { section in
+    var options: UIMenu.Options = .displayInline
+    if #available(iOS 17, *), section.palette, section.items.count >= 2,
+      section.items.allSatisfy({ $0 is UIAction && $0.image != nil && !$0.title.isEmpty })
+    {
+      options.formUnion([.displayAsPalette, .singleSelection])
+    }
+    return (title: section.title, items: section.items, options: options)
+  }
+  if nonEmpty.count == 1 && nonEmpty[0].title.isEmpty && nonEmpty[0].options == .displayInline {
+    return nonEmpty[0].items
   }
   return nonEmpty.enumerated().map { index, section in
     UIMenu(
       title: section.title, identifier: UIMenu.Identifier("\(menu.node).\(index)"),
-      options: .displayInline, children: section.items)
+      options: section.options, children: section.items)
   }
 }
 
