@@ -79,13 +79,7 @@ import UIKit
       releaseDelegates()
       for id in targets.keys {
         if rows[id]?.timeline.drag == true {
-          // Several handles can point at one photo. Read the translation they put on it.
-          let offset =
-            gestureMotionPose(session, id)?.transform.offset
-            ?? gestureMotionTarget(session, id)?.offset
-            ?? session.views[id].map { CGPoint(x: $0.transform.tx, y: $0.transform.ty) }
-            ?? .zero
-          follow(id, offset, host, session)
+          follow(id, gestureDragOffset(session, id), host, session)
         } else if let scroll = session.views[id] as? UIScrollView {
           seek(id, scroll, host, session)
         }

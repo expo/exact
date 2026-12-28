@@ -100,6 +100,15 @@ final class GestureSessionHost {
     return bridge.sample(now: CACurrentMediaTime())
   }
 
+  private func handle(for target: UIView) -> ExactGestureBridge? {
+    bridges.values.first { $0.photo === target }
+  }
+
+  static func photo(in host: SessionView, for id: UInt32) -> UIView? {
+    guard let target = host.views[id] else { return nil }
+    return installed(host)?.handle(for: target)?.photo
+  }
+
   // A revision can change the timing alone and go straight to the transform presenter.
   fileprivate static func applyTransform(_ row: ExactSceneTransform, in host: SessionView) -> Bool {
     guard let session = installed(host) else { return false }
@@ -107,8 +116,7 @@ final class GestureSessionHost {
       bridge.applyTiming(row)
       return true
     }
-    guard let view = host.views[row.node],
-      let handle = session.bridges.values.first(where: { $0.photo === view })
+    guard let view = host.views[row.node], let handle = session.handle(for: view)
     else { return false }
     handle.syncPhoto(in: host)
     return true
