@@ -1186,3 +1186,29 @@ component Notes:
         );
     }
 }
+
+#[test]
+fn only_ios_reports_reduced_resource_usage() {
+    let source = r#"type Media = { prefersReducedResourceUsage: bool }
+component App:
+  resource media = exactViewport() as shape Media
+  view:
+    text (media.prefersReducedResourceUsage ? "Current page only" : "Prefetch next page")
+"#;
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let out = run_app(&format!("exact check {host}"), source);
+        if host == "ios" {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        } else {
+            assert_ne!(out.exit_code, 0, "{host}");
+            assert!(
+                out.findings.iter().any(|f| {
+                    f.message.contains("prefersReducedResourceUsage")
+                        && f.message.to_lowercase().contains("remove")
+                }),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}

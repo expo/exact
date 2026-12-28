@@ -13,6 +13,14 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
     );
     return_if!(!hooks.appearance || !(routes || hooks.alerts));
     let paint = hooks.paint_layer();
+    out.when(sheets, include_str!("../../../swift/SheetMaterial.swift"));
+    out.when(
+        sheets && !hooks.chrome_badges,
+        r"extension SessionView {
+  func chrome(_ id: UInt32) -> ExactSceneChrome? { snapshot?.row(id, .chrome) }
+}
+",
+    );
     out.push_str(include_str!("../../../swift/FitSheet.swift"));
     out.push_str("@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {\n");
     if hooks.alerts {
@@ -51,6 +59,11 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
     }
     out.push_str("}\n");
     return_if!(!routes);
+    let glass = super::swift(
+        sheets,
+        "  if sheetMaterial(host, id) { return .clear }\n",
+        "",
+    );
     let (traits, scheme) = if hooks.colour_scopes {
         (
             "placed.0.traitCollection",
@@ -117,7 +130,7 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
         out,
         r#"@MainActor func routeGround(_ host: SessionView, _ id: UInt32) -> UIColor? {{
   guard let entry = groundEntry(host, id) else {{ return nil }}
-  // An empty split pane paints nothing itself.
+{glass}  // An empty split pane paints nothing itself.
   let id = entry.visit >> 63 == 1 ? host.snapshot?.children(id).first ?? id : id
   guard let placed = host.placement(id) else {{ return nil }}
   let effect: ExactSceneEffect? = host.snapshot?.row(id, .effect)

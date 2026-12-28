@@ -349,6 +349,11 @@ fn build_at(
             let color = enabled(selection::color_differentiation);
             sources.swift(color, "swift/ColorDifferentiation");
             sources.swift(enabled(selection::show_borders), "swift/VisibleBorders");
+            sources.sdk_swift(
+                own.config.uikit.resource_usage,
+                "resource-usage/ResourceUsage",
+                &sdk,
+            )?;
             sources.push(fold_sdk_source(&sdk)?);
         }
         own.config.uikit.leading_titles =

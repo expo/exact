@@ -199,6 +199,54 @@ fn a_role_outside_every_accent_keeps_its_own_pair() {
     assert_eq!(fill(&mut engine, &scene, "wash"), share);
 }
 
+#[test]
+fn only_the_mode_that_selects_a_role_tracks_the_tint() {
+    let dir = tempfile::tempdir().unwrap();
+    let design = "forma modes\n\naxes\n  look = plain | tinted\n\ntheme\n  brand = #112233\n    when look=tinted: AccentColor\n";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let app = dir.path().join("app.contract");
+    let source = r##"component App:
+  state tint = "#8844cc"
+  action tinted:
+    setMode("look", "tinted")
+  action plain:
+    setMode("look", "plain")
+  action recolour:
+    tint = "#cc5500"
+  action reset:
+    tint = "auto"
+  view:
+    main accent-color=tint:
+      button "Tinted" testId="tinted" press=tinted
+      button "Plain" testId="plain" press=plain
+      button "Recolour" testId="recolour" press=recolour
+      button "Reset" testId="reset" press=reset
+      text "Direct" testId="direct" color="AccentColor"
+      text "Inside" testId="text" color="brand"
+      view testId="fill" height=20 background-color="brand"
+"##;
+    std::fs::write(&app, source).unwrap();
+    let (mut engine, mut scene) = open_plan(contract::compile_path(&app).unwrap());
+    let literal = [0x112233ff; 2];
+    let purple = [0x8844ccff; 2];
+    let orange = [0xcc5500ff; 2];
+    for (action, accent, expected) in [
+        ("", purple, literal),
+        ("tinted", purple, purple),
+        ("recolour", orange, orange),
+        ("plain", orange, literal),
+        ("reset", SYSTEM, literal),
+        ("tinted", SYSTEM, SYSTEM),
+    ] {
+        if !action.is_empty() {
+            press(&mut engine, &mut scene, action);
+        }
+        assert_eq!(text(&mut engine, &scene, "direct"), accent, "{action}");
+        assert_eq!(text(&mut engine, &scene, "text"), expected, "{action}");
+        assert_eq!(fill(&mut engine, &scene, "fill"), expected, "{action}");
+    }
+}
+
 /// An `accent-color` that names a token takes the token's colour in the mode in force.
 #[test]
 fn a_mode_changes_the_accent_around_a_role() {
