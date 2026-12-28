@@ -1173,7 +1173,8 @@ impl Packages {
             let (major, minor) =
                 crate::build::paths::sdk_version(ctx.sdk).map_err(|e| e.to_string())?;
             reject_if!((major, minor) < (27, 1) => format!(
-                "hingeChanges from @exact/sensors needs the iOS 27.1 SDK or later. The selected Xcode has the iOS {major}.{minor} SDK. Select Xcode 27.1 or later."
+                "hingeChanges from {} needs the iOS 27.1 SDK or later. The selected Xcode has the iOS {major}.{minor} SDK. Select Xcode 27.1 or later.",
+                local::sensors::PACKAGE_ID
             ));
         }
         let mut graph = self.graph.clone();
