@@ -243,9 +243,10 @@ fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
 }
 
 #[test]
-fn symbol_replacement_links_only_for_images_that_request_it() {
+fn symbol_effects_and_values_link_only_for_images_that_request_them() {
     for effect in [
         "",
+        " -exact-symbol-value=0",
         r#" -exact-symbol-effect="none""#,
         r#" -exact-symbol-effect="replace""#,
     ] {
@@ -262,6 +263,10 @@ fn symbol_replacement_links_only_for_images_that_request_it() {
             hooks.select_image_readers(&plan, reloadable);
             let mut links = String::new();
             hooks.emit(&mut links);
+            assert_eq!(
+                links.contains("variableValue:"),
+                reloadable || effect.contains("symbol-value")
+            );
             assert_eq!(
                 links.contains("setSymbolImage("),
                 reloadable || effect.contains("replace")

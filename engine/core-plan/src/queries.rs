@@ -123,15 +123,6 @@ pub fn paste_html_required(plan: &Plan) -> bool {
     })
 }
 
-/// Whether the app's `Picked` has `relativePath`. The compiler leaves the field out of an app that
-/// neither names it nor takes a folder.
-pub fn relative_paths(plan: &Plan) -> bool {
-    plan.types.iter().any(|t| {
-        plan.str(t.name) == "Picked"
-            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == "relativePath")
-    })
-}
-
 /// Whether an action writes `html=` for `share`, the only call with a fifth argument.
 pub fn share_html_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| name == "share" && n == 5)

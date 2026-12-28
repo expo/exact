@@ -58,9 +58,9 @@ pub enum FrameCommand {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HostCommand<Id = u32, Target = u32> {
+pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     SetScheme(u8),
-    Focus(Id),
+    Focus(Field),
     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
     Frame(Id, FrameCommand),
     SelectText(Id),
@@ -174,7 +174,19 @@ pub(super) enum RevealTarget {
     Row(SlotId),
 }
 
-pub(super) type PendingHostCommand = HostCommand<String, RevealTarget>;
+pub(super) type PendingHostCommand = HostCommand<String, RevealTarget, FocusName>;
+
+pub(super) struct FocusName {
+    pub(super) id: String,
+    scope: Vec<String>,
+}
+
+pub(super) fn row_scope(core: &exact_core::CoreSession, slot: SlotId) -> Vec<String> {
+    exact_core_plan::native_tables::invocation_scope(core, slot)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
 
 pub(super) struct CommandTarget {
     pub(super) node: u32,
@@ -274,7 +286,10 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
             let reply = FrameCommand::Reply(message.parse().ok()?, text.as_str()?.into());
             Some(Frame(node.to_owned(), reply))
         }
-        ("focus", _) => Some(Focus(id)),
+        ("focus", _) => Some(Focus(FocusName {
+            id,
+            scope: Vec::new(),
+        })),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
         ("selectText", []) => Some(SelectText(id)),
@@ -750,7 +765,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     } else {
                         element_command(name, args)
                     };
-                    let Some(command) = command else { continue };
+                    let Some(mut command) = command else { continue };
+                    if let (Focus(field), Some(slot)) = (&mut command, origin) {
+                        field.scope = row_scope(session.core(), slot);
+                    }
                     command
                 }
             };
@@ -785,7 +803,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 false => Verdict::Accepted,
             });
         }
-        let now = self.prepare_input();
+        let now = self.prepare_input(Some(list));
         let session = self.session.as_mut().expect("mounted target");
         let (changed, reached) = session.move_selection(list, key, now)?;
         if let Some(row) = reached.filter(|_| changed.is_ok()) {
@@ -928,6 +946,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     // Keep the first mounted match that nothing covers: a screen or tab under the open one
     // stays mounted. A match is unique if no other one is as much in the open.
     pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
+        self.targets_in_scope(&[])
+    }
+
+    pub(super) fn targets_in_scope(&self, scope: &[String]) -> BTreeMap<String, CommandTarget> {
         let mut targets = BTreeMap::<_, CommandTarget>::new();
         let Some(session) = &self.session else {
             return targets;
@@ -939,12 +961,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let id = row.properties.owned(StringProperty::Id).ok()??;
             let node = numbers.held(slot).or_else(|| reader.number(slot))?;
             let unique = true;
-            Some((id, CommandTarget { node, slot, unique }))
+            let depth = if scope.is_empty() {
+                0
+            } else {
+                let path = exact_core_plan::native_tables::invocation_scope(session.core(), slot);
+                path.into_iter()
+                    .zip(scope)
+                    .take_while(|(a, b)| *a == b.as_str())
+                    .count()
+            };
+            Some((id, CommandTarget { node, slot, unique }, depth))
         };
         let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
         let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
-        mounted.small_sort_by_key(|(_, target)| covered(target));
-        for (id, target) in mounted {
+        mounted
+            .small_sort_by_key(|(_, target, depth)| (covered(target), core::cmp::Reverse(*depth)));
+        for (id, target, _) in mounted {
             let entry = targets.entry(id);
             entry
                 .and_modify(|t| t.unique &= covered(t) != covered(&target))
@@ -1036,7 +1068,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
-                Focus(id) => node(&id).map(Focus),
+                Focus(field) if field.scope.is_empty() => node(&field.id).map(Focus),
+                Focus(field) => self
+                    .targets_in_scope(&field.scope)
+                    .get(&field.id)
+                    .map(|t| Focus(t.node)),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                 Frame(id, command) => match &command {
                     #[cfg(exact_android_frames)]

@@ -151,10 +151,13 @@ does not align blocks with `justify-self`, and where it differs from both the li
   again larger: in a 320px column, a 1:2 item around `height: 50%` at 3:2 is 480 by 960px there and
   320 by 640px here. Where the item is a grid or lanes, all three can differ: each width follows a height
   that follows a width, and the specification does not say where to stop.
-- A percentage height in a box with a ratio resolves against the height that the box has in the end.
-  Its content can raise that above the ratio's height, which Chromium uses: a box 120px wide at 2:1
-  around 67.5px of content and a box with `min-height: 100%` is 127.5px high, and the inner box as high here
-  and in Firefox, and 60px high in Chromium.
+- A percentage height in a box with a ratio can refer to the height from the ratio or to the one that the
+  box has in the end. The two differ only if its content is higher than the ratio allows, as a longer
+  caption over an image can be. A box 120px wide at 2:1 around 67.5px of content and a box of
+  `height: 100%` is 127.5px high.
+  - In a row directly in a block, the inner box is 60px high, as in Chromium. In Firefox it is 127.5px high.
+  - In a row that is an item of a column, a row or a grid, it is 127.5px high, as in Firefox. In Chromium
+    it is 60px high.
 - A box with a ratio, a width of its own and a flex basis widens its row by its automatic minimum, which
   follows the height of the row (CSS Flexbox 1 §4.5). In Chromium the row can be 0px wide around it: in a
   column that does not stretch, a row 87px high around `width: 20px; flex-basis: 0` at 3:1 is 20px wide

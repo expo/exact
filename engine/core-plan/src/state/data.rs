@@ -588,13 +588,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             seed.remove_resource(&self.plan, index);
         }
     }
-    /// Another window called `reset`.
-    pub fn end_kept(&mut self) {
+    /// Another window called `reset`, so an answer here can be the last person's. Every resource
+    /// goes back to its first value and asks again. The app that signs out may still tell its server
+    /// so. An answer that is asked for now is therefore not kept, and a guard asks for its own later.
+    pub fn end_kept(&mut self) -> Result<Vec<SlotsId>, ActionError> {
         if let Some(state) = self.state.as_mut() {
             state.end_kept();
             state.settled.clean = None;
             state.settled.end_answers(&self.plan);
         }
+        let guards = self.state.as_ref().map_or(&[][..], |s| &s.route_guards[..]);
+        let mut rows: Vec<_> = (0..self.plan.resources.len()).collect();
+        rows.retain(|&i| {
+            !exact_plan::host_owned_source(self.plan.str(self.plan.resources[i].source))
+                && !guards.iter().any(|g| g.resources.contains(&i))
+        });
+        if !DATA || rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut close = super::turns::refresh_rows(&rows);
+        close.demands.values_mut().for_each(|d| *d = Demand::Close);
+        let mut changed = self.settle_intents(close)?;
+        changed.extend(self.settle_intents(super::turns::refresh_rows(&rows))?);
+        let next = self.data().map_or(0, |data| data.next_ticket());
+        if let Some(state) = self.state.as_mut() {
+            state.kept_from = next;
+        }
+        Ok(changed)
     }
     /// Whether the answer to `cap` may be kept: no `reset` came after its request.
     pub fn keeps(&self, cap: Capability) -> bool {

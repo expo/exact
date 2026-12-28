@@ -92,6 +92,16 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         "window-resize" => apple!("window-resize"),
         "contacts" => apple!("contacts"),
+        "desktop-accessibility" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/desktop-accessibility/module.contract").into(),
+            ),
+            (
+                "macos/Provider.swift".into(),
+                include_str!("install/desktop-accessibility/Provider.swift").into(),
+            ),
+        ],
         "desktop-window" => vec![
             (
                 "module.contract".into(),
@@ -205,7 +215,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, speech, speech-synthesis, storage, window-capture or window-resize."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, speech, speech-synthesis, storage, window-capture or window-resize."
                     .into(),
             )
         }
