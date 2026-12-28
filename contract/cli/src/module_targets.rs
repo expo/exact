@@ -10,7 +10,7 @@ use contract_syntax::Span;
 use exact_core_plan::clipboard_identity::{PACKAGE_ID as CLIPBOARD, WRITE_TEXT};
 use exact_kernel_style::PropId;
 use exact_module_schema::local;
-use exact_plan::{BindingKind, Opcode, Plan, StrId};
+use exact_plan::{Opcode, Plan, StrId};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -258,18 +258,45 @@ pub(crate) fn check_target(
     })
 }
 
-fn picks_map_type(plan: &Plan) -> bool {
-    let reads = |code, word: &str| {
-        exact_plan::bytecode::instructions(plan.code(code))
-            .flatten()
-            .any(|i| i.op == Opcode::Str && plan.str(StrId(i.args[0] as u32)) == word)
-    };
+fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
+    use exact_core_plan::BindingKey;
+    use exact_plan::bytecode::stack::{Detail, StackTypes};
     plan.nodes.iter().any(|node| {
-        let has = |prop: PropId, word| {
-            let mut props = node.bindings.iter().map(|id| plan.binding(id));
-            props.any(|b| b.kind == BindingKind::Prop && b.id == prop as u16 && reads(b.expr, word))
+        let binding = |id| {
+            node.bindings
+                .iter()
+                .map(|id| plan.binding(id))
+                .find(|b| b.is_prop(id))
+                .map(|b| b.expr)
         };
-        has(PropId::NativeViewModuleName, "exact-map") && has(PropId::NativeViewProps, "mapType")
+        let name = binding(PropId::NativeViewModuleName)
+            .and_then(|code| exact_core_plan::native_tables::literal_string(plan, code));
+        if name != Some(tag) {
+            return false;
+        }
+        let Some(code) = binding(PropId::NativeViewProps) else {
+            return false;
+        };
+        // A value expression can mention a property by name. Check the keys
+        // passed to NativeProps, falling back to literals for opaque code.
+        let mut found = None;
+        StackTypes::<0>::default().trace(
+            plan,
+            &plan.code_at(code),
+            |step| exact_core_link::loaded_input(plan, node.arm, step),
+            |step, stack| {
+                if step.op == Opcode::NativeProps {
+                    found = Some(stack.iter().step_by(2).any(
+                        |(_, key)| matches!(key, Detail::Literal(id) if plan.str(*id) == prop),
+                    ));
+                }
+            },
+        );
+        found.unwrap_or_else(|| {
+            exact_plan::bytecode::instructions(plan.code(code))
+                .flatten()
+                .any(|i| i.op == Opcode::Str && plan.str(StrId(i.args[0] as u32)) == prop)
+        })
     })
 }
 
@@ -294,7 +321,7 @@ fn check_target_with(
             return Err(vec![error]);
         }
     }
-    if matches!(target, "android" | "web") && picks_map_type(plan) {
+    if matches!(target, "android" | "web") && uses_view_prop(plan, "exact-map", "mapType") {
         let message = "`mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.";
         return Err(vec![name_error(
             "contract-view-prop",
@@ -326,13 +353,6 @@ fn check_target_with(
         .views
         .iter()
         .any(|v| plan.str(v.package) == local::MEDIA_PROVIDER);
-    if preview && target == "web" {
-        errors.push(at_use(
-            local::media::VIEW,
-            "contract-module-target-unsupported",
-            "Viewfinder from @exact/media needs iOS or Android. On the web remove the view and call takePhoto directly.".into(),
-        ));
-    }
     if !preview
         && matches!(target, "ios" | "android")
         && plan.modules.iter().any(|m| {
@@ -609,12 +629,11 @@ fn encode_admission(
                 .collect();
             row.operations.retain(|name| {
                 operations.contains(name.as_str())
-                    || (row.name.starts_with("local/")
-                        && plan.views.iter().any(|view| {
-                            plan.str(view.package) == row.name
-                                && plan.str(view.tag)
-                                    == exact_module_schema::local::view_tag(&row.name, name)
-                        }))
+                    || plan.views.iter().any(|view| {
+                        let provider = plan.str(view.package);
+                        local::provider_interface(provider) == row.name
+                            && plan.str(view.tag) == local::view_tag(provider, name)
+                    })
                     || (name == WRITE_TEXT && uses_clipboard_writer(plan, &row.name))
             });
         }
@@ -1175,7 +1194,7 @@ fn saved_requirements(
         error.file = Some(input.into());
         errors.push(error);
     }
-    for package in extensions {
+    for package in extensions.into_iter().map(local::provider_interface) {
         if record.packages.iter().all(|row| row.name != package) {
             let mut error = name_error(
                 "contract-use-declaration",

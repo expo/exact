@@ -1072,7 +1072,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 ### Let iOS arrange two panes
 
-On iOS 27.1 and later, UIKit can arrange two panes and move them apart when the device folds. Inside a route, give a `column` the `arranged-panes` hatch and exactly two direct `scroll` children, and choose a layout with `data-pane-layout`:
+On iOS 27.1 and later, UIKit can arrange two panes and move them apart when the device folds. Inside a route, give a `column` the `arranged-panes` hatch and exactly two direct children. Use a `column`, `row` or `view` for a fixed pane and a `scroll` for a scrolling pane. For example, a drawing pad in a fixed pane receives drags without a parent scroller. Choose a layout with `data-pane-layout`:
 
 ```contract
 routes nav:
@@ -1103,7 +1103,7 @@ Declare the hatch and the data key in `app.json`:
 
 - `automatic` and `split` divide the box between the panes, and UIKit chooses the axis. Leaving out `data-pane-layout` does the same.
 - `horizontal` places the panes side by side, and `vertical` stacks them.
-- `split fit` and `vertical-fit` ask for the content height of the second pane where the panes are stacked. `split fit` lets UIKit choose the axis, and `vertical-fit` only stacks.
+- `split fit` and `vertical-fit` require a `scroll` as the second pane and ask for its content height where the panes are stacked. `split fit` lets UIKit choose the axis, and `vertical-fit` only stacks.
 - `overlay` places the first pane over the second, and separates them in a partial fold. `overlay horizontal` separates them only in a fold like a book, and `overlay vertical` only in a fold like a laptop. While the panes overlap, an opaque first pane hides the second.
 - `css` keeps the app's own layout.
 
@@ -1129,4 +1129,4 @@ The prebuilt iOS hosts cannot hold this hatch. With an installed toolchain or `-
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. Earlier iOS versions and the other four hosts use the app's own layout. Windows refuses `hatch` and `data-pane-layout`. To support it too, put the panes in a component and [give Windows its own file](#give-a-platform-its-own-styles) without the two attributes.
 
-`exact check ios` warns (`analyze-arranged-panes`) about an unknown layout name written in the source, a direct child other than `scroll`, or a box that cannot have two panes. In those cases iOS uses the app's own layout. It does the same in an app without `routes`, without warning about the missing `routes`.
+`exact check ios` warns (`analyze-arranged-panes`) about an unknown layout name written in the source, an unsupported pane type, a fixed second pane in a fitted layout, or a box that cannot have two panes. In those cases iOS uses the app's own layout. It does the same in an app without `routes`, without warning about the missing `routes`.

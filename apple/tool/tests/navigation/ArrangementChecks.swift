@@ -1,8 +1,23 @@
 import UIKit
 
-enum SceneTable: UInt32 { case nativeviewdata = 1 }
-struct ExactSceneNode { var generation: UInt32 = 1 }
+enum SceneTable: UInt32 {
+  case nativeviewdata = 1
+  case effect
+}
+enum SceneKind: UInt32 { case box, scroll, text, image, pressable, field }
+struct ExactSceneEffect { var opacity: Float }
+struct ExactSceneNode {
+  var generation: UInt32 = 1
+  var frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+  var x: CGFloat { frame.minX }
+  var y: CGFloat { frame.minY }
+  var kind = SceneKind.scroll.rawValue
+}
 struct ExactSceneEntry {
+  var route: UInt32 = 0
+  var column = 0
+  var modal_group = 0
+  var outlet: UInt32 = 0
   var visit: UInt64
   var node: UInt32
 }
@@ -15,19 +30,29 @@ struct Revision { var native_views: [ExactSceneNativeViewData] = [] }
 
 final class Snapshot {
   let raw = UnsafeMutableRawPointer(bitPattern: 1)!
-  var parents: [Int64: Int64] = [10: 1, 11: 10, 12: 10]
+  var parents: [Int64: Int64] = [9: 1, 10: 9, 11: 10, 12: 10]
   var childMap: [UInt32: [UInt32]] = [10: [11, 12]]
   var nodes: [UInt32: ExactSceneNode] = [1: .init(), 10: .init(), 11: .init(), 12: .init()]
   func parent(_ id: Int64) -> Int64 { parents[id] ?? -1 }
   func children(_ id: UInt32) -> [UInt32] { childMap[id] ?? [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
+  var enabled = true
+  var effect: ExactSceneEffect?
+  func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneEffect? {
+    id == 11 && table == .effect ? effect : nil
+  }
+  func parent(_ id: UInt32) -> Int64 { parent(Int64(id)) }
+  func node(_ id: Int64) -> ExactSceneNode? { nodes[UInt32(id)] }
+  func pixelRect(_ frame: CGRect, in _: Int64) -> CGRect { frame }
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneNativeViewData? {
-    id == 10 ? ExactSceneNativeViewData(node: 10) : nil
+    enabled && id == 10 ? ExactSceneNativeViewData(node: 10) : nil
   }
 }
 
 func stringBytes(_ read: (UnsafeMutablePointer<UInt8>?) -> Int) -> String {
-  let text = "arranged-panes\0{\"pane-layout\":\"split\"}"
+  let text =
+    "arranged-panes\0"
+    + #"{"pane-layout":"overlay","title-display":"inline","content-scroll":"secondary"}"#
   return text
 }
 func exact_snapshot_side_text(
@@ -48,11 +73,25 @@ final class SessionView: UIView {
   var controllers: [UInt64: UIViewController] = [:]
   var installing = false
   var joinsLayout = false
-  var placed: (UIView, CGRect)?
-  func placement(_ id: UInt32) -> (UIView, CGRect)? { placed }
-  func mount(_ id: UInt32, ordering: Bool = true) {
-    guard let child = views[id], let parent = arrangedParent(self, id) else { return }
-    if child.superview !== parent { parent.addSubview(child) }
+  var layers: [UInt32: CALayer] = [:]
+  var viewportOutlet: UInt32?
+  var contentRect: CGRect { bounds }
+  var orderIndex: Int?
+  var modals: SessionView { self }
+  func holdsEditor(_: UIView, under _: UIView) -> Bool { false }
+  func entryContent(_: ExactSceneEntry) -> CGRect { .zero }
+  func keeping(_: UIView) -> Set<ObjectIdentifier> { [] }
+  func behind<T>(_: T, _: T?, in _: T, _: [T]) -> Bool { false }
+  func reordered(_: UIView) {}
+  func worked(_: String, _: UInt32) {}
+  func nativeSearchField(_: UIView) -> Bool { false }
+  func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
+  func frameLayer(_ layer: CALayer, _ frame: CGRect) { layer.frame = frame }
+  func applyPaintOrder(_: UInt32, _: Snapshot) {}
+  func locateScrollInset(_: UInt32, under _: UIView) {}
+  func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
+  func placeLayer(_ layer: CALayer, below other: CALayer, in parent: CALayer) {
+    parent.insertSublayer(layer, below: other)
   }
   func publishLayout() {}
   func publishPendingViewport() {}
@@ -64,6 +103,10 @@ final class SessionView: UIView {
   ) {}
   func take() {}
 }
+
+func resultParent(_: SessionView, _: UInt32) -> UIView? { nil }
+func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
+@MainActor func needsFullscreenBackdrop(_: SessionView, _: UInt32) -> Bool { false }
 
 @main
 struct ArrangementChecks {
@@ -182,7 +225,8 @@ struct ArrangementChecks {
     host.joinsLayout = true
     let rev = Revision(native_views: [ExactSceneNativeViewData(node: 10)])
     func syncInAnimation(_ target: UIView, _ frame: CGRect) -> UIView {
-      host.placed = (target, frame)
+      host.views[9] = target
+      host.snapshot?.nodes[10]?.frame = frame
       UIView.animate(withDuration: 0.3) {
         let enabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
@@ -218,6 +262,78 @@ struct ArrangementChecks {
     precondition(reparented.superview === targetB, "arrangement stayed in old parent")
     assertSnapped(reparented, width: 520, "reparented arrangement animated")
     closeArrangements(host)
+    let pad = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    let stroke = CAShapeLayer()
+    stroke.path = UIBezierPath(ovalIn: pad.bounds).cgPath
+    pad.layer.addSublayer(stroke)
+    host.snapshot?.nodes[11]?.kind = SceneKind.box.rawValue
+    host.views[11] = pad
+    secondary.contentSize = CGSize(width: 200, height: 2000)
+    secondary.contentOffset.y = 320
+    host.views[12] = secondary
+    syncArrangements(host, rev)
+    guard let parent = arrangedParent(host, 11) else { fatalError("fixed pane missing") }
+    for size in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)] {
+      host.views[9] = targetA
+      host.snapshot?.nodes[10]?.frame.size = size
+      syncArrangements(host, rev)
+      window.layoutIfNeeded()
+      precondition(pad.superview === parent && stroke.superlayer === pad.layer)
+      precondition(parent.hitTest(CGPoint(x: 10, y: 10), with: nil) === pad)
+      precondition(secondary.superview === arrangedParent(host, 12))
+      precondition(owner.contentScrollView(for: .top) === secondary)
+      precondition(secondary.contentOffset.y == 320)
+    }
+    closeArrangements(host)
+    let scene = host.snapshot!
+    scene.nodes[12]?.kind = SceneKind.box.rawValue
+    host.views[12] = UIView()
+    for kind in [SceneKind.image, .pressable, .field] {
+      host.views[11] = kind == .field ? UITextView() : UIView()
+      scene.nodes[11]?.kind = kind.rawValue
+      syncArrangements(host, rev)
+      precondition(arrangedParent(host, 11) == nil, "non-box pane")
+    }
+    scene.nodes[11]?.kind = SceneKind.box.rawValue
+    scene.nodes[12]?.kind = SceneKind.scroll.rawValue
+    host.views[12] = secondary
+    host.views[11] = nil
+    let back = UIView()
+    let top = UIView()
+    let paint = CALayer()
+    host.views[13] = back
+    host.layers[14] = paint
+    host.views[15] = top
+    scene.childMap[11] = [13, 14, 15]
+    for id: UInt32 in [13, 14, 15] {
+      scene.parents[Int64(id)] = 11
+      scene.nodes[id] = .init(kind: SceneKind.box.rawValue)
+      host.mount(id, ordering: false)
+    }
+    func checkStack(_ target: UIView) {
+      precondition(
+        back.superview === target && top.superview === target && paint.superlayer === target.layer,
+        "pane descendants")
+      let stack = target.layer.sublayers!
+      precondition(
+        stack.firstIndex(of: back.layer)! < stack.firstIndex(of: paint)!
+          && stack.firstIndex(of: paint)! < stack.firstIndex(of: top.layer)!, "pane order")
+    }
+    checkStack(targetA)
+    syncArrangements(host, rev)
+    let front = arrangedParent(host, 11)!
+    checkStack(front)
+    precondition(front.isOpaque)
+    let background = CALayer()
+    background.opacity = 0.5
+    scene.effect = ExactSceneEffect(opacity: background.opacity)
+    host.layers[11] = background
+    host.mount(11)
+    syncArrangements(host, rev)
+    precondition(!front.isOpaque, "translucent pane")
+    scene.enabled = false
+    syncArrangements(host, rev)
+    checkStack(targetA)
     print("Arrangement settings passed")
   }
 }
