@@ -245,6 +245,16 @@ private fun offered() {
     Provider().onReceive(home.context, added.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 5))
     check(savedChoices(home.context, "a", 5) == mapOf("land" to "no", "city" to "oslo"))
     check(savedChoices(home.context, "a", 1).isEmpty())
+    // The app can be in front, and read the new widget, before the launcher's answer arrives.
+    home.context.home = AppWidgetManager(Bundle(null), intArrayOf(6))
+    val cities = ArrayList<String>()
+    fun read() {
+        readPlacedWidgets(home.context, 1, 7) { _, _, _, _, _, values -> cities.add(values.split('\u0000')[2]) }
+    }
+    followOffers(home.context, ::read)
+    read()
+    Provider().onReceive(home.context, added.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 6))
+    check(cities == listOf("", "oslo"))
 }
 
 /** The launcher's list shows the widget with the values of `preview`, drawn again only when they can look different. */

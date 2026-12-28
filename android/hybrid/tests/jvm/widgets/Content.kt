@@ -21,6 +21,7 @@ class Intent(val action: String? = null) {
     fun getIntArrayExtra(name: String) = extras[name]
     fun setComponent(component: ComponentName) = apply { target = component }
     fun setAction(action: String) = this
+    fun setPackage(name: String) = this
     fun setData(data: android.net.Uri) = apply { route = data.text }
     var activity: String? = null
     fun addCategory(category: String) = apply { check(action == ACTION_MAIN && category == CATEGORY_LAUNCHER) }
@@ -37,6 +38,12 @@ class Intent(val action: String? = null) {
     }
 }
 
+class IntentFilter(val action: String)
+
+abstract class BroadcastReceiver {
+    abstract fun onReceive(context: Context, intent: Intent)
+}
+
 class Context(val filesDir: File) {
     val packageName = "test.trains"
     val applicationContext get() = this
@@ -49,7 +56,15 @@ class Context(val filesDir: File) {
     /** The home screen, which has no widget at first. */
     var home = android.appwidget.AppWidgetManager(android.os.Bundle(null))
     fun <T> getSystemService(type: Class<T>): T = type.cast(alarms)
-    fun sendBroadcast(intent: Intent) { sent.add(intent.target!!.name) }
+    private val receivers = ArrayList<Pair<String, BroadcastReceiver>>()
+    fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter) { receivers.add(filter.action to receiver) }
+    fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter, flags: Int) = registerReceiver(receiver, filter)
+    fun sendBroadcast(intent: Intent) {
+        intent.target?.let { sent.add(it.name) }
+            ?: receivers.filter { it.first == intent.action }.forEach { it.second.onReceive(this, intent) }
+    }
+
+    companion object { const val RECEIVER_NOT_EXPORTED = 4 }
 }
 
 class PackageInfo(@JvmField val lastUpdateTime: Long)

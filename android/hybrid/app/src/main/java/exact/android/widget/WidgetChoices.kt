@@ -1,8 +1,11 @@
 package exact.android
 
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import java.io.File
 import java.io.IOException
 import org.json.JSONArray
@@ -95,7 +98,9 @@ internal fun followWidgets(context: Context, kind: String, intent: Intent) {
     if (WIDGET_PINS && intent.action == "exact.android.WIDGET_ADDED") {
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
         // A launcher can leave the number out.
-        if (id != 0) saveChoices(context, kind, id, choices(intent.getStringExtra("choices").orEmpty()))
+        if (id != 0 && saveChoices(context, kind, id, choices(intent.getStringExtra("choices").orEmpty()))) {
+            context.sendBroadcast(Intent(CHOSEN).setPackage(context.packageName))
+        }
     }
     when (intent.action) {
         AppWidgetManager.ACTION_APPWIDGET_DELETED ->
@@ -108,6 +113,27 @@ internal fun followWidgets(context: Context, kind: String, intent: Intent) {
             files(AppWidgetManager.EXTRA_APPWIDGET_IDS).zip(texts) { file, text -> if (text != null) replaceFile(file, text) }
         }
     }
+}
+
+private const val CHOSEN = "exact.android.WIDGET_CHOSEN"
+
+/**
+ * Calls [read] when the choices of an offer are stored. The app can be in front before that, and has
+ * then read the new widget without them. The app unregisters what this gives.
+ */
+internal fun followOffers(context: Context, read: () -> Unit): BroadcastReceiver? {
+    if (!WIDGET_PINS || placedWidgets.isEmpty()) return null
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = read()
+    }
+    if (Build.VERSION.SDK_INT >= 33) {
+        context.registerReceiver(receiver, IntentFilter(CHOSEN), Context.RECEIVER_NOT_EXPORTED)
+    } else {
+        // Another app can only make this one read its widgets again.
+        @Suppress("UnspecifiedRegisterReceiverFlag")
+        context.registerReceiver(receiver, IntentFilter(CHOSEN))
+    }
+    return receiver
 }
 
 private fun IntArray?.orEmpty() = this ?: IntArray(0)
