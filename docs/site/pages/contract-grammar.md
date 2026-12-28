@@ -2553,7 +2553,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | --- | --- | --- |
 | `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows. All but Android and Windows [refuse it in some apps](../../@main/modules/BUILTINS.md#copy-text). |
 | `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. iOS and macOS apps with a `collection` refuse it, as do iOS apps with `surfaces`, `worlds` or a `canvas` drawer. On the other hosts, and in an iOS app with a `collection`, copy a description with `copyText`. | iOS, macOS |
-| `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS, Linux |
+| `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS, Android, Linux |
 
 ### Events in progress
 
@@ -2589,10 +2589,16 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 ### Links, sharing and files
 
-To learn how a share ended, send it to a mutation:
-`send outcome = share(url=link)`, with `mutation outcome as shape string`. It runs on the
-web only. [Read how a share ended](../../@main/web/DATA.md#read-how-a-share-ended) explains
-the answers.
+On iOS, macOS and the web, declare `mutation outcome as shape string` and use
+`send outcome = share(url=link)` inside an action. Leave out `preview=` when using `send`.
+Disable the button with `disabled=pending(outcome)` while the sheet is open.
+
+On iOS and macOS, resume the task when the activity or service reports `"completed"`.
+Dismissing the picker or cancelling the composer gives `"cancelled"`. Both values run
+the mutation’s `then` action. Check the value there to keep the link available after
+cancellation. A refused URL or a service error sets `failed(outcome)`.
+[On the web](../../@main/web/DATA.md#read-how-a-share-ended), a successful share gives
+`"handoff"` because the browser cannot confirm completion.
 
 To resume an action when a reader closes a web page, use
 [`openBrowser(url=link)`](../../@main/modules/PACKAGES.md#exactin-app-browser)

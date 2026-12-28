@@ -778,6 +778,7 @@ pub fn apple_provider(
     | contacts::PACKAGE_ID
     | device::PACKAGE_ID
     | language_model::PACKAGE_ID
+    | bluetooth::PACKAGE_ID
     | sensors::PACKAGE_ID
     | calls::PACKAGE_ID
     | dictionary::PACKAGE_ID
@@ -794,6 +795,7 @@ pub fn apple_provider(
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
             language_model::PACKAGE_ID => language_model::linked(plan, id),
+            bluetooth::PACKAGE_ID => bluetooth::linked(plan, id),
             sensors::PACKAGE_ID => sensors::linked(plan, id),
             calls::PACKAGE_ID => linked_slice(
                 plan,
