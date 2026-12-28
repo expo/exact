@@ -5096,9 +5096,17 @@ On Apple, use `self.context.present(call)` to receive the presenter and
 a single-use reply. Use `withSDKResult` for a dedicated callback channel.
 Return cleanup code that unregisters the callback or dismisses the view.
 
-For a spoken prompt on iOS, import `ExactModules` and keep
-`let hold = try ExactAudioHold(.voicePrompt)` with the player or utterance.
-Use `.ambient` for autoplay that follows the silent switch. Stop the player
+`ExactAudioHold` is available only on iOS. In a Swift provider that imports
+`ExactModules`, guard its use when sharing code with other Apple platforms.
+
+```swift
+#if os(iOS)
+let hold = try ExactAudioHold(.voicePrompt)
+#endif
+```
+
+Keep one hold per player or utterance. Use `.voicePrompt` for a spoken
+prompt and `.ambient` for autoplay that follows the silent switch. Stop the player
 before calling `hold.end()` in cancellation and completion callbacks. Capture
 that player's hold in each callback so a late reply cannot end the next one.
 Dropping the last reference also ends the hold.
@@ -5106,8 +5114,8 @@ Dropping the last reference also ends the hold.
 Equal policies share the session. A conflicting policy, including an active
 media recording, throws `ModuleCallError.busy`. Skip autoplay in that case.
 The last release notifies other apps and restores the previous category,
-mode and options. Players that set the category directly are outside this
-coordination.
+mode and options. If another player has changed these settings directly,
+the release leaves them alone.
 
 On iOS, an Attach button inside a Contract sheet can use the same
 `try await self.context.present(context) { presenter, reply in … }` as a

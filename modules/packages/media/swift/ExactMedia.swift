@@ -18,7 +18,8 @@ public protocol ExactMediaAudioSessionActivation: Sendable {
 /// Each coordinator keeps one system hold from its first recording to its last.
 public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
   #if os(iOS)
-    private let hold = OSAllocatedUnfairLock<ExactAudioHold?>(initialState: nil)
+    private typealias Holding = (policy: ExactAudioHold.Policy, hold: ExactAudioHold)
+    private let hold = OSAllocatedUnfairLock<Holding?>(initialState: nil)
   #endif
 
   public init() {}
@@ -32,7 +33,13 @@ public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
   #if os(iOS)
     func activate(_ policy: ExactAudioHold.Policy) throws {
       try hold.withLock { current in
-        if current == nil { current = try ExactAudioHold(policy) }
+        if let current {
+          guard current.policy == policy else {
+            throw ModuleCallError.busy(resource: "audioSession")
+          }
+          return
+        }
+        current = (policy, try ExactAudioHold(policy))
       }
     }
   #endif
@@ -40,7 +47,7 @@ public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
   public func deactivate() {
     #if os(iOS)
       hold.withLock { current in
-        current?.end()
+        current?.hold.end()
         current = nil
       }
     #endif

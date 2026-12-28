@@ -108,8 +108,57 @@ struct Probe {
       } catch ModuleCallError.busy {
         checks.that(recorder.holderCount == 0, "busy recording kept a hold")
       }
+
+      let control = ControlAudio()
+      control.end.withLock { $0 = {} }
+      do {
+        try control.activate()
+        checks.that(false, "control replaced a prompt")
+      } catch ModuleCallError.busy {
+        checks.that(audio.mode == .voicePrompt, "busy control changed the prompt")
+      }
       second.end()
       checks.that(audio.category == .ambient, "last prompt left autoplay above ambient")
+
+      try control.activate()
+      checks.that(
+        audio.category == .playAndRecord && audio.categoryOptions.contains(.mixWithOthers),
+        "control lost its mixing policy")
+      let peer = try ExactAudioHold(.controlRecording)
+      control.deactivate()
+      checks.that(audio.category == .playAndRecord, "control ended another recording")
+      peer.end()
+      checks.that(audio.category == .ambient, "control left recording active")
+
+      let system = ExactMediaSystemAudioSession()
+      try system.activate()
+      try system.activate()
+      do {
+        try system.activate(.controlRecording)
+        checks.that(false, "second activation accepted a different policy")
+      } catch ModuleCallError.busy {
+        checks.that(
+          audio.categoryOptions.contains(.defaultToSpeaker), "second activation changed route")
+      }
+      system.deactivate()
+
+      let prompt = try ExactAudioHold(.voicePrompt)
+      try audio.setCategory(.soloAmbient, mode: .default)
+      prompt.end()
+      checks.that(audio.category == .soloAmbient, "release overwrote an external category")
+
+      // The probe refuses activation from soloAmbient after the new settings are applied.
+      do {
+        _ = try ExactAudioHold(.voicePrompt)
+        checks.that(false, "activation did not fail")
+      } catch CocoaError.featureUnsupported {
+        checks.that(
+          audio.category == .soloAmbient && audio.mode == .default && audio.categoryOptions.isEmpty,
+          "failed activation lost prior settings")
+      }
+      try audio.setCategory(.ambient)
+      _ = try ExactAudioHold(.voicePrompt)
+      checks.that(audio.category == .ambient, "dropped prompt did not restore ambient")
 
       try audio.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
       let autoplay = try ExactAudioHold(.ambient)

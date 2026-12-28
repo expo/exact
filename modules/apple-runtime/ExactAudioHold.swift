@@ -1,7 +1,7 @@
 import Foundation
 
 #if os(iOS)
-  import AVFAudio
+  private import AVFAudio
 
   /// Keep one hold per player or utterance. Stop that player before ending its hold.
   /// A different policy throws ModuleCallError.busy while another hold is active.
