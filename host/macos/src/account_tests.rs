@@ -91,6 +91,10 @@ fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
     use super::{compile_presented_app, MacosAppConfig};
     let app = tempfile::tempdir().unwrap();
     let path = editor_with(app.path(), "draftText = wall.formatLocale");
+    let source = fs::read_to_string(&path).unwrap();
+    let clock = "type Clock = {";
+    assert!(source.contains(clock));
+    fs::write(&path, source.replace(clock, "type Clock = { formatLocale: string,")).unwrap();
     for tables in [false, true] {
         if tables {
             fs::create_dir(app.path().join("strings")).unwrap();
