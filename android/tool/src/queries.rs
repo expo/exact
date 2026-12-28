@@ -21,7 +21,9 @@ pub fn select(
     };
     let sources = exact_core_plan::app_sources(plan).join(", ");
     if !standalone {
-        return Err(format!("rust.module.package `{package}` needs a standalone Android build for {sources}. Build from a checkout on macOS or Linux without a host pack or export the sources from app.ts."));
+        return Err(format!(
+            "rust.module.package `{package}` needs a standalone Android build for {sources}. Build from a checkout on macOS or Linux without a host pack or export the sources from app.ts."
+        ));
     }
     if !manifest.data_actor().is_empty() {
         return Err(format!(
@@ -100,8 +102,7 @@ crate-type = ["cdylib"]
         ],
     };
     let inputs = Inputs::checkout(&selected.data, &selected.package, &root, &generated)?;
-    let dir = stage.join("queries");
-    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let dir = query_stage(stage)?;
     fs::write(dir.join("Cargo.toml"), inputs.manifest()).map_err(|e| e.to_string())?;
     let names = exact_core_plan::app_sources(&plan);
     let make = exact_engine_carrier::construct(&selected.constructor);
@@ -125,7 +126,8 @@ exact_android::register_rust_sources!({names:?}, |wake| {{
             "--config",
             &format!("profile.{profile}.strip=false"),
             "--target",
-            "aarch64-linux-android",
+            &std::env::var("EXACT_ANDROID_QUERY_TARGET")
+                .unwrap_or_else(|_| "aarch64-linux-android".into()),
             "--message-format=json-render-diagnostics",
             "--target-dir",
         ])
@@ -134,4 +136,19 @@ exact_android::register_rust_sources!({names:?}, |wake| {{
         .map_err(|e| e.to_string())?;
     reject_if!(!status.success() => "Cannot link {} into the Android app.", selected.package);
     Ok(())
+}
+
+fn query_stage(stage: &Path) -> Result<std::path::PathBuf> {
+    let dir = stage.join("queries");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+#[test]
+fn both_arm_targets_can_stage_the_same_data_crate() {
+    let stage = tempfile::tempdir().unwrap();
+    for abi in ["arm64-v8a", "armeabi-v7a"] {
+        let dir = query_stage(stage.path()).unwrap();
+        fs::write(dir.join("link.rs"), abi).unwrap();
+    }
 }

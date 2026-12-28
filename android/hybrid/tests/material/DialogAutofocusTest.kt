@@ -2,27 +2,17 @@ package exact.android
 
 import android.app.AlertDialog
 import android.content.DialogInterface
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Insets
-import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.IBinder
 import android.os.Looper
-import android.view.DisplayCutout
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimationControlListener
 import android.view.WindowInsetsAnimationController
-import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-import android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
 import android.view.animation.Interpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -46,7 +36,6 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
@@ -76,11 +65,7 @@ class KeyboardWindow : ShadowViewRootImpl() {
     companion object {
         var insets: WindowInsets? = null
 
-        fun show(keyboard: Int, cutout: Insets = Insets.NONE) = WindowInsets.Builder().apply {
-            if (cutout != Insets.NONE) {
-                setDisplayCutout(DisplayCutout(cutout, null, Rect(150, 0, 170, cutout.top), null, null))
-                if (Build.VERSION.SDK_INT >= 30) setInsets(WindowInsets.Type.displayCutout(), cutout)
-            }
+        fun show(keyboard: Int) = WindowInsets.Builder().apply {
             if (Build.VERSION.SDK_INT < 30) {
                 @Suppress("DEPRECATION")
                 setSystemWindowInsets(Insets.of(0, 24, 0, maxOf(48, keyboard))).setStableInsets(Insets.of(0, 24, 0, 48))
@@ -169,7 +154,7 @@ class DialogAutofocusTest {
             .setSoftInputVisibilityHandler { keyboard = it }
     }
 
-    private fun show(kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null, detents: String = "", panelDark: Boolean? = null, fullSize: Boolean = false, grabber: Int = GRABBER_AUTO) {
+    private fun show(kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null, detents: String = "", panelDark: Boolean? = null) {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(1)
         val scheme = when (panelDark) {
@@ -178,8 +163,7 @@ class DialogAutofocusTest {
             true -> 2
         }
         tail.put(kind.toByte()).put(1).put(closedby.toByte()).put(open.toByte())
-        val edge = if (fullSize) 16 else 0
-        tail.put((edge or (scheme shl 2) or grabber).toByte()).putInt(0)
+        tail.put(((scheme shl 2) or GRABBER_AUTO).toByte()).putInt(0)
         tail.put(0) // no backdrop
         for (words in listOf("", detents, "")) tail.putInt(words.length).put(words.toByteArray())
         tail.putInt(if (action == null) 0 else 1)
@@ -547,154 +531,6 @@ class DialogAutofocusTest {
             assertEquals("the keyboard at $y", edge - y, moves.last())
             assertRests("the card at $y", edge - y)
         }
-    }
-
-    /** Where the card and its page start, the radius of the upper corners, and whether the dialog and its canvas ask for light status icons. */
-    private fun edge(): List<Any?> = dialogs.presented.getValue(10).run {
-        val card = sheetCard!!
-        val canvas = sheetCanvas!!
-        sheetBackdrop!!.layout(0, 0, sheetBackdrop.width, sheetBackdrop.height)
-        val page = card.top + card.content.top
-        val radii = (card.background as GradientDrawable).cornerRadii!!
-        listOf(card.top, page, radii[0], radii[3], lastBars!!.lightStatusIcons, scene.sheets[canvas] ?: canvas.isDarkMode)
-    }
-
-    private fun lowerTo(top: Int) {
-        val card = dialogs.presented.getValue(10).sheetCard!!
-        card.animateToHeightPx(card.detentHeightPx() + card.top - top)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-    }
-
-    /** Open a sheet in dark mode, as wide as the window unless [width] is set. */
-    private fun openEdge(
-        fullSize: Boolean, detents: String = "large", radius: Float = 0f, width: Float = 0f, color: Long = 0xFFFFFFFF,
-        panelDark: Boolean? = null, insets: WindowInsets = KeyboardWindow.show(0), grabber: Int = GRABBER_AUTO,
-    ) {
-        scene.nodes.getValue(10).run {
-            this.width = width
-            bgColor = color.toInt()
-            radiusTL = radius
-            radiusTR = radius
-        }
-        show(1, open = 1, dark = true, detents = detents, panelDark = panelDark, fullSize = fullSize, grabber = grabber)
-        dialogs.presented.getValue(10).sheetBackdrop!!.dispatchApplyWindowInsets(insets)
-        shadowOf(Looper.getMainLooper()).idle()
-    }
-
-    /** The status bar of this window is 24 pixels high. */
-    @Test @Config(shadows = [KeyboardWindow::class]) fun aFullSizeSheetStartsAtTheTopOfTheScreen() {
-        openEdge(fullSize = false)
-        assertEquals(listOf(24, 24, 20f, 20f, true, true), edge())
-        val page = dialogs.presented.getValue(10).sheetCanvas!!.height
-        openEdge(fullSize = true)
-        assertEquals("at the tallest stop", listOf(0, 24, 0f, 0f, false, false), edge())
-        assertEquals("the page keeps its height", page, dialogs.presented.getValue(10).sheetCanvas!!.height)
-        lowerTo(8)
-        assertEquals("on the way down", listOf(8, 24, 8f, 8f, false, false), edge())
-        lowerTo(16)
-        assertEquals("behind less than half of the status bar", listOf(16, 24, 16f, 16f, true, true), edge())
-        lowerTo(100)
-        assertEquals("lower", listOf(100, 100, 20f, 20f, true, true), edge())
-        openEdge(fullSize = true, radius = 12f)
-        assertEquals("with a radius of its own", listOf(0, 24, 12f, 12f, false, false), edge())
-        // The keyboard shortens the page and leaves the top where it is.
-        dialogs.presented.getValue(10).sheetBackdrop!!.dispatchApplyWindowInsets(KeyboardWindow.show(200))
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("over the keyboard", listOf(0, 24, 12f, 12f, false, false), edge())
-        assertEquals(page - 152, dialogs.presented.getValue(10).sheetCanvas!!.height)
-        show(1, open = 0)
-        val stops = listOf(false, true).map { full ->
-            openEdge(full, detents = "medium large")
-            edge().also { show(1, open = 0) }
-        }
-        assertEquals("a lower stop", stops[0], stops[1])
-    }
-
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test @Config(shadows = [KeyboardWindow::class]) fun statusIconsSuitOnlyWhatIsBehindThem() {
-        fun light() = edge().takeLast(2)
-        openEdge(fullSize = true, width = 200f)
-        assertEquals("beside a narrow sheet", listOf(true, true), light())
-        openEdge(fullSize = true, color = 0xCCFFFFFF)
-        assertEquals("over a translucent white sheet", listOf(false, false), light())
-        val card = dialogs.presented.getValue(10).sheetCard!!
-        val picture = Bitmap.createBitmap(card.width, card.height, Bitmap.Config.ARGB_8888)
-        card.draw(Canvas(picture))
-        assertEquals("the page's colour behind the status bar", 0xCC, picture.getPixel(160, 12) ushr 24)
-        openEdge(fullSize = true, color = 0x33FFFFFF)
-        assertEquals("over a sheet that shows the page behind it", listOf(true, true), light())
-        openEdge(fullSize = true, panelDark = false)
-        assertEquals("a light sheet at the top", listOf(false, false), light())
-        lowerTo(100)
-        assertEquals("the dark page above a light sheet", listOf(true, true), light())
-    }
-
-    @Test @Config(shadows = [KeyboardWindow::class]) fun aFullSizeSheetGoesOnBehindACutout() {
-        fun mode() = dialogs.topWindow()!!.attributes.layoutInDisplayCutoutMode
-        openEdge(fullSize = false)
-        assertEquals(LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT, mode())
-        openEdge(fullSize = true, insets = KeyboardWindow.show(0, Insets.of(0, 40, 0, 0)), grabber = GRABBER_VISIBLE)
-        val fill = if (Build.VERSION.SDK_INT < 30) LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES else LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        assertEquals(fill, mode())
-        val card = dialogs.presented.getValue(10).sheetCard!!
-        assertEquals("a cutout taller than the status bar", listOf(0, 40, 0f, 0f, false, false), edge())
-        assertEquals("the handle starts below the cutout", 40, card.getChildAt(1).top)
-        val width = card.width
-        for (side in listOf(Insets.of(40, 0, 0, 0), Insets.of(0, 0, 40, 0))) {
-            openEdge(fullSize = true, insets = KeyboardWindow.show(0, side))
-            edge()
-            assertEquals("beside $side", listOf(side.left, width - side.right), listOf(card.left, card.right))
-        }
-        openEdge(fullSize = false)
-        assertEquals("the page takes the attribute back", LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT, mode())
-    }
-
-    /** An opaque gradient hides the translucent colour under it. */
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test @Config(shadows = [KeyboardWindow::class]) fun aGradientGoesOnOverThePagesColour() {
-        val tail = ByteBuffer.allocate(50).putInt(0x45584752).put(0).putInt(0).putInt(1).putInt(10)
-        for (value in listOf(0f, 0f, 0f, 1f)) tail.putFloat(value)
-        tail.put(2).putFloat(0f).putInt(Color.WHITE).putFloat(1f).putInt(Color.WHITE).rewind()
-        scene.gradients.applyTail(tail, scene, whole = false)
-        scene.nodes.getValue(10).run {
-            this.width = 320f
-            height = 400f
-        }
-        openEdge(fullSize = true, width = 320f, color = 0xCC000000)
-        val card = dialogs.presented.getValue(10).sheetCard!!
-        edge()
-        val picture = Bitmap.createBitmap(card.width, card.height, Bitmap.Config.ARGB_8888)
-        card.draw(Canvas(picture))
-        assertEquals("behind the status bar", Color.WHITE, picture.getPixel(160, 12))
-    }
-
-    /** Android 11 forgets the icons of a window whose attributes change. */
-    @Test @Config(sdk = [30], shadows = [KeyboardWindow::class]) fun theCutoutKeepsTheIconsOnAndroid11() {
-        fun icons() = dialogs.topWindow()!!.insetsController!!.systemBarsAppearance
-        val dark = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
-        openEdge(fullSize = true)
-        dialogs.topWindow()!!.insetsController!!.setSystemBarsAppearance(dark, dark)
-        dialogs.topWindow()!!.fillCutout(false)
-        assertEquals(dark, icons())
-    }
-
-    @Test @Config(shadows = [KeyboardWindow::class]) fun aFullSizeSheetMovesByItsTop() {
-        openEdge(fullSize = true, grabber = GRABBER_VISIBLE)
-        var now = 0L
-        fun touch(action: Int, y: Float) {
-            now += 200
-            val event = MotionEvent.obtain(0, now, action, 160f, y, 0)
-            dialogs.topWindow()!!.superDispatchTouchEvent(event)
-            event.recycle()
-            shadowOf(Looper.getMainLooper()).idle()
-        }
-        // 30 pixels below the status bar, where a sheet without the attribute can be dragged too.
-        touch(MotionEvent.ACTION_DOWN, 54f)
-        touch(MotionEvent.ACTION_MOVE, 94f)
-        assertEquals("under the finger", 40, edge().first())
-        touch(MotionEvent.ACTION_UP, 94f)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-        assertEquals("a short drag returns", 0, edge().first())
     }
 
     @Test fun aFieldThatTakesNoTextIsPassedBy() {

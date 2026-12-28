@@ -545,7 +545,6 @@ impl Active {
                 cold.sent() + crate::preview::attached(plan),
                 crate::press_keys::selected(plan),
                 !plan.disabled_fieldsets().is_empty(),
-                plan.popover_toggles(),
                 cold.inert,
             ));
         }

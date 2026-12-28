@@ -588,6 +588,9 @@ impl Lowerer<'_> {
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
+        let (dialog, buttons) = menus::alert_cancel(tag, expanded, children)?.unzip();
+        let expanded = dialog.as_deref().unwrap_or(expanded);
+        let children = buttons.as_deref().unwrap_or(children);
         let alert = self.check_menu_shapes(tag, parent_tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         // The page refers to a title that lowering marks. A native alert shows its first text as
@@ -734,7 +737,6 @@ impl Lowerer<'_> {
         // @ref LLP 1116.009 D3 — and a sheet is never transparent.
         let sheet_page = self.nav_place.sheet_page(expanded, *span);
         let expanded = sheet_page.as_deref().unwrap_or(expanded);
-        self.nav_place.sheet_edge(self.b.plan(), expanded)?;
         let nav_place = self
             .nav_place
             .enter(first, tag, expanded, children, *span)?;
@@ -1442,7 +1444,7 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(rows)
         } else if let Some(face) = face {
             std::borrow::Cow::Owned(face)
-        } else if let Some(parts) = parted.or(disclosed) {
+        } else if let Some(parts) = parted.or(buttons).or(disclosed) {
             std::borrow::Cow::Owned(parts)
         } else if let Some(bodies) =
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)

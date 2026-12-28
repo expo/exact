@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-# Build a release ARM64 Android APK for any Exact Contract app using the hybrid HWUI host.
-# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
+# Build a release ARM Android APK for any Exact Contract app using the hybrid HWUI host.
+# Usage: ./android/hybrid/build.sh <app-dir> [--abis <list>] [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
 # `--offline` omits both network permissions and refuses features that require them.
 # `--all-features` builds a development host that later edits reuse. Do not share its APK.
 # `--steps` prints the steps alone, without the notes of the tools or the sizes of the APK.
@@ -12,7 +12,7 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ $# -lt 1 ]; then
-    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]" >&2
+    echo "usage: $0 <app-dir> [--abis <list>] [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]" >&2
     exit 2
 fi
 
@@ -32,10 +32,12 @@ origin=""
 origin_set="0"
 report=1
 all_features=0
+unset abis
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --play-input) play_input="$2"; shift 2 ;;
+        --abis) abis=${2-}; shift; [ $# -eq 0 ] || shift ;;
         --out) out_apk="$2"; shift 2 ;;
         --pkg) pkg="$2"; shift 2 ;;
         --name) app_name="$2"; shift 2 ;;
@@ -117,12 +119,13 @@ mkdir -p "$out_dir" "$storage"
 format=apk
 if [ -n "$play_input" ]; then format=play; fi
 settings=$(host_tool exact-android-tool hybrid-manifest "$app_dir" "$format")
-IFS=: read -r app_id version_code version_name rest <<EOF
+IFS=: read -r app_abis app_id version_code version_name rest <<EOF
 $settings
 EOF
+. "$root/android/hybrid/abis.sh"
 pkg_override=$pkg
 pkg=$(printf '%s' "${pkg:-$app_id}" | tr '-' '_')
-app_name="${app_name:-${settings#*:*:*:}}"
+app_name="${app_name:-${settings#*:*:*:*:}}"
 
 android_recipe() {
     # An app with sounds has a second library beside the first.
@@ -174,7 +177,7 @@ out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
 nv_stage=""
 trap 'rm -rf "$stage" ${nv_stage:+"$nv_stage"}' EXIT
-mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
+mkdir -p "$stage/assets" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
 if [ -n "$play_input" ] && [ -e "$play_input" ]; then
     echo "Remove $play_input before you export Play inputs to it" >&2
@@ -322,8 +325,8 @@ EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_
     R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$@" > "$stage/providers.meta"
 . "$root/android/hybrid/provider-flags.sh"
-clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
-[ "$installed" = 1 ] || require_ndk
+check_compilers
+
 for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.json; do
     if [ -f "$nv_stage/src/$name" ]; then
         cp "$nv_stage/src/$name" "$stage/assets/"
@@ -346,7 +349,6 @@ do
     if [ -f "$nv_stage/src/${row#*:}" ]; then eval "${row%%:*}=1"; else eval "${row%%:*}=0"; fi
 done
 
-echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"
 . "$root/android/hybrid/rust-queries.sh"
 app_ibc=$has_ibc app_vectors=$has_vectors
@@ -571,7 +573,6 @@ for option in \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
-    "$has_full_size_sheets:--cfg exact_full_size_sheets" \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events"
 do
@@ -631,6 +632,7 @@ for option in \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock" \
+    "$has_window_requests:window_requests" \
     "$has_widgets:widget_values" \
     "$has_transforms:transforms" \
     "$has_gradients:gradients" \
@@ -750,6 +752,7 @@ for option in \
     "$((has_delivery * has_delivery_refusals)):refusals:Java_exact_android_RefusalNative_*;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
+    "$has_window_requests:window:Java_exact_android_power_WindowNative_*;" \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
@@ -870,7 +873,6 @@ else
     # It also retains layout pans and viewport readers for a later plan.
     has_pan=1
     has_route_sheets=1
-    has_full_size_sheets=1
     viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle
@@ -917,56 +919,11 @@ if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
 elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core-links.rs"; then
     echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
 fi
-if [ "$installed" = 1 ]; then
-    if ! select_android_library "$root/android/hosts/$key" "$stage/unstripped/libexact_android.so"; then
-        echo "No verified Android library for selection $selection ($profile, minimum API $api_level) and these native links. Select a toolchain release with this host." >&2
-        exit 1
-    fi
-elif [ "$rust_queries" = 1 ]; then
-    query_library
-elif [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
-    # Subshell prevents POSIX sh function-prefix assignments from leaking RUSTFLAGS into later cargo steps.
-    (
-        # shellcheck disable=SC2086
-        export RUSTC_BOOTSTRAP=1 \
-            CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-            CC_aarch64_linux_android="$clang" \
-            AR_aarch64_linux_android="$ar_bin" \
-            RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
-        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" "$jni_map_file" \
-            cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-            --config "profile.${profile}.strip=false" -p exact-android $cargo_feature_flags \
-            --target aarch64-linux-android --message-format=json-render-diagnostics \
-            -Z build-std=std,panic_abort
-    )
-else
-    (
-        # shellcheck disable=SC2086
-        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-            CC_aarch64_linux_android="$clang" \
-            AR_aarch64_linux_android="$ar_bin" \
-            RUSTFLAGS="$rustflags"
-        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" "$jni_map_file" \
-            cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-            --config "profile.${profile}.strip=false" -p exact-android $cargo_feature_flags \
-            --target aarch64-linux-android --message-format=json-render-diagnostics
-    )
-fi
-[ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$storage/features"; }
-strip_library android
-
-delivery_library
-sound_library
-widget_library
-if [ -f "$nv_stage/src/RustModule.kt" ]; then
-    . "$root/android/hybrid/rust-modules.sh"
-fi
-if [ "$has_canonical" = 1 ]; then
-    . "$root/android/hybrid/canonical.sh"
+if [ "$abis" != arm64-v8a ] && { [ -f "$nv_stage/src/RustModule.kt" ] || [ -d "$nv_stage/src/jni" ]; }; then
+    echo "Native modules with arm64-v8a libraries require host.android.abis set to [\"arm64-v8a\"] or --abis arm64-v8a." >&2
+    exit 2
 fi
 if [ -n "$drawn" ]; then
-    echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for $drawn..." >&3
-    require_ndk
     if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
         eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
     fi
@@ -977,27 +934,81 @@ if [ -n "$drawn" ]; then
     else
         . "$root/android/hybrid/bake-world.sh"
     fi
-    world_lock="$root/target/android/world-target-$pkg.lock"
-    (
-        export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
-        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
-        export CC_aarch64_linux_android="$clang"
-        # `-z defs` refuses a direct call to a platform function newer than the app's minimum API.
-        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs"
-        run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
-            cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" ${surface_features:-} \
-            --release --target aarch64-linux-android \
-            --message-format=json-render-diagnostics \
-            --config "$root/toolchain/device/release.toml" \
-            --config 'profile.release.overflow-checks=true' \
-            --config 'profile.release.panic="unwind"'
-    )
-    if [ -x "$strip_bin" ]; then
-        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_surface.so" "$stage/unstripped/libexact_surface.so"
-    else
-        cp "$stage/unstripped/libexact_surface.so" "$stage/lib/arm64-v8a/libexact_surface.so"
-    fi
 fi
+common_flags=$rustflags
+for abi in $(printf '%s' "$abis" | tr ',' ' '); do
+    mkdir -p "$stage/lib/$abi"
+    select_target
+    echo "[2/6] Building libexact_android.so ($rust_target, profile=$profile)..." >&3
+    if [ "$installed" = 1 ]; then
+        if ! select_android_library "$root/android/hosts/$key" "$stage/unstripped/libexact_android.so"; then
+            echo "No verified Android library for selection $selection ($profile, minimum API $api_level) and these native links. Select a toolchain release with this host." >&2
+            exit 1
+        fi
+    elif [ "$rust_queries" = 1 ]; then
+        query_library
+    elif [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
+        # Subshell prevents POSIX sh function-prefix assignments from leaking RUSTFLAGS into later cargo steps.
+        (
+            # shellcheck disable=SC2086
+            export RUSTC_BOOTSTRAP=1 \
+                RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
+            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" "$jni_map_file" \
+                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+                --config "profile.${profile}.strip=false" -p exact-android $cargo_feature_flags \
+                --target "$rust_target" --message-format=json-render-diagnostics \
+                -Z build-std=std,panic_abort
+        )
+    else
+        (
+            # shellcheck disable=SC2086
+            export RUSTFLAGS="$rustflags"
+            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" "$jni_map_file" \
+                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+                --config "profile.${profile}.strip=false" -p exact-android $cargo_feature_flags \
+                --target "$rust_target" --message-format=json-render-diagnostics
+        )
+    fi
+    [ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$storage/features"; }
+    strip_library android
+
+    delivery_library
+    sound_library
+    widget_library
+    if [ -f "$nv_stage/src/RustModule.kt" ]; then
+        . "$root/android/hybrid/rust-modules.sh"
+    fi
+    if [ "$has_canonical" = 1 ]; then
+        . "$root/android/hybrid/canonical.sh"
+    fi
+    if [ -n "$drawn" ]; then
+        echo "[2b/6] Building per-app libexact_surface.so for $drawn..." >&3
+        require_ndk
+        world_lock="$root/target/android/world-target-$pkg.lock"
+        (
+            export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
+            # `-z defs` refuses a direct call to a platform function newer than the app's minimum API.
+            export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=${page_size:-16384} -C link-arg=-Wl,-z,defs"
+            run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
+                cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" ${surface_features:-} \
+                --release --target "$rust_target" \
+                --message-format=json-render-diagnostics \
+                --config "$root/toolchain/device/release.toml" \
+                --config 'profile.release.overflow-checks=true' \
+                --config 'profile.release.panic="unwind"'
+        )
+        if [ -x "$strip_bin" ]; then
+            "$strip_bin" --strip-all -o "$stage/lib/$abi/libexact_surface.so" "$stage/unstripped/libexact_surface.so"
+        else
+            cp "$stage/unstripped/libexact_surface.so" "$stage/lib/$abi/libexact_surface.so"
+        fi
+    fi
+
+    if [ "$abis" != "$abi" ]; then
+        mkdir "$stage/unstripped/$abi"
+        mv "$stage/unstripped/"*.so "$stage/unstripped/$abi/"
+    fi
+done
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
 widget_painters
@@ -1071,7 +1082,6 @@ for f in "$host_dir"/*.kt; do
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
-        FullSizeSheetsStub.kt) [ "$has_full_size_sheets" = 0 ] || f="$host_dir/dialogs/FullSizeSheets.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         ExitMotionStub.kt)
@@ -1111,6 +1121,7 @@ for f in "$host_dir"/*.kt; do
                 f="$host_dir/pickers/SelectMenu.kt"
             fi
             ;;
+        WindowRequestsStub.kt) [ "$has_window_requests" = 0 ] || f="$host_dir/power/WindowRequests.kt" ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then

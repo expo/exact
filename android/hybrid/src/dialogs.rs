@@ -137,9 +137,6 @@ pub struct DialogTailRow {
     /// whose row leaves them out.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
     pub asked: [u32; 2],
-    /// Whether a stop as tall as the window reaches the top of the screen.
-    #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
-    pub full_size: bool,
     pub title: String,
     pub detents: String,
     pub message: String,
@@ -602,8 +599,6 @@ fn build_dialog_tail(
             root: 0,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             asked: [0; 2],
-            #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
-            full_size: false,
             title,
             detents,
             message,
@@ -684,13 +679,9 @@ pub(crate) fn encode_dialog_tail(
         #[cfg(exact_popover_anchor)]
         let presentation = presentation + u8::from(row.place.is_some());
         buf.push(presentation);
-        // The low two bits hold the grabber, the next two the panel's colour scheme. Bit 4 is a
-        // sheet that reaches the top of the screen.
+        // The low two bits hold the grabber, the next two the panel's colour scheme.
         let scheme = row.panel_dark.map_or(0, |dark| 1 + u8::from(dark));
-        let panel = row.grabber | (scheme << 2);
-        #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
-        let panel = panel | (u8::from(row.full_size) << 4);
-        buf.push(panel);
+        buf.push(row.grabber | (scheme << 2));
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
         {
             buf.extend_from_slice(&row.root.to_le_bytes());
@@ -756,8 +747,7 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         let presentation = row.u8().ok().filter(|&value| value <= PRESENTATIONS)?;
         let panel = row.u8().ok()?;
         let grabber = panel & 3;
-        let scheme = panel >> 2 & 3;
-        if grabber == 3 || scheme == 3 || panel >> 5 != 0 {
+        if grabber == 3 || panel >> 2 > 2 {
             return None;
         }
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
@@ -773,7 +763,7 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: presentation >= 2,
             grabber,
-            panel_dark: (scheme != 0).then_some(scheme == 2),
+            panel_dark: (panel >> 2 != 0).then_some(panel >> 2 == 2),
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
@@ -781,8 +771,6 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
                 0 => [0; 2],
                 _ => [row.u32().ok()?, row.u32().ok()?],
             },
-            #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
-            full_size: panel & 16 != 0,
             #[cfg(exact_popover_anchor)]
             place: match presentation {
                 3 => Some([row.u32().ok()?, row.u32().ok()?, row.u32().ok()?]),

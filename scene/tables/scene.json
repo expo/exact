@@ -3168,8 +3168,8 @@
         [
           "sheet_grabber",
           "u32",
-          [0, 6],
-          "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden. Bit 2, on Android alone, lets the sheet reach the top of the screen."
+          [0, 2],
+          "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden."
         ],
         [
           "title",

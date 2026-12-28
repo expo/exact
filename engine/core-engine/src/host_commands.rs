@@ -14,6 +14,9 @@ pub struct ShareRequest<Id> {
     pub pictures: Vec<Id>,
     #[cfg(any(not(exact_core_product), exact_share_html))]
     pub html: String,
+    /// The element that the sheet shows in place of what it sends.
+    #[cfg(any(not(exact_core_product), exact_share_preview))]
+    pub preview: Option<Id>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -414,23 +417,21 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     Some(Box::new(([name, id].join("\0"), text.to_owned())))
 }
 
+/// A request names an element as `"#id"`. A path would need a file grant.
+fn picture(entry: &Value) -> Option<String> {
+    let id = entry.as_str()?.strip_prefix('#')?;
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
 fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
     let [title, text, url, files, ..] = args else {
         return None;
     };
     let pictures = match files {
         Value::Option(None) => Vec::new(),
-        Value::List(entries) if !entries.is_empty() => entries
-            .iter()
-            .map(|entry| {
-                // Only scene references are available without a file grant.
-                entry
-                    .as_str()?
-                    .strip_prefix('#')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            })
-            .collect::<Option<Vec<_>>>()?,
+        Value::List(entries) if !entries.is_empty() => {
+            entries.iter().map(picture).collect::<Option<Vec<_>>>()?
+        }
         _ => return None,
     };
     Some(Box::new(ShareRequest {
@@ -445,6 +446,11 @@ fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        #[cfg(any(not(exact_core_product), exact_share_preview))]
+        preview: match args.get(5) {
+            Some(named) => Some(picture(named)?),
+            None => None,
+        },
     }))
 }
 
@@ -1181,11 +1187,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Some(Reveal(node, position))
                 }
                 Share(request) => Some(Share(request.and_then(|r| {
-                    let pictures = r
-                        .pictures
-                        .iter()
-                        .map(|id| target(id).filter(|t| t.unique).map(|t| t.node))
-                        .collect::<Option<Vec<_>>>()?;
+                    let only = |id: &String| target(id).filter(|t| t.unique).map(|t| t.node);
+                    let pictures = r.pictures.iter().map(only).collect::<Option<Vec<_>>>()?;
                     Some(Box::new(ShareRequest {
                         origin: r.origin,
                         title: r.title,
@@ -1194,6 +1197,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         pictures,
                         #[cfg(any(not(exact_core_product), exact_share_html))]
                         html: r.html,
+                        #[cfg(any(not(exact_core_product), exact_share_preview))]
+                        preview: match &r.preview {
+                            Some(id) => Some(only(id)?),
+                            None => None,
+                        },
                     }))
                 }))),
                 OpenUrl(url) => Some(OpenUrl(url)),

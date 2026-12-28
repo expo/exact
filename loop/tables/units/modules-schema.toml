@@ -8,6 +8,7 @@ gate = true
 package = "exact-module-schema"
 
 paths = [
+  "apple/image-pipeline/ExactAppFiles.swift",
   "apple/keyboard/PadInputs.swift",
   "web/src/pad-names.js",
   "apps/form-check/app.json",

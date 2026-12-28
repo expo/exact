@@ -23,6 +23,8 @@ import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import exact.android.images.ImageStore
+import exact.android.power.WINDOW_REQUESTS
+import exact.android.power.secureNewWindow
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -117,8 +119,6 @@ internal class ExactDialogHost(
         /** One batch closed the dialog and opened it again, so it needs a new window. */
         var reopened = false
         var panelDark: Boolean? = null
-        /** A stop as tall as the window reaches the top of the screen. */
-        var fullSize = false
         val open get() = presentation != 0
         val popover get() = POPOVERS && presentation >= 2
         val routed get() = ROUTE_SHEETS && root != 0
@@ -169,10 +169,6 @@ internal class ExactDialogHost(
         var lastCardH: Int = -1,
         var lastAvailW: Int = -1,
         var lastAvailH: Int = -1,
-        /** How far a sheet as tall as the window goes on behind the status bar. */
-        var reach: Int = 0,
-        /** Whether the window goes on behind a camera cutout, as a full-size sheet needs. */
-        var fillsCutout: Boolean = false,
         var backdropInsetsApplied: Boolean = false,
         var lastCardGravity: Int = 0,
         var lastSurfaceBg: Int = Int.MIN_VALUE,
@@ -910,9 +906,6 @@ internal class ExactDialogHost(
         lp.setSheetHeight(clamped, card.paddingBottom)
         card.layoutParams = lp
         record.lastCardH = clamped
-        if (FULL_SIZE_SHEETS && record.spec.fullSize) {
-            scene.nodes[record.spec.node]?.let { paintCard(record, record.spec, it, lastDarkMode, card.density) }
-        }
     }
 
     private fun presentSheet(spec: DialogSpec, darkMode: Boolean, preserved: PreservedRestore? = null) {
@@ -929,11 +922,6 @@ internal class ExactDialogHost(
         var recordRef: PresentedDialog? = null
         // Layout and inset changes update this height before the next drag sample.
         val availableHeight = { recordRef?.lastAvailH ?: 1 }
-        val stops = {
-            val r = recordRef
-            detentState?.resolveStopsPx(r?.let(::contentHeightDp) ?: 0f, availableHeight(), density, r?.reach ?: 0)
-                ?: IntArray(0)
-        }
         val card = SheetCardLayout(
             context = activity,
             detentState = detentState,
@@ -946,12 +934,11 @@ internal class ExactDialogHost(
                     r.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
             },
             isBlockedByPredictiveBack = { recordRef?.predictiveBack?.blocksInteraction == true },
-            resolveStopsPx = stops,
-            availableHeightPx = if (FULL_SIZE_SHEETS) {
-                { maxOf(availableHeight(), stops().lastOrNull() ?: 1) }
-            } else {
-                availableHeight
+            resolveStopsPx = {
+                val content = recordRef?.let(::contentHeightDp) ?: 0f
+                detentState?.resolveStopsPx(content, availableHeight(), density) ?: IntArray(0)
             },
+            availableHeightPx = availableHeight,
             onApplyHeightPx = { hPx -> recordRef?.let { applySheetCardHeight(it, hPx) } },
             onDragDismiss = {
                 val r = recordRef
@@ -1022,7 +1009,7 @@ internal class ExactDialogHost(
         )
         recordRef = record
         record.sheetBackdrop?.setOnApplyWindowInsetsListener { v, insets ->
-            val sys = insets.sheetInsets(cutout = FULL_SIZE_SHEETS && record.fillsCutout)
+            val sys = insets.sheetInsets()
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
             // On API 29 the decor consumes stable insets before dispatch to the backdrop.
             val bars = if (Build.VERSION.SDK_INT < 30) v.rootWindowInsets ?: insets else insets
@@ -1137,6 +1124,7 @@ internal class ExactDialogHost(
             sheetCanvas.applyAuthoredScroll()
             updateSheet(record, spec, darkMode, density)
             dialog.show()
+            if (WINDOW_REQUESTS) dialog.context.secureNewWindow()
             if (recreatedSameSheet) {
                 preserved!!.ownFieldFocus?.let { sheetFields.restoreFocusIfLive(it) }
                 if (preserved.ownAxFocus != 0L) {
@@ -1202,13 +1190,6 @@ internal class ExactDialogHost(
             val (availW, availH) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
             record.lastAvailW = availW
             record.lastAvailH = availH
-            if (FULL_SIZE_SHEETS) {
-                record.reach = if (spec.fullSize) backdrop?.paddingTop ?: 0 else 0
-                if (record.fillsCutout != spec.fullSize) {
-                    record.fillsCutout = spec.fullSize
-                    record.dialog.window?.fillCutout(spec.fullSize)
-                }
-            }
             val detentState = record.detentState
             val detentsChanged = spec.kind == 1 && detentState != null && spec.syncSheet(detentState)
             if (detentsChanged) {
@@ -1225,7 +1206,7 @@ internal class ExactDialogHost(
             val jumps = detentsChanged && !asked
             val wPx = if (node.width > 0f) ceil(node.width * density).toInt().coerceIn(1, availW) else availW
             val hPx = if (spec.kind == 1 && detentState != null) {
-                detentState.currentHeightPx(contentDp, availH, density, record.reach)
+                detentState.currentHeightPx(contentDp, availH, density)
             } else if (contentDp > 0f) {
                 ceil(contentDp * density).toInt().coerceIn(1, availH)
             } else {
@@ -1261,65 +1242,44 @@ internal class ExactDialogHost(
             } else {
                 card.syncGrabber(visible = false, pillArgb = 0, canCycle = false)
             }
-            paintCard(record, spec, node, darkMode, density)
-        }
-    }
 
-    /** The surface of a card, its corners and the icons over it. All follow the top edge of a full-size sheet. */
-    private fun paintCard(record: PresentedDialog, spec: DialogSpec, node: SceneNode, darkMode: Boolean, density: Float) {
-        val card = record.sheetCard ?: return
-        val backdrop = record.sheetBackdrop
-        val fullSize = FULL_SIZE_SHEETS && spec.fullSize
-        val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(spec.panelDark ?: darkMode))
-        val overlap = if (fullSize) (record.lastCardH - record.lastAvailH).coerceIn(0, record.reach) else 0
-        val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
-            maxOf(node.radiusTL, node.radiusTR) * density
-        } else if (fullSize) {
-            fullSizeCornerPx(20f * density, record.lastAvailH + record.reach - record.lastCardH)
-        } else {
-            20f * density
-        }
-        if (FULL_SIZE_SHEETS) card.raise(overlap, if (surfaceBg == Color.TRANSPARENT) node.bgColor else Color.TRANSPARENT)
-        val bottomRadiusPx = if (spec.kind == 3) topRadiusPx else 0f
-        if (backdrop != null) {
-            val ground = scene.gradients.bottomColor(node.id, surfaceBg)
-            card.syncGradient(node.takeIf { ground != Color.TRANSPARENT && scene.gradients.hasGradient(it.id) })
-            if (ground != record.lastGround) {
-                record.surfaceLuminance = if (ground == Color.TRANSPARENT) null else Color.luminance(ground)
-                record.lastGround = ground
+            val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(panelDark))
+            val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
+                maxOf(node.radiusTL, node.radiusTR) * density
+            } else {
+                20f * density
             }
-            val narrow = record.lastCardW < record.lastAvailW
-            var lightStatus = darkMode
-            if (FULL_SIZE_SHEETS) {
-                // The sheet has the icons once it is behind more than half of the status bar and hides more than it shows.
-                val top = if (node.bgColor ushr 24 in 128..254) node.bgColor or Color.BLACK else surfaceBg
-                val under = if (!narrow && overlap * 2 > record.reach) scene.gradients.topColor(node.id, top) else Color.TRANSPARENT
-                if (under != Color.TRANSPARENT) lightStatus = needsLightIcons(Color.luminance(under))
-                // The canvas would take the panel's scheme, also where the page is behind the icons.
-                record.sheetCanvas?.let { scene.suitStatus(it, lightStatus.takeIf { fullSize }) }
-            }
-            val bars = sheetBars(
-                record.barInsets, card.paddingBottom, record.surfaceLuminance,
-                narrow, darkMode, backdrop.isAttachedToWindow, record.lastBars, lightStatus,
-            )
-            if (bars !== record.lastBars) {
-                record.dialog.window?.let { backdrop.applySheetBars(it, bars) }
-                record.lastBars = bars
-            }
-        }
-        if (surfaceBg != record.lastSurfaceBg || topRadiusPx != record.lastTopRadius || bottomRadiusPx != record.lastBottomRadius) {
-            card.background = GradientDrawable().apply {
-                setColor(surfaceBg)
-                cornerRadii = floatArrayOf(
-                    topRadiusPx, topRadiusPx,
-                    topRadiusPx, topRadiusPx,
-                    bottomRadiusPx, bottomRadiusPx,
-                    bottomRadiusPx, bottomRadiusPx,
+            val bottomRadiusPx = if (spec.kind == 3) topRadiusPx else 0f
+            if (backdrop != null) {
+                val ground = scene.gradients.bottomColor(node.id, surfaceBg)
+                card.syncGradient(node.takeIf { ground != Color.TRANSPARENT && scene.gradients.hasGradient(it.id) })
+                if (ground != record.lastGround) {
+                    record.surfaceLuminance = if (ground == Color.TRANSPARENT) null else Color.luminance(ground)
+                    record.lastGround = ground
+                }
+                val bars = sheetBars(
+                    record.barInsets, card.paddingBottom, record.surfaceLuminance,
+                    wPx < availW, darkMode, backdrop.isAttachedToWindow, record.lastBars,
                 )
+                if (bars !== record.lastBars) {
+                    record.dialog.window?.let { backdrop.applySheetBars(it, bars) }
+                    record.lastBars = bars
+                }
             }
-            record.lastSurfaceBg = surfaceBg
-            record.lastTopRadius = topRadiusPx
-            record.lastBottomRadius = bottomRadiusPx
+            if (surfaceBg != record.lastSurfaceBg || topRadiusPx != record.lastTopRadius || bottomRadiusPx != record.lastBottomRadius) {
+                card.background = GradientDrawable().apply {
+                    setColor(surfaceBg)
+                    cornerRadii = floatArrayOf(
+                        topRadiusPx, topRadiusPx,
+                        topRadiusPx, topRadiusPx,
+                        bottomRadiusPx, bottomRadiusPx,
+                        bottomRadiusPx, bottomRadiusPx,
+                    )
+                }
+                record.lastSurfaceBg = surfaceBg
+                record.lastTopRadius = topRadiusPx
+                record.lastBottomRadius = bottomRadiusPx
+            }
         }
     }
 
