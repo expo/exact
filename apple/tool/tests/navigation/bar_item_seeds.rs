@@ -171,6 +171,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "missing confirmation prominence",
         ),
         (
+            "applyBarAxis(barButton, item.flags)",
+            "",
+            "stale bar axis",
+        ),
+        (
+            "a.flags, a.search)\n      == (b.group, b.id, b.generation, b.flags, b.search)",
+            "a.flags & ~(3 << 18), a.search)\n      == (b.group, b.id, b.generation, b.flags & ~(3 << 18), b.search)",
+            "stale bar axis",
+        ),
+        (
             "applyBarProminence(self, scene, id)",
             "",
             "missing bar prominence",

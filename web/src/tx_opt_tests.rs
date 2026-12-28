@@ -791,7 +791,7 @@ fn fixed_height_button_can_own_a_static_range_label() {
         ("height=30", "height=(i + 30)", false),
     ] {
         let page = crate::expr_tests::build(&source.replace(from, to)).unwrap();
-        let (html, script) = page.split_once("<script>").unwrap();
+        let (html, script) = page.rsplit_once("<script>").unwrap();
         assert!(html.contains("aria-label=\"Open &amp; read\""));
         assert!(html.contains("data-testid=\"row-47\""));
         assert_eq!(html.contains("<button data-k=\"n4\" "), !plain);

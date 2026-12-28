@@ -533,6 +533,7 @@ for option in \
     "$has_frame_counts:--cfg exact_frame_counts" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
+    "$has_screen_turn:--cfg exact_screen_turn" \
     "$has_resize:--cfg exact_geometry_observers" \
     "$has_video_policy:--cfg exact_video_policy" \
     "$has_video_alpha:--cfg exact_video_alpha" \
@@ -581,6 +582,7 @@ for option in \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
+    "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events"
 do
     if [ "${option%:*}" = 1 ]; then
@@ -736,6 +738,7 @@ for option in \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
+    "$has_page_keyframes:page-keyframes:Java_exact_android_PageKeyframesNative_sample;" \
     "$rust_queries:queries:Java_exact_android_RustSources_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
@@ -762,6 +765,7 @@ for option in \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
+    "$has_screen_turn:turn:Java_exact_android_ScreenTurnNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
     "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
@@ -772,7 +776,7 @@ for option in \
     "$has_surfaces:surfaces:Java_exact_android_SurfaceNative_*;" \
     "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
     "$has_sounds:sounds:Java_exact_android_SoundNative_*;" \
-    "$has_widgets:widgets:Java_exact_android_WidgetValuesNative_read;"
+    "$has_widgets:widgets:Java_exact_android_WidgetValuesNative_*;"
 do
     if [ "${option%%:*}" = 1 ]; then
         option=${option#*:}
@@ -1034,6 +1038,7 @@ for f in "$host_dir"/*.kt; do
         KeyboardDismissalStub.kt) [ "$has_keyboard_dismissal" = 0 ] || f="$host_dir/keyboard/KeyboardDismissal.kt" ;;
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         DisplayCornerStub.kt) [ "$has_display_corner" = 0 ] || f="$host_dir/window/DisplayCorner.kt" ;;
+        ScreenTurnStub.kt) [ "$has_screen_turn" = 0 ] || f="$host_dir/window/ScreenTurn.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;
         ImageBlurStub.kt) [ "$has_image_blur" = 0 ] || f="$host_dir/paint/ImageBlur.kt" ;;
@@ -1077,8 +1082,9 @@ for f in "$host_dir"/*.kt; do
             [ "$has_exit_motion$has_shared_elements" = 00 ] || set -- "$@" "$host_dir/motion/InView.kt"
             ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
+        PageKeyframesStub.kt) [ "$has_page_keyframes" = 0 ] || f="$host_dir/motion/PageKeyframes.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
-        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
+        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt" "$host_dir/widget/WidgetChoices.kt"; [ "$widget_choices" = 0 ] || set -- "$@" "$host_dir/widget/WidgetConfigure.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
         LiveUpdateStub.kt) [ "$has_live_updates" = 0 ] || { set -- "$@" "$nv_stage/src/activities/Declared.kt"; f="$host_dir/activities/LiveUpdate.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
         ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;

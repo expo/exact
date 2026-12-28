@@ -708,6 +708,8 @@ component App:
 
 Browser Back and Forward play the same 280 ms slide when they remove or add one visit. A new navigation can interrupt it. The browser suspends pointer hits on the captured page during the slide. Turning on reduced motion ends a running slide and skips new ones. Browsers without typed view transitions change pages immediately.
 
+A route can say how it enters and leaves with [`::view-transition-new` and `::view-transition-old`](../docs/site/pages/motion.md#choose-how-a-screen-opens-and-closes), with or without `transition`. Its blocks win over the slide. They need the same stack and the same direct press as the slide, and without `transition` they also play on pages with `navigationPresentation="fullscreen"`. Elsewhere the page changes at once, and `exact check web` accepts it.
+
 Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Omit `transition` for native targets or to publish without the slide script and CSS.
 
 ## Elements and input
@@ -1019,7 +1021,9 @@ A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `hover: string` and `anyHover: string` follow the `(hover: hover)` and `(any-hover: hover)`
 media queries, and `anyPointer: string[]` lists the `any-pointer` keywords that match.
 `visualViewport` is a record of `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, read
-from `window.visualViewport` at most once a frame. A page with no read adds no listener.
+from `window.visualViewport` at most once a frame. `orientationType: string` and
+`orientationAngle: number` are `screen.orientation.type` and `.angle`, and follow its `change`
+event in the same update as the new `width` and `height`. A page with no read adds no listener.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 `arrangementAvailable: bool` is false. Use the authored pane layout in a browser.
 `differentiateWithoutColor: bool` and `showBorders: bool` are false. Browsers have no such

@@ -673,6 +673,7 @@ open class ExactActivity : CaptureActivity() {
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
         if (LIVE_UPDATES) liveUpdates?.refresh()
+        if (WIDGET_VALUES) owner.execute { if (readPlacedWidgets(this, sessionHandle, nowMs())) drainOwner() }
         if (DATE_PICKERS) namePickers()
         // The system can change the mode of a paused activity without onConfigurationChanged.
         requestTheme(isNightMode(resources.configuration), themeState.sampleFrom(this))
@@ -964,6 +965,7 @@ open class ExactActivity : CaptureActivity() {
     private fun resizeSession(h: Long) {
         val z = sized
         if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
+        if (SCREEN_TURN) z.sendTurn(h)
         val bottom = Native.resizeWindow(
             h, z.width, z.height, z.font, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
         )

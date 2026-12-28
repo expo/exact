@@ -66,7 +66,7 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
-#[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
+#[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
 mod layout_motion;
@@ -78,6 +78,10 @@ mod material;
 mod measure;
 #[cfg(all(exact_native, exact_native_views))]
 pub mod native_views;
+#[cfg(any(test, exact_page_keyframes))]
+mod page_keyframes;
+#[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+pub mod page_motion;
 #[cfg(exact_video_picture)]
 mod picture;
 #[cfg(all(exact_native, exact_android_placement))]
@@ -114,6 +118,8 @@ pub mod vectors;
 pub mod video;
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub mod wall_clock;
+#[cfg(any(exact_widget_values, test))]
+mod widgets;
 pub mod window;
 mod wire;
 
@@ -309,6 +315,9 @@ pub struct Session {
     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
     leaving: Vec<(u32, String)>,
     dark: bool,
+    /// The bits of the screen's position that the next resize carries.
+    #[cfg(any(test, exact_screen_turn))]
+    screen_turn: u32,
     #[cfg(any(exact_app_scheme, not(exact_core_product)))]
     app_scheme: app_scheme::AppScheme,
     pub(crate) pending_theme_refresh: bool,
@@ -326,6 +335,8 @@ pub struct Session {
     pub(crate) snapshot_selected_orders: Option<core::ops::Range<u32>>,
     #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
     pub(crate) snapshot_back_guarded: bool,
+    #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+    pub(crate) snapshot_page_motion: page_motion::PageMotions,
     #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
     pub(crate) deadline: deadlines::DeadlineState,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
@@ -418,6 +429,8 @@ pub struct BootInputs<'a> {
     pub source_provider: Option<(SourceWake, SourceFactory)>,
     #[cfg(any(test, exact_reduced_motion))]
     pub reduced_motion: bool,
+    #[cfg(any(test, exact_screen_turn))]
+    pub screen_turn: u32,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,
 }
@@ -559,6 +572,8 @@ impl Session {
         let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
         let preferences = preferences | u32::from(inputs.reduced_motion);
+        #[cfg(any(test, exact_screen_turn))]
+        let preferences = preferences | window::screen_bits(inputs.screen_turn);
         if preferences != 0
             && !matches!(
                 engine.resize_preferences(preferences),
@@ -676,6 +691,8 @@ impl Session {
             #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
             leaving: Vec::new(),
             dark,
+            #[cfg(any(test, exact_screen_turn))]
+            screen_turn: preferences & exact_plan::orientation::SCREEN,
             #[cfg(any(exact_sounds, not(target_os = "android")))]
             sounds: Default::default(),
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]
@@ -695,6 +712,8 @@ impl Session {
             snapshot_selected_orders: None,
             #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
             snapshot_back_guarded: false,
+            #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
+            snapshot_page_motion: Default::default(),
             #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
             deadline,
             #[cfg(any(exact_wall_clock, not(exact_core_product)))]
