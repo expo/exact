@@ -457,6 +457,7 @@ const STANDARD: &[&str] = &[
     "the marks of a slider",
     "pictures downloaded by TypeScript",
     "dialog backdrops",
+    "fitted frames",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -714,10 +715,12 @@ impl Report<'_> {
                         self.refuse(why.into(), Some(site));
                     }
                 }
-                // Pages change at once. The shared painter reads the dialog's tint.
+                // Pages change at once. The shared painter reads the dialog's tint. A frame without
+                // a height always takes that of its document.
                 None if binding.is_prop(PropId::Dataset)
                     && (exact_core_plan::page_motion::only_blocks(self.plan, node)
-                        || exact_core_plan::backdrops::only_block(self.plan, node)) => {}
+                        || exact_core_plan::backdrops::only_block(self.plan, node)
+                        || exact_core_plan::presentation::only_fits_document(self.plan, node)) => {}
                 None => self.binding(kind, &binding, site),
             }
         }

@@ -1000,18 +1000,13 @@ impl SourceMap {
         let unfitted = sites
             .frame_sizing
             .iter()
-            .filter(|_| !matches!(target, "ios" | "macos" | "android"));
+            .filter(|_| !matches!(target, "ios" | "macos" | "android" | "linux" | "windows"));
         for &span in unfitted {
-            let own = if matches!(target, "linux" | "windows") {
-                " Without `height`, a document of the app already sets the height of its `iframe` there."
-            } else {
-                ""
-            };
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
                 format!(
-                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing`.{own} The web and Android accept it, as do iOS and macOS for local documents."
+                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing`. The web and Android accept it, as do iOS, macOS, Linux and Windows for local documents."
                 ),
             ));
         }
