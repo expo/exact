@@ -101,7 +101,8 @@ impl crate::Links {
                 | "exactDelivery"
                 | "exactActivities"
                 | "exactPage"
-                | exact_plan::PLACED_WIDGETS,
+                | exact_plan::PLACED_WIDGETS
+                | exact_plan::FRAMES,
             ) => facts,
             ("send" | "completion", "startActivity" | "updateActivity" | "endActivity") => facts,
             ("resource" | "completion", "exactAccount")
