@@ -26,12 +26,15 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
-pub(super) fn direct_profile(request: &Request) -> bool {
+fn profile(request: &Request) -> Option<&str> {
     request
         .args
         .get("profile")
         .and_then(|_| request.string("profile"))
-        .is_none_or(|value| value.eq_ignore_ascii_case("direct"))
+}
+
+pub(super) fn direct_profile(request: &Request) -> bool {
+    profile(request).is_none_or(|value| value.eq_ignore_ascii_case("direct"))
 }
 
 pub(super) fn uses_swift_provider(plan: &exact_plan::Plan) -> bool {
@@ -430,6 +433,20 @@ pub(super) fn browser_refusal(
         .then(|| Outcome::refused(checked.findings))
 }
 
+pub(super) fn icon_warning(
+    manifest: &contract::Manifest,
+    app_dir: &Path,
+    system: &str,
+) -> Option<Diagnostic> {
+    manifest.json["icons"].get(0)?;
+    // Both hosts accept either purpose. `check_files` reports an unreadable PNG.
+    if !matches!(manifest.png_icon(app_dir, "any"), Ok(None)) {
+        return None;
+    }
+    let message = format!("{system} will show its default app icon. Add a PNG with purpose `any` or `maskable` to `icons` in app.json.");
+    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"))
+}
+
 /// Android and iOS release builds already run the full target check.
 /// Other packagers need a Contract check only for a candidate grant.
 pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
@@ -655,6 +672,7 @@ fn check_report(
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll),
                     "windows" => Err(super::windows::COLLECTION.into()),
+                    "android" => contract::check_android_collection(&coll.plan, &coll.map),
                     _ => Ok(()),
                 };
                 match admission {
@@ -683,7 +701,8 @@ fn check_report(
                         return None;
                     }
                 }
-                Some((coll.plan.into_plan(), coll.map, true))
+                // The Android host draws this plan as it draws any other.
+                Some((coll.plan.into_plan(), coll.map, host != "android"))
             }
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());
@@ -829,9 +848,10 @@ fn check_report(
         let app_dir = map.compiled_app_root();
         let manifest_file;
         if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
-            let play =
-                request.args.contains_key("profile") && request.string("profile") == Some("play");
+            // Play's worker takes the icon from `--icon` and sets its own version.
+            let play = profile(request).is_some_and(|p| p.eq_ignore_ascii_case("play"));
             if matches!(request.verb, "check" | "build") && !play {
+                findings.extend(icon_warning(manifest, app_dir, "Android"));
                 if let Err(message) =
                     exact_android_tool::HybridVerifyOptions::check_apk_version(manifest)
                 {
@@ -885,6 +905,12 @@ fn check_report(
         if host == "ios" && settings.is_some_and(blank) {
             let message = "No PNG in `icons` of app.json has `\"sizes\": \"1024x1024\"`, so the app that `exact build ios` links whole has a blank icon. List an opaque PNG of 1024 × 1024 pixels with that size.";
             findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"));
+        }
+        if host == "macos" && request.verb == "check" {
+            findings.extend(
+                map.admitted_manifest()
+                    .and_then(|(m, _)| icon_warning(m, app_dir, "macOS")),
+            );
         }
         let manifest = map.admitted_manifest().filter(|_| host == "ios");
         if let Some((manifest, _)) = manifest.filter(|_| request.verb == "check") {

@@ -24,8 +24,8 @@ pub use build_advice::{
     Advised,
 };
 pub use collection::{
-    compile_path_collection_mapped, compile_path_ported, compile_path_ported_for_target,
-    has_mounted_reorder, CompiledCollection, PortCompiled,
+    check_android_collection, compile_path_collection_mapped, compile_path_ported,
+    compile_path_ported_for_target, has_mounted_reorder, CompiledCollection, PortCompiled,
 };
 mod activities;
 pub use exact_plan_kernel_helpers::drags;
@@ -159,7 +159,7 @@ pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
-pub use image_sources::uses_image_data;
+pub use image_sources::{needs_network_source, uses_image_data};
 pub use manifest::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
     AuthManifest, CapturedManifest, Configuration, EntityKind, EventStream, Manifest, Parameter,
