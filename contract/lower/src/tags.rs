@@ -707,6 +707,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "retainFocus" => Prop(RetainFocus),
         "focusGuide" => Prop(FocusGuide),
         "-exact-type-select" => Prop(TypeSelect),
+        "-exact-scroller-style" => Prop(ScrollerStyle),
         "-exact-scroll-clip-margin" => Prop(ScrollClipMargin),
         "aria-live" => Prop(AccessibilityLive),
         "aria-busy" => Prop(AccessibilityBusy),

@@ -220,6 +220,11 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
             .unwrap();
     let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("plain"), true);
     let (_, links) = emit_links(&selected);
+    assert!(!links.contains("--exact-scroller-style"));
+    let dev = select_for_plan(&plan, &MacosAppConfig::defaults_for("plain"), false);
+    let (_, launch) = emit_links(&dev);
+    let launch = &launch[launch.find("func macScrollerLaunch(").unwrap()
+        ..launch.find("let macScrollerFlags").unwrap()];
     let stub = &links[links.find("struct MacDeferredWrites").unwrap()
         ..links.find("struct ScrollPositionWrites").unwrap()];
     let script = &links[links.find("func scriptAppScroll(").unwrap()
@@ -256,6 +261,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         &format!("enum Plain {{\n{stub}\n}}"),
         "let macosIsUniform = false",
         "@MainActor func scrollMacUniform(_: SessionView, _: UInt32, _: NSView) {}",
+        launch,
         &scroll,
     ];
     let tests = [
@@ -277,7 +283,13 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
     let sources = scroll_sources::sources().join("\n");
     assert_eq!(sources.matches(system).count(), 1);
     let sources = sources.replace(system, "{}");
-    run_appkit(&[&links[..], &[&sources], &tests].concat());
+    // The fixed document sizes in the wheel and inset fixtures assume overlay tracks.
+    // The tiling cases override this process preference on their own scroll views.
+    run_swift_with_args(
+        &[&links[..], &[&sources], &tests].concat().join("\n"),
+        None,
+        &["-AppleShowScrollBars", "WhenScrolling"],
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -354,6 +366,11 @@ fn run_appkit(parts: &[&str]) {
 
 #[cfg(target_os = "macos")]
 fn run_swift(source: &str, header: Option<&str>) {
+    run_swift_with_args(source, header, &[]);
+}
+
+#[cfg(target_os = "macos")]
+fn run_swift_with_args(source: &str, header: Option<&str>, args: &[&str]) {
     use std::{fs, process::Command};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -365,7 +382,11 @@ fn run_swift(source: &str, header: Option<&str>) {
         compile.args(["-import-objc-header", "Scene.h"]);
     }
     assert!(compile.status().unwrap().success());
-    assert!(Command::new(dir.join("main")).status().unwrap().success());
+    assert!(Command::new(dir.join("main"))
+        .args(args)
+        .status()
+        .unwrap()
+        .success());
 }
 
 #[cfg(target_os = "macos")]
@@ -375,6 +396,21 @@ fn appkit_scroll_geometry_reads_only_changed_ports() {
         include_str!("../swift/ScrollGeometry.swift"),
         include_str!("ScrollReaders.swift"),
     ]);
+}
+
+#[test]
+fn overlay_uses_the_scroll_policy_without_changing_indicator_width() {
+    for style in ["overlay", "system"] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    scroll height=120 -exact-scroller-style=\"{style}\"\n      text \"Notes\"\n"
+        )).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("compact"), true);
+        assert!(selected.scroller_style);
+        assert!(!selected.scroll_indicators);
+        let (_, links) = emit_links(&selected);
+        assert!(links.contains("scroll.setScrollerStyle(overlay: (policy?.indicators"));
+        assert!(!links.contains("--exact-scroller-style"));
+    }
 }
 
 #[test]

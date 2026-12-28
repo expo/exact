@@ -4825,8 +4825,9 @@
           "u32",
           [
             0,
-            2
-          ]
+            6
+          ],
+          "Bits 0 and 1 select indicator inset adjustment. Bit 2 requests AppKit overlay scrollers."
         ],
         [
           "content_top",

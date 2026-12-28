@@ -725,6 +725,25 @@ mod transport_links;
 use transport_links::emit_transport_and_clock_links;
 
 fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
+    if selected.scroll && selected.archive_plan.development {
+        swift.push_str(
+            r#"func macScrollerLaunch(_ args: [String]) -> MacScrollerStyle? {
+  guard let index = args.firstIndex(of: "--exact-scroller-style") else { return nil }
+  guard index + 1 < args.count, let style = MacScrollerStyle(rawValue: args[index + 1]) else {
+    fputs("Use --exact-scroller-style system, overlay or legacy.\n", stderr)
+    exit(EXIT_FAILURE)
+  }
+  return style
+}
+let macScrollerFlags = ["--exact-scroller-style"]
+"#,
+        );
+    } else {
+        swift.push_str("let macScrollerFlags: [String] = []\n");
+        if selected.scroll {
+            swift.push_str("func macScrollerLaunch(_: [String]) -> MacScrollerStyle? { nil }\n");
+        }
+    }
     selected.emit_swift_flags(swift);
     swift_sources!(swift; selected.native_hints || selected.tier2 || selected.archive_plan.images => [include_str!("../swift/SideText.swift")]);
     swift_sources!(swift; selected.scroll && !selected.transform && !selected.pinned_headers => [include_str!("../swift/DocumentMotion.swift")]

@@ -1054,6 +1054,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("resources.viewport-resource-usage", RESOURCE_USAGE),
         #[cfg(not(exact_core_product))]
+        ("prop.scrollerStyle", "Remove `-exact-scroller-style` to use this host's default scrollbars. Only macOS offers a choice"),
+        #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),

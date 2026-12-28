@@ -364,6 +364,26 @@ impl<const SELECT: u32> Sites<SELECT> {
                     );
                 }
             }
+            #[cfg(any(exact_host_appkit, not(exact_core_product)))]
+            if kind == Kind::Scroll
+                && carried_ref
+                    .and_then(|set| carried::column_text(set, PropId::ScrollerStyle))
+                    .is_some_and(|value| value.with_str(|s| s == "overlay"))
+            {
+                use exact_scene::{ScrollPolicy, Side};
+                let (policy, _) = ScrollPolicy::of_mut(sides)
+                    .entry(node.into())
+                    .or_insert_with(|| {
+                        (
+                            ScrollPolicy {
+                                node,
+                                ..Default::default()
+                            },
+                            String::new(),
+                        )
+                    });
+                policy.indicators |= 4;
+            }
             let insets = extended.and_then(|e| e.content_insets());
             let ignores = extended.is_some_and(|e| e.ignores_bottom());
             if (ignores || insets.is_some())

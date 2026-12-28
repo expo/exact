@@ -757,10 +757,15 @@ struct MacSectionHeaders {
 "#,
         optional(selected.overscroll, "  scroll.overscrollY = extent?.overscroll_y ?? 0\n"),
         optional(selected.refresh, "  MacRefreshControl.sync(scroll, id, snapshot)\n"),
-        optional(selected.scroll_policy, r#"  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
-  scroll.setScrollPolicy(policy.map { row in
+        optional(selected.scroll_policy || selected.scroller_style, "  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)\n"),
+        if selected.scroller_style {
+            "  scroll.setScrollerStyle(overlay: (policy?.indicators ?? 0) & 4 != 0, launch: host.scrollGeometry.scrollerStyle)\n"
+        } else {
+            "  scroll.setScrollerStyle(overlay: false, launch: host.scrollGeometry.scrollerStyle)\n"
+        },
+        optional(selected.scroll_policy, r#"  scroll.setScrollPolicy(policy.map { row in
     MacScrollPolicy(
-      manual: row.mode == 4, automaticIndicators: row.indicators != 2,
+      manual: row.mode == 4, automaticIndicators: row.indicators & 3 != 2,
       content: NSEdgeInsets(
         top: CGFloat(row.content_top), left: CGFloat(row.content_left),
         bottom: CGFloat(row.content_bottom), right: CGFloat(row.content_right)),

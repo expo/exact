@@ -1,6 +1,8 @@
 import AppKit
 import QuartzCore
 
+enum MacScrollerStyle: String { case system, overlay, legacy }
+
 @MainActor func updateAppScrollExtent(
   _ view: NSView, _ extent: @autoclosure () -> CGSize, paneSize: CGSize? = nil,
   extentDirty: Bool = true, place: () -> Void = {}
@@ -336,7 +338,6 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     hasVerticalScroller = true
     hasHorizontalScroller = true
     autohidesScrollers = true
-    scrollerStyle = .overlay
     lineScroll = NSEvent.macWheelLine
     automaticallyAdjustsContentInsets = false
     flippedDoc.translatesAutoresizingMaskIntoConstraints = false
@@ -410,10 +411,23 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     axHidden ? nil : super.accessibilityVerticalScrollBar()
   }
 
-  // AppKit reapplies the system style when input devices change. The scene uses the full width.
+  private var fixedStyle: NSScroller.Style?
+
+  // AppKit reapplies the preference when the input device changes.
   override var scrollerStyle: NSScroller.Style {
     get { super.scrollerStyle }
-    set { super.scrollerStyle = .overlay }
+    set { super.scrollerStyle = fixedStyle ?? newValue }
+  }
+
+  func setScrollerStyle(overlay: Bool, launch: MacScrollerStyle?) {
+    switch launch {
+    case .system: fixedStyle = nil
+    case .legacy: fixedStyle = .legacy
+    case .overlay: fixedStyle = .overlay
+    case nil: fixedStyle = overlay ? .overlay : nil
+    }
+    let requested = fixedStyle ?? NSScroller.preferredScrollerStyle
+    if scrollerStyle != requested { scrollerStyle = requested }
   }
 
   // NSScrollView tiles both axes together. Content insets affect travel separately.

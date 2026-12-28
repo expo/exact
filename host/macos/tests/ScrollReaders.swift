@@ -1,5 +1,7 @@
 import AppKit
 
+func macScrollerLaunch(_: [String]) -> NSScroller.Style? { nil }
+
 struct ExactContentOwnerId {
   var node: UInt32 = 0
   var generation: UInt32 = 1

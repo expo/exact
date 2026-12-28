@@ -1,7 +1,6 @@
 import AppKit
 
 class RecordingScrollView: NSScrollView {
-  func forceLegacy() { super.scrollerStyle = .legacy }
   var safeReads = 0
   var readsBeforeTiling = 0
   override var safeAreaInsets: NSEdgeInsets {
@@ -1231,6 +1230,7 @@ MainActor.assumeIsolated {
 }
 
 private final class HeldScroller: NSScroller {
+  override class var isCompatibleWithOverlayScrollers: Bool { true }
   override var hitPart: NSScroller.Part { .knob }
 }
 

@@ -385,6 +385,7 @@ selection_flags! {
         visual_effects: true [hint] => "macosHasVisualEffects" from selection::visual_effects(plan),
         swipe_actions: true [hint] from presentation::has_swipe_groups(plan),
         snap: true [hint] => "macosHasSnap" from selection::snap(plan),
+        scroller_style: true [hint] from exact_core_plan::scroller_style(plan),
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
         refresh: true [input] from exact_core_link::plan_uses_refresh(plan),

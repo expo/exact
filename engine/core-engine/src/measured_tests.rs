@@ -16,7 +16,6 @@ fn open_column(source: &str, mac: bool) -> Host {
         font: 16.,
     };
     let mut inputs = crate::failure_tests::test_host(viewport);
-
     inputs.column = match mac {
         true => StyleColumn::Mac,
         false => StyleColumn::Ios,

@@ -1136,6 +1136,7 @@ impl Lowerer<'_> {
                 if let Some(sites) = &mut self.sites {
                     let first = match prop {
                         PropId::Lang => Some(&mut sites.text_language),
+                        PropId::ScrollerStyle => Some(&mut sites.scroller_style),
                         PropId::ScrollClipMargin => Some(&mut sites.scroll_clip_margin),
                         PropId::MaxZoom => Some(&mut sites.max_zoom),
                         PropId::ImagePlaceholder | PropId::FadeDuration => {

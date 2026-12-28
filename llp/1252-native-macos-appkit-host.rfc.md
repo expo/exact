@@ -1889,7 +1889,9 @@ Check both the backing layer and the rounded fill across display changes and at 
 
 #### Scroll indicators
 
-For a scroll view or list with `scrollbar-width`, use AppKit’s own scrollers on both axes. Choose the small control size for `thin`, the regular size for `auto` and remove the scrollers for `none`. Keep the document, scroll range, automatic inset policy and scroller insets intact. Let AppKit keep auto-hiding visible scrollers. Check the clip bounds before and after each switch and scroll an offscreen rectangle into view with and without indicators. The worker list check restores thin scrollers on the same view after a button press.
+Follow AppKit’s preferred scroller style when a device changes. A `scroll` can request `-exact-scroller-style="overlay"`. The default is `"system"`. In a development app, `--exact-scroller-style system`, `overlay` or `legacy` overrides both choices for every window and later mount. Taking a snapshot leaves that choice alone. A legacy track reduces the space for layout by its tiled width or height (LLP 1172.002 E7).
+
+For a scroll view or list with `scrollbar-width`, use AppKit’s own scrollers on both axes. Choose the small control size for `thin`, the regular size for `auto` and remove the scrollers for `none`. Keep the automatic inset policy and scroller insets intact. With overlays, changing indicator width also preserves the document and scroll range. Let AppKit keep auto-hiding visible scrollers. Check the clip bounds before and after each switch and scroll an offscreen rectangle into view with and without indicators. The worker list check restores thin scrollers on the same view after a button press.
 
 #### Progress indicators
 

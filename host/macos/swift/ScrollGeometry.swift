@@ -1,6 +1,8 @@
 // A worker frame can supersede a queued report. Start each revision with
 // what the engine actually saw and sample after AppKit has tiled the clip.
 @MainActor final class MacScrollGeometry {
+  let scrollerStyle = macScrollerLaunch(CommandLine.arguments)
+
   private struct Reading: Equatable {
     var gutters: SIMD2<UInt8>
     let insets, frame, content: SIMD4<Float>
