@@ -342,6 +342,20 @@ pub(crate) fn declared_sheets(plan: &Plan) -> bool {
     !plan.facts.route_options.sheets.is_empty()
 }
 
+/// Whether the page only limits the stops of its sheet route. The sheet's runtime then takes the
+/// list, and the element has no attribute that would turn the page of a direct visit into a card.
+pub(crate) fn limits_stops(plan: &Plan, site: usize) -> bool {
+    declared_sheets(plan)
+        && exact_core_plan::native_tables::limits_page_stops(
+            plan,
+            &plan.node(exact_plan::NodesId(site as u32)),
+        )
+}
+
+fn owns_stops(plan: &Plan, site: usize) -> bool {
+    props::has_prop(plan, site, PropId::NavigationDetent) && !limits_stops(plan, site)
+}
+
 pub(crate) fn has_form_width(plan: &Plan) -> bool {
     !plan.route_form_widths.is_empty()
 }
@@ -350,7 +364,7 @@ pub(crate) fn has_form_width(plan: &Plan) -> bool {
 // independent of whether that route requests a width.
 fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a str, f64, bool)> {
     let mut sizes = plan.route_form_widths.iter().peekable();
-    let infer = !props::has_prop(plan, site, PropId::NavigationDetent);
+    let infer = !owns_stops(plan, site);
     plan.routes
         .iter()
         .enumerate()
@@ -422,6 +436,8 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     let source = super::select_template(source, "focus-claim", claims);
     let fades = plan.facts.route_options.page_fade;
     let source = super::select_template(&source, "page-fade", fades);
+    let limit = (0..plan.nodes.len()).any(|site| limits_stops(plan, site));
+    let source = super::select_template(&source, "limit", limit);
     super::select_template(&source, "resize", resize)
 }
 
@@ -460,7 +476,7 @@ const MODAL: &str = "[navigationpresentation=modal]";
 
 pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
     plan.router?;
-    if crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent)
+    if (0..plan.nodes.len()).any(|site| owns_stops(plan, site))
         || declared_sheets(plan) && !has_route_modal(plan)
     {
         Some(MODAL)
@@ -574,10 +590,7 @@ pub(crate) fn form_attrs(
         }
         None => visit_by_key(plan, key, true),
     };
-    let clear = pick(
-        !props::has_prop(plan, site, PropId::NavigationDetent),
-        ",navigationdetent:null",
-    );
+    let clear = pick(!owns_stops(plan, site), ",navigationdetent:null");
     format!(",'data-sheet-width':null{clear},...$p==='modal'&&({forms})[{name}]")
 }
 

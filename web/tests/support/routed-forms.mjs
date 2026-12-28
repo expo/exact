@@ -213,6 +213,127 @@ component SettingsSheet(routeKey: string, onOther: action(string)):
     });
   });
 
+  const lookup = `routes nav:
+  reader "/":
+    lookup "/lookup" modal detents="large 120 medium" undimmed="120"
+component App:
+  state offer = "all"
+  state note = ""
+  action look:
+    nav = push(nav, "/lookup")
+  action choose(value: string):
+    offer = value
+  action write(value: string):
+    note = value
+  view:
+    main navigationKey=top(nav).id.toString() navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "reader":
+          column navigationKey=e.id.toString() testId="reader":
+            button "Look up" press=look
+        else:
+          column navigationKey=e.id.toString() navigationPresentation="modal" navigationDetent=(offer == "tall" ? "medium large" : (offer == "peek" ? "120" : "120 medium large")) testId="sheet":
+            input value=note input=write aria-label="Note"
+            button "Edit" press=choose("tall")
+            button "Peek" press=choose("peek")
+            button "Done" press=choose("all")
+            column height=1200 flex-shrink=0:
+              text "Definition"
+`;
+  for (const dev of [false,true]) {
+    test(`a page limits the heights of its open sheet (dev=${dev})`, async () => {
+      await open(`sheet-limit-${dev}`,lookup,dev,shell,async (page,url) => {
+        await page.setViewportSize({width:412,height:823});
+        await page.goto(url.href);
+        await page.getByText('Look up').click();
+        const dialog = page.getByRole('dialog');
+        const height = async () => (await dialog.boundingBox()).height;
+        const press = name => dialog.getByText(name,{exact:true}).evaluate(node => node.click());
+        const resize = dialog.getByRole('button',{name:'Resize'});
+        expect(await height()).toBe(811);
+        await resize.click();
+        expect(await height()).toBe(120);
+        await dialog.getByLabel('Note').fill('Duo');
+        await dialog.evaluate(node => { node.scrollTop = 60; window.sheet = node; });
+
+        await press('Edit');
+        expect(await height()).toBe(411.5);
+        expect(await page.getByTestId('reader').getAttribute('inert')).toBe('');
+        await press('Done');
+        expect(await height()).toBe(411.5);
+        expect(await dialog.evaluate(node => [node === window.sheet,node.scrollTop,node.open])).toEqual([true,60,true]);
+        expect(await dialog.getByLabel('Note').inputValue()).toBe('Duo');
+
+        // The handle follows the heights that are left, also when they change under a finger.
+        await dialog.evaluate(node => { node.scrollTop = 0; });
+        const drag = async (name,to) => {
+          const box = await resize.boundingBox();
+          await page.mouse.move(box.x+10,box.y+10);
+          await page.mouse.down();
+          await page.mouse.move(box.x+10,to);
+          if (name) await press(name);
+          else await page.mouse.up();
+        };
+        await drag('',800);
+        expect(await height()).toBe(120);
+        await press('Edit');
+        await drag('',800);
+        expect(await height()).toBe(411.5);
+        await drag('Peek',300);
+        expect(await height()).toBe(120);
+        await page.mouse.up();
+        expect(await height()).toBe(120);
+        expect(await resize.count()).toBe(0);
+        await press('Done');
+        expect(await height()).toBe(120);
+        await resize.click();
+        expect(await height()).toBe(411.5);
+
+        await page.setViewportSize({width:840,height:823});
+        const card = await dialog.boundingBox();
+        await press('Peek');
+        expect(await dialog.boundingBox()).toEqual(card);
+
+        await page.reload();
+        expect(await page.getByTestId('sheet').boundingBox()).toMatchObject({x:0,y:0,width:840});
+        expect(await page.getByRole('button',{name:'Resize'}).count()).toBe(0);
+      });
+    });
+  }
+
+  test('an outlet page limits its sheet, and other sheets have no trace of it', async () => {
+    const source = sheetApp.replace('component Settings:\n  view:\n', `component Settings:
+  state editing = false
+  action edit:
+    editing = true
+  view:
+    column navigationDetent=(editing ? "large" : "medium large"):
+      button "Edit" press=edit
+`);
+    await open('sheet-limit-outlet',source,false,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:823});
+      await page.goto(url.href);
+      await page.getByText('Open settings').click();
+      const dialog = page.getByRole('dialog');
+      expect((await dialog.boundingBox()).height).toBe(411.5);
+      await dialog.getByText('Edit').click();
+      expect((await dialog.boundingBox()).height).toBe(811);
+    });
+    const files = (name,text) => {
+      const {result,out} = build(name,text,false,shell);
+      expect(result.exitCode, result.stdout.toString()).toBe(0);
+      return readdirSync(join(out,'assets')).map(file => readFileSync(join(out,'assets',file),'utf8')).join();
+    };
+    expect(files('sheet-limited',source)).toContain('routeLimit');
+    expect(files('sheet-unlimited',sheetSource)).not.toContain('routeLimit');
+  });
+
+  test('a page names only the heights of its route', () => {
+    const {result} = build('sheet-unknown-stop',lookup.replace('"medium large"','"300 large"'),false,shell);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout.toString()).toContain('names a height that the sheet’s route does not declare');
+  });
+
   test('a text-only sheet keeps its contents when resized', async () => {
     await open('sheet-text',sheetApp + '    text "Details"\n',false,shell,async (page,url) => {
       await page.setViewportSize({width:412,height:823});

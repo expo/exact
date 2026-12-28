@@ -1,5 +1,5 @@
 const sheetShown=new Set();
-function routeSheet(visit,row){
+function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
   const stack=[nav.stack,...(nav.tabs||[]).map(tab=>tab[1])].find(stack=>stack.some(e=>e[0]===visit?.[0]));
   const under=stack?.[stack.findIndex(e=>e[0]===visit[0])-1];
   const spec=under&&sheetShown.has(under[0])&&routeSheets['$'+visit[1]];
@@ -33,10 +33,12 @@ function routeSheet(visit,row){
   }
   /*}else{*//*}resize*/row.tag='dialog';
   row.sheet=stops;
-  return row;
+  /*limit{*/const words=limit?.split(/\s+/)||stops,left=stops.filter(stop=>words.includes(stop));
+  row.left=left.length?left:stops;
+  /*}else{*//*}limit*/return row;
 }
-function routeSheetMount(node,{sheet:stops,attrs}){
-  if(stops.length&&!node.hasAttribute('navigationdetent'))node.setAttribute('navigationdetent',stops[0]);
+function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limit*/}){
+  /*limit{*/if(stops.length)routeLimit(node,stops,left);/*}else{*/if(stops.length&&!node.hasAttribute('navigationdetent'))node.setAttribute('navigationdetent',stops[0]);/*}limit*/
   if(node.inert){
     if(node.open)node.close();
     return;
@@ -78,11 +80,39 @@ function routeSheetMount(node,{sheet:stops,attrs}){
   });
   /*resize{*/if(stops.length>1)routeResize(node,stops);/*}else{*//*}resize*/
 }
-/*resize{*/function routeResize(node,stops){
+/*limit{*/// A sheet whose stop is gone moves to the next taller one, or to the tallest that is left.
+function routeLimit(node,stops,left){
+  if(node._left?.join()===left.join())return;
+  node._left=left;
+  const name='navigationdetent',at=node.getAttribute(name)||stops[0];
+  const height=stop=>{
+    if(stop==='large')return innerHeight;
+    if(stop==='medium')return innerHeight/2;
+    if(stop.endsWith('%'))return parseFloat(stop)*innerHeight/100;
+    if(stop!=='fit-content')return Math.min(stop,innerHeight);
+    node.setAttribute(name,stop);
+    return node.getBoundingClientRect().height;
+  };
+  let next=at;
+  if(!left.includes(at)){
+    const from=height(at),by=left.map(stop=>[height(stop),stop]).sort((a,b)=>a[0]-b[0]);
+    next=(by.find(row=>row[0]>=from)||by.at(-1))[1];
+  }
+  node.setAttribute(name,next);
+  node._offer?.();
+}
+/*}else{*//*}limit*//*resize{*/function routeResize(node,stops){
   const button=node.querySelector('[data-sheet-resize]');
   let selected=0,drag,dragged;
   const set=i=>node.setAttribute('navigationdetent',stops[i]);
-  button.addEventListener('click',e=>{
+  /*limit{*/(node._offer=()=>{
+    stops=node._left;
+    selected=stops.indexOf(node.getAttribute('navigationdetent'));
+    button.hidden=stops.length<2;
+    if(drag)node.style.removeProperty('height');
+    drag=null;
+  })();
+  /*}else{*//*}limit*/button.addEventListener('click',e=>{
     if(!dragged||!e.detail)set(selected=(selected+1)%stops.length);
   });
   button.onpointerdown=e=>{
