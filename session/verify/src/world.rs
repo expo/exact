@@ -102,6 +102,7 @@ impl Answers for Process {
 pub struct World {
     /// Sources of calls left pending because nothing in this world answers them.
     pub(crate) unanswered: BTreeSet<String>,
+    /// Sources that native code answers. `answers` runs only the app's own functions.
     pub(crate) module_sources: BTreeSet<String>,
     pub(crate) accounts: std::collections::HashMap<String, Reply>,
     answers: Option<Box<dyn Answers>>,

@@ -446,7 +446,8 @@ fn walked(
         options.wanted()?;
         props.push(authored::check(test, sessions, walk_only && calls, &journal));
     }
-    if !world.unanswered.is_empty() {
+    let left = !world.unanswered.is_empty();
+    if left {
         let sources = Vec::from_iter(world.unanswered).join(", ");
         props.push(Claim::authored(
             "native-calls".into(),
@@ -495,6 +496,9 @@ fn walked(
         world.push(call_scope.into());
         world.push("the app-call failure world withholds carrier replies from the selected release batch onward and delivers one protocol failure".into());
         world.push("the app-call ordering world holds selected calls for late, duplicate and newer-first delivery and tries one same-identity root pair across an engine restore".into());
+        if left {
+            world.push("native calls from Contract get no carrier reply: the ordering world delivers a refusal, and every other world leaves them waiting unless it injects their failure".into());
+        }
     }
     if let Some(scope) = &walk.orbit_scope {
         world.push(scope.clone());

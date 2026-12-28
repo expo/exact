@@ -784,6 +784,7 @@ component App:
     assert!(r.to_string().contains("left the calls to lookup waiting"), "{r}");
     assert!(r.exit_ok(), "{r}");
 }
+
 /// A call, a view, a surface or an import in `app.ts` puts a package in scope. Its types and an
 /// operation that nothing calls do not.
 #[test]
@@ -1263,6 +1264,47 @@ fn native_replay_without_imports_confirms_a_false_property() {
             && matches!(p.outcome(), Outcome::False { .. })),
         "{receipt}"
     );
+}
+
+/// A counterexample found beside a waiting native read replays, whether or not the app also calls
+/// `app.ts`.
+#[test]
+fn a_counterexample_beside_a_native_read_replays() {
+    let alone = r#"use ask from "local/desk"
+component App:
+  resource account = ask() as shape string else empty()
+  state count = 0
+  action wait:
+    count = count + 1
+  always "never waits":
+    expect count == 0
+  view:
+    column:
+      if failed(account):
+        text "No account"
+      else:
+        button "Wait" press=wait
+"#;
+    let title = "  resource title = quote() as shape string else empty()\n  state count";
+    let shown = "    column:\n      if failed(title):\n        text \"No title\"\n      else:\n        text title\n";
+    let beside = alone.replace("  state count", title).replace("    column:\n", shown);
+    let (dir, mut builder) = desk_app();
+    builder.typescript = quote;
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    write("app.ts", "export function quote(): string { return \"A\"; }");
+    write("modules/desk/module.contract", "module:\n  read ask() -> string\n");
+    let opts = Options { depth: 1, build: Some(builder), ..Options::default() };
+    let check = |r: Receipt| {
+        assert!(r.to_string().contains("left the calls to ask waiting"), "{r}");
+        let property = r.properties().iter().find(|p| p.to_string().starts_with("never waits"));
+        assert!(matches!(property.unwrap().outcome(), Outcome::False { .. }), "{r}");
+    };
+    write("app.contract", alone);
+    check(receipt(app, &opts));
+    write("app.contract", &beside);
+    check(receipt(app, &opts));
+    check(verify_with_native(app, &opts, exact_session::built_carrier(), || Desk(0)).unwrap());
 }
 
 #[test]
