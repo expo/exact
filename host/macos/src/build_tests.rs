@@ -44,6 +44,7 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
     let config = super::MacosAppConfig::defaults_for("Saved");
     for (element, expected) in [
         ("text \"Hi\"", 0),
+        (r#"audio src="app:/data/chapter.wav" paused=true playbackRate=1.25"#, 1),
         ("link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Hi\"):\n      text \"Hi\"", 0),
         ("link href=\"/\" draggable=true dataTransfer=DataTransfer(files=[\"app:/tmp/a\"], names=[\"A\"]):\n      text \"A\"", 1),
         ("image \"app:/data/photo.jpg\" alt=\"\" width=32 height=32", 1),
@@ -53,6 +54,13 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
         fs::write(dir.join("app.contract"), source).unwrap();
         let compiled = super::compile_presented_app(dir, None, false).unwrap();
         let mut selected = super::select_for_plan(&compiled.plan, &config, true);
+        let audio = element.starts_with("audio");
+        assert_eq!(selected.archive_plan.playback.audio, audio);
+        assert!(!selected.archive_plan.playback.audio_reports);
+        assert_eq!(
+            super::frameworks(&selected).iter().any(|f| f == "AVFoundation"),
+            audio || element.starts_with("video")
+        );
         for pictures in [false, true] {
             selected.source_pictures = pictures;
             let readers = super::host_sources(&selected, dir, false)
@@ -376,6 +384,43 @@ fn smoothed_text_typechecks_without_a_field() {
     let selected = super::select_for_plan(&plan, &config, true);
     assert!(selected.archive_plan.font_smoothing && !selected.field);
     typecheck_host(&config, selected);
+}
+
+#[test]
+fn only_the_sized_control_samples_its_bezel() {
+    let config = super::MacosAppConfig::defaults_for("Editor");
+    for (view, sample) in [
+        (r#"input aria-label="Title""#, ""),
+        ("select aria-label=\"Status\":\n      option \"Open\"", ""),
+        (
+            r#"input aria-label="Title" -exact-control-size="small""#,
+            "Field",
+        ),
+        (
+            r#"select aria-label="Status" -exact-control-size="small":
+      option "Open""#,
+            "Select",
+        ),
+        (r#"button "Save" -exact-control-size="small""#, "Button"),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(links.contains("macFieldFont("), sample == "Field", "{view}");
+        assert_eq!(
+            links.contains("popup.controlSize"),
+            sample == "Select",
+            "{view}"
+        );
+        assert!(!include_str!("../swift/FormControls.swift").contains("macFormSize("));
+        for kind in ["Field", "Select", "Button"] {
+            assert_eq!(
+                links.contains(&format!("_ = mac{kind}Samples")),
+                kind == sample,
+                "{view}"
+            );
+        }
+    }
 }
 
 #[test]

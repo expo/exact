@@ -192,7 +192,7 @@ pub fn classify_with_manifest(
 }
 
 /// A second session owner could replace the call's play-and-record category.
-pub fn check_call_audio(plan: &Plan) -> Result<(), String> {
+pub fn check_call_audio(plan: &Plan, manifest: &serde_json::Value) -> Result<(), String> {
     let recorder = plan.modules.iter().any(|op| {
         local::provider_interface(plan.str(op.package)) == local::media::PACKAGE_ID
             && matches!(
@@ -204,6 +204,10 @@ pub fn check_call_audio(plan: &Plan) -> Result<(), String> {
         local::media::PACKAGE_ID
     } else if exact_core_link::plan_uses_video(plan) {
         "UIKit video"
+    } else if manifest.get("audio_session").is_some()
+        && exact_core_plan::native_tables::uses_audio(plan)
+    {
+        return Err("The audio element and the device.calls provider both configure AVAudioSession. Omit audio_session from app.json or remove the call provider.".into());
     } else {
         return Ok(());
     };
@@ -270,7 +274,7 @@ pub(crate) fn classify_and_compile(
     let invalid = |why| StampError::new("stamp.manifest-invalid", why);
     if local::ios_calls_requested(&manifest.json).map_err(invalid)? {
         local::check_ios_calls(req.app_dir, &plan).map_err(invalid)?;
-        check_call_audio(&plan).map_err(invalid)?;
+        check_call_audio(&plan, &manifest.json).map_err(invalid)?;
     }
     if let Err(errors) = contract::check_plan_target(&plan, "ios", Some(&map), &contract_path) {
         for err in errors {

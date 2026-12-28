@@ -377,7 +377,7 @@ impl StylePropId {
             | Self::HYPHENS => {
                 matches!(v, Keyword(0..=2))
             }
-            Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
+            Self::CONTROL_SIZE => matches!(v, Keyword(1..=5)),
             Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=6)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
             Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=2)),
@@ -1033,7 +1033,7 @@ impl ComputedStyle {
             && (self.tokens.0.as_ref().map(Arc::as_ptr) == other.tokens.0.as_ref().map(Arc::as_ptr)
                 || (self.extension(StylePropId::SAFE_AREA)
                     == other.extension(StylePropId::SAFE_AREA)
-                    && (!(cfg!(exact_button_metrics) || crate::layout_seam::BUTTON_SUBTITLES)
+                    && (!(cfg!(any(exact_host_appkit, exact_button_metrics)) || crate::layout_seam::BUTTON_SUBTITLES)
                         || (self.button_configuration() == other.button_configuration()
                             && self.control_corner_style() == other.control_corner_style()))
                     && self.extension(StylePropId::FIXED_CONTAINER)
@@ -1074,6 +1074,8 @@ impl ComputedStyle {
         use crate::layout_seam::LayoutKind;
         if matches!(kind, LayoutKind::Button | LayoutKind::ButtonBox)
             && (self.flex_direction != old.flex_direction
+                || self.display != old.display
+                || self.written(StylePropId::DISPLAY) != old.written(StylePropId::DISPLAY)
                 || self.written(StylePropId::FLEX_DIRECTION)
                     != old.written(StylePropId::FLEX_DIRECTION))
         {

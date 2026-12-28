@@ -4,7 +4,7 @@ Typefaces drawn for Exact. An app that uses one copies its files, because the co
 
 | Family | For | Weights | Characters |
 |---|---|---|---|
-| Explain Sans | text | 400, 400 italic, 500, 600, 700 | Western European |
+| Explain Sans | text | 400 to 700, upright and italic | Western European |
 | Extra | menus, titles, buttons and headings | 400 | Western European, arrows and key signs such as ⌘ |
 | Exchequer Mono | code | 400, 700 | Latin, line drawing and blocks |
 
@@ -31,6 +31,14 @@ component App:
 
 Extra is a strong companion to Explain Sans, with the same letter heights and line spacing. Its one style is weight 400, so set `font-weight=400` where the default is bolder.
 
-Explain Sans has an italic at weight 400, and the other families have none. Every character of Exchequer Mono has the same width, in both weights.
+Explain Sans has separate files for weights 400, 500, 600 and 700, each with an italic. It also has two variable fonts, which hold every weight from 400 to 700. Use them for a weight in between, such as 450, or when the app uses several weights. They replace the separate files:
+
+```contract
+font "Explain Sans":
+  400 700 = "assets/fonts/ExplainSans-Variable.ttf"
+  400 700 italic = "assets/fonts/ExplainSans-VariableItalic.ttf"
+```
+
+Extra and Exchequer Mono have no italic. Every character of Exchequer Mono has the same width, in both weights.
 
 All three families are under the SIL Open Font License 1.1, which lets an app bundle them. Each folder has the text in `OFL.txt`, and every font file carries the notice.

@@ -927,7 +927,15 @@ component App:
 
 Let the rows scroll behind the bar. Measure the bar with [`exactGeometry`](geometry.md) and bind both bottom insets to its height. The content inset lets the last row scroll clear of the bar. The indicator inset shortens the track by the same amount.
 
-In a standalone iOS app, add `"edge"` to `data` and `"scroll-edge-bar": ["ios"]` to `hatches` in `app.json`. On iOS 26 and later, UIKit draws the scroll edge at the panel. The [route](navigation.md) names the list with `navigationScroll="books"`. Keep the panel outside that list in the same pane.
+A standalone iOS app names the `edge` data and the `scroll-edge-bar` hatch in `app.json`. On iOS 26 and later, UIKit draws the scroll edge at the panel. The [route](navigation.md) names the list with `navigationScroll="books"`. Keep the panel outside that list in the same pane.
+
+```json app.json
+{
+  "app": { "id": "com.example.library", "name": "Library" },
+  "data": ["edge"],
+  "hatches": { "scroll-edge-bar": ["ios"] }
+}
+```
 
 ```contract
 type Size = { height: number }
@@ -1340,6 +1348,8 @@ On macOS the list selects as a system table does. A click on a row gives the lis
 | Home, End, Page Up, Page Down | Scrolls and selects nothing |
 
 Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys, the four keys that scroll and the two Delete keys before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
+
+The list has no use for Space, so your `keydown` action can open [a Quick Look preview of the selected row](platforms/macos.md#preview-a-document) with it.
 
 To offer Edit > Delete and its two keys, give the list a `delete` action. It runs once for the whole selection, and it reads the keys from the state:
 

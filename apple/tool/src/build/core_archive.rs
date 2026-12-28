@@ -346,6 +346,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_metrics"),
         (true, "exact_swipe_toggles"),
         (true, "exact_text_language"),
+        (true, "exact_inset_clip"),
         (true, "exact_text_size_limit"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
@@ -456,6 +457,7 @@ pub struct UIKitFeatures {
     pub(super) scroll_drag_end: bool,
     /// A `contextmenu` handler outside the links that open a menu.
     pub(super) context_events: bool,
+    pub(super) inset_clip: bool,
     pub(super) vector_clips: bool,
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
@@ -704,6 +706,8 @@ impl CoreArchivePlan {
         self.uikit.slider_thumbless = hooks.slider_thumbless;
         self.slider_limits = hooks.slider_limits;
         self.suggestions = hooks.suggestions;
+        self.uikit.inset_clip = hooks.inset_clip;
+        self.text_size_limit = hooks.text_size_limit;
         self.date_picker = hooks.date_picker.any();
         self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
@@ -845,6 +849,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
+        (plan.uikit.inset_clip, "exact_inset_clip"),
         (plan.text_size_limit, "exact_text_size_limit"),
         (plan.slider_limits, "exact_slider_limits"),
         (plan.suggestions, "exact_suggestions"),

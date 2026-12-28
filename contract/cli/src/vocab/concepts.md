@@ -2614,3 +2614,32 @@ component App:
 - The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
 - Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
 - VoiceOver on iOS and macOS has each term and its description under More Content. On Linux and the web, a screen reader can follow the attribute to the list. Android and Windows refuse it.
+
+## files: a file that a person chooses, its bytes and its SHA-256
+names: Picked, file-input, file-picker, pickFiles, sha256, SHA-256, file-hash, checksum
+
+`input type="file"` hands its `change` action a list of `Picked` records. A record describes the
+file and holds no bytes: `path`, `name`, `type`, `size`, `width`, `height`, `duration` and
+`relativePath`.
+
+```contract
+component App:
+  state names: string[] = []
+  action loaded(files: Picked[]):
+    names = files.map(f => f.name)
+  view:
+    column:
+      input type="file" multiple change=loaded aria-label="Choose files"
+      for name in names key=name:
+        text name
+```
+
+- To send the file on iOS, macOS or Linux, pass its `path` to a function in `app.ts` that calls
+  `fetch(url, { method: "PUT", exactBodyFrom: path })`, with the grant `fs.read app:/tmp`
+  (`docs/site/pages/typescript.md#send-an-app-file`).
+- `app.ts` cannot read the bytes there. To compute a SHA-256 or read a header on iOS or macOS,
+  give the `path` to a Swift module of the app, whose `withFile` opens the file
+  (`modules/AUTHORING.md#hash-a-picked-file`).
+- On the web, `pickFiles(files)` in the page module receives the browser's `File` objects, which
+  `crypto.subtle.digest` can hash (`web/DATA.md#trusted-browser-sources`).
+- Android and Windows refuse `input type="file"`. Pick the file in a module there.

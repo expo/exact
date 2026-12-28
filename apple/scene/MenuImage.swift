@@ -6,10 +6,10 @@
   typealias MenuImageOwner = UIMenuElement
 #endif
 
-func preferMenuImage(_ item: MenuImageOwner) {
+func preferMenuImage(_ item: MenuImageOwner, informative: Bool = true) {
   #if compiler(>=6.4)
     if #available(macOS 27, iOS 27, *) {
-      item.preferredImageVisibility = .visible
+      item.preferredImageVisibility = informative ? .visible : .automatic
     }
   #endif
 }
