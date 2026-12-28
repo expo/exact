@@ -1,5 +1,9 @@
 import AppKit
 
+extension NSPasteboard.PasteboardType {
+  static let exactLocalItem = Self("org.exact.session-item")
+}
+
 extension NSEvent {
   // Offscreen windows can receive events with only a window number.
   func belongs(to receiver: NSWindow) -> Bool {

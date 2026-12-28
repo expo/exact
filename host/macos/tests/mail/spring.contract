@@ -3,6 +3,13 @@ routes nav:
   detail "/detail":
     picker "/detail/picker" modal
 component App:
+  state kept: string[] = []
+  state effects = ""
+  action move(e: DragEvent):
+    kept = kept.concat(e.items.map((it) => it.data))
+    effects = effects + e.dropEffect
+  action finish(e: DragEvent):
+    effects = effects + "/" + e.dropEffect
   state rows = range(80)
   state opened = 0
   state edits = 0
@@ -73,6 +80,12 @@ component App:
               text `${trail}/${gap}` testId="aim"
               text phases testId="lift"
               text `${members.join(",")}/${dropEdge}` testId="bucket"
+              row height=40:
+                link href="/detail" testId="private" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="47", effectAllowed="move") dragend=finish width=96 height=40:
+                  text "Private"
+                view testId="deck" dropAccept="x-exact/card" dropReject=kept drop=move width=96 height=40:
+                  text "Deck"
+              text `${kept.join(",")}${effects}` testId="effects"
         if e.name == "detail":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto":
             header:

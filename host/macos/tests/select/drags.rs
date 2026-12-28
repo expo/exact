@@ -198,7 +198,7 @@ component App:
     value = e.items.map((it) => it.data).join(",")
   view:
     column:
-      link href="/items" draggable=true dataTransfer=DataTransfer(text="Peak", type="x-exact/item", data="42"):
+      link href="/items" draggable=true dataTransfer=DataTransfer(type="x-exact/item", data="42", effectAllowed="move"):
         text "Peak"
       view dropAccept="x-exact/item" drop=accept:
         text value
@@ -207,6 +207,7 @@ component App:
     assert!(!selected.field);
     let (_, links) = emit_links(&selected);
     assert!(links.contains("as? LinkSource"));
+    assert!(selected.archive_plan.link_drags);
     assert!(!links.contains("struct PickedFiles"));
     assert!(links.contains("registerForDraggedTypes"));
 }
