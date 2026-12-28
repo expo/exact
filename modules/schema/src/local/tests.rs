@@ -855,3 +855,27 @@ fn parameterless_streams_keep_their_wire_format() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn sdk_binary_aliases_and_bytes_enter_the_provider_receipt() {
+    use std::os::unix::fs::symlink;
+    let app = App::new();
+    for target in [Target::Ios, Target::Macos] {
+        let provider = format!("modules/scanner/{}", target.as_str());
+        app.file(&format!("{provider}/Camera.swift"), "// adapter");
+        let base = format!("{provider}/SDK/Kit/Camera.xcframework/macos-arm64/Camera.framework");
+        let image = format!("{base}/Versions/A/Camera");
+        app.file(&image, "first");
+        let dir = app.0.join(base);
+        symlink("A", dir.join("Versions/Current")).unwrap();
+        symlink("Versions/Current/Camera", dir.join("Camera")).unwrap();
+        let record = || release_for(&app.0, target, "shop", &["local/scanner"]);
+        let first = record().unwrap();
+        app.file(&image, "second");
+        assert!(first.check(&record().unwrap()).is_err());
+        fs::remove_file(dir.join("Camera")).unwrap();
+        symlink("../../outside", dir.join("Camera")).unwrap();
+        assert!(record().is_err());
+    }
+}
