@@ -138,7 +138,6 @@ fn query_archive(
         platform.target,
         directory.to_str().ok_or("watch path is not UTF-8")?,
     );
-    push_rustflags(&mut args, &["--cfg", "exact_live_queries"]);
     product.features(&mut args);
     let mut cargo = queries::command(
         &work,
@@ -183,15 +182,17 @@ pub struct Product {
 impl Product {
     fn features(&self, args: &mut Vec<String>) {
         self.modules.features(args, &self.plan);
+        let mut flags = Vec::new();
+        if self.queries.is_some() {
+            flags.extend(["--cfg", "exact_live_queries"]);
+        }
         if self.plan.root_settings_required() {
-            push_rustflags(args, &["--cfg", "exact_root_settings"]);
+            flags.extend(["--cfg", "exact_root_settings"]);
         }
         if images::uses_images(&self.plan) {
-            push_rustflags(
-                args,
-                &["--cfg", "exact_canvas_images", "--cfg", "exact_typography"],
-            );
+            flags.extend(["--cfg", "exact_canvas_images", "--cfg", "exact_typography"]);
         }
+        push_rustflags(args, &flags);
     }
 
     pub fn uses_purpose(&self, key: &str) -> bool {

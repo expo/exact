@@ -1,5 +1,55 @@
 // LLP 1172.016 E7. Only value snapshots cross from the live session to SwiftUI.
+import CoreText
 import Foundation
+
+func watchFont(_ size: CGFloat, _ weight: UInt32) -> CTFont {
+  let base = CTFontCreateUIFontForLanguage(.system, size, nil)!
+  guard weight != 0 && weight != 400 else { return base }
+  let weights = [-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62]
+  let index = min(8, max(0, (Int(weight) + 50) / 100 - 1))
+  let traits = [kCTFontWeightTrait: weights[index]]
+  let descriptor = CTFontDescriptorCreateWithAttributes(
+    [kCTFontTraitsAttribute: traits] as CFDictionary)
+  return CTFontCreateCopyWithAttributes(base, size, nil, descriptor)
+}
+
+func measureText(
+  _ runs: UnsafePointer<ExactSceneMeasureRun>?, _ count: Int,
+  _ paragraph: UnsafePointer<ExactSceneMeasureParagraph>?, _ bytes: UnsafePointer<UInt8>?,
+  _ length: Int, _ width: Float, _ out: UnsafeMutablePointer<ExactSceneMetrics>?
+) {
+  let text = NSMutableAttributedString(string: "")
+  let arena = UnsafeBufferPointer(start: bytes, count: length)
+  let narrow = width == 0 && width.sign == .minus
+  var ascent: CGFloat = 0
+  for run in UnsafeBufferPointer(start: runs, count: count) {
+    let range = Int(run.text_offset)..<Int(run.text_offset + run.text_count)
+    let font = watchFont(CGFloat(run.style.size), run.style.weight)
+    ascent = max(ascent, CTFontGetAscent(font))
+    // The session appends the language tag after U+FDD1.
+    let parts = String(decoding: arena[range], as: UTF8.self).split(
+      separator: Character(UnicodeScalar(0xfdd1)!), maxSplits: 1, omittingEmptySubsequences: false)
+    var attributes: [NSAttributedString.Key: Any] = [.init(kCTFontAttributeName as String): font]
+    if parts.count == 2 { attributes[.init(kCTLanguageAttributeName as String)] = String(parts[1]) }
+    var words = String(parts[0])
+    if narrow {
+      words = String(words.map { $0.isWhitespace ? "\n" : $0 })
+    }
+    text.append(NSAttributedString(string: words, attributes: attributes))
+  }
+  let fit = narrow || !width.isFinite ? CGFloat.greatestFiniteMagnitude : CGFloat(width)
+  let measured = CTFramesetterSuggestFrameSizeWithConstraints(
+    CTFramesetterCreateWithAttributedString(text), CFRange(), nil,
+    CGSize(width: fit, height: .greatestFiniteMagnitude), nil)
+  let height = ceil(measured.height)
+  out?.pointee = ExactSceneMetrics(
+    width: Float(ceil(measured.width)), height: Float(height),
+    baseline: Float(min(height, ascent)))
+}
+
+func watchProgress(_ value: UInt32) -> Double {
+  min(1, Double(value) / 1_000_000)
+}
 
 struct WatchSize: Equatable, Sendable {
   let width, height, font: Float
@@ -292,7 +342,9 @@ private final class Session {
       .scrollextent, .cliprect, .paintorder,
     ].reduce(UInt64(0)) { $0 | (1 << $1.rawValue) }
     #if WATCH_IMAGES
-      let supported = common | (1 << SceneTable.imagesource.rawValue)
+      let supported =
+        common | (1 << SceneTable.imagesource.rawValue)
+        | (1 << SceneTable.imagestyle.rawValue)
     #else
       let supported = common
     #endif
@@ -312,6 +364,7 @@ private final class Session {
       let title: String
       let target: ExactSceneTarget?
       var symbol: String?
+      var tint: UInt32?
       var progress: Double?
       var label = id
       switch SceneKind(rawValue: node.kind) {
@@ -320,7 +373,7 @@ private final class Session {
         continue
       case .progress:
         let authored: ExactSceneAuthored? = row(id, .authored)
-        progress = Double(authored?.value ?? 0) / 1_000_000
+        progress = watchProgress(authored?.value ?? 0)
         title = ""
         target = nil
       #if WATCH_IMAGES
@@ -332,6 +385,9 @@ private final class Session {
             exact_snapshot_side_text(snapshot, SceneTable.imagesource.rawValue, UInt64(id), $0)
           }
           symbol = title
+          if let style: ExactSceneImageStyle = row(id, .imagestyle), style.tint == 1 {
+            tint = style.dark
+          }
           target = nil
       #endif
       case .box where node.flags & SceneFlag.pressable == 0:
@@ -363,7 +419,8 @@ private final class Session {
       items.append(
         WatchItem(
           id: id, frame: frame, rank: order?.rank ?? 0, title: title, name: name,
-          font: CGFloat(font), weight: style?.weight ?? 0, colour: colour?.dark, symbol: symbol,
+          font: CGFloat(font), weight: style?.weight ?? 0, colour: tint ?? colour?.dark,
+          symbol: symbol,
           progress: progress, target: target,
           enabled: exact_snapshot_accepts_target(snapshot, id, node.generation),
           hidden: exact_snapshot_inert(snapshot, id)))

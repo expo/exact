@@ -2,39 +2,6 @@ import CoreText
 import SwiftUI
 import WatchKit
 
-private func watchFont(_ size: CGFloat, _ weight: UInt32) -> CTFont {
-  let base = CTFontCreateUIFontForLanguage(.system, size, nil)!
-  guard weight != 0 && weight != 400 else { return base }
-  let weights = [-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62]
-  let index = min(8, max(0, (Int(weight) + 50) / 100 - 1))
-  let traits = [kCTFontWeightTrait: weights[index]]
-  let descriptor = CTFontDescriptorCreateWithAttributes(
-    [kCTFontTraitsAttribute: traits] as CFDictionary)
-  return CTFontCreateCopyWithAttributes(base, size, nil, descriptor)
-}
-
-private func measureText(
-  _ runs: UnsafePointer<ExactSceneMeasureRun>?, _ count: Int,
-  _ paragraph: UnsafePointer<ExactSceneMeasureParagraph>?, _ bytes: UnsafePointer<UInt8>?,
-  _ length: Int, _ width: Float, _ out: UnsafeMutablePointer<ExactSceneMetrics>?
-) {
-  guard count == 1, let first = runs?.pointee else { return }
-  let arena = UnsafeBufferPointer(start: bytes, count: length)
-  let range = Int(first.text_offset)..<Int(first.text_offset + first.text_count)
-  let text = String(decoding: arena[range], as: UTF8.self)
-  let font = watchFont(CGFloat(first.style.size), first.style.weight)
-  let run = NSAttributedString(
-    string: text, attributes: [.init(kCTFontAttributeName as String): font])
-  let framesetter = CTFramesetterCreateWithAttributedString(run)
-  let measured = CTFramesetterSuggestFrameSizeWithConstraints(
-    framesetter, CFRange(), nil, CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude),
-    nil)
-  let height = ceil(measured.height)
-  out?.pointee = ExactSceneMetrics(
-    width: Float(ceil(measured.width)), height: Float(height),
-    baseline: Float(min(height, CTFontGetAscent(font))))
-}
-
 @MainActor
 private final class WatchModel: ObservableObject {
   @Published private(set) var frame: WatchFrame?
@@ -178,7 +145,7 @@ private struct WatchContent: View {
   @ViewBuilder
   private func control(_ item: WatchItem) -> some View {
     if let symbol = item.symbol {
-      Image(systemName: symbol).resizable().scaledToFit()
+      Image(systemName: symbol).resizable().scaledToFit().foregroundColor(item.colour.map(color))
     } else if let progress = item.progress {
       ProgressView(value: progress).progressViewStyle(.linear)
     } else if let target = item.target {
@@ -196,11 +163,14 @@ private struct WatchContent: View {
   private func label(_ item: WatchItem) -> Text {
     let text = Text(verbatim: item.title)
     guard let rgba = item.colour else { return text }
-    return text.foregroundColor(
-      Color(
-        .sRGB, red: Double(rgba >> 24) / 255,
-        green: Double(rgba >> 16 & 255) / 255, blue: Double(rgba >> 8 & 255) / 255,
-        opacity: Double(rgba & 255) / 255))
+    return text.foregroundColor(color(rgba))
+  }
+
+  private func color(_ rgba: UInt32) -> Color {
+    Color(
+      .sRGB, red: Double(rgba >> 24) / 255,
+      green: Double(rgba >> 16 & 255) / 255, blue: Double(rgba >> 8 & 255) / 255,
+      opacity: Double(rgba & 255) / 255)
   }
 }
 

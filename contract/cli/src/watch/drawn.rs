@@ -76,7 +76,8 @@ fn edit(tag: &str, name: &str, value: &Expr) -> Option<&'static str> {
                     Some("the watch app sets the size of a button's label; remove it")
                 }
                 "font_size" => None,
-                "text_color" | "font_weight" if tag == "text" => None,
+                "text_color" if tag == "text" || tag == "image" => None,
+                "font_weight" if tag == "text" => None,
                 "display" if !matches!(value, Expr::Str(s, _) if s != "none") => {
                     Some("use `if` to leave an element out")
                 }
@@ -278,7 +279,7 @@ mod tests {
     #[test]
     fn what_the_driver_draws_is_admitted() {
         for view in [
-            "list gap=4\n  text \"Sets\" class=Loud font-weight=700\n  image \"symbol:heart.fill\" alt=\"Heart\" width=20 height=20\n  progress value=1 max=2",
+            "list gap=4\n  text \"Sets\" class=Loud font-weight=700\n  image \"symbol:heart.fill\" alt=\"Heart\" width=20 height=20 class=Loud\n  progress value=1 max=2",
             "column gap=8 padding=6 align-items=\"center\"\n  row justify-content=\"center\"\n    text \"a\" font-size=30 width=20",
             "column display=\"grid\" grid-template-columns=\"1fr 1fr\"\n  text \"a\"\n  text \"b\"",
             "button press=go disabled=on height=44 aria-label=\"Go\"\n  if on\n    text \"a\"\n  else\n    text \"b\"",
