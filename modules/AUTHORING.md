@@ -165,6 +165,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`reading-editor`](#put-readings-above-a-sentence) | Standalone iOS | None | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
@@ -1347,6 +1348,36 @@ and clears a selection in it.
 The [example](schema/src/local/install/reading-text/sentence.contract)
 also hides the readings again. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
+
+To edit the sentence in a standalone iOS app, run
+`exact module install reading-editor`. Give each reading the start
+and exclusive end of its base in UTF-16 code units from the start of
+the sentence. Keep the ranges in order, with no overlap.
+
+```contract
+use reading-editor from "local/reading-editor"
+use ReadingDocument, Reading from "local/reading-editor"
+
+component Editor:
+  state doc = ReadingDocument(text="🌱生の声を生かす", readings=[
+    Reading(start=2, end=3, reading="なま"),
+    Reading(start=6, end=7, reading="い"),
+  ], revision=0)
+  action edit(value: ReadingDocument):
+    doc = value
+  view:
+    reading-editor(document=doc, changed=edit, width="100%", height=180)
+```
+
+Inserting 今 before the first 生 moves both readings. Replacing just
+the second 生 removes only its reading. Undo restores both the text
+and the readings. The editor sends one document when conversion ends.
+
+Store the document you receive, including its revision. To replace it
+from the app, use a higher integer revision. The editor applies that
+replacement after conversion and clears its undo history. If the user
+chooses Undo during conversion, the editor discards the draft and any
+queued replacement, then undoes the last committed edit.
 
 ## Select text in a photo
 
@@ -2613,7 +2644,7 @@ import against its own `packages` list in `app.json` and its own
 
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
-| Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. |
+| Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. The entry can [run the module's provider in Rust](#run-a-provider-in-rust-on-the-web). |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a shared Swift package under `apple/SDK/<Product>/Package.swift` or a platform-specific one under `ios/SDK/` or `macos/SDK/`. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. A view gets its props as strings and sends a record as a `JSONObject`: [Build a widget](#build-a-widget) shows both. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
@@ -2710,6 +2741,8 @@ host builds it when the module has no provider of its own for that host:
 - Linux: no `linux/lib.rs`.
 - Windows: no `windows/lib.rs`.
 
+On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
+
 Delete the files that `exact module new` put there, or keep one to use a
 host’s own language, toolkit or features on that host alone.
 
@@ -2756,7 +2789,8 @@ in a folder of its own, because a change to a file there requires a new
 [native release](#check-an-update). The build uses the dependencies,
 features, patches and `[profile.release]` settings of the manifest. For iOS
 and macOS it compiles the provider as a static library in one codegen unit,
-and for Android, Linux and Windows as a shared library. It ignores the
+for Android, Linux and Windows as a shared library, and for the web as a
+WebAssembly module. It ignores the
 `rustflags`, the compiler and the wrappers of a Cargo configuration. It
 refuses a build script in the provider’s own package, vendored crates, and a
 local crate that only a Cargo configuration names or only a downloaded crate
@@ -2787,7 +2821,8 @@ Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
 fails the call with the message `native provider declined the request` on iOS and macOS and
 `Android module operation failed` on Android. On Linux and Windows the
 message is the text of the `Err`, or `provider panicked`. The text of a
-panic goes to standard error on iOS, macOS, Linux and Windows. On Android,
+panic goes to standard error on iOS, macOS, Linux and Windows, and to the
+console on the web, where the messages are those of Linux. On Android,
 the host logs a panic that retires the provider under the tag `Exact`. To
 include the line, set a panic hook in the provider. A panic that escapes
 the operation retires the provider, so the module’s remaining calls in that
@@ -2799,25 +2834,26 @@ directory first. On Windows, `context.app_window()` is the app’s window, for
 
 Arguments and results are those of a Linux operation, as in
 `type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
-`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux and Windows take lists
-and optional values as arguments.
+`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux, Windows and the web take
+lists and optional values as arguments.
 
-On iOS, macOS and Android, `bytes` can also be an argument, a result, or part
+On iOS, macOS, Android and the web, `bytes` can also be an argument, a result, or part
 of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust
 they are a `Vec<u8>`. Call such an operation from `app.ts`, where they are a
 `Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory. On
 Android that is enough for a photo of 3 MB and an answer of the same size. On
-iOS and macOS, where bytes cross as text, keep each of the two to about 1 MB,
-also for a provider in Swift. Keep a larger file under `context.data_dir()` and
+iOS, macOS and the web, where bytes cross as text, keep each of the two to about
+1 MB, also for a provider in Swift. Keep a larger file under `context.data_dir()` and
 pass its name. Linux and Windows refuse a module whose operations use `bytes`.
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
-Android, Linux and Windows. Views, published values and
+Android, Linux and Windows, and not on the web. Views, published values and
 `present` operations need a provider in the host’s own folder on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
-`aarch64-apple-darwin` for a Mac or `aarch64-linux-android`. A Linux or
+`aarch64-apple-darwin` for a Mac, `aarch64-linux-android` or, for the web,
+`wasm32-unknown-unknown`. A Linux or
 Windows app builds on that system, for that computer’s own target. Android
 also needs the NDK, where the `cc` crate finds the compiler for C code. An
 Android module can link the [libraries of the
@@ -2895,6 +2931,48 @@ minimum against the API bounds alone.
 On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
+
+### Run a provider in Rust on the web
+
+Write this line in the module’s `web/index.ts`. The build then compiles
+`rust/lib.rs` to WebAssembly, and Contract and `app.ts` call the module as on the
+other hosts.
+
+```ts
+export * from "exact:rust";
+```
+
+The provider runs in a worker, so the page stays responsive while it works. It
+keeps its fields until the page closes or reloads, and it has nothing but its
+own memory, of at most 256 MiB:
+
+- `context.data_dir()` does not exist. In a provider that also runs elsewhere,
+  put the code that uses it under `#[cfg(not(target_family = "wasm"))]`, and
+  write what the web does under `#[cfg(target_family = "wasm")]`.
+- Files and network requests of the standard library return the error
+  `Unsupported`. `Instant::now`, `SystemTime::now`, `thread::spawn` and
+  `thread::sleep` panic.
+- A panic hook of the provider has to call the hook that `panic::take_hook`
+  returns. Otherwise the console does not get the text of the panic.
+- A crate must not import JavaScript. The build names the import of one that
+  does. Turn off the crate feature that needs it, often named `js`.
+- `context.cancelled()` stays `false` while a call runs. The call completes and
+  its answer is dropped. A cancelled call that still waits never starts.
+- A panic, memory that runs out, or a call that runs for 60 seconds while the
+  page shows ends the module until the page reloads.
+
+To give Rust the time or data from the network, wrap the import. This module
+declares `read due(now: number) -> number`, and its web provider ignores the
+argument of the app:
+
+```ts
+import { implementation as rust } from "exact:rust";
+
+export function implementation() {
+  const module = rust();
+  return { ...module, due: (_, context) => module.due({ now: Date.now() }, context) };
+}
+```
 
 ### Answer while other calls run
 
@@ -5418,6 +5496,59 @@ On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
 [links the whole app](https://exact.expo.dev/docs/platforms/ios#link-the-whole-app-from-a-checkout).
 Siri also needs your entity type in the app's App Intents metadata, which Exact
 does not extract from a module yet.
+
+### Embed a child controller on iOS
+
+To put the system dictionary inside a Contract sheet, create a local
+`lookup` module with this `module.contract`.
+
+```text
+module:
+  view word-lookup:
+    prop term: string
+```
+
+Add `"local/lookup"` to `packages` in `app.json`. Import
+`use word-lookup from "local/lookup"` and put
+`word-lookup term=word width="100%" flex=1` in the sheet's column.
+In `modules/lookup/ios/Lookup.swift`, return the controller that supplies
+the view.
+
+```swift
+import ExactAppModules
+import UIKit
+
+final class LookupModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Lookup.tag: Lookup.factory { _, events in Lookup(events: events) }]
+  }
+}
+
+private final class Lookup: LocalLookup_WordLookup {
+  private var dictionary: UIReferenceLibraryViewController?
+  override var viewController: UIViewController? { dictionary }
+
+  override func update(_ props: Props) {
+    if dictionary == nil {
+      dictionary = UIReferenceLibraryViewController(term: props.term)
+    }
+  }
+}
+```
+
+Supply the controller by the end of the first `update(_:)` and keep it
+for the life of the mount. If you supply neither `viewController` nor
+`view`, Exact refuses the mount. If the first update throws, `destroy()`
+still runs, so allow for a controller that was never created.
+
+Exact waits until the widget has a size in the window and its owner is
+on screen or being presented. It then adds the child and sizes its view.
+UIKit forwards appearance callbacks. Closing the route removes the child
+before `destroy()`.
+
+This example looks up one word per sheet visit. If the word arrives
+later, put the widget inside an `if` that waits for a nonempty word.
+Reopening the sheet creates a fresh controller for the new word.
 
 ### Show a hosted page on iOS
 

@@ -283,16 +283,7 @@ pub(super) fn text_sources(
         || symbols
         || pressed
         || exact_core_link::plan_uses_inline_controls(plan);
-    let text = exact_schema::NodeType::Text as u8;
-    let standalone = reloadable
-        || plan.nodes.iter().any(|node| {
-            node.node_type == text
-                && exact_core_plan::has_press_action(plan, &node)
-                && mounts
-                    .ancestors(&node)
-                    .iter()
-                    .all(|&id| plan.node(id).node_type != text)
-        });
+    let standalone = reloadable || exact_core_plan::plan_uses_text_control(&mounts);
     sources.swift(standalone, "controls/TextControl");
     let pills = reloadable || selection::appkit::inline_pills(plan);
     sources.swift(pills, "fonts/InlinePill");
@@ -479,6 +470,7 @@ pub(super) fn select_opt_in_hosts(
         accent_follows_dial: link::accent_follows_dial(plan),
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
+        native_controllers: own.packages.may_embed_controller(),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -950,7 +942,7 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.tools.is_some() {
         reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
-        bridge += "bool exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
+        bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
     if ctx.resident.is_some() {
@@ -959,11 +951,13 @@ pub(super) fn compile_and_link(
             root().join("apple/development/Host.h").display()
         );
     }
-    if ctx.own.packages.calls {
+    if ctx.own.packages.calls || hooks.native_controllers {
         sources.push(root().join("apple/native-views/PresentationOwner.swift"));
         if hooks.alerts {
             sources.push(root().join("apple/native-views/DialogPresenter.swift"));
         }
+    }
+    if ctx.own.packages.calls {
         bridge.push_str(native_views::calls::HEADER);
         bridge.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
         if hooks.ibex_carrier {

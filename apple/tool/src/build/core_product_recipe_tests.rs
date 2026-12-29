@@ -146,6 +146,16 @@ fn every_actor_source_reaches_the_worker() {
         .iter()
         .find_map(|arg| arg.strip_prefix("env.EXACT_DATA_ACTOR.value="));
     assert_eq!(names, Some(r#""save\nread""#));
+    let socket = |args: &[String]| args.iter().any(|arg| arg.contains("exact_app_socket"));
+    assert!(!socket(&args));
+    let module = exact_js_ibex_compile::compile_module("app.ts", "export function read() {}");
+    let module = module
+        .unwrap()
+        .with_fetch_grants(&["net.websocket wss://a.example.test".into()]);
+    // The host of an app without `dataActor` has no worker to give the transport to.
+    assert!(!app_socket(Some(&module.bytes), &[]));
+    selected.config.app_socket = app_socket(Some(&module.bytes), &selected.config.data_actor);
+    assert!(socket(&recipe(&selected)));
 }
 
 #[test]

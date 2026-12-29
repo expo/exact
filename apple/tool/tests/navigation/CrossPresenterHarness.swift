@@ -101,7 +101,7 @@ final class Snapshot {
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
     case .paint: return paint[id] as? T
-    case .paintorder: return nil
+    case .paintorder, .nativeviewdata, .authored, .cliprect: return nil
     }
   }
 }

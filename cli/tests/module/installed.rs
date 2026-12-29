@@ -1269,3 +1269,60 @@ fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) 
         );
     }
 }
+
+#[test]
+fn login_item_installs_a_mac_only_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.login","name":"Login"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/packages/login-item/tests/app.contract"),
+    )
+    .unwrap();
+    let run = |line: &str| {
+        let args = line
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        exact_cli::run(&args, app)
+    };
+    for line in ["module install login-item", "check macos"] {
+        let out = run(line);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    }
+    assert!(!app.join("modules").exists());
+    for host in ["ios", "android", "web", "windows", "linux"] {
+        let out = run(&format!("check {host}"));
+        assert_ne!(out.verdict, Verdict::Pass);
+        assert!(
+            format!("{:?}", out.findings).contains("@exact/login-item"),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    let typo = run("module install login-typo");
+    assert!(format!("{:?}", typo.findings).contains("login-item"));
+    for version in ["13.0", "12.9"] {
+        let path = app.join("app.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["host"] = serde_json::json!({"macos":{"minimumOS":version}});
+        fs::write(path, manifest.to_string()).unwrap();
+        let out = run("check macos");
+        if version == "13.0" {
+            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+        } else {
+            assert_ne!(out.verdict, Verdict::Pass);
+            let error = format!("{:?}", out.findings);
+            assert!(
+                error.contains("@exact/login-item") && error.contains("13.0"),
+                "{error}"
+            );
+        }
+    }
+}

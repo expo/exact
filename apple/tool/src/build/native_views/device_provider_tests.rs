@@ -519,6 +519,8 @@ mod audio;
 #[path = "secret_tests.rs"]
 mod secrets;
 
+mod login_item_tests;
+
 #[cfg(target_os = "macos")]
 fn compile_example(app: &str) {
     let app = root().join("modules/packages").join(app);
