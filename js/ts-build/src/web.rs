@@ -56,7 +56,21 @@ struct BundleKey {
     types: String,
     exports: Vec<String>,
     account: bool,
+    rust: Option<(RustModule, Vec<String>)>,
 }
+
+/// The app's Rust sources, compiled to WebAssembly (LLP 1185.002 D4).
+#[derive(Clone, PartialEq)]
+pub struct RustModule {
+    /// The argument types and the answer type of each source, as `web-rust.mjs` reads them.
+    pub types: serde_json::Value,
+    pub wasm: Vec<u8>,
+    /// The base64 SHA-256 of `wasm`.
+    pub digest: String,
+}
+
+/// Builds the module that answers the named sources.
+pub type RustBuild<'a> = &'a mut dyn FnMut(&[String]) -> Result<RustModule, BuildError>;
 
 // A save can race staging. Hash the private copies that both tools will read.
 fn staged_sources(root: &Path) -> std::io::Result<BTreeMap<PathBuf, [u8; 32]>> {
@@ -162,6 +176,7 @@ fn upload_grants(stage: &Path) -> Result<serde_json::Value, BuildError> {
 }
 
 /// Bundle the source methods and file `handlers` that the web host calls. Account pages instantiate the graph per login.
+/// With `rust`, the sources that `app.ts` does not export are the Rust module's.
 pub fn bundle_app_sources(
     tools: &Tools,
     app: &Path,
@@ -172,6 +187,7 @@ pub fn bundle_app_sources(
     expected_sources: &[String],
     handlers: &[&str],
     account: bool,
+    rust: Option<RustBuild<'_>>,
     cache: Option<&mut AppBundleCache>,
     mut observe: impl FnMut(&Path),
 ) -> Result<Files, BuildError> {
@@ -192,16 +208,35 @@ pub fn bundle_app_sources(
             include_str!("web-http.d.ts"),
         )?;
     }
+    let mut own = expected_sources.to_vec();
+    let mut module = None;
+    if let Some(build) = rust {
+        let source = fs::read_to_string(snapshot.path().join("app.ts"))?;
+        let names;
+        (own, names) = own
+            .into_iter()
+            .partition(|name| check::export_offset(&source, name).is_some());
+        if !names.is_empty() {
+            if check::exports_all(&source) {
+                return Err(bundle_error(format!(
+                    "`export *` in app.ts hides whether {} is in TypeScript or in the Rust module. Export each source by name, as in export {{ {} }} from './sources'",
+                    names.join(", "),
+                    names[0]
+                )));
+            }
+            module = Some((build(&names)?, names));
+        }
+    }
     let req = BuildRequest {
         app_dir: app,
         entry_file: "app.ts",
         contract_dts: &types,
-        expected_sources,
+        expected_sources: &own,
         dep_root: None,
         grants: Default::default(),
         mode: BuildMode::Release,
     };
-    let sources = expected_sources.iter().map(String::as_str);
+    let sources = own.iter().map(String::as_str);
     let exports: Vec<_> = sources.chain(handlers.iter().copied()).collect();
     let pending = if let Some(cache) = cache {
         let key = BundleKey {
@@ -214,6 +249,7 @@ pub fn bundle_app_sources(
             types: types.clone(),
             exports: exports.iter().map(|name| name.to_string()).collect(),
             account,
+            rust: module.clone(),
         };
         if let Some((previous, files)) = cache.last.as_deref() {
             if *previous == key {
@@ -239,45 +275,73 @@ pub fn bundle_app_sources(
         .map(|key| serde_json::json!(key).to_string())
         .collect::<Vec<_>>()
         .join(",");
-    fs::write(
-        stage.join("__exact_entry.mjs"),
-        format!("export {{ {exports} }} from './app.ts'"),
-    )?;
+    let mut entry = format!("export {{ {exports} }} from './app.ts';\n");
+    if let Some((_, names)) = &module {
+        entry.push_str("import { run } from './__exact_rust.mjs';\n");
+        for (i, name) in names.iter().enumerate() {
+            let name = serde_json::json!(name);
+            entry.push_str(&format!(
+                "const rust{i} = (...args) => run({name}, args);\nexport {{ rust{i} as {name} }};\n"
+            ));
+        }
+    }
+    fs::write(stage.join("__exact_entry.mjs"), entry)?;
     let mut bundler = Command::new(tools.bundler());
-    if snapshot.work.storage || snapshot.work.runtime_http {
+    let http = snapshot.work.runtime_http || module.is_some();
+    if snapshot.work.storage || http {
         if app_id.is_empty() {
             let feature = if snapshot.work.storage {
                 "import.meta.storage"
-            } else {
+            } else if snapshot.work.runtime_http {
                 "exact:http"
+            } else {
+                "a Rust source"
             };
             return Err(bundle_error(format!("Set app.id before using {feature}")));
         }
         let database = serde_json::json!(format!("exact:app-files:{app_id}")).to_string();
-        let for_login = |source: &str| {
+        let select = |source: &str, mark: &str, keep: bool| {
             source
-                .split("/*login*/")
+                .split(mark)
                 .enumerate()
-                .filter_map(|(i, part)| (account || i % 2 == 0).then_some(part))
+                .filter_map(|(i, part)| (keep || i % 2 == 0).then_some(part))
                 .collect::<String>()
         };
+        let for_login = |source: &str| select(source, "/*login*/", account);
         let source = for_login(include_str!("web-storage.mjs"))
             .replace("__EXACT_DATABASE_NAME__", &database);
         fs::write(stage.join("__exact_storage.mjs"), source)?;
         if snapshot.work.storage {
             bundler.arg("--inject:./__exact_storage.mjs");
         }
-        if snapshot.work.runtime_http {
-            let source = for_login(include_str!("web-http.mjs")).replace(
+        if http {
+            let source = for_login(include_str!("web-http.mjs"));
+            let source = select(&source, "/*rust*/", module.is_some()).replace(
                 "__EXACT_UPLOAD_GRANTS__",
                 &upload_grants(&stage)?.to_string(),
             );
             fs::write(stage.join("__exact_http.mjs"), source)?;
             bundler.arg("--alias:exact:http=./__exact_http.mjs");
         }
+        if let Some((module, _)) = &module {
+            let source = for_login(include_str!("web-rust.mjs"))
+                .replace("__EXACT_RUST_SOURCES__", &module.types.to_string())
+                .replace(
+                    "__EXACT_RUST_INTEGRITY__",
+                    &serde_json::json!(format!("sha256-{}", module.digest)).to_string(),
+                )
+                .replace(
+                    "__EXACT_RUST_WORKER__",
+                    &serde_json::json!(include_str!("web-rust-worker.js")).to_string(),
+                );
+            fs::write(stage.join("__exact_rust.mjs"), source)?;
+        }
     }
     bundler.args(crate::define::setting_args(settings));
-    let files = emit(bundler, &stage, "__exact_entry.mjs", account, false)?;
+    let mut files = emit(bundler, &stage, "__exact_entry.mjs", account, false)?;
+    if let Some((module, _)) = module {
+        files.insert("exact-rust.wasm".into(), module.wasm);
+    }
     if let Some((cache, key)) = pending {
         cache.last = Some(Box::new((key, files.clone())));
         cache.builds += 1;
