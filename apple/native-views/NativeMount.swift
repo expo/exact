@@ -328,10 +328,15 @@ final class NativeMount {
     if let parent = attachment.parent, attachment.child.superview === parent {
       #if !os(macOS)
         // A module can clear its view in destroy(). Leave UIKit the last presented frame.
-        if keepingDisplay, let picture = attachment.child.snapshotView(afterScreenUpdates: false) {
-          picture.frame = attachment.child.frame
+        let child = attachment.child
+        if keepingDisplay, !child.isHidden, child.alpha > 0, !child.bounds.isEmpty,
+          let picture = child.snapshotView(afterScreenUpdates: false)
+        {
+          picture.frame = child.frame
+          picture.layer.zPosition = child.layer.zPosition
           picture.isUserInteractionEnabled = false
-          parent.addSubview(picture)
+          picture.accessibilityElementsHidden = true
+          parent.insertSubview(picture, belowSubview: child)
         }
       #endif
       attachment.child.removeFromSuperview()

@@ -1,7 +1,7 @@
 //! Width-invariant measurement lookup for plain text leaves.
 use super::CoreLeaf;
 use exact_core::{
-    layout_seam::{LayoutKind, Measurement, OwnedTextRun},
+    layout_seam::{LayoutKind, Measurement, OwnedTextRun, TextSource},
     style_ir::TypographyRows,
 };
 use exact_layout::{LayoutUnit, LeafFailure, LeafMetrics, MeasureLeaf};
@@ -70,6 +70,29 @@ impl CoreLeaf {
             && self.text.trim() == &*self.text
             && self.text.chars().all(expected))
         .then_some(m.width)
+    }
+
+    /// Whether no host breaks the text, so that its narrowest line is its only line: ASCII letters
+    /// and digits, in a style that breaks no word. CSS allows no break between them (UAX #14, LB23,
+    /// LB25 and LB28). Hosts differ in how letter spacing, a clamp and an ellipsis change that line.
+    /// The grid that stands in for a host breaks a word anywhere.
+    pub(super) fn is_one_word(&self, host: &TextSource, typo: Option<&TypographyRows>) -> bool {
+        let keeps_words = |t: &TypographyRows| {
+            const MANUAL: u8 = 2;
+            let mut t = *t;
+            if t.hyphens <= MANUAL {
+                t.hyphens = 0;
+            }
+            (t.decoration, t.text_transform, t.whitespace) = (0, 0, 0);
+            t.language = Default::default();
+            t == TypographyRows::default()
+        };
+        host.point_geometry()
+            && !self.font.is_markdown()
+            && self.font.text_overflow() == 0
+            && !self.text.is_empty()
+            && self.text.bytes().all(|b| b.is_ascii_alphanumeric())
+            && typo.is_none_or(keeps_words)
     }
 
     pub(super) fn cached_at_width(

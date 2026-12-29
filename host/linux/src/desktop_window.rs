@@ -38,6 +38,9 @@ struct Options {
     views: views::Registry,
     #[cfg(feature = "providers")]
     editors: Option<editor::Inbox>,
+    /// The first size of the window, if a program that embeds it chose one.
+    #[cfg(feature = "providers")]
+    size: Option<(i32, i32)>,
     #[cfg(feature = "commands")]
     member: Option<windows::Member>,
     #[cfg(feature = "origin")]

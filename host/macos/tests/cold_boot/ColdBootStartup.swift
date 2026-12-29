@@ -107,6 +107,7 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
 @MainActor func addMacListDelete(to menu: NSMenu) {}
 @MainActor func addMacPlainPaste(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
+@MainActor func finishMacStreams() {}
 @MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
   -> NSApplication.TerminateReply
 {
