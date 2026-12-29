@@ -39,7 +39,7 @@ extension ExactMacAppDelegate {
         context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
       NSApp.postEvent(event, atStart: false)
       if let next = NSApp.nextEvent(
-        matching: kind == .leftMouseDown ? .leftMouseDown : .leftMouseUp, until: .distantPast,
+        matching: NSEvent.EventTypeMask(rawValue: 1 << kind.rawValue), until: .distantPast,
         inMode: .eventTracking, dequeue: true)
       {
         NSApp.sendEvent(next)
@@ -224,9 +224,32 @@ extension ExactMacAppDelegate {
     tab(to: tile, back: true)
     if !fadedByFocus(tile, 0.5) { failures.append("no focus on the tile going back") }
     guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("lost hover on blur") }
+    host.updateHover(nil)
+    window.resignKey()
+    if tile.layer?.animation(forKey: fade) != nil {
+      failures.append("inactive window kept focus paint")
+    }
+    window.becomeKey()
+    if !fadedByFocus(tile, 0.5) { failures.append("key window lost focus paint") }
+    send(.otherMouseDown, tile)
+    send(.otherMouseUp, tile)
+    if tile.layer?.animation(forKey: fade) != nil {
+      failures.append("middle click kept focus paint")
+    }
     tab(to: card, back: true)
     guard hoverColour() == yellow else { fatalError("missing focus on Shift-Tab") }
-    host.updateHover(nil)
+    card.isHidden = true
+    refreshHoverLook(host)
+    if hoverColour() != nil { failures.append("the hidden card still draws its focus colour") }
+    // AppKit can accept the keyboard target after its view has been hidden.
+    precondition(window.makeFirstResponder(card))
+    macKeyboardLook(host, card)
+    card.isHidden = false
+    refreshHoverLook(host)
+    if hoverColour() != nil { failures.append("hidden card kept focus paint") }
+    precondition(window.makeFirstResponder(host))
+    tab(to: card)
+    precondition(hoverColour() == yellow)
     // AppKit can keep the same responder while the control is disabled.
     let toggle = (view("toggle") as! SceneBoxView).nodeId
     for disabled in [true, false] {
@@ -243,7 +266,7 @@ extension ExactMacAppDelegate {
     checkPose()
     guard hoverColour() == yellow else { fatalError("missing focus before press") }
     send(.leftMouseDown, card)
-    guard macKeyLookID(host) == nil else { fatalError("mouse down kept the keyboard look") }
+    guard !hasKeyboardLook(card) else { fatalError("mouse down kept the keyboard look") }
     if hoverValue("transform") != nil || hoverValue("opacity") != nil {
       failures.append("hover hid press pose")
     }
@@ -418,12 +441,24 @@ extension ExactMacAppDelegate {
     let start = view("start")
     let end = view("end")
     let panel = start.window!
+    let dialog = dialogs.stack.last!.node
     precondition(panel.makeFirstResponder(start))
     tab(to: end)
     if !fadedByFocus(end, 0.7) { failures.append("popover Tab") }
     tab(to: start, back: true)
     if !fadedByFocus(start, 0.6) { failures.append("popover Shift-Tab") }
     // Tab back in the document while the manual popover is still open.
+    precondition(window.makeFirstResponder(card))
+    tab(to: tile)
+    precondition(fadedByFocus(tile, 0.5) && macInputWindow(host) === panel)
+    let tileID = tile.nodeId
+    for inert in [true, false] {
+      precondition(host.performAccessiblePress(toggle))
+      until("tile availability") { host.snapshot?.inert(tileID) == inert }
+      if tile.layer?.animation(forKey: fade) != nil {
+        failures.append("tile kept focus paint beside a popover, inert=\(inert)")
+      }
+    }
     let row = view("row")
     precondition(window.makeFirstResponder(next))
     tab(to: row)
@@ -438,6 +473,18 @@ extension ExactMacAppDelegate {
     }
     precondition(host.performAccessiblePress((view("done") as! SceneBoxView).nodeId))
     until("closed popover") { macInputWindow(host) === window }
+
+    // A sheet can keep a different first responder from its document.
+    precondition(window.makeFirstResponder(tile))
+    tab(to: card, back: true)
+    precondition(hoverColour() == yellow)
+    dialogs.showDialog(dialog, invoker: nil, modal: true)
+    until("sheet") { window.attachedSheet != nil }
+    window.appearance = NSAppearance(named: .darkAqua)
+    if hoverColour() == yellow { failures.append("stale focus colour behind a sheet") }
+    window.appearance = NSAppearance(named: .aqua)
+    dialogs.dismissDialog(dialog, notifyClose: true)
+    until("closed sheet") { window.attachedSheet == nil }
 
     // The innermost control decides about a cue, when the button goes down.
     func cues(_ name: String, _ expected: [NSHapticFeedbackManager.FeedbackPattern]) {

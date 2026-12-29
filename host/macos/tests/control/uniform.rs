@@ -205,11 +205,14 @@ component Page:
         text "█" font-size=40 line-height=1 font-family="monospace"
       row testId="shy" width=100 height=100 margin-top=20 style=shy:
         box width=100 height=100 background-color="#00ff00"
-      view testId="tile" tabindex=0 width=100 height=40 background-color="#ffffff":
+      view testId="tile" tabindex=0 inert=on width=100 height=40 background-color="#ffffff":
         :focus-visible:
           background-color="#000000"
           opacity=0.5
       box width=100 height=40 background-color="#000000" opacity=0.5
+      button "Panel" testId="open" popovertarget="panel"
+      column id="panel" popover="manual" width=180 height=80:
+        button "Mute" testId="mute" press=flip
 "##;
     let app = tempfile::tempdir().unwrap();
     let id = json!({"id": "com.example.states", "name": "States"});

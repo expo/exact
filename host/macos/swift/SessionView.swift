@@ -264,8 +264,8 @@ final class SessionView: SessionViewBase {
       return event
     }
     pendingContextMenu = nil
+    macPointerLook(self, event)
     if event.type == .leftMouseDown || event.type == .rightMouseDown {
-      macPointerLook(self, event)
       mountMacTexts(self, under: event)
     }
     if event.type == .leftMouseDown { cueMacPress(self, event) }

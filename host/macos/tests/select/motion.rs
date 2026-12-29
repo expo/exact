@@ -305,6 +305,11 @@ fn a_focus_look_needs_no_pointer_tracking_or_focus_events() {
         );
         assert_eq!(header.contains("exact_snapshot_focus_look"), paints);
         assert_eq!(links.contains("exact_snapshot_focus_look"), paints);
+        let mask = links
+            .lines()
+            .find(|line| line.starts_with("let macInputEvents:"))
+            .unwrap();
+        assert_eq!(mask.contains(".otherMouseDown"), paints);
         let hover = look.starts_with(":hover:");
         assert_eq!(selected.hover, hover);
         assert_eq!(

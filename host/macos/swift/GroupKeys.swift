@@ -274,7 +274,7 @@ private struct MacGroupStop: Hashable {
     let shown = view.map { $0.visibleRect.intersects($0.bounds) } ?? false
     return Held(
       stop: stop, near: group.near(stop), view: view, shown: shown,
-      keyboard: macKeyLookID(host) == id)
+      keyboard: hasKeyboardLook(view))
   }
 
   /// Gives the focus to the nearest control that is left, unless something else took it.

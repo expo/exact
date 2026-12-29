@@ -8,7 +8,7 @@
 
 @MainActor func hoverPress(_ host: SessionView, _ id: UInt32, _ flags: UInt32) {
   let over = macLookPath(host).contains { $0.node == id }
-  if over || macKeyLookID(host) == id {
+  if over || hasKeyboardLook(host.views[id]) {
     drawHover(host, id, over, flags)
   }
 }
@@ -38,9 +38,7 @@
 @MainActor func refreshHoverLook(_ host: SessionView) {
   guard let scene = host.snapshot else { return }
   let path = macLookPath(host)
-  if let id = macKeyLookID(host), !path.contains(where: { $0.node == id }) {
-    drawHover(host, id, false)
-  }
+  refreshFocusLooks(host, path)
   for target in path {
     let id = target.node
     drawHover(host, id, scene.node(id)?.generation == target.generation)
@@ -83,3 +81,4 @@ func hasHoverLook(_ scene: Snapshot, _ node: ExactSceneNode) -> Bool {
 @MainActor private func heldPress<T>(_: T, _: Bool, _: Snapshot) -> ExactScenePressFeedback? { nil }
 
 @MainActor private func applyFocusLook<T>(_: T, _: NSView, _: inout ExactSceneHoverFeedback?) {}
+@MainActor private func refreshFocusLooks<T>(_: T, _: [ExactSceneTarget]) {}

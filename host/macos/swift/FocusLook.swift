@@ -9,21 +9,45 @@
   box.showKeyboardLook(host)
 }
 
-@MainActor private enum KeyboardLook {
+// AppKit keeps the first responder when its window gives up the keyboard.
+@MainActor private final class KeyboardLook: NSObject {
   static let key = unsafeBitCast(KeyboardLook.self, to: UnsafeRawPointer.self)
+  let generation: UInt32
+  private weak var box: SceneBoxView?
+  private(set) var visible = true
+
+  init(_ box: SceneBoxView, _ generation: UInt32) {
+    self.box = box
+    self.generation = generation
+    super.init()
+    for name in [NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification] {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(keyChanged), name: name, object: box.window)
+    }
+  }
+
+  deinit { NotificationCenter.default.removeObserver(self) }
+
+  @objc private func keyChanged(_ note: Notification) {
+    let active = note.name == NSWindow.didBecomeKeyNotification
+    guard visible != active, let box, let host = box.enclosingSessionView() else { return }
+    visible = active
+    redrawMacLook(host, box.nodeId)
+  }
 }
 
 extension SceneBoxView {
-  fileprivate var keyGeneration: UInt32? {
-    get { objc_getAssociatedObject(self, KeyboardLook.key) as? UInt32 }
+  fileprivate var keyboardLook: KeyboardLook? {
+    get { objc_getAssociatedObject(self, KeyboardLook.key) as? KeyboardLook }
     set {
       objc_setAssociatedObject(self, KeyboardLook.key, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
   }
 
   fileprivate func showKeyboardLook(_ host: SessionView) {
-    guard let node = host.snapshot?.node(nodeId), keyGeneration != node.generation else { return }
-    keyGeneration = node.generation
+    guard let node = host.snapshot?.node(nodeId), keyboardLook?.generation != node.generation
+    else { return }
+    keyboardLook = KeyboardLook(self, node.generation)
     redrawMacLook(host, nodeId)
   }
 
@@ -44,8 +68,8 @@ extension SceneBoxView {
   }
 
   fileprivate func clearKeyboardLook() {
-    guard keyGeneration != nil else { return }
-    keyGeneration = nil
+    guard keyboardLook != nil else { return }
+    keyboardLook = nil
     if let host = enclosingSessionView() { redrawMacLook(host, nodeId) }
   }
 }
@@ -55,6 +79,10 @@ extension SceneBoxView {
 }
 
 @MainActor func macPointerLook(_ host: SessionView, _ event: NSEvent) {
+  switch event.type {
+  case .leftMouseDown, .rightMouseDown, .otherMouseDown: break
+  default: return
+  }
   // A manual popover leaves its document open to clicks.
   let window = event.window ?? NSApp.window(withWindowNumber: event.windowNumber)
   guard let box = window?.firstResponder as? SceneBoxView, host.views[box.nodeId] === box else {
@@ -63,10 +91,21 @@ extension SceneBoxView {
   box.clearKeyboardLook()
 }
 
-@MainActor func macKeyLookID(_ host: SessionView) -> UInt32? {
-  guard let box = macInputWindow(host)?.firstResponder as? SceneBoxView, box.keyGeneration != nil
-  else { return nil }
-  return box.nodeId
+@MainActor func hasKeyboardLook(_ view: NSView?) -> Bool {
+  (view as? SceneBoxView)?.keyboardLook != nil
+}
+
+@MainActor func refreshFocusLooks(_ host: SessionView, _ path: [ExactSceneTarget]) {
+  // A popover can report its document’s responder. Paint it only in its own window.
+  func refresh(_ window: NSWindow?) {
+    guard let box = window?.firstResponder as? SceneBoxView, box.window === window,
+      box.keyboardLook != nil,
+      host.views[box.nodeId] === box, !path.contains(where: { $0.node == box.nodeId })
+    else { return }
+    drawHover(host, box.nodeId, false)
+  }
+  refresh(host.window)
+  eachMacPresentationWindow(host, refresh)
 }
 
 @MainActor func applyFocusLook(
@@ -76,14 +115,16 @@ extension SceneBoxView {
   let id = box.nodeId
   var paint = row ?? ExactSceneHoverFeedback()
   var flags: UInt32 = 0
-  if let generation = box.keyGeneration {
-    if let node = scene.node(id), node.generation == generation,
+  if let look = box.keyboardLook {
+    if let node = scene.node(id), node.generation == look.generation,
       node.flags & SceneFlag.disabled == 0, !scene.inert(id), !box.isHiddenOrHasHiddenAncestor
     {
-      flags = exact_snapshot_focus_look(scene.raw, id, &paint)
-      if flags != 0 { row = paint }
+      if look.visible {
+        flags = exact_snapshot_focus_look(scene.raw, id, &paint)
+        if flags != 0 { row = paint }
+      }
     } else {
-      box.keyGeneration = nil
+      box.keyboardLook = nil
     }
   }
   turnMacUniform(host, keyed: id, flags != 0, flags & 2 != 0)
