@@ -2902,7 +2902,11 @@ body is empty if the app gave none. The other three strings are `e.action`
 and `e.reply`, both empty on show, and `e.data`, the reminder’s data as JSON
 or `"{}"` if it has none. On iOS and macOS, build a standalone app. The
 action runs when the notification center chooses to present the reminder
-in front. The system can still silence a banner. On the web it runs when the browser
+in front. The system can still silence a banner. We verified a live banner on
+the iOS simulator. On macOS we tested the adapter with a substitute notification
+center because the test app lacked permission to show a banner.
+
+On the web the action runs when the browser
 [shows the notification](https://developer.mozilla.org/en-US/docs/Web/API/Notification/show_event)
 and the page is visible. It does not run for a reminder that appears while the
 page is hidden, for one that another page or an earlier load of this page

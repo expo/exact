@@ -146,12 +146,27 @@ func lasting(_ checks: Checks) async {
   checks.that(
     shows == [["id": "fast", "title": "t", "body": "", "action": "", "reply": "", "data": "{}"]],
     "a timed reminder lost its owner or payload")
-  await a.destroy().value
+  let ending = a.destroy()
+  send?()
+  checks.that(shows.count == 1, "a show reached a session during teardown")
+  await ending.value
   send?()
   checks.that(shows.count == 1, "a closed session heard its reminder")
   checks.that(center.delegate === prior, "a window without a tap handler kept the delegate")
   checks.that(
     center.pendingIds == ["exact.app.fast"], "a reminder with a time left with its session")
+
+  let replacement = open(1, center)
+  var heard = false
+  replacement.listen { _ in heard = true }
+  let next = center.delegate as! ExactNotificationsCenterRouter
+  next.show(posted, remote: false, options: .banner)?()
+  checks.that(!heard, "a reused session number inherited the previous reminder")
+  try? await schedule(replacement, 1, at: soon * 1000)
+  let own = center.lock.withLock { center.pending["exact.app.fast"]! }
+  next.show(own, remote: false, options: .banner)?()
+  checks.that(heard, "the replacement session missed its own reminder")
+  await replacement.destroy().value
 
   let b = open(2, center)
   try? await schedule(b, 2, daily: "08:30")

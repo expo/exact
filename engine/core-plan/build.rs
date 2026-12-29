@@ -417,7 +417,8 @@ fn main() {
     }
     writeln!(
         out,
-        "pub const EMITTED: &[(&str, &str, u32, bool, bool)] = &{emitted:?};"
+        "#[cfg(any(not(exact_core_product), feature = \"app-modules\"))]\n\
+         pub const EMITTED: &[(&str, &str, u32, bool, bool)] = &{emitted:?};"
     )
     .unwrap();
     // Only names are needed at admission. The links already carry each column's values.

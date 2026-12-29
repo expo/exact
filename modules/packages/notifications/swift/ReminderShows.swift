@@ -23,11 +23,12 @@ private final class ReminderListener: Sendable {
   }
 }
 
-@MainActor private final class ReminderListeners {
-  private static let key = unsafeBitCast(ReminderListeners.self, to: UnsafeRawPointer.self)
+// The router lock protects the table, including removal from a nonisolated destroy().
+private final class ReminderListeners {
   var sessions: [String: ReminderListener] = [:]
 
   static func of(_ router: ExactNotificationsCenterRouter) -> ReminderListeners {
+    let key = unsafeBitCast(Self.self, to: UnsafeRawPointer.self)
     if let listeners = objc_getAssociatedObject(router, key) as? ReminderListeners {
       return listeners
     }
@@ -47,21 +48,23 @@ private final class ReminderListener: Sendable {
 @MainActor func startListening(
   _ module: ExactNotificationsModule, _ session: ExactNotificationsSession
 ) {
-  guard let listener = ReminderListener[module] else { return }
-  session.listen(listener.receive)
+  // A launch call can post before the first window adopts the module.
+  session.listen { [weak module] bytes in
+    if let module { ReminderListener[module]?.receive(bytes) }
+  }
 }
 
 extension ExactNotificationsSession {
   @MainActor func listen(_ receive: @escaping @MainActor @Sendable (Data) -> Void) {
     let listener = ReminderListener(receive)
     ReminderListener[self] = listener
-    ReminderListeners.of(router).sessions[listener.key] = listener
+    router.lock.withLock { ReminderListeners.of(router).sessions[listener.key] = listener }
   }
 }
 
-@MainActor func stopListening(_ session: ExactNotificationsSession) {
+func stopListening(_ session: ExactNotificationsSession) {
   guard let listener = ReminderListener[session] else { return }
-  ReminderListeners.of(session.router).sessions[listener.key] = nil
+  session.router.lock.withLock { ReminderListeners.of(session.router).sessions[listener.key] = nil }
   ReminderListener[session] = nil
 }
 
@@ -98,6 +101,9 @@ extension ExactNotificationsCenterRouter {
       "action": "", "reply": "", "data": "{}",
     ]
     guard let bytes = try? JSONEncoder().encode(fields) else { return nil }
-    return { ReminderListeners.of(self).sessions[key]?.receive(bytes) }
+    return {
+      let listener = self.lock.withLock { ReminderListeners.of(self).sessions[key] }
+      listener?.receive(bytes)
+    }
   }
 }
