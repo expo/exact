@@ -312,6 +312,16 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             Action::RequestClose => self.request_desktop_close(),
+            Action::Key(_, focus, key, answer) => {
+                let node = focus.map(|(node, _)| node);
+                let secure = node
+                    .and_then(|id| self.companion().node(id))
+                    .is_some_and(|m| m.secure);
+                let prevented = !secure
+                    && self.dispatch_key(node, &key.name, key.held, key.repeat, key.locks)?;
+                let _ = answer.send(prevented);
+                Ok(())
+            }
             #[cfg(feature = "activities")]
             Action::Activity(event) => {
                 if let Some(service) = self.activities.as_mut() {
