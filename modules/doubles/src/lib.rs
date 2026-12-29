@@ -7,7 +7,10 @@ mod qualify;
 #[cfg(test)]
 mod tests;
 
-pub use qualify::{qualify_double, qualify_sessions, QualifiedDouble, RecordedCall};
+pub use qualify::{
+    qualify_double, qualify_double_with_views, qualify_sessions, qualify_sessions_with_views,
+    QualifiedDouble, RecordedCall, RecordedMount,
+};
 
 use exact_engine_api::{DurableCompletion, DurableFailure, DurableFailureKind, Recovery};
 use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId};
@@ -942,17 +945,36 @@ pub struct ProtocolCoverage {
 }
 
 impl ProtocolCoverage {
-    /// `reached` maps each package in scope to the operations that the app calls. A package
-    /// is modeled when a qualified double covers all of them.
+    /// A single double must cover every call and compiled view tag in the package.
     pub fn evaluate(
         reached: &BTreeMap<String, BTreeSet<String>>,
         modeled: &[QualifiedDouble],
+    ) -> Self {
+        Self::evaluate_if(reached, modeled, |_| true)
+    }
+
+    /// A mount from a different target or an earlier declaration cannot cover this app.
+    pub fn evaluate_for_app(
+        reached: &BTreeMap<String, BTreeSet<String>>,
+        modeled: &[QualifiedDouble],
+        app: &std::path::Path,
+        platform: Option<&str>,
+    ) -> Self {
+        Self::evaluate_if(reached, modeled, |double| double.matches_app(app, platform))
+    }
+
+    fn evaluate_if(
+        reached: &BTreeMap<String, BTreeSet<String>>,
+        modeled: &[QualifiedDouble],
+        applicable: impl Fn(&QualifiedDouble) -> bool,
     ) -> Self {
         let mut assumptions = Vec::new();
         let mut unmodeled_packages = Vec::new();
         for (package, operations) in reached {
             let double = modeled.iter().find(|double| {
-                double.package_id() == package && operations.iter().all(|op| double.covers(op))
+                double.package_id() == package
+                    && operations.iter().all(|op| double.covers(op))
+                    && applicable(double)
             });
             match double {
                 Some(double) => assumptions.push(double.assumption.clone()),

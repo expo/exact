@@ -2,7 +2,7 @@
 use crate::{compare_door_traces, L1Reducer, L1SessionHost, ProtocolAssumption};
 use exact_module_door::lease::HostCoordinatorRegistry;
 use exact_module_door::{Binding, CallOrigin, ModuleDoor};
-use exact_module_schema::ModuleSchema;
+use exact_module_schema::{digest::target_schema_digest, local, ModuleKind, ModuleSchema, Target};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,12 +14,20 @@ pub struct RecordedCall {
     pub reply: Result<Json, String>,
 }
 
-/// A double that answered a recorded fixture's calls as the fixture did. Only a replay
-/// through [`qualify_double`] or [`qualify_sessions`] can produce one.
+/// Properties sent to a passive view and independently recorded at its native mount.
+#[derive(Clone, Debug)]
+pub struct RecordedMount {
+    pub view: String,
+    pub sent: BTreeMap<String, Json>,
+    pub received: BTreeMap<String, Json>,
+}
+
+/// A double that matched the recorded calls or mounts of its package.
 #[derive(Clone, Debug)]
 pub struct QualifiedDouble {
     pub(crate) assumption: ProtocolAssumption,
     operations: BTreeSet<String>,
+    mounts: Option<Box<MountedSlices>>,
 }
 
 impl QualifiedDouble {
@@ -27,7 +35,22 @@ impl QualifiedDouble {
         &self.assumption.package_id
     }
 
-    /// Whether the fixture showed this operation's success and its refusal.
+    pub(crate) fn matches_app(&self, app: &std::path::Path, platform: Option<&str>) -> bool {
+        let Some(mounts) = &self.mounts else {
+            return true;
+        };
+        if platform.is_some_and(|name| name != mounts.target.as_str()) {
+            return false;
+        }
+        local::load(app, self.package_id(), mounts.target).is_ok_and(|schema| {
+            mounts.digests.iter().all(|(slice, digest)| {
+                target_schema_digest(&schema, &mounts.provider, slice, mounts.target)
+                    .is_ok_and(|current| current == *digest)
+            })
+        })
+    }
+
+    /// Whether the fixture covered the operation or compiled view tag.
     pub fn covers(&self, operation: &str) -> bool {
         self.operations.contains(operation)
     }
@@ -44,7 +67,22 @@ pub fn qualify_double<R: L1Reducer>(
     fixture: &[RecordedCall],
     open: impl Fn(Binding) -> ModuleDoor,
 ) -> Result<QualifiedDouble, String> {
-    qualify_sessions(schema, provider, reducer, &[fixture], open)
+    qualify_double_with_views(schema, provider, reducer, fixture, &[], open)
+}
+
+/// Checks calls as [`qualify_double`] does. For mounts, `open` must bind the double
+/// and fixture to the same provider and target. Compare each declared property with
+/// what the provider received. This covers only the mount of a local view without
+/// a slot, commands, events or grants. It says nothing about rendered pixels.
+pub fn qualify_double_with_views<R: L1Reducer>(
+    schema: &ModuleSchema,
+    provider: &str,
+    reducer: R,
+    fixture: &[RecordedCall],
+    mounts: &[RecordedMount],
+    open: impl Fn(Binding) -> ModuleDoor,
+) -> Result<QualifiedDouble, String> {
+    qualify_sessions_with_views(schema, provider, reducer, &[fixture], mounts, open)
 }
 
 /// Replay independent recordings of one reducer on one target. Each starts at the
@@ -53,13 +91,28 @@ pub fn qualify_double<R: L1Reducer>(
 pub fn qualify_sessions<R: L1Reducer>(
     schema: &ModuleSchema,
     provider: &str,
+    reducer: R,
+    sessions: &[&[RecordedCall]],
+    open: impl Fn(Binding) -> ModuleDoor,
+) -> Result<QualifiedDouble, String> {
+    qualify_sessions_with_views(schema, provider, reducer, sessions, &[], open)
+}
+
+/// Check independent call recordings and passive mounts together. The first
+/// session supplies the doors for the mounts. All sessions share one target.
+pub fn qualify_sessions_with_views<R: L1Reducer>(
+    schema: &ModuleSchema,
+    provider: &str,
     mut reducer: R,
     sessions: &[&[RecordedCall]],
+    mounts: &[RecordedMount],
     open: impl Fn(Binding) -> ModuleDoor,
 ) -> Result<QualifiedDouble, String> {
     let package = &schema.package_id;
     let mut evidence = Evidence::default();
     let mut target = None;
+    let mut operations = BTreeSet::new();
+    let mut mounted = None;
     for (index, fixture) in sessions.iter().enumerate() {
         let double = open(Binding::Double);
         let reference = open(Binding::Fixture);
@@ -75,6 +128,16 @@ pub fn qualify_sessions<R: L1Reducer>(
                 ));
             }
         }
+        if index == 0 && !mounts.is_empty() {
+            mounted = Some(Box::new(MountedSlices::qualify(
+                schema,
+                provider,
+                mounts,
+                &double,
+                &reference,
+                &mut operations,
+            )?));
+        }
         let mut host = L1SessionHost::new(package, provider, Binding::Double, reducer);
         replay(schema, &mut host, fixture, double, reference, &mut evidence).map_err(|why| {
             if sessions.len() == 1 {
@@ -86,11 +149,12 @@ pub fn qualify_sessions<R: L1Reducer>(
         reducer = host.reducer;
     }
     let Evidence { succeeded, refused } = evidence;
-    let operations: BTreeSet<String> = (schema.operations.iter())
-        .filter(|op| succeeded.contains(&*op.name))
-        .filter(|op| op.errors.is_empty() || refused.contains(&*op.name))
-        .map(|op| op.name.clone())
-        .collect();
+    operations.extend(
+        (schema.operations.iter())
+            .filter(|op| succeeded.contains(&*op.name))
+            .filter(|op| op.errors.is_empty() || refused.contains(&*op.name))
+            .map(|op| op.name.clone()),
+    );
     if operations.is_empty() {
         return Err(format!(
             "the fixture of `{package}` has no operation with both a success and a refusal"
@@ -103,6 +167,7 @@ pub fn qualify_sessions<R: L1Reducer>(
             binding: Binding::Double,
         },
         operations,
+        mounts: mounted,
     })
 }
 
@@ -181,4 +246,88 @@ fn replay<'a, R: L1Reducer>(
         };
     }
     compare_door_traces(double_door.trace(), fixture_door.trace())
+}
+
+// Local modules share a version number. A tag can survive a change to its protocol.
+#[derive(Clone, Debug)]
+struct MountedSlices {
+    target: Target,
+    provider: String,
+    digests: BTreeMap<String, String>,
+}
+
+impl MountedSlices {
+    fn qualify(
+        schema: &ModuleSchema,
+        provider: &str,
+        mounts: &[RecordedMount],
+        double: &ModuleDoor,
+        fixture: &ModuleDoor,
+        operations: &mut BTreeSet<String>,
+    ) -> Result<Self, String> {
+        let package = &schema.package_id;
+        if schema.kind != ModuleKind::AppLocal {
+            return Err(format!(
+                "expected a local module for recorded mounts of `{package}`"
+            ));
+        }
+        let target = fixture.target;
+        let mut digests = BTreeMap::new();
+        for mount in mounts {
+            let name = &mount.view;
+            let view = schema
+                .views
+                .iter()
+                .find(|v| v.name == *name)
+                .ok_or_else(|| format!("unknown view `{name}` in `{package}`"))?;
+            let slice = &view.slice;
+            if view.slot
+                || !view.commands.is_empty()
+                || !view.events.is_empty()
+                || !view.grants.is_empty()
+                || schema.slice(slice).is_none_or(|s| !s.grants.is_empty())
+            {
+                return Err(format!("a mount alone cannot qualify `{name}`"));
+            }
+            if !digests.contains_key(slice) {
+                for (door, binding) in [(double, Binding::Double), (fixture, Binding::Fixture)] {
+                    let bound = door
+                        .binding_of(package)
+                        .is_some_and(|b| b.provider == provider && b.binding == binding);
+                    if door.target != target
+                        || !bound
+                        || !door
+                            .availability(package, slice, &BTreeMap::new())
+                            .is_callable()
+                    {
+                        return Err(format!(
+                            "bind `{package}` to {binding:?} on {} with `{slice}` available",
+                            target.as_str()
+                        ));
+                    }
+                }
+                digests.insert(
+                    slice.clone(),
+                    target_schema_digest(schema, provider, slice, target)?,
+                );
+            }
+            if mount.sent != mount.received || mount.sent.len() != view.props.len() {
+                return Err(format!("incomplete or mismatched properties for `{name}`"));
+            }
+            for prop in &view.props {
+                let value = mount
+                    .received
+                    .get(&prop.name)
+                    .ok_or_else(|| format!("missing property `{name}.{}`", prop.name))?;
+                exact_module_door::validate_json_value(schema, &prop.name, &prop.ty, value)
+                    .map_err(|e| format!("invalid property `{name}.{}`: {e:?}", prop.name))?;
+            }
+            operations.insert(local::view_tag(package, name));
+        }
+        Ok(Self {
+            target,
+            provider: provider.into(),
+            digests,
+        })
+    }
 }

@@ -577,7 +577,7 @@ The key includes `margin_origin`, the block coordinate before the adjoining marg
 
 ### 2.3 The environment
 
-`EnvRevision` covers the region's safe area, viewport segments, title-bar area, text scale, root font size, border scale, terminal cell rules and control fonts (`kernel/src/style/env.rs`), as one revision per region. Viewport units and media queries resolve during style recalculation and give the boxes that use them a new epoch, so a viewport change does not change every space (LLP 1177.018 §3.1 item 4). The font catalogue's revision is not in the environment; it reaches the boxes that shaped text through epochs (§5.4).
+`EnvRevision` covers the region's safe area, viewport segments, title-bar area, text scale, root font size, border scale, terminal cell rules and control fonts (`kernel/src/style/env.rs`), as one revision per region. A revision only counts up: a box can keep sizes made in an earlier environment, and an edit there does not correct them. Viewport units and media queries resolve during style recalculation and give the boxes that use them a new epoch, so a viewport change does not change every space (LLP 1177.018 §3.1 item 4). The font catalogue's revision is not in the environment; it reaches the boxes that shaped text through epochs (§5.4).
 
 ## 3. Resumable jobs (E3)
 

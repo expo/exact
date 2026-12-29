@@ -761,6 +761,8 @@ impl<
         let mut _resume = None;
         for turn in 0..64 {
             self.drain_input();
+            #[cfg(feature = "picture-cache")]
+            self.observe_picture_account()?;
             // This display never replays old turns. Each can hold a whole field.
             self.engine.forget_turns(self.engine.next_turn_index());
             let mut calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
@@ -873,6 +875,10 @@ impl<
                     item.headers.truncate(item.headers.len() - 2);
                 }
                 let limit = self.engine.request_limit(&item.capability);
+                #[cfg(feature = "picture-cache")]
+                if self.submit_cached_picture(&item, limit) {
+                    continue;
+                }
                 let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
@@ -1080,12 +1086,6 @@ impl<
             return;
         }
         self.calls.call(&call.source, args, answer);
-    }
-
-    /// How many pictures of declared sources the resources hold.
-    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    pub fn pictures_held(&self) -> usize {
-        self.http.pictures().map_or(0, |pictures| pictures.count())
     }
 
     /// Call `wake` whenever something arrives for the session from another thread: the
