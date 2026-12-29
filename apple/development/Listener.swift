@@ -194,10 +194,16 @@ final class HostListener {
       act(record)
     }
   }
-  // One connection carries one length-prefixed save.
+  // One connection carries one length-prefixed save. An empty one asks for the page that the app
+  // shows, where `exact dev` starts it again.
   private func receiveEdit() {
     guard buffer.count >= 4 else { return }
     let length = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+    if length == 0, buffer.count == 4 {
+      let url = host.session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
+      send(["url": url])
+      return disconnect()
+    }
     guard length > 0, buffer.count <= length + 4 else {
       disconnect()
       return
@@ -212,17 +218,17 @@ final class HostListener {
           state, host.session, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
       }
       guard accepted else {
-        send(["applied": false])
+        send(["applied": false, "reason": host.sessionError()])
         return disconnect()
       }
       let frame = OpenPresentation()
       host.takeOpening(frame)
       settled { [self] in
         guard connection == receivedOn else { return }
-        if case .presented? = frame.end {
-          send(["applied": true])
-        } else {
-          send(["applied": false])
+        switch frame.end {
+        case .presented?: send(["applied": true])
+        case .refused(let reason)?: send(["applied": false, "reason": reason])
+        case nil: send(["applied": false])
         }
         disconnect()
       }

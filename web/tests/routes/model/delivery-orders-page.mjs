@@ -297,7 +297,7 @@ export function orderedPage(site, seed) {
     document.getElementById = id => root.querySelector('[data-testid='+id+']');
     document.currentScript = { parentNode: root, parentElement: root, replaceWith() {}, remove() {} };
     const context = vm.createContext({
-      document, location, history, navigation, console, crypto, URL, AbortController, DOMException, structuredClone,
+      document, location, history, navigation, console, crypto, URL, AbortController, DOMException, structuredClone, queueMicrotask,
       Element: RouteNode, CSS: routeCSS, matchMedia: routeMedia,
       performance: {now: () => time},
       setTimeout(run, delay = 0, ...args) {
@@ -411,6 +411,7 @@ export function orderedPage(site, seed) {
     return 'delivered';
   }
   return {
+    click,
     async cold() {
       b.entries.push({key:'k'+b.keys++, id:b.keys, url:'/'});
       b.at = 0;

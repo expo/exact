@@ -948,7 +948,7 @@ headers=new Headers();\n\
 for(const [name,value] of req.headers){\n\
 const lower=name.toLowerCase();\n\
 if($FH.test(lower)||($MO.test(lower)&&value.split(',').some(v=>$FM.test(v.trim().toUpperCase())))){replies.give(token,{ok:false,reason:'The browser forbids the `'+name+'` request header'});return;}\n\
-try{headers.append(name,value);}catch{replies.give(token,{ok:false,reason:'Invalid request header `'+name+'`'});return;}\n\
+try{if(/[\\0-\\x08\\n-\\x1f\\x7f]/.test(value))throw 0;headers.append(name,value);}catch{replies.give(token,{ok:false,reason:'Invalid request header `'+name+'`'});return;}\n\
 }\n\
 }\n\
 const key=token.opening+':'+token.request,ac=new AbortController();\n\

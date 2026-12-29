@@ -210,8 +210,6 @@ pub struct Sites {
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
-    /// First list whose menu takes its keys.
-    pub list_menu: Option<Span>,
     /// First dialog bound to an item.
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
@@ -308,6 +306,8 @@ pub struct Sites {
     pub magic_tap: Option<Span>,
     /// First button designated for accessibility Escape.
     pub escape_action: Option<Span>,
+    /// First button that turns a page for continuous reading.
+    pub page_next: Option<Span>,
     /// First list offering a VoiceOver rotor.
     pub list_rotors: Option<Span>,
     /// First button with other spoken names.

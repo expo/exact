@@ -1306,3 +1306,35 @@ fn mounted_scroll_keeps_gutters_across_kind_changes() {
     driver.set_kind(id, LayoutKind::Container).unwrap();
     assert_eq!(driver.scroll_gutters(id), [34, 0]);
 }
+
+#[test]
+fn grouped_section_fonts_keep_the_host_paragraph_with_an_inline_shaper() {
+    use exact_core::style_ir::TITLE_FAMILY;
+    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
+    let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(2)).unwrap();
+    let driver = (driver as Box<dyn core::any::Any>)
+        .downcast::<CoreLayoutDriver>()
+        .unwrap();
+    for family in [
+        0,
+        8,
+        TITLE_FAMILY - 3,
+        TITLE_FAMILY - 2,
+        TITLE_FAMILY - 1,
+        TITLE_FAMILY,
+    ] {
+        let mut style = ComputedStyle::default();
+        style.text.face.family = family;
+        let section = matches!(family, 65533 | 65534);
+        assert_eq!(
+            driver.uses_measured_leaf(LayoutKind::Text, &style),
+            section,
+            "{family}"
+        );
+        if section {
+            style.text.alignment = 4;
+            assert!(driver.is_tier2_text(LayoutKind::Text, &style), "justify");
+            assert_eq!(face_font_id(style.text.face, 17.), FontId(0).at_size(17.));
+        }
+    }
+}

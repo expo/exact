@@ -955,8 +955,15 @@ fn simple_flex_intrinsic(
                     MinMaxSizes::fixed(clamp_c(width + cedges))
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
+                    // A column is as narrow as its widest minimum: a text no wider than those
+                    // before it does not decide.
+                    let decided = !is_row && sums[0] > 0 && enough != U::MAX;
+                    let enough = match decided {
+                        true => enough.max(unit(sums[0] - cm_x)),
+                        false => enough,
+                    };
                     let enough = match cmax {
-                        _ if room.is_none() => enough,
+                        _ if room.is_none() && !decided => enough,
                         Some(max) if max <= enough => U::MAX,
                         _ => enough - cedges,
                     };
