@@ -702,7 +702,7 @@ fn swift_reuses_unchanged_inputs_and_reads_changed_bindings() {
     fs::write(work.join("Bridge.h"), "#include \"Links.h\"\n").unwrap();
     fs::write(
         work.join("App.swift"),
-        "@main struct App { static func main() { print(bound() + label) } }",
+        "import SwiftUI\n@main struct App { static func main() { print(bound() + label) } }",
     )
     .unwrap();
     for (stage, (bound, label, hit)) in [
@@ -727,7 +727,8 @@ fn swift_reuses_unchanged_inputs_and_reads_changed_bindings() {
         .unwrap();
         let generation = tmp.path().join(stage.to_string());
         fs::create_dir(&generation).unwrap();
-        let exe = generation.join("Test");
+        // SwiftUI imports Symbols through SwiftUICore. The executable may share its name.
+        let exe = generation.join("Symbols");
         let result = Command::new("xcrun")
             .current_dir(&work)
             .args([
