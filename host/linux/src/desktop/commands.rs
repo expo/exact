@@ -271,6 +271,28 @@ fn placement(spec: &str) -> Option<(String, bool)> {
     Some((title?, separate))
 }
 
+/// The commands of the displayed frame.
+#[derive(Default)]
+struct Shown {
+    bindings: Bindings,
+    /// The widget of each command, in order.
+    buttons: Vec<glib::WeakRef<Widget>>,
+}
+
+impl Shown {
+    /// Press the button with this shortcut, unless keyframes hide it.
+    fn press(&self, chord: &Chord) -> Option<Action> {
+        let mut items = self.bindings.items.iter().zip(&self.buttons);
+        let (item, _) = items.find(|(item, button)| {
+            item.keys.contains(chord) && !button.upgrade().is_some_and(|w| native::concealed(&w))
+        })?;
+        Some(Action::Command(
+            self.bindings.target(item),
+            Some(chord.clone()),
+        ))
+    }
+}
+
 struct Slot {
     button: Button,
     mark: Label,
@@ -340,7 +362,7 @@ impl Slot {
 pub(super) struct Menus {
     window: Window,
     bar: PopoverMenuBar,
-    shown: Rc<RefCell<Bindings>>,
+    shown: Rc<RefCell<Shown>>,
     input: Sender<Action>,
     policy: Policy,
     workspace: Option<workspace::Actions>,
@@ -356,20 +378,13 @@ fn editor(focus: &Widget) -> bool {
 
 /// Press the command of a controller button. An editor or a web page with the focus keeps it, as
 /// it keeps a key that types a character.
-fn press(
-    window: &Window,
-    editors: &native::Editors,
-    shown: &Bindings,
-    name: &str,
-) -> Option<Action> {
+fn press(window: &Window, editors: &native::Editors, shown: &Shown, name: &str) -> Option<Action> {
     let focus = gtk4::prelude::GtkWindowExt::focus(window);
     let kept = |focus: &Widget| editor(focus) || focus.type_().name() == "WebKitWebView";
     if !window.is_active() || focus.as_ref().is_some_and(kept) || editors.composing(window) {
         return None;
     }
-    let chord = Chord::authored(name)?;
-    let item = shown.items.iter().find(|i| i.keys.contains(&chord))?;
-    Some(Action::Command(shown.target(item), Some(chord)))
+    shown.press(&Chord::authored(name)?)
 }
 
 impl Menus {
@@ -395,7 +410,7 @@ impl Menus {
         column.append(&strip);
         column.append(root);
         window.set_child(Some(&column));
-        let shown = Rc::new(RefCell::new(Bindings::default()));
+        let shown = Rc::new(RefCell::new(Shown::default()));
         let controller = gtk4::EventControllerKey::new();
         controller.set_propagation_phase(gtk4::PropagationPhase::Bubble);
         let tx = input.clone();
@@ -431,11 +446,11 @@ impl Menus {
                 return Proceed;
             }
             let list = current.borrow();
-            if list.visit == 0 {
+            if list.bindings.visit == 0 {
                 return Proceed;
             }
-            if let Some(item) = list.items.iter().find(|i| i.keys.contains(&chord)) {
-                let _ = tx.send(Action::Command(list.target(item), Some(chord)));
+            if let Some(action) = list.press(&chord) {
+                let _ = tx.send(action);
                 return Stop;
             }
             if focus.as_ref() == Some(&chord)
@@ -558,8 +573,11 @@ impl Menus {
     pub fn update(&mut self, next: Bindings, widgets: &HashMap<Target, Native>, modal: bool) {
         self.bar.set_sensitive(!modal);
         let next = if modal { Bindings::default() } else { next };
+        let mut buttons = Vec::with_capacity(next.items.len());
         for item in &next.items {
-            if let Some(n) = widgets.get(&next.target(item)) {
+            let native = widgets.get(&next.target(item));
+            buttons.push(native.map(|n| n.widget.downgrade()).unwrap_or_default());
+            if let Some(n) = native {
                 let hints = hints(item).map(Chord::label).collect::<Vec<_>>().join(" ");
                 n.widget.update_property(&[Property::KeyShortcuts(&hints)]);
                 n.widget
@@ -586,10 +604,13 @@ impl Menus {
                 slot.button.set_sensitive(actions.available());
             }
         }
-        if *self.shown.borrow() == next {
+        let mut shown = self.shown.borrow_mut();
+        shown.buttons = buttons;
+        if shown.bindings == next {
             return;
         }
-        let previous = self.shown.replace(next.clone());
+        let previous = std::mem::replace(&mut shown.bindings, next.clone());
+        drop(shown);
         if previous.visit != next.visit
             || previous.items.len() != next.items.len()
             || previous

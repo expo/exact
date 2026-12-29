@@ -164,8 +164,8 @@ three.
 In the `when` of a `task` or a `resource`, `visitVisible()` returns whether the
 page of its component is on screen. It is false while another page covers it, its
 split pane is hidden or another tab is selected. A sheet does not cover the page.
-The component must be one that an `outlet` shows, or one used on such a page. The
-web and tvOS refuse it, and Android refuses it in an app with a `split` route.
+The component must be one that an `outlet` shows, or one used on such a page.
+tvOS refuses it, and Android refuses it in an app with a `split` route.
 
 For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
 Unicode scalars without normalizing the string or building a list. `𠮷` counts
