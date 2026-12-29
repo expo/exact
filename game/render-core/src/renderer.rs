@@ -504,10 +504,15 @@ impl Renderer {
                 if let Some(time) = registered.time {
                     (time.shader)(&mut shader.text);
                 }
+                if self.capabilities.contains(Capabilities::SHADER_F16) {
+                    if let Some(half) = crate::half_precision(&shader.text) {
+                        shader.text = half;
+                    }
+                }
                 shader
             };
             let key = match &self.keys {
-                Some(keys) => Some(key_of(keys, &registered, &shader.text)?),
+                Some(keys) => Some(key_of(keys, &registered, &shader.text, self.capabilities)?),
                 None => None,
             };
             (shader, key)

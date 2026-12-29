@@ -566,7 +566,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
         }
         let kind = if let Some(progress) = crate::sites::progress(p, &n) {
             progress
-        } else if let Some(control) = crate::sites::form_control(p, &n) {
+        } else if let Some(control) = crate::sites::control_box(p, &n) {
             control
         } else if let Some(view) = crate::sites::view_kind(p, &n) {
             view

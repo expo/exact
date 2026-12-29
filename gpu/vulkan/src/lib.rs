@@ -360,7 +360,10 @@ impl<M: Mode> GraphicsQueue<M> {
     /// Registers the call's records together, or none of them. A record is checked for
     /// corruption, shape and device limits before any driver call, and a key already
     /// registered, or named twice, with another record is refused.
-    fn register(&mut self, artifacts: Vec<BakedVulkanShader>) -> Result<(), String> {
+    fn register(&mut self, mut artifacts: Vec<BakedVulkanShader>) -> Result<(), String> {
+        if !self.capabilities().contains(Capabilities::SHADER_F16) {
+            preflight::omit_half_variants(&mut artifacts)?;
+        }
         self.install(artifacts, None)
     }
 
@@ -401,7 +404,11 @@ impl<M: Mode> GraphicsQueue<M> {
             {
                 return Err("Vulkan compute shader requires 64-bit buffer atomics. Select the 32-bit reduction.".into());
             }
-            preflight::check_shader_capabilities(&artifact, self.capabilities())?;
+            preflight::check_shader_capabilities(
+                &artifact,
+                self.capabilities(),
+                self.cx.profile.half_buffers,
+            )?;
             preflight::check_shader_images(
                 &artifact,
                 self.cx.extended_storage,

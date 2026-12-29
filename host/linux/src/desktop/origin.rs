@@ -1132,6 +1132,14 @@ impl Display {
                 event
             }
             #[cfg(feature = "commands")]
+            Action::Check(t, release) => {
+                // Both inputs name the displayed mount. Core checks it again at delivery.
+                let toggle = FieldAction::Control(exact_engine_api::ControlEdit::Toggle);
+                self.shown_field(engine, t, toggle)?;
+                let press = release.map_or(Event::Press { node: t.node }, |r| r.press(t.node));
+                return self.shown(engine, t.generation, press);
+            }
+            #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 return self.shown_field(engine, t, FieldAction::Control(edit));
             }
