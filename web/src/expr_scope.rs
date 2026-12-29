@@ -97,12 +97,12 @@ impl Scope {
         values
     }
     /// A flat key receives the row separately from its parent's item and index arrays.
+    /// A condition takes no position in them.
     pub(crate) fn key_arguments(mut self) -> Self {
         self.named_key = true;
-        for (i, (value, index, ..)) in self.frames.iter_mut().rev().skip(1).enumerate() {
-            if let Some(name) = value {
-                *name = format!("a[{i}]");
-            }
+        let outer = self.frames.iter_mut().rev().skip(1);
+        for (i, (value, index, ..)) in outer.filter(|frame| frame.0.is_some()).enumerate() {
+            *value = Some(format!("a[{i}]"));
             if let Some(name) = index {
                 *name = format!("b[{i}]");
             }

@@ -1312,9 +1312,10 @@ fn routed_key_uses_the_current_row_and_the_parent_frame() {
         .replace(
             "for i in range(32) key=i",
             r#"for group, g in ["a", "b"] key=group
-            for i, n in range(2) key=`${group}/${g}/${i}/${n}`"#,
+            if count < 9
+              for i, n in range(2) key=`${group}/${g}/${i}/${n}`"#,
         )
-        .replace("\n            text `Item", "\n              text `Item");
+        .replace("\n            text `Item", "\n                text `Item");
     let page = crate::expr_tests::build(&source).unwrap();
     let body = page
         .split("([v,x],[k,[a,b]]){return ")
