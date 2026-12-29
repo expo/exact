@@ -1214,6 +1214,7 @@ fn build_at(
             sandbox,
             &plan,
             manifest.json["quiet_push_when_shown"] == true,
+            hooks.window_host,
             &mut registry,
             &mut sources,
         );

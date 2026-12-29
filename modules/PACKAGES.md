@@ -3027,6 +3027,10 @@ and use a matching provisioning profile. On Android, add Firebase, and on the
 web, set the public key, as described below. Request registration from a button
 press.
 
+Each `subscribePush()` call answers once. To receive replacement tokens and
+registration failures during the session, a [local iOS module](AUTHORING.md#ask-for-access)
+can declare `requires notifications.push`.
+
 In a standalone iOS app that calls `subscribePush`, a visible push requests a
 banner, list entry, sound and badge even while the app is open. The system
 applies the person's notification settings. To open a conversation on a tap,

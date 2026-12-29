@@ -85,6 +85,7 @@ pub struct Packages {
     notification_shows: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
+    push_handlers: String,
     /// The only package allowed to resolve a Spotlight selection.
     pub(super) spotlight: Option<String>,
     /// Swift that makes the providers that work from the start of a window.
@@ -571,7 +572,7 @@ impl Packages {
         if let Some(domain) = &self.passkey_domain {
             entitlements.enable_passkeys(domain);
         }
-        if self.push_notifications()
+        if self.push_registration()
             || self.background_modes.contains(local::REMOTE_NOTIFICATION)
             || self.push_start
             || self.signing_grants.contains_key(local::calls::PUSH)
@@ -594,15 +595,24 @@ impl Packages {
         sandbox: bool,
         plan: &Plan,
         quiet: bool,
+        window_host: bool,
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
         let folder = root().join("modules/packages/notifications/swift");
-        if self.push_notifications() {
+        if self.push_registration() {
             let environment = if sandbox { "sandbox" } else { "production" };
             writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
             sources.push(folder.join("PushDelegate.swift"));
+        }
+        if self.push_notifications() {
             sources.push(folder.join("PushPresentation.swift"));
+            let group = if window_host {
+                "view.modals.group(of: controller)"
+            } else {
+                "nil"
+            };
+            writeln!(registry, "@MainActor func pushModalGroup(_ view: SessionView, _ controller: UIViewController) -> UInt32? {{ {group} }}").unwrap();
             writeln!(registry, "let exactQuietPushWhenShown = {quiet}").unwrap();
             let fallback = plan
                 .routes
@@ -622,6 +632,10 @@ impl Packages {
                 sources.push(folder.join("ReminderLaunch.swift"));
             }
         }
+    }
+
+    fn push_registration(&self) -> bool {
+        self.push_notifications() || !self.push_handlers.is_empty()
     }
 
     pub(in crate::build) fn push_notifications(&self) -> bool {
@@ -656,7 +670,7 @@ impl Packages {
         }
         if !self.can_register() || self.launches() {
             let uses =
-                "slot, app.launch, app.spotlight, notificationshow, notifications that open a page, background tasks, launch files, temporary files or the playback level";
+                "slot, app.launch, app.spotlight, push registration, notificationshow, notifications that open a page, background tasks, launch files, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -758,7 +772,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, playback levels or app.spotlight");
+            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -993,6 +1007,7 @@ impl Packages {
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
             && !self.has_module("ExactLoginItem")
+            && self.push_handlers.is_empty()
             && self.spotlight.is_none()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
@@ -1237,6 +1252,15 @@ impl Packages {
             if !separate {
                 registry.push_str(LAUNCH_HOST);
             }
+        }
+        if self.push_registration() {
+            let visibility = if separate { "public " } else { "" };
+            writeln!(registry, "import Foundation\n@MainActor {visibility}func deliverPushRegistration(_ resolve: (ExactModule.Type) -> ExactModule?, _ result: Result<Data, Error>, _ environment: String) {{").unwrap();
+            if self.push_notifications() {
+                registry.push_str("  if let module = resolve(ExactNotificationsProvider()) { exactAnswerPush(module, result, environment) }\n");
+            }
+            registry.push_str(&self.push_handlers);
+            registry.push_str("}\n");
         }
         if let Some(module) = &self.spotlight {
             writeln!(registry, "@MainActor func appSpotlightRoute(_ id: String) -> String {{ {module}SpotlightRoute(id) }}").unwrap();
