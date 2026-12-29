@@ -262,20 +262,21 @@ use exact_core_engine::PointerHandlers;
 use exact_engine_api::{Contact, ContactEdge, PointerType};
 
 pub(super) fn input(
-    kind: Kind,
-    target: Target,
+    c: &Control,
     tx: Sender<Action>,
     applying: Rc<Cell<bool>>,
-) -> Widget {
-    match kind {
+) -> Result<Widget, String> {
+    let target = c.target;
+    match c.kind {
         Kind::Checkbox => {
             let button = gtk4::CheckButton::new();
+            let release = native::aim::button_release(&button, c)?;
             button.connect_toggled(move |_| {
                 if !applying.get() {
-                    let _ = tx.send(Action::Control(target, ControlEdit::Toggle));
+                    let _ = tx.send(Action::Check(target, release()));
                 }
             });
-            button.upcast()
+            Ok(button.upcast())
         }
         Kind::Switch => {
             let switch = gtk4::Switch::new();
@@ -286,7 +287,7 @@ pub(super) fn input(
                 let _ = tx.send(Action::Control(target, ControlEdit::Toggle));
                 glib::Propagation::Stop
             });
-            switch.upcast()
+            Ok(switch.upcast())
         }
         _ => unreachable!(),
     }

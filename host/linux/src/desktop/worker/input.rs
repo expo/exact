@@ -207,6 +207,8 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Choose(Target, u64, Box<exact_core_engine::forms::Choice>),
     #[cfg(feature = "commands")]
+    Check(Target, Option<exact_engine_api::MouseRelease>),
+    #[cfg(feature = "commands")]
     Control(Target, exact_core_engine::forms::ControlEdit),
     #[cfg(feature = "commands")]
     Contact(Target, Box<exact_engine_api::Contact>),

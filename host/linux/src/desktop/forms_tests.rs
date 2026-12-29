@@ -42,6 +42,69 @@ fn first<W: IsA<Widget>>(root: &Widget) -> Option<W> {
         .or_else(|| children.into_iter().find_map(|child| first(&child)))
 }
 
+const CHECKBOX: &str = r#"component App:
+  state checked = false
+  state shifted = false
+  state selected = false
+  state locked = false
+  state log = ""
+  action mark(e: MouseEvent):
+    checked = !checked
+    shifted = e.shiftKey
+  action preview(value: bool):
+    selected = value
+    log = log + " input"
+  action save(value: bool):
+    locked = !value
+    log = log + " change"
+  action count:
+    log = log + " press"
+  view:
+    column:
+      input type="checkbox" aria-label="Mark" checked=checked press=mark
+      text (shifted ? "Shift-click" : "Ordinary click")
+      input type="checkbox" aria-label="Select" checked=selected disabled=locked input=preview change=save press=count
+      text `${checked} ${selected}${log}`
+"#;
+
+async fn check_box() {
+    let hand = Hand::opened("Ordinary click").await;
+    let button = first::<gtk4::CheckButton>(hand.0.upcast_ref()).unwrap();
+    hand.run(&["keydown", "Shift_L"]).await;
+    hand.click_in("1", button.upcast_ref(), 0.5).await;
+    hand.run(&["keyup", "Shift_L"]).await;
+    hand.shows("Shift-click").await;
+    assert!(button.is_active());
+    hand.key("space").await;
+    hand.shows("Ordinary click").await;
+    assert!(!button.is_active());
+    hand.key("Tab").await;
+    hand.key("space").await;
+    hand.shows("false true input change press").await;
+    // Unchecking Select disables it in change. The next click must see no second press.
+    hand.key("space").await;
+    hand.click_in("1", button.upcast_ref(), 0.5).await;
+    hand.shows("true false input change press input change")
+        .await;
+    hand.shows("Ordinary click").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_checkbox_hears_shift_only_on_the_click_in_a_real_window() {
+    let name = "forms::tests::a_checkbox_hears_shift_only_on_the_click_in_a_real_window";
+    in_window(name, contract::compile(CHECKBOX).unwrap(), check_box());
+}
+
+#[cfg(feature = "origin")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_checkbox_hears_shift_only_on_the_click_beside_a_collection() {
+    let name = "forms::tests::a_checkbox_hears_shift_only_on_the_click_beside_a_collection";
+    beside_a_collection(name, CHECKBOX, check_box());
+}
+
 fn slider(root: &Widget) -> Option<gtk4::Scale> {
     first(root)
 }
