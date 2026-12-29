@@ -65,6 +65,7 @@ impl SwiftHooks {
         core && self.text_styles
             && (self.row_recycle || button_metrics || animated)
             && !self.window_host
+            && !self.state_only_scene
             && !unsupported_hints
             && !self.field
             && !self.owner.view_geometry

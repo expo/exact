@@ -101,19 +101,20 @@ impl CapturedInputs {
     }
 
     pub fn emit(self, header: &mut String, swift: &mut String, links: LinkSelection) {
-        self.emit_for_host(header, swift, links, false);
+        self.emit_for_host(header, swift, links, false, false);
     }
 
     pub fn emit_appkit(self, header: &mut String, swift: &mut String, links: LinkSelection) {
-        self.emit_for_host(header, swift, links, true);
+        self.emit_for_host(header, swift, links, true, false);
     }
 
-    fn emit_for_host(
+    pub(super) fn emit_for_host(
         self,
         header: &mut String,
         swift: &mut String,
         links: LinkSelection,
         appkit: bool,
+        state_only_scene: bool,
     ) {
         // Each entry pairs its Swift namespace with the C prefix that implements it.
         let session = ("session", Self::session_prefix(Some(self), links.worker));
@@ -121,6 +122,7 @@ impl CapturedInputs {
         let publishes_images = links.companion && !links.worker;
         let publisher = ("session", link_or(publishes_images, images.1, session.1));
         let navigation = links.navigation;
+        let record = navigation || state_only_scene;
         let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
@@ -167,8 +169,8 @@ impl CapturedInputs {
             (navigation, session, "sync_auth_fence", "bool", "void *"),
             (navigation, session, "take_window_intent", "uint32_t", "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *"),
             (navigation && links.restoration_lookup, session, "restoration_ticket", "uint64_t", "void *"),
-            (navigation, session, "export_nav", "const uint8_t *", length_out),
-            (navigation, session, "restore_nav", "bool", bytes_in),
+            (record, session, "export_nav", "const uint8_t *", length_out),
+            (record, session, "restore_nav", "bool", bytes_in),
             (links.core_in_app, session, create, "void *", &create_args),
             (true, publisher, "run", "bool", "void *"),
             (true, publisher, "take", "void *", "void *"),

@@ -891,7 +891,7 @@ fn build_at(
             if !app_worlds.is_empty() {
                 selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
             }
-            selected.emit(
+            selected.emit_for_host(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
@@ -912,6 +912,8 @@ fn build_at(
                     styled: text_styles,
                     worker: worker_engine,
                 },
+                false,
+                hooks.state_only_scene,
             );
             if hooks.resizable_split() || hooks.hides_panes() {
                 selected.emit_split_width(&mut header, &mut registry);

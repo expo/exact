@@ -868,8 +868,9 @@ fn scene_activity_preserves_url_components_and_window_precedence() {
     let scene = app("willConnectTo session:", "prepareAppTransport(");
     let connect = scene.split_once('{').unwrap().1;
     let fallback = app("private func supportsWindowRestoration", "\n");
-    let support = part(window, "func supportsWindowRestoration", "\n");
-    let export = method(window, "func exportRestorationActivity");
+    let record = include_str!("../restoration/SceneRecord.swift");
+    let support = part(record, "func supportsWindowRestoration", "\n");
+    let export = method(record, "static func export(");
     let probe = r#"
 import Foundation
 SPOTLIGHT
@@ -924,17 +925,18 @@ struct SessionView {
   func syncWindowAuthFence() {}
   func isWindowAtURL(_ path: String) -> Bool { false }
   func exportWindowRestorationActivity() -> NSUserActivity? {
-    WindowHost().exportRestorationActivity(self)
+    SceneRecord.export(self)
   }
 }
-struct WindowHost {
-  let committedTargetId: String? = nil
-  func exact_session_export_nav(_ ptr: UnsafePointer<UInt8>, _ count: inout Int) -> UnsafePointer<UInt8>? {
+enum SceneRecord {
+  static func exact_session_export_nav(_ ptr: UnsafePointer<UInt8>, _ count: inout Int) -> UnsafePointer<UInt8>? {
     count = 1
     return ptr
   }
-  OPENING
   EXPORT
+}
+struct WindowHost {
+  OPENING
 }
 @MainActor struct Scene {
   var window: Window?
