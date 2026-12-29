@@ -253,4 +253,41 @@ private fun testShearedPress(create: (SceneState, (Int) -> Unit, Heard) -> Exact
     shear(active = 0)
     check(!scene.transforms.hasTransform(3))
     check(hitTestScene(scene, 0, { null }, 50f, 50f).pressableId == 3)
+
+    scene.publish(2, true, listOf(
+        ToggleBox(1, 0, listOf(0f, 0f, 200f, 200f), children = listOf(3)),
+        ToggleBox(3, 1, listOf(20f, 20f, 60f, 40f), children = listOf(4)),
+        ToggleBox(4, 3, listOf(0f, 0f, 60f, 40f), KIND_BUTTON, FLAG_PRESSABLE),
+    ))
+    scene.nodes.getValue(3).apply {
+        clipEnabled = true
+        clipW = 50f
+        clipH = 40f
+    }
+    shear()
+    val hits = hitTestScene(scene, 0, { null }, 60f, 40f)
+    check(hits.pressableId == 4)
+    view.ripple.pressNode(scene, scene.nodes.getValue(4), hits, red, null)
+    view.ripple.follow(scene, 0, 700f) { null }
+    val clip = floatArrayOf(100f, 80f)
+    val recorder = object : Canvas() {
+        val current = Matrix(layer.animationMatrix)
+        override fun concat(matrix: Matrix?) { matrix?.let(current::preConcat) }
+        override fun translate(x: Float, y: Float) { current.preTranslate(x, y) }
+        override fun clipRect(l: Float, t: Float, r: Float, b: Float): Boolean {
+            if (r - l == 100f) current.mapPoints(clip)
+            return true
+        }
+    }
+    view.ripple.draw(recorder, scene, view.primitives)
+    view.ripple.release()
+    view.ripple.leave(android.graphics.RectF(0f, 0f, 400f, 400f))
+    view.ripple.moveLeaving(15f to 0.8f)
+    view.ripple.moveLeaving(30f to 0.5f)
+    val leaving = floatArrayOf(120f, 80f)
+    layer.animationMatrix?.mapPoints(leaving)
+    check(clip.contentEquals(floatArrayOf(180f, 80f)) && leaving.contentEquals(floatArrayOf(230f, 80f))) {
+        "clip in layer ${clip.toList()}, leaving corner ${leaving.toList()}"
+    }
+    view.ripple.cancel()
 }

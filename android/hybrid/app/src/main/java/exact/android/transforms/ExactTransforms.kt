@@ -7,7 +7,7 @@ import java.nio.ByteBuffer
  * declaring translation or planar rotation (`--has-transforms == 1`, `P9`, `P12`).
  */
 internal class ExactTransforms {
-    private class Entry(
+    internal class Entry(
         var tx: Float,
         var ty: Float,
         var txPct: Float,
@@ -103,7 +103,7 @@ internal class ExactTransforms {
         if (id == lastId) lastEntry = entry
     }
 
-    private fun entryOf(id: Int): Entry? {
+    internal fun entryOf(id: Int): Entry? {
         if (entries.isEmpty()) return null
         val chunks = entryChunks
         val ci = id ushr CHUNK_SHIFT
@@ -142,8 +142,6 @@ internal class ExactTransforms {
     fun txPct(id: Int): Float = entryOf(id)?.txPct ?: 0f
 
     fun tyPct(id: Int): Float = entryOf(id)?.tyPct ?: 0f
-
-    fun boxEntry(id: Int): BoxListEntry? = entryOf(id)
 
     fun angle(id: Int): Float = entryOf(id)?.angle ?: 0f
 

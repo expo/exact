@@ -89,7 +89,7 @@ internal class PressFrames(private val host: RippleHost, private val nowMs: () -
  */
 internal data class PressClip(
     val id: Int, val x: Float, val y: Float, val scale: Float, val scaleY: Float, val turn: Float, val height: Float,
-    val page: RectF?,
+    val page: RectF?, val matrix: Matrix?,
 )
 
 internal class PressRipple(
@@ -99,7 +99,7 @@ internal class PressRipple(
     private val animatorsEnabled: () -> Boolean = { ValueAnimator.areAnimatorsEnabled() },
     private val tapTimeoutMs: () -> Long = { ViewConfiguration.getTapTimeout().toLong() },
     private val easeCurve: (Float) -> Float = PathInterpolator(0.4f, 0f, 0.2f, 1f)::getInterpolation,
-) {
+) : RippleMatrices() {
     constructor(view: View, density: Float) : this(ViewRippleHost(view), density)
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -256,7 +256,10 @@ internal class PressRipple(
     }
 
     private fun forget() {
-        if (BOX_LISTS && host is ViewRippleHost) host.view.animationMatrix = null
+        if (BOX_LISTS && host is ViewRippleHost && listedLayer) {
+            listedLayer = false
+            host.view.animationMatrix = null
+        }
         painted = false
         pressHits = null
         clips = emptyList()
@@ -274,9 +277,13 @@ internal class PressRipple(
     /** The page is so far from its place, in px, and so opaque. Without it the wave ends. */
     fun moveLeaving(at: Pair<Float, Float>?) {
         if (at == null) return cancel()
+        if (BOX_LISTS && host is ViewRippleHost && listedLayer) {
+            layerMatrix.postTranslate(at.first - pageX, 0f)
+            host.view.animationMatrix = layerMatrix
+        }
         pageX = at.first
         pageAlpha = at.second
-        place()
+        if (!BOX_LISTS || !listedLayer) place()
         frames.draw()
     }
 
@@ -292,6 +299,7 @@ internal class PressRipple(
         var right = Float.POSITIVE_INFINITY
         var bottom = Float.POSITIVE_INFINITY
         var moved = false
+        var clipMoved = false
         var id = targetId
         while (id != 0) {
             val node = scene.nodes[id] ?: return cancel()
@@ -312,7 +320,7 @@ internal class PressRipple(
                 // The canvas cuts a page to its column down to the end of the view.
                 val page = if (column > 0f) RectF(0f, 0f, column, maxOf(height, viewHeight)) else null
                 val matrix = if (BOX_LISTS && host is ViewRippleHost) {
-                    scene.rippleMatrix(node, root, density, transformFor)
+                    scene.rippleMatrix(ripplePath, placement, node, root, density, transformFor)
                 } else null
                 for (own in listOfNotNull(part, page)) {
                     val shown = if (matrix == null) at.around(own.left, own.top, own.right, own.bottom)
@@ -322,6 +330,22 @@ internal class PressRipple(
                     right = minOf(right, shown.right)
                     bottom = minOf(bottom, shown.bottom)
                 }
+                if (!pressed || page != null) {
+                    val cutMatrix = if (BOX_LISTS && matrix != null) {
+                        // Canvas clips are in pixels. The placement maps dp to dp.
+                        val px = scratchMatrix
+                        px.setScale(density, density)
+                        px.preConcat(matrix)
+                        px.preScale(1f / density, 1f / density)
+                        val previous = clips.getOrNull(cuts.size)?.matrix
+                        if (previous != null && previous != px) {
+                            previous.set(px)
+                            clipMoved = true
+                        }
+                        previous ?: Matrix(px)
+                    } else null
+                    cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, at.turn, height, page, cutMatrix))
+                }
                 if (pressed) {
                     if (BOX_LISTS && matrix != null && host is ViewRippleHost) {
                         if (left >= right || top >= bottom) return cancel()
@@ -329,23 +353,24 @@ internal class PressRipple(
                         matrix.preTranslate(rectX, rectY)
                         matrix.preScale(1f / density, 1f / density)
                         matrix.preTranslate(bounds.left - rect.left, bounds.top - rect.top)
-                        val layer = Matrix()
+                        val layer = scratchMatrix
+                        layer.reset()
                         layer.preTranslate(-bounds.left.toFloat(), -bounds.top.toFloat())
                         layer.preScale(density, density)
                         layer.preConcat(matrix)
-                        moved = host.view.animationMatrix != layer
+                        moved = !listedLayer || layerMatrix != layer
+                        listedLayer = true
+                        layerMatrix.set(layer)
                         host.setTransform(0f, 0f, 0f, 1f, 1f, 0f, 0f)
-                        host.view.animationMatrix = layer
+                        host.view.animationMatrix = layerMatrix
                     } else {
-                        if (BOX_LISTS && host is ViewRippleHost && host.view.animationMatrix != null) {
+                        if (BOX_LISTS && host is ViewRippleHost && listedLayer) {
+                            listedLayer = false
                             host.view.animationMatrix = null
                             place()
                         }
                         moved = move(at)
                     }
-                }
-                if (!pressed || page != null) {
-                    cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, at.turn, height, page))
                 }
             }
             id = if (id == root) 0 else node.parentId
@@ -353,7 +378,7 @@ internal class PressRipple(
         if (scene.coveredByLaterSibling(targetId, left, top, right, bottom, transformFor, viewHeight, root)) return cancel()
         if (ExactPredictiveBack.ENABLED) cut?.set(left * density, top * density, right * density, bottom * density)
         // The layer's own drawing holds the cuts, which stand still while the layer moves.
-        val recut = cuts != clips || moved && cuts.isNotEmpty()
+        val recut = clipMoved || cuts != clips || moved && cuts.isNotEmpty()
         clips = cuts
         if (recut && startMs != UNSET_MS) frames.draw()
     }
@@ -390,7 +415,7 @@ internal class PressRipple(
         startMs = nowMs()
         releaseMs = UNSET_MS
         layout()
-        if (!BOX_LISTS || host !is ViewRippleHost || host.view.animationMatrix == null) place()
+        if (!BOX_LISTS || host !is ViewRippleHost || !listedLayer) place()
         // Invalidate directly so touch-down joins the current frame's traversal instead of waiting an extra vsync.
         frames.draw()
     }
@@ -425,9 +450,9 @@ internal class PressRipple(
     /** The layer moves, turns and scales with the pressed node. The boxes that cut it do not. */
     private inline fun clipInPlace(canvas: Canvas, clip: () -> Unit) {
         if (BOX_LISTS && host is ViewRippleHost) {
-            val layer = host.view.animationMatrix
+            val layer = if (listedLayer) layerMatrix else null
             if (layer != null) {
-                val inverse = Matrix()
+                val inverse = scratchMatrix
                 if (!layer.invert(inverse)) return
                 val l = host.left.toFloat()
                 val t = host.top.toFloat()
@@ -456,14 +481,24 @@ internal class PressRipple(
     private fun CanvasPrimitives.clipRipple(canvas: Canvas, scene: SceneState) = clipInPlace(canvas) {
         for (clip in clips) {
             val node = scene.nodes[clip.id] ?: continue
-            canvas.translate(clip.x * density, clip.y * density)
-            canvas.rotate(clip.turn, 0f, 0f)
-            canvas.scale(clip.scale, clip.scaleY)
+            val matrix = if (BOX_LISTS) clip.matrix else null
+            if (BOX_LISTS && matrix != null) {
+                if (!matrix.invert(scratchMatrix)) return@clipInPlace
+                canvas.concat(matrix)
+            } else {
+                canvas.translate(clip.x * density, clip.y * density)
+                canvas.rotate(clip.turn, 0f, 0f)
+                canvas.scale(clip.scale, clip.scaleY)
+            }
             clip.page?.let { canvas.clipRect(0f, 0f, it.right * density, it.bottom * density) }
             if (clip.id != targetId) clipContent(canvas, node, node.shownWidth * density, clip.height * density)
-            canvas.scale(1f / clip.scale, 1f / clip.scaleY)
-            canvas.rotate(-clip.turn, 0f, 0f)
-            canvas.translate(-clip.x * density, -clip.y * density)
+            if (BOX_LISTS && matrix != null) {
+                canvas.concat(scratchMatrix)
+            } else {
+                canvas.scale(1f / clip.scale, 1f / clip.scaleY)
+                canvas.rotate(-clip.turn, 0f, 0f)
+                canvas.translate(-clip.x * density, -clip.y * density)
+            }
         }
     }
 

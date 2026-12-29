@@ -724,7 +724,7 @@ class ExactCanvasView(
         val isOverlayLeaf = isOverlayLeaf(node, wPx, hPx)
         // The view behind a hole is placed from the layout, and the platform rounds the baseline of a text itself.
         val list = if (BOX_LISTS) scene.transforms.list(node.id) else null
-        if (list != null && !list.visible) return
+        if (BOX_LISTS && list != null && !list.visible) return
         val snaps = list == null && !isOverlayLeaf && !hasOverlayDescendant && node.kind != KIND_TEXT
         val grid = primitives.grid
         // Its place at rest: a group that an animation moves keeps its recording.

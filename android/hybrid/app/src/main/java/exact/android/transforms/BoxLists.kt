@@ -58,23 +58,34 @@ internal class BoxAffine(val values: FloatArray) {
     }
 }
 
-internal fun ExactTransforms.list(id: Int): BoxAffine? = boxEntry(id)?.list
+internal fun ExactTransforms.list(id: Int): BoxAffine? = entryOf(id)?.list
+
+internal open class RippleMatrices {
+    protected val layerMatrix = Matrix()
+    protected val scratchMatrix = Matrix()
+    protected val ripplePath = ArrayList<SceneNode>()
+    protected val placement = Matrix()
+    protected var listedLayer = false
+}
 
 /** Map a ripple or its clip from local dp to canvas dp when the path includes a list. */
 internal fun SceneState.rippleMatrix(
+    path: ArrayList<SceneNode>, result: Matrix,
     target: SceneNode, root: Int, density: Float, transformFor: (Int) -> GestureController.TransformState?,
 ): Matrix? {
     var node = target
     var listed = false
-    val path = ArrayList<SceneNode>()
     while (path.size < MAX_SCENE_DEPTH) {
         path.add(node)
         if (transforms.list(node.id) != null) listed = true
         if (node.id == root || node.parentId == 0) break
-        node = nodes[node.parentId] ?: return null
+        node = nodes[node.parentId] ?: break
     }
-    if (!listed) return null
-    val result = Matrix()
+    if (!listed) {
+        path.clear()
+        return null
+    }
+    result.reset()
     for (i in path.indices.reversed()) {
         val n = path[i]
         val gt = transformFor(n.id)
@@ -90,5 +101,6 @@ internal fun SceneState.rippleMatrix(
             result.preTranslate(-wholePixels(shownScrollX(n), density), -wholePixels(shownScrollY(n), density))
         }
     }
+    path.clear()
     return result
 }
