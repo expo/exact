@@ -348,8 +348,9 @@ fn guard_probes_fold_shared_derives_and_keep_dynamic_arms() {
     );
     let spent = scope.budget.as_ref().unwrap();
     let first = spent.get();
-    assert!(crate::expr::id_text(&plan, code, &scope).is_some());
-    assert!(spent.get() - first < first);
+    use crate::projection::props::idref::reserved_alert_id;
+    assert!(!reserved_alert_id(&plan, &scope, None, code));
+    assert!((1..first).contains(&(spent.get() - first)));
 }
 
 #[test]
