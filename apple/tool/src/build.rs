@@ -1379,6 +1379,7 @@ fn build_at(
                 development,
                 carrier_prefix,
                 live_reads,
+                hooks.source_pictures,
                 &mut sources,
             )?;
         }

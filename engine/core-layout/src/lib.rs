@@ -655,7 +655,7 @@ impl CoreLayoutDriver {
             || style.reads_controller_margins()
             || style.reads_list_margins()
             || is_math
-            || self.asides.iter().any(|held| held.id == id))
+            || exact_layout::OUT_OF_FLOW && self.asides.iter().any(|held| held.id == id))
         {
             return Ok(None);
         }
@@ -675,11 +675,16 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_top_layer() {
+            if !exact_layout::OUT_OF_FLOW {
+                return Err(CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver));
+            }
             self.fit_top_layer(&mut solved, kind, space)?;
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }
-        self.stand_aside(id, &mut solved);
+        if exact_layout::OUT_OF_FLOW {
+            self.stand_aside(id, &mut solved);
+        }
         solved.overflow = Overflow::computed_pair(solved.overflow);
         Ok(Some(solved))
     }
@@ -840,6 +845,9 @@ impl LayoutDriver for CoreLayoutDriver {
         root_space: Option<Constraints>,
     ) -> Result<bool, CoreFault> {
         unmounted!(self, "mount");
+        if !cfg!(exact_grid_solver) && kind.is_table_part() {
+            return Err(CoreFault::InvalidPlan);
+        }
         #[cfg(debug_assertions)]
         if let Some(edit) = &self.text_edit {
             let held = edit.mount.as_ref().unwrap();
@@ -1023,7 +1031,7 @@ impl LayoutDriver for CoreLayoutDriver {
             }
             return Ok(());
         }
-        if self.table_place_before(id, parent, before) {
+        if cfg!(exact_grid_solver) && self.table_place_before(id, parent, before) {
             return Ok(());
         }
         let parent_key = self.key_of(parent).ok_or(CoreFault::StaleSlot)?;
@@ -1143,9 +1151,11 @@ impl LayoutDriver for CoreLayoutDriver {
         if kind == LayoutKind::Button {
             self.mark_button_dirty(id);
         }
-        self.table_on_style(id, kind);
-        if renested {
-            self.mark_nested_tables();
+        if cfg!(exact_grid_solver) {
+            self.table_on_style(id, kind);
+            if renested {
+                self.mark_nested_tables();
+            }
         }
         Ok(Some(shared))
     }
@@ -1164,7 +1174,9 @@ impl LayoutDriver for CoreLayoutDriver {
         self.nodes.find_mut(&slot_key(id)).unwrap().style = to.clone();
         system_spacing! { self.mark_spacing(id); }
         self.set_solver_style(key, Rc::new(solved));
-        self.table_on_style(id, LayoutKind::Container);
+        if cfg!(exact_grid_solver) {
+            self.table_on_style(id, LayoutKind::Container);
+        }
         Ok(true)
     }
 
@@ -1221,6 +1233,9 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault> {
         unmounted!(self, "set_kind");
+        if !cfg!(exact_grid_solver) && kind.is_table_part() {
+            return Err(CoreFault::InvalidPlan);
+        }
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
             return Ok(());
         };
@@ -1256,7 +1271,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
         meta.leaf_stale = false;
         self.releafed.push(id);
-        self.table_on_kind(id, old_kind, kind);
+        if cfg!(exact_grid_solver) {
+            self.table_on_kind(id, old_kind, kind);
+        }
         system_spacing! { self.mark_spacing(id); }
         Ok(())
     }
@@ -1327,6 +1344,9 @@ impl LayoutDriver for CoreLayoutDriver {
         span: Option<u32>,
     ) -> Result<(), CoreFault> {
         unmounted!(self, "set_table_span");
+        if !cfg!(exact_grid_solver) {
+            return Err(CoreFault::InvalidPlan);
+        }
         self.table_set_span(id, row, span);
         Ok(())
     }
@@ -1378,6 +1398,13 @@ impl LayoutDriver for CoreLayoutDriver {
     }
     fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
         unmounted!(self, "set_aside");
+        if !exact_layout::OUT_OF_FLOW {
+            return if aside {
+                Err(CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver))
+            } else {
+                Ok(())
+            };
+        }
         self.apply_aside(page, aside)
     }
 

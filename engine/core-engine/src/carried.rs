@@ -713,6 +713,9 @@ pub(super) fn keyframe_anim_row(
     if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
     }
+    if !exact_scene::motion::KEYFRAME_WIRE {
+        return Err("KeyframeAnim needs keyframes or a timeline in the product links".into());
+    }
     let map_easing = |e: &AnimEasing| match e {
         &AnimEasing::Steps { count, position } => WireEasing::Steps { count, position },
         AnimEasing::Linear => WireEasing::Linear,

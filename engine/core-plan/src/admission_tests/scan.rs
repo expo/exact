@@ -464,10 +464,21 @@ fn fixed_reader_look_only() {
     assert!(admission.missing.is_empty(), "{:?}", admission.missing);
 }
 
-#[cfg(all(not(exact_live_time), not(exact_transitions)))]
+#[cfg(not(any(
+    exact_live_time,
+    exact_transitions,
+    exact_out_of_flow,
+    exact_dialog_rows
+)))]
 #[test]
 fn fixed_reader_refusals() {
     for (element, key) in [
+        #[cfg(not(exact_native))]
+        (
+            r#"dialog id="sheet" navigationDetent="large""#,
+            "dialog.sheet-unlinked",
+        ),
+        (r#"view position="absolute""#, "layout.position.unlinked"),
         ("time datetime=0 format=\"relative\"", "live-time.unlinked"),
         ("progress start=0 end=1000", "live-time.unlinked"),
         (

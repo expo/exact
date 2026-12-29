@@ -270,6 +270,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         if !cfg!(exact_transitions) && needs_transitions(|k| key == k) {
             emit("transitions.unlinked");
         }
+        if !cfg!(exact_out_of_flow) && out_of_flow_binding(&b) {
+            emit("layout.position.unlinked");
+        }
         // A product for one app draws what its build has admitted.
         #[cfg(not(exact_core_no_std))]
         if styled && native && crate::fixed_position(p, &b) {
