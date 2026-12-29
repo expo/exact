@@ -724,3 +724,37 @@ for (const s0 of [false,true]) for (const s1 of [false,true]) {{
 }}"#
     ));
 }
+
+#[test]
+fn deferred_writes_keep_their_names_distinct_from_block_locals() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for i in [1, 2] key=i:
+        Counter()
+component Counter:
+  state n = 0
+  state seen = 0
+  action step:
+    let next = n + 1
+    n = next
+    seen = next + 1
+  view:
+    button press=step:
+      text `${n}:${seen}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    scope.instances = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"const k = "row", routeLocal = () => ({{value: 4}}), finite = n => n;
+const writes = [], routeWrite = (slot, key, value) => writes.push([slot,key,value]);
+{body}
+if (JSON.stringify(writes) !== '[[0,"row",5],[1,"row",6]]') throw Error(writes);"#
+    ));
+}

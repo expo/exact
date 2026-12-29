@@ -147,10 +147,12 @@ pub(super) fn lower_ops(
     // Both arms can use the same function-scoped variables. At a join reserve
     // the larger range so later assignments cannot overwrite a captured value.
     let next = std::cell::Cell::new(0usize);
+    // Outside ordered actions, block locals already use l0, l1 and so on.
+    let prefix = if ordered { "l" } else { "$" };
     let temporary = || {
         let id = next.get();
         next.set(id + 1);
-        format!("l{id}")
+        format!("{prefix}{id}")
     };
     let is_temporary = |name: &str| {
         name.strip_prefix('l')
