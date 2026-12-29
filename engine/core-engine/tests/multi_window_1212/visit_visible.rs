@@ -1,5 +1,6 @@
 //! `visitVisible()` in the `when` of a task and of a request (LLP 1212.000 D2).
 use super::*;
+use exact_engine_api::Deadlines;
 
 /// `seen` counts while its page is on screen, and `all` during the whole visit.
 const READER: &str = r#"
@@ -228,6 +229,11 @@ fn a_page_pauses_while_a_person_hides_its_pane() {
     assert_eq!(after(&mut engine, 2), [0, 2]);
     press(&mut engine, "show");
     assert_eq!(after(&mut engine, 1), [1, 3]);
+    // The system's own control names the route from one, and its pane by a width.
+    for (width, times) in [(0, [1, 5]), (u32::MAX, [3, 7])] {
+        assert_eq!(engine.set_split_width(2, width), Verdict::Accepted);
+        assert_eq!(after(&mut engine, 2), times);
+    }
 }
 
 #[test]
@@ -237,6 +243,85 @@ fn a_page_pauses_when_a_dual_screen_folds() {
     assert_eq!(after(&mut engine, 2), [2, 2]);
     engine.set_dual_screen(false);
     assert_eq!(after(&mut engine, 2), [2, 4]);
+}
+
+/// A host that sees the same owner keeps the wake that it has.
+#[test]
+fn a_resize_that_resumes_a_timer_asks_for_another_wake() {
+    let source = READER.replacen("every(1000, beat)", "every(visible ? 1000 : 9000, beat)", 1);
+    let mut engine = open(&source, "/note", 500.);
+    let before = engine.armed_deadline().unwrap();
+    assert_eq!(before.time.at_ms, 9000.);
+    resize(&mut engine, 900.);
+    let after = engine.armed_deadline().unwrap();
+    assert_eq!(after.time.at_ms, 1000.);
+    assert_ne!(after.owner, before.owner);
+}
+
+/// Until its turn ends, a page has not said how it is presented.
+#[test]
+fn a_page_that_asks_to_be_a_sheet_uncovers_the_page_below() {
+    let source = READER.replace(
+        "component Note:\n  view:\n    text \"Note\"",
+        "component Note:\n  state sheet = false\n  action turn:\n    sheet = !sheet\n  view:\n    column navigationPresentation=(sheet ? \"modal\" : \"\"):\n      button \"Sheet\" press=turn testId=\"sheet\"",
+    );
+    assert_ne!(source, READER);
+    let mut engine = open(&source, "/note", 500.);
+    assert_eq!(after(&mut engine, 2), [0, 2]);
+    press(&mut engine, "sheet");
+    assert_eq!(after(&mut engine, 2), [2, 4]);
+    press(&mut engine, "sheet");
+    assert_eq!(after(&mut engine, 2), [2, 6]);
+}
+
+/// The page that offers a draft to the page above it can ask too.
+#[test]
+fn a_page_that_provides_a_draft_can_pause_its_request() {
+    let source = READER
+        .replacen(
+            "component Reader:\n",
+            "component Reader:\n  provide:\n    draft\n",
+            1,
+        )
+        .replace(
+            "component Note:\n  view:\n    text \"Note\"",
+            "component Note:\n  inject:\n    draft: string\n  view:\n    text draft testId=\"shared\"",
+        );
+    let mut engine = open(&source, "/reader", 500.);
+    assert_eq!(asked(&mut engine).len(), 2);
+    let node = find_node(&mut engine, "draft");
+    let text = "kept".into();
+    send(&mut engine, Event::Text { node, text });
+    press(&mut engine, "open");
+    let node = find_node(&mut engine, "shared");
+    let Ok(Answered::Texts(shared)) = engine.sync(Question::Text { node }) else {
+        panic!("no draft")
+    };
+    assert_eq!(shared.concat(), "kept");
+    assert_eq!(after(&mut engine, 2), [0, 2]);
+    assert_eq!(asked(&mut engine), [""; 0]);
+    send(&mut engine, Event::Back);
+    assert_eq!(after(&mut engine, 2), [2, 4]);
+    assert_eq!(asked(&mut engine), ["https://notes.example/item"]);
+}
+
+/// A guard at launch decides which page is on screen before any page asks.
+#[test]
+fn a_guard_at_launch_decides_before_a_request_asks() {
+    let source = READER
+        .replace(
+            "      note \"/note\" Note",
+            "      note \"/note\" Note:\n        when allowed else redirect reader",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  state allowed = ALLOWED\n",
+        );
+    for (allowed, requests, seen) in [("true", 1, 0), ("false", 2, 2)] {
+        let mut engine = open(&source.replace("ALLOWED", allowed), "/note", 500.);
+        assert_eq!(asked(&mut engine).len(), requests, "{allowed}");
+        assert_eq!(after(&mut engine, 2), [seen, 2], "{allowed}");
+    }
 }
 
 /// The turn that takes a refused page away also uncovers the page below it.

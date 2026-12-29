@@ -568,18 +568,13 @@ fn build_preview_file(
         );
     }
 
-    // A preview shows one page.
-    if base_file
-        .components
-        .iter()
-        .any(|c| visit_visible::asked(c).is_some())
-    {
-        provides.push(contract_syntax::Binding {
-            name: visit_visible::VISIT_VISIBLE_INPUT.into(),
-            expr: Expr::Bool(true, p.span),
-            span: p.span,
-        });
-    }
+    // A preview shows one page. In a component's own file `base_file` takes the component for the
+    // root, so it cannot tell whether the component asks.
+    provides.push(contract_syntax::Binding {
+        name: visit_visible::VISIT_VISIBLE_INPUT.into(),
+        expr: Expr::Bool(true, p.span),
+        span: p.span,
+    });
 
     let vn = synth.names.vnext_mut();
     vn.asserts.clear();

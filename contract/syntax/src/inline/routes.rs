@@ -739,7 +739,9 @@ const VISIT_INDEX: &str = "@visitIndex";
 
 fn required(file: &File, c: &Component, input: &crate::Param) -> bool {
     let action = input.ty.as_ref().is_some_and(super::is_action);
-    file.prop_default(&c.name, &input.name).is_none()
+    // An outlet gives this input to every page.
+    input.name != super::visit_visible::VISIT_VISIBLE_INPUT
+        && file.prop_default(&c.name, &input.name).is_none()
         && !file.components[0]
             .provides
             .iter()

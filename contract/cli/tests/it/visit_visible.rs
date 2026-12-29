@@ -141,6 +141,26 @@ fn a_preview_shows_a_visible_page() {
     assert_eq!(report["ok"], true, "{report}");
 }
 
+/// In its own file, the component is the first one, as the root of an app is.
+#[test]
+fn a_preview_in_the_file_of_a_component_shows_a_visible_page() {
+    let dir = std::env::temp_dir().join(format!("exact-visible-preview-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (app, timer) = READER.split_once("component Timer:").unwrap();
+    let (timer, note) = timer.split_once("component Note:").unwrap();
+    let app = format!("use Timer from \"./timer.contract\"\n\n{app}component Note:{note}\npreview \"Reader\":\n  Timer()\n");
+    let timer = format!("component Timer:{timer}\npreview \"Timer\":\n  Timer()\n");
+    std::fs::write(dir.join("app.contract"), app).unwrap();
+    std::fs::write(dir.join("timer.contract"), timer).unwrap();
+    for file in ["app.contract", "timer.contract"] {
+        let path = dir.join(file);
+        let report = contract::verify_previews_path_json(&path, None, None).unwrap();
+        assert_eq!(report["ok"], true, "{file}: {report}");
+        assert_eq!(report["previews"][0]["status"], "ok", "{file}: {report}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn the_engines_own_list_gives_no_warning() {
     let source = READER.replace(
