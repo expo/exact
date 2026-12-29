@@ -313,7 +313,9 @@ fn only_a_sign_out_of_the_app_lets_its_text_outlive_the_login() {
         String::new(),
     );
     let (woken, wakes) = mpsc::channel();
-    let wake = Arc::new(move || drop(woken.send(())));
+    let wake = Arc::new(move || {
+        let _ = woken.send(());
+    });
     let mut door = AccountDoor::open(fixture.config, &store, opener, wake).unwrap();
     let mut inside = |door: &mut AccountDoor<_>| {
         while door.phase() != Phase::Inside {
