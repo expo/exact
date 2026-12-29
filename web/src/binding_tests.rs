@@ -38,6 +38,62 @@ fn covered_runtime(seed: &str) -> String {
 }
 
 #[test]
+fn a_list_keeps_its_state_field_as_the_only_input() {
+    let raw = contract::compile(
+        r#"type Catalog = { label: string, products: string[] }
+component App:
+  state catalog = Catalog(label="Open", products=["Pen"])
+  action close:
+    catalog = Catalog(label="Closed", products=[])
+  view:
+    column:
+      text `Matches ${catalog.products.filter(p => p == "Pen").length}`
+      text catalog.label
+      button "Close" press=close
+      column:
+        for product in catalog.products key=product:
+          text product
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let deps = |codes| inputs(&plan, codes, &Scope::default()).unwrap();
+    let products = plan.regions[0].parent;
+    assert_eq!(deps(codes(&plan, products, None).0), ["s0?.[1]"]);
+    let view = deps(codes(&plan, None, None).0);
+    assert_eq!(view, ["s0"]);
+    let members = version_inputs(
+        &plan,
+        vec![plan.regions[0].subject],
+        &Scope::default(),
+        Version::Membership(&view),
+        false,
+    )
+    .unwrap();
+    assert_eq!(members.values, view);
+    let count = plan
+        .nodes
+        .iter()
+        .position(|node| node.node_type == exact_kernel_style::NodeType::Text as u8)
+        .unwrap();
+    plan.facts.binding_graph.set(true);
+    let binding =
+        crate::projection::props::binding(&plan, count, exact_kernel_style::PropId::Text).unwrap();
+    let covers = |scope: &Scope| {
+        crate::leaf_updates::row_covers_value(&plan, scope, NodesId(count as u32), &binding)
+            .unwrap()
+    };
+    let mut row = Scope::default();
+    row.flat = true;
+    // Changing the label must not rerun the filter.
+    assert_eq!(row_plan(&plan, count, &row).unwrap().deps, ["s0"]);
+    assert!(!covers(&row));
+    row.enclosing_kept = Some("[s0?.[1]]".into());
+    assert_eq!(row_plan(&plan, count, &row).unwrap().deps, ["s0?.[1]"]);
+    assert!(covers(&row));
+}
+
+#[test]
 fn covered_token_edits_match_fresh_rows_and_refuse_stale_and_excess_work() {
     let view = covered_view();
     for seed in ["", "stale", "excess", "cold-mount"] {
@@ -1065,6 +1121,11 @@ component App:
         })
         .unwrap();
     assert_eq!(inputs_for(vec![pressed.expr]), ["v[0]===s0"]);
+    let (upcoming, _) = plan.nodes_at(None, arm).next().unwrap();
+    assert_eq!(
+        row_plan(&plan, upcoming, &scope).unwrap().deps,
+        ["s1", "v[0]===d0('')"]
+    );
     let (mut all, _) = codes(&plan, None, arm);
     let expected = ["s0", "s1", "v[0]===d0('')"];
     assert_eq!(inputs_for(all.clone()), expected);

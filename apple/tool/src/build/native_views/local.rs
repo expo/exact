@@ -80,6 +80,7 @@ pub struct Packages {
     pub background_calls: bool,
     /// A notification tap can open a page.
     pub reminder_paths: bool,
+    notification_clicks: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     /// The only package allowed to resolve a Spotlight selection.
@@ -301,7 +302,8 @@ pub(crate) fn check_with_requests(
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
-        reminder_paths: local::routed_reminders(plan),
+        reminder_paths: local::routed_reminders(plan) || local::notification_clicks(plan),
+        notification_clicks: local::notification_clicks(plan),
         ..Packages::default()
     };
     if target == Target::Macos {
@@ -604,6 +606,9 @@ impl Packages {
                 .map_or_else(|| "nil".into(), |i| (i + 1).to_string());
             writeln!(registry, "let exactPushRoutes = {}", plan.router.is_some()).unwrap();
             writeln!(registry, "let exactPushNotFound: UInt32? = {fallback}").unwrap();
+        }
+        if self.notification_clicks {
+            sources.push(folder.join("NotificationClicks.swift"));
         }
         if self.reminder_paths {
             sources.push(folder.join("ReminderTap.swift"));
@@ -1286,6 +1291,10 @@ impl Packages {
             let path = ctx.out.join("ProtocolRoutes.swift");
             fs::write(&path, swift).map_err(|e| e.to_string())?;
             sources.push(path);
+        }
+        if self.notification_clicks && ctx.sdk_name == "macosx" {
+            sources
+                .push(root().join("modules/packages/notifications/swift/NotificationClicks.swift"));
         }
         if self.reminder_paths && ctx.sdk_name == "macosx" {
             sources.push(root().join("modules/packages/notifications/swift/MacReminderTap.swift"));

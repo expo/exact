@@ -6,7 +6,7 @@ use super::registry::probe_builtin;
 use super::widths::WidthMemos;
 use super::*;
 use crate::incremental::{within, Reads};
-use crate::natural::{keeps_content_width, may_change_at_content_height};
+use crate::natural::{keep_that_none_changes, keeps_content_width, may_change_at_content_height};
 use core::cell::Cell;
 use core::num::NonZeroU64;
 
@@ -271,7 +271,8 @@ pub struct ColdContext<'a> {
     root: NodeKey,
     /// Whether this run may find a layout of the general solver, of a box that may change at its
     /// content height. A resize looks for such a box when it is first asked. An edit does not: it
-    /// expects one once a resize has handed a box over.
+    /// expects one once a resize has handed a box over. A first layout notes here that
+    /// [`Self::look_for_changes`] has found one.
     may_change: Cell<Option<bool>>,
     /// The box being solved has no given width, so no child of it is answered generally.
     pub general_held: bool,
@@ -506,6 +507,19 @@ impl<'a> ColdContext<'a> {
         self.recording
             && !self.state.declined.is_empty()
             && (tree.parent(child)).is_some_and(|node| self.state.is_misfit(tree, node))
+    }
+
+    /// In a first layout, before `node` is asked what can change it at its content height: keeps
+    /// that nothing can ([`keep_that_none_changes`]). Boxes are asked from the inside out, so the
+    /// first that something can change ends this: most of those still to come are around it.
+    #[inline]
+    pub fn look_for_changes(&self, tree: &dyn LayoutTree, node: NodeKey) {
+        if self.answers_generally()
+            && self.may_change.get() != Some(true)
+            && !keep_that_none_changes(tree, &self.state.arena, node)
+        {
+            self.may_change.set(Some(true));
+        }
     }
 
     /// Whether a layout of `node` that is found again may be the general solver's or hold one, and

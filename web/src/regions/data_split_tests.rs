@@ -1154,11 +1154,12 @@ component App
     let gates = |source: &str| {
         let compiled = contract::compile(source).unwrap();
         let plan = crate::plan::Plan::new(&compiled);
+        plan.facts.joined.set(true).unwrap();
         (0..plan.regions.len())
             .filter_map(|i| {
                 let id = exact_plan::RegionsId(i as u32);
                 let scope = crate::expr::Scope::at_arm(&plan, plan.region(id).arm?);
-                super::tab_panel_active_expr(&plan, id, &scope, true)
+                super::tab_panel_active_expr(&plan, id, &scope)
             })
             .collect::<Vec<_>>()
     };
@@ -1166,6 +1167,10 @@ component App
     assert_eq!(panel.len(), 1);
     // The panel binds an item between the visit and its tab. The condition binds none.
     assert!(panel[0].contains("nav[0]===items[1][0]||items[1][1].some("));
+    let indexed = source
+        .replace("for panel in", "for panel, i in")
+        .replace("text visit.name", "text `${visit.name} ${i}`");
+    assert!(gates(&indexed)[0].contains("nav[0]===items[2][0]||items[2][1].some("));
     let visible = source.replace(" role=\"tabpanel\"", "");
     assert!(
         gates(&visible).is_empty(),

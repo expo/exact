@@ -571,3 +571,31 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
         );
     }
 }
+
+#[test]
+fn display_corner_follows_the_page_between_windows() {
+    let apple = repo_root().join("apple");
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("Corner");
+    compile_swift(
+        &sim_sdk(),
+        &sim_target(),
+        &[
+            &apple.join("swift/Viewport.swift"),
+            &apple.join("display-corner/DisplayCorner.swift"),
+            &apple.join("tool/tests/navigation/DisplayCornerProbe.swift"),
+        ],
+        &[],
+        &bin,
+    );
+    let Some(sim) = acquire_simulator() else {
+        eprintln!("no iOS Simulator runtime available; verified compilation only");
+        return;
+    };
+    let out = run_on_sim(&sim, &bin);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
