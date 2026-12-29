@@ -378,7 +378,7 @@ fn a_record_keeps_a_name_with_a_space_whole() {
 fn surface_tint_and_appearance() {
     let dir = scratch("surface-colour");
     let sim = crate::simulator::Simulator::fresh_named("d2a-surface-colour-rest").unwrap();
-    let source = include_str!("SurfaceColour.swift")
+    let source = include_str!("../../tests/SurfaceColour.swift")
         .replace("// Palette", &surface_palette(false, true, true));
     let main = dir.path().join("main.swift");
     let probe = dir.path().join("probe");
