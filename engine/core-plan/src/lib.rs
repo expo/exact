@@ -843,8 +843,12 @@ impl Links {
         self.with_provider(links::SURFACE_ERRORS, linked)
     }
 
-    pub const fn with_windows_fields(self, linked: bool) -> Self {
-        self.with_provider(links::WINDOWS_FIELDS, linked)
+    pub const fn with_windows_events(self) -> Self {
+        self.with_provider(links::WINDOWS_EVENTS, true)
+    }
+
+    pub const fn windows_events(self) -> bool {
+        self.property_mask & links::WINDOWS_EVENTS != 0
     }
 
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
@@ -1046,8 +1050,7 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
-            let windows_fields =
-                host == AdmissionHost::Portable && self.property_mask & links::WINDOWS_FIELDS != 0;
+            let windows_fields = host == AdmissionHost::Portable && self.windows_events();
             if windows_fields
                 && matches!(
                     key,

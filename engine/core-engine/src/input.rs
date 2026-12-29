@@ -689,6 +689,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     {
                         return Verdict::Dropped;
                     }
+                    #[cfg(all(
+                        exact_dynamic_host,
+                        not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
+                    ))]
+                    if self.admitted.links().windows_events()
+                        && session.handler(id, EventKind::Press).is_some()
+                    {
+                        return self.display_press(id, event, writes);
+                    }
                     if session.handler(id, EventKind::Press).is_none() {
                         let href_and_target = session.reader().get(id).and_then(|row| {
                             let target = carried::target_prop(&row.properties).unwrap_or_default();
@@ -733,7 +742,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                     if let Event::MousePress { release, .. } = *event {
-                        return self.deliver_mouse(id, release, writes);
+                        return self.deliver_mouse(id, id, release, writes);
                     }
                     (EventKind::Press, None)
                 };

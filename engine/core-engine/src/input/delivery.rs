@@ -69,17 +69,60 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.finish_input(id, kind, None, result, writes)
     }
 
+    /// A Windows press follows the original chain of buttons up to the open dialog.
+    #[cfg(all(
+        exact_dynamic_host,
+        not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
+    ))]
+    pub(super) fn display_press(
+        &mut self,
+        id: SlotId,
+        event: &Event,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let session = self.session.as_ref().expect("mounted target");
+        let reader = session.reader();
+        let modals = session.open_modals().map(<[String]>::to_vec);
+        let modal = modals
+            .as_ref()
+            .and_then(|ids| self.named_dialog(ids.last()?));
+        let mut parents = Vec::new();
+        reader.ancestor(id, |slot| {
+            if slot != id
+                && session.handler(slot, EventKind::Press).is_some()
+                && self.takes_event(&reader, slot)
+            {
+                parents.push(slot);
+            }
+            Some(slot) == modal
+        });
+        for slot in core::iter::once(id).chain(parents) {
+            if slot != id && !self.event_goes_on(Some(id), slot, modals.as_deref()) {
+                break;
+            }
+            let verdict = match event {
+                Event::MousePress { release, .. } => self.deliver_mouse(slot, id, *release, writes),
+                _ => self.deliver_action(slot, EventKind::Press, None, writes),
+            };
+            if verdict != Verdict::Accepted {
+                return verdict;
+            }
+        }
+        Verdict::Accepted
+    }
+
     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
     pub(in super::super) fn deliver_mouse(
         &mut self,
         id: SlotId,
+        target: SlotId,
         release: exact_engine_api::MouseRelease,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let clock = self.prepare_input(Some(id));
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_press_at(id, clock, &|session| {
-            let node = self.view.numbers.held(id).expect("shown control");
+            let node = self.view.numbers.held(target).expect("shown control");
             Self::mouse_record(&self.view, session, node, release)
         });
         self.finish_input(id, EventKind::Press, None, result, writes)

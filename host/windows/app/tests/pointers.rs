@@ -686,3 +686,25 @@ fn seeded_a_scroll_bar_keeps_the_pointer() {
     assert!(display.host.presented().unwrap().scrollers[0].offset > 0.);
     assert_eq!(heard(&mut display), "");
 }
+
+#[test]
+fn nested_press_can_stop_at_the_child() {
+    for (stop, expected) in [("stopPropagation()", "C"), ("", "CP")] {
+        let mut display = open(&format!(
+            r#"component App:
+  state log = ""
+  action child:
+    log = `${{log}}C`
+    {stop}
+  action parent:
+    log = `${{log}}P`
+  view:
+    button press=parent aria-label="Parent":
+      button "Child" press=child testId="child"
+      text log testId="log"
+"#
+        ));
+        support::click(&mut display, "child");
+        assert_eq!(display.host.text("log").unwrap(), expected);
+    }
+}

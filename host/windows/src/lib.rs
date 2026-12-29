@@ -524,8 +524,7 @@ impl Program {
         };
         // The checks below read a sound plan, and name an unsupported construct for Windows.
         let plan = plan.into_plan();
-        #[cfg(feature = "forms")]
-        let links = links.with_windows_fields(C::FORMS);
+        let links = links.with_windows_events();
         let admitted = Host::<C>::admit(plan.clone(), links);
         if admitted.is_err() {
             links.admit(&plan)?;
