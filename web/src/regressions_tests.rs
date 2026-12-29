@@ -1235,6 +1235,11 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let published = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(published.contains("No measurement") && published.contains("No controller"));
+    let accessory = source.replace("generation: number", "tabAccessoryEnvironment: string?");
+    let (_dir, bad) = fixture(&accessory);
+    let result = build(&bad);
+    assert_ne!(result.verdict, Verdict::Pass);
+    assert!(format!("{:?}", result.findings).contains("tabAccessoryEnvironment"));
     let phase = source.replace("adjustedContentInset: Edges", "phase: string");
     let (_dir, bad) = fixture(&phase);
     let result = build(&bad);

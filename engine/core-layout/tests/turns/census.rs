@@ -264,6 +264,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         &[
             "view_regions",
             "scroll_padding",
+            "scroll_gutters",
             "pane_size",
             "glyph_lines",
             "glyph_lines_styled",
@@ -302,6 +303,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "set_insets",
             "set_env",
             "set_covered",
+            "set_scroll_gutters",
             "set_aside",
             "constrain_root",
         ],

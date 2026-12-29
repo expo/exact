@@ -123,7 +123,7 @@ export function pageSeams(sources, game) {
   listen(document, 'freeze', () => { frozen = true; visibility(); });
   listen(document, 'resume', () => { frozen = false; visibility(); });\n  ` + setup;
   if (game.away) seams.push(['./host.mjs', 'const resting = () => suspended || document.hidden;', 'const resting = () => suspended || document.hidden || frozen;'], ['./host.mjs', "listen(document, 'visibilitychange', () => { if (document.hidden) release(); request('suspend', { value: resting() }).catch(failure); });\n  if (document.hidden || workerOptions.hidden) await request('suspend', { value: document.hidden });", "ready = true; await request('suspend', { value: resting() });"]);
-  seams.push(...deviceSeams(sources, game));
+  seams.push(...deviceSeams(sources, game), ...(game.seams ?? []));
   for (const [id, seam, text] of [...['./host.mjs', './worker.mjs'].flatMap(id => [[id, /\bLOOKS\b/g, String(!!game.looks)], [id, /\bFRAME_RATE\b/g, String(!!game.frameRate)], [id, /\bMULTI_TOUCH\b/g, String(!!game.multiTouch)]]), ...seams]) {
     if (typeof seam === 'string') assert.equal(sources[id].split(seam).length, 2, `${id} holds no single ${seam}; fix: write the seam once`);
     sources[id] = sources[id].replace(seam, () => text);
