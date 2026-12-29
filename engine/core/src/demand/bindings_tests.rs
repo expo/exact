@@ -67,3 +67,12 @@ fn unchanged_subscribe_stages_nothing_and_double_subscribe_reverts_cleanly() {
     assert_eq!(readers, vec![vec![0], vec![], vec![0], vec![]]);
     assert_eq!(graph.bindings[0].reads, BTreeSet::from([0, 2]));
 }
+
+#[test]
+fn readers_enter_the_queue_in_declaration_order_after_their_last_dependency() {
+    let mut order = DependencyOrder::new(8);
+    for (body, source) in [(5, 0), (3, 1), (2, 0), (4, 1), (5, 0), (7, 6), (6, 6)] {
+        order.reads(body, source);
+    }
+    assert_eq!(order.resolvable(), [0, 1, 2, 5, 3, 4]);
+}
