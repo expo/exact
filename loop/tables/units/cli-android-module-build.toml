@@ -1,4 +1,4 @@
-check = "cargo test -p exact-cli --test module -- --ignored --exact compiler::android"
+check = "cargo test -p exact-cli --test all -- --ignored --exact module::compiler::android"
 
 builds = "Compile the Android provider with the SDK, NDK and Kotlin compiler."
 exclusive = ["build-directory"]

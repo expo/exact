@@ -232,6 +232,9 @@ pub(crate) fn framed_candidate<'a>(
                 if tag == "text" && holds() {
                     return Err("paragraph-children");
                 }
+                if strict && crate::attrs::sizing::sets_size(tag, attrs, styles) && holds() {
+                    return Err("styled-children");
+                }
                 // A `scroll` among the children needs the values that the caller gives the box.
                 if strict && crate::scroll_bounds::sized_by_call(c, attrs) && holds() {
                     return Err("sized-children");

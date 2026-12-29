@@ -1,5 +1,6 @@
 //! Local safe-area lengths settle against the same frames the host receives (LLP 1245.000 S3).
 use super::*;
+use crate::convert::{contains_fixed, POSITION};
 use exact_core::layout_seam::{driver::PaddingPath, OwnerBlock};
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -607,14 +608,29 @@ impl CoreLayoutDriver {
         {
             pos.y = pos.y + LayoutUnit::from_raw(e.shift());
         }
-        // A host scrolls from the left edge of the content. Where the content continues to the left
-        // of its start, its children move into reach.
-        let port = meta.parent.filter(|_| meta.viewport().is_none());
-        let port = port.and_then(|p| self.nodes.find(&slot_key(p)));
-        if let Some(travel) = port.and_then(|port| port.travel_left()) {
-            pos.x = pos.x + LayoutUnit::from_raw(travel);
-        }
+        pos.x = pos.x + LayoutUnit::from_raw(self.moved_right(meta));
         pos
+    }
+
+    /// How far to the right of its place in the layout a box is published, in 1/64 px. A host
+    /// scrolls from the left edge of the content. Where the content continues to the left of its
+    /// start, its children move into reach.
+    fn moved_right(&self, meta: &NodeMeta) -> i32 {
+        let above = |meta: &NodeMeta| {
+            let parent = meta.parent.filter(|_| meta.viewport().is_none());
+            parent.and_then(|parent| self.nodes.find(&slot_key(parent)))
+        };
+        let mut from = 0;
+        let mut around = above(meta);
+        if POSITION[usize::from(meta.style.position)] == Position::Fixed {
+            // Only the box that contains a fixed one scrolls it. The host adds up the offsets of
+            // the boxes between them, so this one takes back what those have moved.
+            while let Some(up) = around.filter(|up| !contains_fixed(up.kind, &up.style)) {
+                from += self.moved_right(up);
+                around = above(up);
+            }
+        }
+        around.and_then(|up| up.travel_left()).unwrap_or(0) - from
     }
 
     async fn allocation<'a>(

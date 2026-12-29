@@ -992,6 +992,10 @@ pub(crate) fn check_dialog_bindings(
     if admission.used.contains_key("prop.navigationDetent")
         || admission.used.contains_key("prop.navigationGrabber")
     {
+        if !crate::DIALOG_ROWS {
+            admission.count_str("dialog.sheet-unlinked", 1, false);
+            return;
+        }
         for node in plan.nodes.iter() {
             for binding in node_bindings(plan, &node).filter(|b| b.kind == BindingKind::Prop) {
                 check_sheet(plan, &node, &binding, sheet_host, admission);

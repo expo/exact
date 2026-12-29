@@ -192,7 +192,8 @@ fn face_font_id(face: exact_core::style_ir::TextFace, size: f32) -> FontId {
     if face.family == exact_core::style_ir::TITLE_FAMILY {
         return FontId::generic(4, italic).at_size(size);
     }
-    if face.family >= 8 {
+    // A section with an authored inline layout uses the system face at its resolved weight.
+    if face.family >= 8 && !face.is_section_label() {
         return FontId::custom_stack(face.family, italic).at_size(size);
     }
     let family = match face.family {
@@ -543,6 +544,11 @@ impl CoreLayoutDriver {
         matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
             // The measured leaf shrinks a text to its box, and the host draws it.
             && style.text_fit().is_none()
+            // Keep UIKit's section paragraph unless this text needs the inline solver.
+            && (!style.text.face.is_section_label()
+                || style.text.alignment == 4
+                || style.extension(StylePropId::TEXT_WRAP_STYLE) == Some(StyleValue::Keyword(1))
+                || style.extension(StylePropId::OVERFLOW_WRAP) == Some(StyleValue::Keyword(2)))
             && !(cfg!(exact_vertical_text) && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1)))
             && !(cfg!(any(exact_tier2_text, test))
                 && inline.native_hyphens.is_some_and(|value| {
