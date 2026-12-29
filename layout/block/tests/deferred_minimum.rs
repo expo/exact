@@ -778,11 +778,12 @@ fn a_minimum_that_is_not_exact_does_not_widen_a_wrapping_row() {
 
 /// The grid asks again for the width of an item whose content reads a height, once the rows
 /// are sized. The two answers differ only in a minimum that nobody asked for, so the column
-/// did not change, and the rows keep their sizes at the grid's maximum height, as in Firefox.
-/// Where the item itself is the column that wraps, the rows shrink, as in Chromium.
+/// did not change, and the rows keep their sizes at the grid's maximum height. They shrink where
+/// the item is the column that wraps, or a row that stretches it. The heights are Chromium's.
 #[test]
 fn a_minimum_that_was_not_asked_for_does_not_size_the_rows_again() {
-    for (deeper, height) in [(true, 32), (false, 28)] {
+    let (stretch, start) = (Some(AlignSelf::Stretch), Some(AlignSelf::Start));
+    for (in_row, height) in [(None, 28), (stretch, 28), (start, 32)] {
         let mut grid = columns(
             vec![GridTrackSize::MinMax(Box::new((
                 length(48.),
@@ -803,11 +804,12 @@ fn a_minimum_that_was_not_asked_for_does_not_size_the_rows_again() {
         column.flex_direction = FlexDirection::Column;
         column.flex_wrap = FlexWrap::Wrap;
         items.push(Node::Text(short, 150));
-        let mut item = Node::Box(column, vec![Node::Text(narrow, 150)]);
-        if deeper {
-            item = Node::Box(row(None), vec![item]);
-        }
-        items.push(item);
+        column.align_self = in_row.unwrap_or_default();
+        let wrapping = Node::Box(column, vec![Node::Text(narrow, 150)]);
+        items.push(match in_row {
+            Some(_) => Node::Box(row(None), vec![wrapping]),
+            None => wrapping,
+        });
         minimums_asked(&grid, 120);
         let (boxes, _) = lay_out_tree(FAST, &grid, 120, true);
         assert_eq!(boxes[0], [px(0), px(0), px(120), px(height)]);

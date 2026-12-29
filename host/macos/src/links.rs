@@ -224,6 +224,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
         swift_sources!(header; selected.surfaces => ["#include \"exact_world_surface.h\"\n"]);
+        if selected.archive_plan.canvas_capture {
+            header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
+        }
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
@@ -251,6 +254,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     if selected.markdown_editor {
         swift.push_str(include_str!("../../../apple/selection/MarkdownEdit.swift"));
+        swift.push_str(include_str!("../../../apple/selection/MarkdownStyle.swift"));
         hooks! { swift, selected.growing_textarea;
             @MainActor "keepMacTypingStyle(_ area: SceneTextAreaView, _ typing: inout [NSAttributedString.Key: Any])" =>
                 "if let style = area.defaultParagraphStyle { typing[.paragraphStyle] = style }; typing[.kern] = area.typingAttributes[.kern]";
@@ -550,7 +554,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         if selected.worker_engine {
             header.push_str(exact_apple_tool::build::WORKER_ENGINE_C_HEADER);
             bindings! { header, swift, "exact_worker_";
-                selected.route_sheets || selected.dialog_sheets, "int32_t", "update_owner",
+                selected.route_sheets || selected.dialog_sheets || selected.native_slots, "int32_t", "update_owner",
                     "void *, ExactContentOwnerId, const ExactOwnerSample *" => "let exact_session_update_owner";
                 selected.viewport, "int32_t", "resize_with_insets",
                     "void *, float, float, float, ExactSafeAreaInsets" => "let exact_session_resize_with_insets";
@@ -597,6 +601,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
+                slot_owner: selected.native_slots && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,
@@ -835,7 +840,10 @@ extension MacTextBox {
 "#]);
     // AppKit titles a document's window with the name of its file.
     swift_sources!(swift; selected.document => ["  if host.window?.windowController != nil { return \"\" }\n"]);
-    swift_sources!(swift; selected.scene_admission => ["  return stringBytes { exact_snapshot_title(snapshot.raw, $0) }\n}\n"]
+    swift_sources!(swift; selected.scene_admission => [r#"  let title = stringBytes { exact_snapshot_title(snapshot.raw, $0) }
+  if !title.isEmpty { return title }
+"#]);
+    swift_sources!(swift; selected.wordmark => ["  return (host.toolbarHostStorage as? MacToolbarHost)?.wordmarkTitle ?? \"\"\n}\n"]
         else "  return \"\"\n}\n");
     hooks! { swift, selected.test_identifiers;
         "collectTestIdentifiers(_ session: UnsafeMutableRawPointer, _ cursor: inout OpaquePointer?, _ slots: inout [UInt32: UInt32], _ out: inout [UInt32: String])" => [r#"{

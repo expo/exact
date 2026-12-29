@@ -834,7 +834,12 @@ pub(super) fn lower_ops(
                     "resources[{id}].failure"
                 ))),
                 Opcode::LoadItem => {
-                    let js = scope.row_item(plan, i.args[0]).ok_or_else(unlowered)?;
+                    let field = ops
+                        .get(at + 1)
+                        .filter(|next| next.op == Opcode::Field)
+                        .map(|next| next.args[0]);
+                    scope.record_outer_item_read(plan, i.args[0], field);
+                    let js = scope.item(plan, i.args[0]).ok_or_else(unlowered)?;
                     let scalar = crate::derive::scalar_page_item(plan, scope, i.args[0]);
                     let item = entry(js, scalar || scope.fixed_fields && id == 0);
                     Some(if scope.finite_items {
@@ -843,12 +848,8 @@ pub(super) fn lower_ops(
                         item
                     })
                 }
-                Opcode::LoadIndex if scope.uses_route_frames(plan) => Some(entry(
-                    format!("indices[{}]", scope.route_depth(i.args[0])),
-                    true,
-                )),
                 Opcode::LoadIndex => Some(entry(
-                    frame.and_then(|f| f.1.clone()).ok_or_else(unlowered)?,
+                    scope.index(plan, i.args[0]).ok_or_else(unlowered)?,
                     true,
                 )),
                 Opcode::LoadParam => Some(Entry {
@@ -868,13 +869,13 @@ pub(super) fn lower_ops(
                     Some(printer::unprojected_payload("v".into()))
                 }
                 Opcode::LoadBound => {
-                    scope.record_outer_item_read(plan, i.args[0]);
+                    scope.record_outer_item_read(plan, i.args[0], None);
                     let (name, _, failure, _) =
                         frame.filter(|f| f.0.is_some()).ok_or_else(unlowered)?;
                     let js = if (scope.flat || scope.shift > 0 || id > 0)
                         && scope.uses_route_frames(plan)
                     {
-                        format!("items[{}]", scope.route_depth(i.args[0]))
+                        format!("items[{}]", scope.frame_offset(plan, i.args[0]))
                     } else {
                         name.clone().unwrap()
                     };

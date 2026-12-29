@@ -772,11 +772,18 @@ fn build_compiled(
         let given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
         let world = apple_tool!("build macOS Metal world archive" =>
             build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
-        world.map(|(archive, rows)| {
+        if let Some((archive, rows)) = world {
+            if let Some(folders) =
+                exact_apple_tool::build::capture_folders(plan, &manifest.json, &rows)?
+            {
+                selected.world_selector += &exact_apple_tool::build::capture_links(&folders, true);
+            }
             selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
             selected.world_selector += &exact_apple_tool::build::drawn_selector(&rows);
-            archive
-        })
+            Some(archive)
+        } else {
+            None
+        }
     };
     finish_session(
         &mut selected,

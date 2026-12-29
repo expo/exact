@@ -11,6 +11,11 @@ use meter_view::Meter;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+const CLOCK: FrameClock = FrameClock {
+    began: HostTime(1),
+    target: HostTime(2),
+    period: 1,
+};
 const FACTS: ViewFacts = ViewFacts {
     points: [64.0, 16.0],
     scale: 1.0,
@@ -38,12 +43,7 @@ fn bind(world: &mut dyn World<AppleDeviceEvent>, device: &mut MetalDevice) {
 fn drawn(world: &mut dyn World<AppleDeviceEvent>, device: &mut MetalDevice) -> [[u8; 4]; 2] {
     let (commands, bytes) = (vec![], vec![]);
     let mut frame = Frame { commands, bytes };
-    let clock = FrameClock {
-        began: HostTime(1),
-        target: HostTime(2),
-        period: 1,
-    };
-    let texture = world.frame(clock, &mut frame).unwrap().picture.unwrap();
+    let texture = world.frame(CLOCK, &mut frame).unwrap().picture.unwrap();
     let into = 0;
     frame.commands.push(Command::ReadTexture { texture, into });
     device.submit(SubmissionId(1), &frame);
@@ -117,4 +117,97 @@ fn a_mounted_surface_presents_and_leaves_no_file() {
     assert!(session.pictures() > 0);
     session.close();
     assert!(!store.exists());
+}
+
+fn meter() -> (
+    Box<dyn World<AppleDeviceEvent>>,
+    exact_gpu_surface::Link,
+    MetalDevice,
+) {
+    let sides = sides();
+    let link = sides.link.clone();
+    let Ok(Made::Ready { mut world, .. }) = surface::make::<Meter>("meter", sides) else {
+        unreachable!()
+    };
+    let mut device = MetalDevice::new(Default::default()).unwrap();
+    bind(&mut *world, &mut device);
+    (world, link, device)
+}
+
+#[test]
+fn a_surface_that_cannot_draw_releases_each_capture() {
+    use std::sync::mpsc::{channel, TryRecvError};
+
+    let (mut world, link, _device) = meter();
+    world.view(FACTS).unwrap();
+    // The host reports an error when the frame thread drops the callback without pixels.
+    let request = || {
+        let (send, answer) = channel();
+        link.capture(Box::new(move |_, _, _| send.send(()).unwrap()));
+        answer
+    };
+    let missing = request();
+    let mut frame = Frame {
+        commands: vec![],
+        bytes: vec![],
+    };
+    world.frame(CLOCK, &mut frame).unwrap();
+    let cancelled = Err(TryRecvError::Disconnected);
+    assert_eq!(missing.try_recv(), cancelled);
+    link.set_args(&level(0.5));
+    let reading = request();
+    world.frame(CLOCK, &mut frame).unwrap();
+    assert_eq!(reading.try_recv(), Err(TryRecvError::Empty));
+    let queued = request();
+    world.state(Event::Hide, WallTime(0)).unwrap();
+    assert_eq!(queued.try_recv(), cancelled);
+    assert_eq!(reading.try_recv(), cancelled);
+    assert_eq!(request().try_recv(), cancelled);
+    world.state(Event::Interrupt, WallTime(0)).unwrap();
+    world.state(Event::Show, WallTime(0)).unwrap();
+    assert_eq!(request().try_recv(), cancelled);
+    world.state(Event::Restore, WallTime(0)).unwrap();
+    assert_eq!(request().try_recv(), Err(TryRecvError::Empty));
+}
+
+#[test]
+fn two_captures_read_the_new_arguments_then_the_resting_texture_at_display_scale() {
+    let (mut world, link, mut device) = meter();
+    world
+        .view(ViewFacts {
+            scale: 2.0,
+            ..FACTS
+        })
+        .unwrap();
+    let (send, answers) = std::sync::mpsc::channel();
+    for (turn, value) in [0.25, 0.875, 0.875].into_iter().enumerate() {
+        link.set_args(&level(value));
+        for i in 0..2 {
+            let send = send.clone();
+            link.capture(Box::new(move |w, h, bytes| {
+                send.send((i, w, h, bytes[64 * 4..65 * 4].to_vec()))
+                    .unwrap();
+            }));
+        }
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let answer = world.frame(CLOCK, &mut frame).unwrap();
+        assert_eq!(answer.picture.is_some(), turn != 2);
+        device.submit(SubmissionId(turn as u64 + 1), &frame);
+        let end = Instant::now() + Duration::from_secs(10);
+        for index in 0..2 {
+            let (i, w, h, pixel) = loop {
+                world.replies(&device.poll());
+                if let Ok(result) = answers.try_recv() {
+                    break result;
+                }
+                assert!(Instant::now() < end, "no readback on turn {turn}");
+                std::thread::yield_now();
+            };
+            assert_eq!((i, w, h), (index, 128, 32));
+            assert_eq!(pixel, if turn == 0 { TRACK } else { BAR });
+        }
+    }
 }

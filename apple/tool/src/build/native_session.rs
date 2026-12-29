@@ -212,6 +212,11 @@ impl Host {
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
         }
+        if commands.canvas_capture {
+            return Err(Failure::check(
+                "command.captureScreenshot requires the iOS product builder to link the surface and PNG writer",
+            ));
+        }
         if commands.restart {
             return Err(Failure::check("command.restartSession requires the iOS product builder to replace the window session"));
         }
@@ -251,7 +256,10 @@ impl Host {
         need.images = selection::native(plan, "Image");
         need.hover = selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
-        need.viewport = selection::viewport(plan) || need.fold_env || owner.scroll_geometry;
+        need.viewport = exact_core_plan::uses_display_corner(plan)
+            || selection::viewport(plan)
+            || need.fold_env
+            || owner.scroll_geometry;
         need.visual_effects = selection::visual_effects(plan);
         need.test_identifiers = selection::test_identifiers(plan);
         need.row_recycle = selection::reports(plan);
@@ -412,6 +420,7 @@ impl Host {
         hooks.frame_timers = selection::frame_timers(plan);
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
+        hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
         let mut sources = Vec::new();
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
@@ -454,6 +463,7 @@ impl Host {
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
+                (hooks.focus_pairs, "exact_focus_pairs"),
                 (number, "exact_number_field"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
@@ -480,6 +490,8 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        let display_corner = exact_core_plan::uses_display_corner(plan);
+        files.swift(display_corner, "display-corner/DisplayCorner");
         if hooks.vectors {
             selected.select_vector_features(plan);
             files.swift(true, "vectors/Host");
@@ -530,7 +542,16 @@ impl Host {
         if hooks.scroll_zoom {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");
-            *swift += &super::moments::moments([include_str!("../../../scroll/ScrollZoom.swift")]);
+        }
+        if hooks.scroll_zoom || display_corner {
+            let sources = [
+                hooks
+                    .scroll_zoom
+                    .then_some(include_str!("../../../scroll/ScrollZoom.swift")),
+                display_corner
+                    .then_some(include_str!("../../../display-corner/DisplayCorner.swift")),
+            ];
+            *swift += &super::moments::moments(sources.into_iter().flatten());
         }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
@@ -599,6 +620,7 @@ impl Host {
             || answers
             || hooks.paste;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
+        files.swift(hooks.focus_pairs && hooks.field, "focus/FocusPairs");
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             let refuses = hooks.field_length || selection::field_refuses(plan);

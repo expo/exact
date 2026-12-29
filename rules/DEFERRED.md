@@ -133,6 +133,8 @@ than the beta still needs that reason answered.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
+  Screens written in a compiled language wait for a screen that Contract cannot express
+  ([LLP 1279.001](../llp/1279.001-screens-in-a-compiled-language.rfc.md)).
 - **New proof layers.** Lean proofs of asynchronous behaviour (LLP 1172.024 step 6), the
   multi-executor spine of LLP 1201 over engines that do not ship, and properties that only an
   unlinked substrate reads wait until every seeded real-world defect class fails closed on the
@@ -239,7 +241,7 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
-  waiver of 2026-12-23 lets several sources share that actor, and
+  waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
@@ -370,6 +372,8 @@ than the beta still needs that reason answered.
   LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
   `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
+  On Windows the owner waiver also covers `MouseEvent.target` and
+  `MouseEvent.defaultPrevented` as a press reaches enclosing buttons.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`. The other hosts refuse a
   read at check. The same waiver covers `PointerEvent.samples` on iOS
@@ -427,6 +431,8 @@ than the beta still needs that reason answered.
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
+  The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
+  children in app-owned views on iOS and macOS (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
   app-owned iOS views, including dictionary lookups inside a Contract sheet.
   Qualify macOS independently. Keep the standard package roster locked

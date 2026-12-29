@@ -256,7 +256,7 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
     use exact_core_plan::{ComponentCache, Mounts};
     use exact_plan::RegionKind;
     use exact_schema::NodeType;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     let scroll = |id| {
         matches!(
@@ -264,45 +264,84 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
             Some(NodeType::ScrollView | NodeType::List)
         )
     };
-    let mut first = BTreeMap::new();
-    let mut second = |parent, arm, order| *first.entry((parent, arm)).or_insert(order) != order;
-    let mut found = false;
     let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-    // Placement skips layout-only views. Count their positions too, up to
-    // the enclosing scroll or the controller that owns a navigation entry.
-    let mut panes = BTreeSet::new();
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
+    let mut first = BTreeMap::new();
+    let mut positions = Vec::new();
+    let mut mark = |node: &exact_plan::NodesRow| {
+        if let (None, Some(arm)) = (node.parent, node.arm) {
+            positions.push((arm, node.order));
+        }
+    };
     for (i, node) in plan.nodes.iter().enumerate() {
-        let id = exact_plan::NodesId(i as u32);
-        if scroll(id) {
-            panes.insert(id);
-            mounts.ancestors_until(node.parent, node.arm, None, |parent, _, _| {
-                let wrapper = plan.node(parent);
-                NodeType::from_wire(wrapper.node_type) != Some(NodeType::View)
-                    || selection::has_prop(plan, &wrapper, PropId::NavigationKey)
-                    || !panes.insert(parent)
-            });
+        if !scroll(exact_plan::NodesId(i as u32)) {
+            continue;
+        }
+        mark(&node);
+        let mut found = false;
+        mounts.ancestors_until(node.parent, node.arm, None, |parent, order, direct| {
+            if scroll(parent) {
+                return true;
+            }
+            // A direct child has no intervening region to set its order.
+            let position = if direct && node.parent.is_some() {
+                node.order
+            } else {
+                order
+            };
+            if let Some(seen) = first.insert(parent, position) {
+                found |= seen != position;
+                return true;
+            }
+            // Layout-only views can disappear during placement.
+            let wrapper = plan.node(parent);
+            if NodeType::from_wire(wrapper.node_type) != Some(NodeType::View)
+                || selection::has_prop(plan, &wrapper, PropId::NavigationKey)
+            {
+                return true;
+            }
+            mark(&wrapper);
+            false
+        });
+        if found {
+            return true;
         }
     }
-    mounts.visit_child_sites(|child, parent, order| {
-        if found || !panes.contains(&child) || scroll(parent) {
-            return;
+    if positions.is_empty() {
+        return false;
+    }
+    // Two calls in one branch share its outer position. Keep their order
+    // within the branch and count alternatives at the same position once.
+    let mut calls = BTreeMap::<_, Vec<_>>::new();
+    for site in &plan.component_uses {
+        if let (None, Some(arm)) = (site.parent, site.arm) {
+            calls
+                .entry(plan.component_def(site.def).arm)
+                .or_default()
+                .push((arm, site.order));
         }
-        found = second(parent, None, order);
-        let node = plan.node(child);
-        let mut position = node.order;
-        let mut scope = node.arm.filter(|_| node.parent.is_none());
-        while let Some(arm) = scope {
-            let region = plan.region(plan.arm(arm).region);
-            found |= region.kind == RegionKind::Each || second(parent, Some(arm), position);
-            if found || region.parent.is_some() {
-                break;
+    }
+    let mut occupied = BTreeMap::new();
+    while let Some((arm, order)) = positions.pop() {
+        let region = plan.region(plan.arm(arm).region);
+        let previous = occupied.insert(arm, order);
+        if previous == Some(order) {
+            continue;
+        }
+        if region.kind == RegionKind::Each || previous.is_some() {
+            let parents = mounts.ancestors_until(None, Some(arm), None, |_, _, _| true);
+            if parents.into_iter().any(|id| !scroll(id)) {
+                return true;
             }
-            position = region.order;
-            scope = region.arm;
+        } else if region.parent.is_none() {
+            if let Some(outer) = region.arm {
+                positions.push((outer, region.order));
+            } else if let Some(uses) = calls.remove(&arm) {
+                positions.extend(uses);
+            }
         }
-    });
-    found
+    }
+    false
 }
 
 pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
@@ -400,6 +439,7 @@ pub(super) struct SwiftHooks {
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
+    pub popover_range: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -413,6 +453,8 @@ pub(super) struct SwiftHooks {
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    /// The plan reads the other element of a focus move.
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,
@@ -593,6 +635,7 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub canvas_capture: bool,
     pub surface_events: bool,
     pub sdui: bool,
     pub canvas_field_events: bool,

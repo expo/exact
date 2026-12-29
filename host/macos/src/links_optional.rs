@@ -911,6 +911,11 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return scene.parent(action) == scene.parent(id)
 }
 "#] else "@inline(__always) func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool { false }\n");
+    let header_select = selected.header_select
+        && selected.nav_chrome
+        && selected.form_controls
+        && selected.native_hints;
+    swift_sources!(swift; header_select => [include_str!("../swift/ToolbarSelect.swift")]);
     let scopes = selected.search_controls && selected.form_controls && selected.native_hints;
     swift_sources!(swift; scopes => [
         include_str!("../../../apple/scene/SearchOptions.swift"),
@@ -942,6 +947,9 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
 }
 "#] else "@inline(__always) var macPriorityMask: UInt32 { 0 }\n\
           @MainActor @inline(__always) func macApplyPriority(_: NSToolbarItem, _: UInt32) {}\n");
+    swift_sources!(swift; selected.wordmark && selected.nav_chrome && selected.native_hints => [
+        include_str!("../swift/ToolbarWordmark.swift")
+    ] else "typealias MacToolbarState = NSObject\n");
     let segments = selected.archive_plan.title_segments && selected.nav_chrome;
     swift_sources!(swift; segments => [include_str!("../swift/ToolbarSegments.swift")]
         else "@inline(__always) var macSegmentFlag: UInt32 { 0 }\n\
@@ -1013,7 +1021,15 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
             "  defer { updateMacSidebar(host, snapshot, revision) }\n"),
         r#"  let th = MacToolbarHost.of(host)
   syncNavigationScroll(host, snapshot, revision, th, whole: whole)
-  var candidates = Set(revision.chrome_items.map(\.node))
+"#,
+        optional(header_select, "  defer { refreshToolbarSelects(win, snapshot, whole ? nil : changed) }\n"),
+        optional(header_select && route_toolbars(selected), r#"  defer {
+    for sheet in host.routeSheets.windows {
+      refreshToolbarSelects(sheet, snapshot, whole ? nil : changed)
+    }
+  }
+"#),
+        r#"  var candidates = Set(revision.chrome_items.map(\.node))
   var routesChanged = !revision.entries.isEmpty || !revision.chrome.isEmpty
   var modalChanged = !revision.dialogs.isEmpty
   var named = !revision.labels.isEmpty
@@ -1083,9 +1099,13 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
-  // The name of a tab list is no part of its tabs.
-  let renamed = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }
-  guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged || renamed else { return }
+  // Labels and title images can change without any change to the actions.
+"#,
+        "  let titleChanged = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }",
+        optional(selected.wordmark, " || th.wordmarkChanged(snapshot, revision, named || reordered)"),
+        optional(selected.wordmark && route_toolbars(selected), " || host.routeSheets.windows.contains { ($0.toolbarStorage as? MacToolbarHost)?.wordmarkChanged(snapshot, revision, named || reordered) == true }"),
+        "\n",
+        r#"  guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged || titleChanged else { return }
   host.routeSheets.changedChrome()
   installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
@@ -1116,7 +1136,14 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     func onPage(_ action: MacToolbarHost.Action) -> Bool {
       activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route)
     }
-    let segments = macToolbarSegments(host, snapshot, th, actions.filter(onPage))
+    let tabs = macToolbarSegments(host, snapshot, th, actions.filter(onPage))
+"#,
+        if selected.wordmark {
+            "    let segments = macTitleItems(host, snapshot, win, th, activeRoutes, tabs)\n"
+        } else {
+            "    let segments = tabs\n"
+        },
+        r#"
     syncMacSearchMenu(host, snapshot, search)
     let items = actions.filter { action in
       if action.item.flags & macSegmentFlag != 0 { return false }

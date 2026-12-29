@@ -320,7 +320,14 @@ final class MacDialogHost {
         (host?.dialogHostStorage as? MacDialogHost)?.leavePopover(page)
       }
     }
+    // AppKit owns the popover window, so it bypasses ExactWindow.makeFirstResponder.
+    let focus =
+      macFocusPairs
+      ? window.observe(\.firstResponder) { [weak host] window, _ in
+        MainActor.assumeIsolated { host?.responderChanged(in: window) }
+      } : nil
     opening.detach = { [weak self, weak window] in
+      focus?.invalidate()
       NotificationCenter.default.removeObserver(resigned)
       page.removeTrackingArea(area)
       window?.acceptsMouseMovedEvents = moves

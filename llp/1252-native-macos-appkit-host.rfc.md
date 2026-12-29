@@ -158,11 +158,18 @@ when no override is set. An explicit selection takes precedence over the default
 The iOS readiness check and the Mac development snapshot follow the same rule.
 A plan without navigation chrome has no dependency on the covered-header scene table.
 The engine with native properties takes the header of a page with a `navigationKey` out
-of the page. A button, a link, a search field or a tab list in that header therefore
+of the page. A button, a link, a select, a search field or a tab list in that header therefore
 selects the toolbar too. A page at the root of the app has no outlet, and its route entry has no
 node, so the toolbar takes the page from the rows of its own buttons.
 `header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
 sheet.
+
+A single-choice `select` in a route header uses an `NSPopUpButton`. When the
+window narrows, the toolbar’s overflow menu offers the same choices in a
+submenu. Both show the published selection and disable unavailable options.
+An empty select is disabled. The label names both the pop-up and its submenu.
+`mail::header_select_in_the_window_toolbar` checks both controls, a refused
+pick and an external write with each session owner.
 
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
 directly under its root. Give each button a distinct literal `id` and a `press`
@@ -192,6 +199,7 @@ toolbar, restores Add and checks that only Add reaches both saved toolbars.
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.
+
 The content layout rectangle bounds pointer hits while a toolbar is visible,
 including while AppKit installs it. An empty toolbar in a transparent title bar
 only makes room for the window buttons, so full-size content owns the controls it
@@ -372,7 +380,7 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
 native input and AppKit observer together (LLP 1047.001). After acknowledgement, sample
 only mounted listener sites. Deliver the displayed content size. Compare the live size
 immediately before and after each callback to suppress only that callback's own resize.
-Deliver whether a listening `text` is cut, which the layout decides (LLP 1258.003 D4).
+Deliver whether a listening `text` is cut after line tightening (LLP 1258.003 D4).
 Report the initial intersection and crossings of the nearest scroll clip or viewport,
 including edge contact. Resolve all percentage margins against the unexpanded root
 width, following [Intersection Observer](https://www.w3.org/TR/intersection-observer/#intersectionobserver-root-intersection-rectangle).
@@ -806,6 +814,16 @@ Keep the control in the toolbar while other items change, so that it keeps the k
 focus. The arrow keys pass over disabled tabs. The overflow menu lists the same tabs. The
 control is one accessibility group and takes the list's label, or the page's heading when
 the list has none. A tab list in the body of the page stays in the page.
+
+An inline wordmark (LLP 1172.007 E7) takes the same centered position when there
+are no segments. The document title from `head` names the window for accessibility
+and the Window menu. Fall back to the heading when the document has no title.
+A loaded template hides the text. When the image leaves, restore the window's
+title visibility and clear the heading fallback. A window with `hiddenTitle`
+keeps its title hidden even if decoding fails. Only that setting reserves
+space for the window buttons.
+Give the image low visibility priority so the actions keep their space. Check
+sidebar changes, a narrow window and Back with `images::toolbar_wordmark`.
 
 #### The subtitle in a native header
 

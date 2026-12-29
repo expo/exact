@@ -456,7 +456,7 @@ pub(crate) fn value(
 
 pub(crate) struct ValueBinding {
     js: String,
-    cache: Option<(BindingsId, Vec<String>)>,
+    cache: Option<(BindingsId, crate::derive::BindingInputs)>,
 }
 
 impl ValueBinding {
@@ -468,14 +468,17 @@ impl ValueBinding {
         let Some((id, inputs)) = self.cache else {
             return self.js;
         };
-        keep(
-            plan,
-            scope,
-            &format!("\"binding:{}\"", runtime_id(plan, id)),
-            inputs,
-            &self.js,
-            census,
-        )
+        let id = format!("\"binding:{}\"", runtime_id(plan, id));
+        // A derive has already read the frame to supply its input. If the
+        // expression makes no other row read, only a miss needs the frame.
+        if inputs.forwarded {
+            let deps = inputs.values.join(",");
+            let compute = census
+                .view_functions
+                .declare("items,k", &format!("return {}", self.js));
+            return format!("kept({id},k,[{deps}],{compute},items)");
+        }
+        keep(plan, scope, &id, inputs.values, &self.js, census)
     }
 }
 
@@ -501,7 +504,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::inputs(plan, code, scope)?;
+    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
     Ok(ValueBinding {
         js: value,
         cache: Some((id, inputs)),
@@ -522,10 +525,17 @@ pub(crate) fn subtree_inputs(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Version {
+enum Version<'a> {
     Full,
-    Membership,
+    Text,
+    Membership(&'a [String]),
     Resource,
+}
+
+impl Version<'_> {
+    fn is_view(self) -> bool {
+        matches!(self, Self::Full | Self::Text)
+    }
 }
 
 struct VersionInputs {
@@ -533,7 +543,7 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// Only the leading equality can stand in for a selection read. The rest of
+// A leading == or != changes exactly when the row gains or loses selection. The rest of
 // the expression can depend on other inputs, including the selection itself.
 fn row_choice(
     plan: &Plan,
@@ -542,7 +552,7 @@ fn row_choice(
     kind: Version,
 ) -> Option<(String, String, Code)> {
     use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadItem, LoadSlot};
-    if kind != Version::Full
+    if !kind.is_view()
         || plan.facts.development
         || !scope.flat
         || scope.root_text
@@ -552,13 +562,13 @@ fn row_choice(
     }
     let arm = derive.owner?;
     let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
-    let item = ops.next()?;
-    if item.op != LoadItem {
-        return None;
-    }
-    let field = ops.next()?;
-    let read = ops.next()?;
-    if field.op != Field || ops.next()?.op != Eq {
+    let (a, b, c) = (ops.next()?, ops.next()?, ops.next()?);
+    let (item, field, read) = match (a.op, b.op, c.op) {
+        (LoadItem, Field, _) => (a, b, c),
+        (_, LoadItem, Field) => (b, c, a),
+        _ => return None,
+    };
+    if !matches!(ops.next()?.op, Eq | Opcode::Ne) {
         return None;
     }
     let owner = scope.owner(plan, Some(arm)).ok()?;
@@ -567,12 +577,21 @@ fn row_choice(
     }
     let id = read.args[0] as u32;
     let (ty, value) = match read.op {
-        LoadSlot
-            if plan.slots[id as usize].owner.is_none()
-                && !crate::leaf_updates::left_to_leaves(plan, id) =>
-        {
+        LoadSlot if !crate::leaf_updates::left_to_leaves(plan, id) => {
+            let slot = &plan.slots[id as usize];
+            if slot.owner.is_some() {
+                // A window can check a row before running its initializers.
+                // Only read state initialized outside the list.
+                if !scope.instances
+                    || scope.visit.is_some()
+                    || !plan.instance_value(id)
+                    || u64::from(plan.frame_cut(derive.owner, slot.owner)?) <= item.args[0]
+                {
+                    return None;
+                }
+            }
             let index = crate::resource::slots(plan).binary_search(&id).ok()?;
-            (plan.slots[id as usize].ty, format!("s{index}"))
+            (slot.ty, scope.slot(plan, id, index))
         }
         LoadDerive if crate::derive::validates(plan, id) => (
             plan.derives[id as usize].ty,
@@ -602,14 +621,15 @@ fn version_inputs(
     plan: &Plan,
     codes: Vec<Code>,
     scope: &Scope,
-    kind: Version,
+    kind: Version<'_>,
     navigation: bool,
 ) -> Result<VersionInputs, String> {
     let mut values = BTreeSet::new();
-    if kind == Version::Full && plan.facts.replies.reads_live_markdown(&codes) {
+    if kind.is_view() && plan.facts.replies.reads_live_markdown(&codes) {
         values.insert("!!liveReader".to_owned());
     }
     let mut router = navigation && plan.router.is_some();
+    let mut slots = BTreeMap::new();
     let mut choices = Vec::new();
     let mut pending = codes;
     let mut derives = BTreeSet::new();
@@ -618,7 +638,10 @@ fn version_inputs(
         if !seen.insert((code.offset, code.len)) {
             continue;
         }
-        for i in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
+        let mut ops = exact_plan::bytecode::instructions(plan.code(code))
+            .map(Result::unwrap)
+            .peekable();
+        while let Some(i) = ops.next() {
             let id = i.args[0] as u32;
             if i.op == Opcode::LoadDerive {
                 if !derives.insert(id) {
@@ -641,7 +664,7 @@ fn version_inputs(
                 continue;
             }
             if crate::active::uses_resource(i.op) {
-                if kind != Version::Membership {
+                if !matches!(kind, Version::Membership(_)) {
                     pending.extend(crate::active::resource_inputs(
                         plan,
                         &plan.resources[id as usize],
@@ -656,7 +679,7 @@ fn version_inputs(
                     continue;
                 }
                 Opcode::LoadSlot
-                    if kind == Version::Full && crate::leaf_updates::left_to_leaves(plan, id) =>
+                    if kind.is_view() && crate::leaf_updates::left_to_leaves(plan, id) =>
                 {
                     continue;
                 }
@@ -667,7 +690,19 @@ fn version_inputs(
                     if plan.instance_value(id) {
                         format!("bindingVersions[{index}]")
                     } else {
-                        format!("s{index}")
+                        // Keep one input per slot. A whole read or two different fields
+                        // require the record. Repeated reads of one field depend only on it.
+                        let field = ops
+                            .peek()
+                            .filter(|i| {
+                                i.op == Opcode::Field && plan.slots[id as usize].owner.is_none()
+                            })
+                            .map(|i| i.args[0]);
+                        let first = slots.entry(index).or_insert(field);
+                        if *first != field {
+                            *first = None;
+                        }
+                        continue;
                     }
                 }
                 op => match crate::derive::request_input(plan, op, id) {
@@ -678,6 +713,28 @@ fn version_inputs(
             values.insert(value);
         }
     }
+    values.extend(slots.into_iter().map(|(index, field)| {
+        let slot = format!("s{index}");
+        let Some(key) = field else { return slot };
+        let narrow = format!("{slot}?.[{key}]");
+        let record = match kind {
+            // The covered comparison uses the tail of the visible inputs.
+            // Reuse the record if the visible view already compares it.
+            Version::Membership(view) => view.contains(&slot),
+            // Text normally compares the record. Match an enclosing field
+            // check so identical input lists can share one cache entry.
+            Version::Text => !scope
+                .enclosing_kept
+                .as_deref()
+                .is_some_and(|parent| parent.contains(&narrow)),
+            Version::Full | Version::Resource => false,
+        };
+        if record {
+            slot
+        } else {
+            narrow
+        }
+    }));
     // A direct read anywhere in the subtree already invalidates the row on every move.
     for (field, selection) in choices {
         if !values.contains(&selection) {
@@ -708,8 +765,13 @@ fn visit_inputs(
     scope: &Scope,
     all: Vec<Code>,
 ) -> Result<VersionInputs, String> {
+    let version = if plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8 {
+        Version::Text
+    } else {
+        Version::Full
+    };
     if plan.resources.is_empty() {
-        return version_inputs(plan, all, scope, Version::Full, false);
+        return version_inputs(plan, all, scope, version, false);
     }
     // A text leaf with a single platform binding can compare its fields on the row itself.
     if let [code] = all.as_slice() {
@@ -725,13 +787,11 @@ fn visit_inputs(
         }
     }
     let Some((visit, depth)) = members::visit(plan, &plan.node(node), scope) else {
-        return version_inputs(plan, all, scope, Version::Full, false);
+        return version_inputs(plan, all, scope, version, false);
     };
-    let item = scope
-        .item(depth, scope.uses_route_frames(plan))
-        .ok_or("Missing visit scope")?;
+    let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
     let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
-    let mut deps = version_inputs(plan, all, scope, Version::Full, false)?;
+    let mut deps = version_inputs(plan, all, scope, version, false)?;
     if resources.is_empty() {
         return Ok(deps);
     }
@@ -761,10 +821,7 @@ fn visit_inputs(
     }
     Ok(deps)
 }
-pub(crate) fn node_inputs<'a>(
-    plan: &'a Plan<'_>,
-    site: NodesId,
-) -> impl Iterator<Item = Code> + 'a {
+fn node_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
     let bindings = plan.node(site).bindings;
     bindings
         .iter()

@@ -47,6 +47,8 @@ mod reference;
 mod replies;
 #[path = "table/run_time_dial.rs"]
 mod run_time_dial;
+#[path = "table/sign_in.rs"]
+mod sign_in;
 #[path = "table/signing.rs"]
 mod signing;
 #[path = "table/states.rs"]

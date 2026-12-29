@@ -1276,7 +1276,9 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     ];
     // The iPad mutations change only the placement files.
     let folder = |file: &str| match file {
-        "PopoverAnchor.swift" | "PopoverRect.swift" => repo_root().join("apple/controls"),
+        "PopoverAnchor.swift" | "PopoverRect.swift" | "PopoverRange.swift" => {
+            repo_root().join("apple/controls")
+        }
         _ => repo_root().join("apple/swift"),
     };
     let read = |file: &str| fs::read_to_string(folder(file).join(file)).unwrap();
@@ -1286,6 +1288,7 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         "PopoverSide.swift",
         "PopoverAnchor.swift",
         "PopoverRect.swift",
+        "PopoverRange.swift",
     ];
     let seeds: Vec<_> = if pad {
         apps::placement_seeds(read)
