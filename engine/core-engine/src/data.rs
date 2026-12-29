@@ -35,6 +35,33 @@ impl Capability {
     }
 }
 
+/// A committed clipboard text.
+#[cfg(feature = "clipboard-order")]
+pub struct ClipboardWrite {
+    pub text: String,
+    made: Vec<exact_plan::Value>,
+}
+
+#[cfg(feature = "clipboard-order")]
+impl ClipboardWrite {
+    /// Takes from the released `calls` those that the action made before this text. A call that
+    /// waits for an earlier one is not among them yet.
+    pub fn take_earlier<C>(&self, calls: &mut Vec<Call<C>>) -> Vec<Call<C>> {
+        let earlier = self.made.iter().filter_map(|call| {
+            let exact_plan::Value::Record(call) = call else {
+                return None;
+            };
+            let at = calls.iter().position(|released| {
+                let args = &mut exact_plan::bytes::Reader::new(&released.args);
+                call[0].as_str() == Some(&released.source)
+                    && exact_plan::Value::decode(args).as_ref() == Ok(&call[1])
+            })?;
+            Some(calls.remove(at))
+        });
+        earlier.collect()
+    }
+}
+
 /// The text of a committed clipboard command.
 pub(crate) fn clipboard_text<'a>(
     plan: &exact_plan::Plan,
@@ -200,6 +227,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return calls.map(|(call, ..)| call).collect();
         }
         self.map_calls(|_, call, _, _| call)
+    }
+    /// The ticket of the next request. Tickets count up.
+    pub fn next_ticket(&self) -> Ticket {
+        self.session.as_ref().map_or(0, |s| s.next_ticket())
     }
     pub fn cancelled_work(&mut self) -> Vec<Ticket> {
         if !DATA {
@@ -503,36 +534,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// Takes each committed clipboard text, with those of the released `calls` that its action
-    /// made before it. A call that waits for an earlier one is not among `calls` yet.
+    /// Takes the committed clipboard texts, in action order.
     #[cfg(feature = "clipboard-order")]
-    pub fn take_ordered_clipboard_writes<C>(
-        &mut self,
-        calls: &mut Vec<Call<C>>,
-    ) -> Vec<(Vec<Call<C>>, String)> {
+    pub fn take_ordered_clipboard_writes(&mut self) -> Vec<ClipboardWrite> {
         let Some(session) = self.session.as_mut() else {
             return Vec::new();
         };
         let plan = &self.plan;
         let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
         let writes = session.drain_matching_commands(copy).into_iter();
-        let ordered = writes.filter_map(|(name, args)| {
+        let ordered = writes.filter_map(|(name, mut args)| {
             let text = clipboard_text(plan, &name, &args)?.to_owned();
-            let Some(exact_plan::Value::List(made)) = args.last() else {
-                return Some((Vec::new(), text));
+            let made = match args.pop() {
+                Some(exact_plan::Value::List(made)) => made.to_vec(),
+                _ => Vec::new(),
             };
-            let earlier = made.iter().filter_map(|call| {
-                let exact_plan::Value::Record(call) = call else {
-                    return None;
-                };
-                let at = calls.iter().position(|released| {
-                    let args = &mut exact_plan::bytes::Reader::new(&released.args);
-                    call[0].as_str() == Some(&released.source)
-                        && exact_plan::Value::decode(args).as_ref() == Ok(&call[1])
-                })?;
-                Some(calls.remove(at))
-            });
-            Some((earlier.collect(), text))
+            Some(ClipboardWrite { text, made })
         });
         ordered.collect()
     }

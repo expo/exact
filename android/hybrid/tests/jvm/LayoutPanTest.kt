@@ -76,7 +76,7 @@ internal fun testCanvasMotion() {
     }
     requireThrows("negative depth") { apply(3, 12, -1) }
     scene.enableAccessibilityTracking()
-    for (policy in listOf(4, 7, 13, 22, 31, (20f.toBits() shl 1) or 31)) {
+    for (policy in listOf(4, 7, 13, 22, 31, 37, (20f.toBits() shl 1) or 31)) {
         apply(3, touch = policy, tx = 1f)
         check(handle.motion?.policy == policy)
         check(handle.motion?.closed == listOf(0, PAN_ALL, PAN_Y, PAN_X)[policy and 3])

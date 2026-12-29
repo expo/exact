@@ -144,6 +144,10 @@ fn check_build(
         let warning = Diagnostic::new(exact_diag::ids::CHECK_WARNING, message);
         findings.push(warning.actual("multiTouchWorlds"));
     }
+    let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
+    if !findings.iter().any(refused) {
+        findings.extend(inert_notes(&compiled.0, &compiled.1, &root));
+    }
     if findings.is_empty() {
         return findings;
     }
@@ -171,6 +175,25 @@ fn check_build(
         }
     }
     findings
+}
+
+/// The elements whose native scroll drag handlers the page leaves out.
+fn inert_notes(plan: &exact_plan::Plan, map: &contract::SourceMap, app: &Path) -> Vec<Diagnostic> {
+    let mut notes = Vec::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        let handlers = &plan.handlers[node.handlers.start as usize..][..node.handlers.len as usize];
+        for h in handlers {
+            let message = match h.event {
+                exact_plan::EventKind::Scrolldragstart => "The web does not send `scrolldragstart`, so this action never runs there. Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",
+                exact_plan::EventKind::Scrolldragend => "The web does not send `scrolldragend`, so this action never runs there. Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
+                _ => continue,
+            };
+            let mut note = Diagnostic::new(exact_diag::ids::CHECK_WARNING, message);
+            note.range = crate::provenance::range(map, site, app).ok();
+            notes.push(note);
+        }
+    }
+    notes
 }
 
 enum Source<'a> {

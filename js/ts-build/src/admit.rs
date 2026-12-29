@@ -1,3 +1,4 @@
+use crate::native::Publication;
 use crate::{node_module_pkg, AdmitCounts, BuildError};
 use exact_js_admit::{Bundle, GrantedCapabilities, ModuleOrigin};
 use exact_js_prelude::check_forbidden_globals;
@@ -250,7 +251,14 @@ pub fn admit_bundle_with_origins(
     inputs: &[&str],
     grants: GrantedCapabilities,
 ) -> Result<(String, bool, AdmitCounts), BuildError> {
-    let (text, intl, counts) = admit(raw, map, inputs, grants, &Default::default(), false)?;
+    let (text, intl, counts) = admit(
+        raw,
+        map,
+        inputs,
+        grants,
+        &Default::default(),
+        Publication::Shared,
+    )?;
     Ok((text, intl.used, counts))
 }
 
@@ -386,7 +394,7 @@ fn admit(
     immediate_inputs: &[&str],
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
-    confined: bool,
+    publication: Publication,
 ) -> Result<(String, Analysis, AdmitCounts), BuildError> {
     let lines: Vec<&str> = bundle_mjs.split_inclusive('\n').collect();
     let decoded = decode_line_origins_compact(sourcemap_json, &lines, immediate_inputs)?;
@@ -397,8 +405,8 @@ fn admit(
     };
     let mut out = String::with_capacity(bundle_mjs.len());
     let mut runtime_keys = BTreeMap::new();
-    let bundle = if confined && origins.contains(&ModuleOrigin::NodeModules) {
-        Bundle::confined_stateless(bundle_mjs)
+    let bundle = if publication.confined() && origins.contains(&ModuleOrigin::NodeModules) {
+        Bundle::confined_native(bundle_mjs, publication.actor())
             .map_err(|why| BuildError::new("contract-ts-admission", why))?
     } else {
         Bundle::new(bundle_mjs)
@@ -754,9 +762,9 @@ pub(crate) fn admit_and_format(
     inputs: &[&str],
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
-    confined: bool,
+    publication: Publication,
 ) -> Result<(BundleSource, bool, AdmitCounts), BuildError> {
-    let (bundle, intl, counts) = admit(raw, map, inputs, grants, mounts, confined)?;
+    let (bundle, intl, counts) = admit(raw, map, inputs, grants, mounts, publication)?;
     let mut source = format_exports(bundle)?;
     source.native_error = intl.native_error;
     source.runtime_keys = intl.runtime_keys;

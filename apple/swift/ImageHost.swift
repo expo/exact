@@ -263,7 +263,7 @@ extension SessionView {
       self.queueImageSize(session, revision, id, n.generation, source, size)
       if let size, size.width > 0, size.height > 0 {
         refreshChromeImage(self, id, n.generation)
-        notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view)
+        notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view, size)
       }
     }
   }
@@ -326,7 +326,7 @@ extension SessionView {
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String
 ) {}
 @MainActor func notifyImageLoadedHook(
-  _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+  _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?, _: CGSize
 ) {}
 @MainActor func notifyImageFailedHook(
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?

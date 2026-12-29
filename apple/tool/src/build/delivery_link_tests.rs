@@ -94,3 +94,27 @@ fn only_a_binary_with_a_store_can_stage_a_secret_call() {
     assert!(reason.contains("exact:secrets"), "{reason}");
     assert_eq!(stage(&needed, &plan, needed.clone()), "staged");
 }
+
+#[test]
+fn an_ios_update_needs_the_screen_orientation_reader() {
+    let screen = |field: &str, ty: &str| {
+        contract::compile(&format!(
+            "type Screen = {{ {field}: {ty} }}\ncomponent App:\n  resource v = exactViewport() as shape Screen\n  view:\n    text `${{v.{field}}}`\n"
+        )).unwrap()
+    };
+    let width = screen("width", "number");
+    let kind = screen("orientationType", "string");
+    let angle = screen("orientationAngle", "number");
+    let installed = ios_needs(&width);
+    for next in [&angle, &kind] {
+        let needs = ios_needs(next);
+        let refusal = stage(&installed, next, needs.clone());
+        assert!(refusal.contains("screen_turn"), "{refusal}");
+        assert_eq!(stage(&ios_needs(&angle), next, needs.clone()), "staged");
+        let mut update = signed::Fixture::new().manifest(&[]);
+        let error = check_ios_update(Some(&width), next, &update).unwrap_err();
+        assert!(error.contains("orientationType") && error.contains("orientationAngle"));
+        update.linked_capabilities = needs;
+        check_ios_update(Some(&width), next, &update).unwrap();
+    }
+}

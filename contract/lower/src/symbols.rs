@@ -13,7 +13,7 @@ mod tint;
 pub(crate) use data::in_data;
 use exact_kernel_style::generated::{symbol_role, SYMBOL_ROLES};
 pub(crate) use ink::symbol_ink;
-pub(crate) use tint::tints;
+pub(crate) use tint::{symbol, tints};
 
 /// The role whose Apple name an SF Symbol is, exactly (LLP 1121 D10: `symbol:sf/chevron.backward`
 /// draws `back` where no SF Symbol is).
