@@ -90,8 +90,8 @@ pub(super) fn read(
     let positioned = layout.is_some_and(|l| l.relative());
     let item = layout
         .and_then(|l| l.parent)
-        .and_then(|p| core.reader().get(p))
-        .and_then(|parent| parent.layout)
+        .and_then(|p| core.with_row(p, |row| row.layout))
+        .flatten()
         .is_some_and(|p| matches!(p.display, Display::Flex | Display::Grid));
     let paint = core.paint(site.declaration, row, [0.; 2]);
     let kind = NodeType::from_wire(site.node_type);

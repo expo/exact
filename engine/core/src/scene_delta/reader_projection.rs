@@ -153,10 +153,7 @@ impl ReaderProjection {
             if accepts(id) {
                 return Some(id);
             }
-            id = self.nodes.at(id.slot, |h| {
-                let row = self.nodes.read_row(h);
-                (row.id == id).then(|| row.layout?.parent).flatten()
-            })??;
+            id = self.prior_row(id, |row| row.layout?.parent)??;
         }
     }
     /// Read each mounted node once, in displayed preorder.
@@ -215,10 +212,7 @@ impl ReaderProjection {
         } else {
             *self.numbers.get(number.into())?
         };
-        self.nodes.at(id.slot, |h| {
-            let row = self.nodes.read_row(h);
-            (row.id == id).then(|| read(&row))
-        })?
+        self.prior_row(id, read)
     }
     pub fn node_at(&self, index: u32) -> Option<TextNode> {
         self.nodes.select(index)
