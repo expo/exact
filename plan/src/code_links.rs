@@ -278,6 +278,9 @@ pub const REQUEST_BODIES: &str = "// HTTP request bodies\n";
 /// The week's first day needs the regions' table and the person's setting.
 pub const FIRST_DAY: &str = "// first day of the week\n";
 
+/// A native container places roots supplied by Contract.
+pub const NATIVE_SLOTS: &str = "// native slots\n";
+
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
 

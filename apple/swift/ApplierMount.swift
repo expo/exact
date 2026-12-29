@@ -320,7 +320,7 @@ extension SessionView {
       }
       at = snapshot.parent(at)
     }
-    let resolved = parent.map { mountTarget($0) } ?? self
+    let resolved = parent.map { nativeSlot(self, id, $0, &frame) ?? mountTarget($0) } ?? self
     var drawn = snapshot.pixelRect(frame, in: anchor)
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
@@ -582,3 +582,5 @@ private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 
 private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
+@inline(__always) private func nativeSlot<T>(_: T, _: UInt32, _: UIView, _: inout CGRect) -> UIView?
+{ nil }

@@ -544,6 +544,7 @@ extension SessionView {
       placementIds.append(contentsOf: updates.lazy.filter { !newSet.contains($0) })
     }
 
+    updateSlotHeights(self, revision)
     var parentCache: [UInt32: (NSView, CGPoint, CGPoint)] = [:]
     func resolveParent(_ pid: UInt32) -> (NSView, CGPoint, CGPoint) {
       if let cached = parentCache[pid] { return cached }
@@ -563,8 +564,10 @@ extension SessionView {
         return placement(id, in: snapshot)
       }
       let (parent, local, abs) = resolveParent(pid)
+      var frame = node.frame.offsetBy(dx: local.x, dy: local.y)
+      let target = nativeSlot(self, id, parent, &frame) ?? parent
       return (
-        parent, node.frame.offsetBy(dx: local.x, dy: local.y),
+        target, frame,
         CGPoint(x: CGFloat(node.x) + abs.x, y: CGFloat(node.y) + abs.y), grid
       )
     }
@@ -1423,3 +1426,4 @@ private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UI
 
 private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @MainActor private func refreshHoverLook<T>(_: T) {}
+@inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}

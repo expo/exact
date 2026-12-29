@@ -1263,6 +1263,16 @@ impl Lowerer<'_> {
             .map(|(e, a, c)| (*e, *a, c.as_slice()))
             .collect();
         let listed = t.node_type == NodeType::Video && children.iter().all(media::is_source);
+        if !children.is_empty()
+            && t.node_type == NodeType::NativeView
+            && !self.cx.declared_views.get(tag).is_some_and(|v| v.slot)
+        {
+            return err(
+                "lower-leaf-children",
+                format!("`{tag}` cannot hold children. Add a bare `slot` line under its `view` in module.contract or put the children in a column beside it"),
+                children[0].span(),
+            );
+        }
         if !children.is_empty() && !t.node_type.can_hold_children() && !listed {
             return err(
                 "lower-leaf-children",

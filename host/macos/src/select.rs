@@ -605,6 +605,7 @@ selection_flags! {
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
         wordmark: true from selection::headers::controls(plan).wordmark,
+        header_select: true from selection::headers::controls(plan).select,
         header_subtitle: true from selection::header_subtitle(plan),
         search_controls: true [hint] from selection::search_controls(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
@@ -627,6 +628,7 @@ selection_flags! {
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
         module_launch: false,
         rust_streams: false,
+        native_slots: false from exact_core_link::plan_uses_native_slots(plan),
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
@@ -1165,7 +1167,11 @@ pub(crate) fn select_with_modules(
     s.nav_chrome |= s.archive_plan.bar_placement;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
-        s.nav_chrome = controls.action || controls.search || controls.segments || s.wordmark;
+        s.nav_chrome = controls.action
+            || controls.search
+            || controls.segments
+            || controls.select
+            || s.wordmark;
         s.header_search = s.field && controls.search;
     }
 
