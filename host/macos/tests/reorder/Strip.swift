@@ -17,7 +17,8 @@ extension ExactMacAppDelegate {
         while !ready() {
           guard Date() < deadline else {
             fatalError(
-              "\(name) \(label), saw \(text("drop")), \(text("order")) \(host.sessionError())")
+              "\(name) \(label), saw \(text("drop")), \(text("order")), \(text("landed")) \(host.sessionError())"
+            )
           }
           _ = RunLoop.main.run(mode: .default, before: deadline)
         }
@@ -44,6 +45,29 @@ extension ExactMacAppDelegate {
         } else {
           _ = host.pointerInput.route(host, event)
         }
+      }
+      if rtl {
+        let snap = host.views[host.testIds.first { $0.value == "snap" }!.key] as! SceneScrollView
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: snap)
+        snap.contentView.scroll(to: CGPoint(x: 100, y: 0))
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: snap)
+        until("snap to B") { snap.contentView.bounds.minX == 116 }
+
+        func press(_ button: String, _ expected: String, _ x: CGFloat) {
+          let id = host.testIds.first { $0.value == button }!.key
+          require(host.performAccessiblePress(id))
+          until("\(button) to \(expected) at \(x)") {
+            text("landed") == expected && clip.bounds.minX == x
+          }
+        }
+        press("align", "B:0", 116)
+        press("save", "A:0", 184)
+        press("restore", "B:0", 116)
+        press("part", "B:23", 93)
+        press("save", "A:0", 184)
+        press("restore", "B:23", 93)
+        press("save", "A:0", 184)
       }
       let earlier = rtl ? "Move right" : "Move left"
       let later = rtl ? "Move left" : "Move right"

@@ -10,6 +10,12 @@ pub(crate) fn open(source: &str) -> Host {
 }
 
 fn open_column(source: &str, mac: bool) -> Host {
+    let mut host = boot_column(source, mac);
+    host.apply(&Op::Present);
+    host
+}
+
+fn boot_column(source: &str, mac: bool) -> Host {
     let viewport = Viewport {
         width: 320.,
         height: 640.,
@@ -29,7 +35,6 @@ fn open_column(source: &str, mac: bool) -> Host {
         last: None,
     };
     host.engine.open("/").unwrap();
-    host.apply(&Op::Present);
     host
 }
 
@@ -553,5 +558,38 @@ component App:
             assert_eq!(start, expected);
             assert!(host.scene.item(node).unwrap().children.len() < 40);
         }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn strip_snap_runs_follow_the_mounted_clips_from_left_to_right() {
+    let source = r#"component App:
+  state last = ""
+  action drop(item: string, before: string?):
+    last = item
+  view:
+    column:
+      list id="s" testId="list" virtualized=true display="flex" direction="rtl" width=220 height=72 gap=8 estimated-item-width=90 reorderdrop=drop scroll-snap-type="x mandatory":
+        for i in range(4) key=`${i}`:
+          column width=(i == 0 ? 60 : i == 2 ? 140 : 90) height=72 scroll-snap-align="start":
+            box reorderFor="s" touch-action="none" width=36 height=30
+"#;
+    for (direction, align, expected) in [
+        ("rtl", "start", "2 0 0 -8 1 98 1 148 1 98 1 68"),
+        ("rtl", "end", "1 0 0 -8 1 98 1 148 1 98 1 68"),
+        ("rtl", "center", "3 0 0 -8 1 98 1 148 1 98 1 68"),
+        ("ltr", "start", "1 0 0 -8 1 68 1 98 1 148 1 98"),
+    ] {
+        let source = source.replace("rtl", direction).replace("start", align);
+        let mut host = boot_column(&source, false);
+        host.engine.set_list_placement(true, 0.);
+        host.apply(&Op::Present);
+        let port = host.node("list");
+        assert_eq!(
+            host.scene.row::<exact_scene::SnapPort>(port).unwrap().1,
+            expected,
+            "{direction} {align}"
+        );
     }
 }

@@ -716,11 +716,9 @@ pub(crate) fn reorder_refusals(
             && node_bindings(plan, &node)
                 .any(|b| b.is_style(StyleId::Display) && b.direct_text(plan) == Some("flex"))
         {
-            return Some(contract_lower::LowerError {
-                id: "lower-collection-reorder",
-                span,
-                message: format!("`{target}` cannot reorder a horizontal strip. Remove `reorderdrop` and `reorderFor` or target iOS or macOS."),
-            }.into());
+            return Some(
+                contract_lower::strip_reorder_refusal(&format!("`{target}`"), span).into(),
+            );
         }
         if target == "preview" || !exact_core_plan::lists::drops_several(plan, &node) {
             return None;

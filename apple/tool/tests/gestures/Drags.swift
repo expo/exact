@@ -5,10 +5,31 @@ final class Observe: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     defer { app.terminate() }
+    let snap = app.scrollViews["snap"]
+    XCTAssertTrue(snap.waitForExistence(timeout: 10), app.debugDescription)
+    let from = CGPoint(x: snap.frame.minX + 30, y: snap.frame.minY + 54)
+    let to = CGPoint(x: from.x + 84, y: from.y)
+    try touches([[(from, 0), (to, 0.35), (to, 0.55)]])
+    let landed = app.staticTexts["snap-landed"]
+    XCTAssertTrue(landed.wait(for: \.label, toEqual: "B:0", timeout: 5), landed.label)
     for rtl in [false, true] {
       let name = rtl ? "backward" : "forward"
       let strip = app.scrollViews[name]
       XCTAssertTrue(strip.waitForExistence(timeout: 10), app.debugDescription)
+      if rtl {
+        let position = app.staticTexts["backward-landed"]
+        func press(_ button: String, _ expected: String) {
+          app.buttons[button].tap()
+          XCTAssertTrue(position.wait(for: \.label, toEqual: expected, timeout: 5), position.label)
+        }
+        press("align", "B:0")
+        press("save", "A:0")
+        press("restore", "B:0")
+        press("part", "B:23")
+        press("save", "A:0")
+        press("restore", "B:23")
+        press("save", "A:0")
+      }
       let port = strip.frame
       func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
         CGPoint(x: rtl ? port.maxX - x : port.minX + x, y: port.minY + y)

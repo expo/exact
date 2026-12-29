@@ -648,6 +648,23 @@ fn reorder_viewport(
 /// Callback invoked once per mounted reorder handle `(handle_node, disabled)`.
 pub type ExactReorderHandleEmit = extern "C" fn(ctx: *mut c_void, handle_node: u32, disabled: bool);
 
+fn reorder_axis<const STRIPS: bool>(flags: u32, rows: &[ReorderSlot]) -> (ReorderAxis, f64) {
+    if !STRIPS {
+        return (ReorderAxis::Vertical, 0.);
+    }
+    let axis = match flags & 24 {
+        8 => ReorderAxis::Horizontal,
+        24 => ReorderAxis::HorizontalRtl,
+        _ => return (ReorderAxis::Vertical, 0.),
+    };
+    // Pinned rows can be disjoint. Only neighbours measure the used column gap.
+    let gap = rows
+        .windows(2)
+        .find(|w| w[1].logical_index == w[0].logical_index + 1)
+        .map_or(0., |w| (w[1].y - w[0].y - w[0].height).max(0.));
+    (axis, gap)
+}
+
 /// Read rows through the snapshot's visitor and query the host once per list for live
 /// geometry. Returns whether the session still owns a touch.
 ///
@@ -749,19 +766,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 }
                 tiles
             };
-            let axis = match row.flags & 24 {
-                8 => ReorderAxis::Horizontal,
-                24 => ReorderAxis::HorizontalRtl,
-                _ => ReorderAxis::Vertical,
-            };
-            // Pinned rows can be disjoint. Only neighbours measure the used column gap.
-            let gap = if axis == ReorderAxis::Vertical {
-                0.
-            } else {
-                rows.windows(2)
-                    .find(|w| w[1].logical_index == w[0].logical_index + 1)
-                    .map_or(0., |w| (w[1].y - w[0].y - w[0].height).max(0.))
-            };
+            let (axis, gap) = reorder_axis::<{ exact_core_plan::lists::ACROSS }>(row.flags, &rows);
             Some(ReorderListDesc {
                 axis,
                 gap,

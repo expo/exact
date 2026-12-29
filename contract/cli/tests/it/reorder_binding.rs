@@ -448,11 +448,24 @@ fn a_virtual_strip_takes_a_keyed_drop_only_on_apple_hosts() {
         let error = contract::compile(&grouped).unwrap_err();
         assert_eq!(error.id, "lower-collection-reorder");
         assert!(error.message.contains("reorderGroup"));
+        let remedy = |message: &str| {
+            [
+                "reorderdrop",
+                "reorderFor",
+                "virtualized",
+                "estimated-item-width",
+                "direction",
+                "iOS or macOS",
+            ]
+            .iter()
+            .all(|word| message.contains(word))
+        };
         let preview = session
             .check_target(path, None, &mut Default::default())
             .err()
             .expect("preview cannot drag clips");
         assert!(preview.iter().any(|e| e.id == "lower-collection-reorder"
+            && remedy(&e.message)
             && e.message.contains("preview")
             && e.span.line == 7));
         for host in ["ios", "macos", "web", "linux", "android", "windows"] {
@@ -469,8 +482,7 @@ fn a_virtual_strip_takes_a_keyed_drop_only_on_apple_hosts() {
                     assert!(
                         errors.iter().any(|e| e.id == "lower-collection-reorder"
                             && e.message.contains(host)
-                            && e.message.contains("reorderdrop")
-                            && e.message.contains("iOS or macOS")),
+                            && remedy(&e.message)),
                         "{host} {errors:?}"
                     );
                 }

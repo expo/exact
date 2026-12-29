@@ -46,6 +46,9 @@ compare row boxes with the physical clip and return the interval in which
 those keys stay visible as distances from the first key. Use the same
 distance to find the first visible key and its offset in a `ScrollEvent`.
 Only `scrollLeft` and the handler’s x argument take the CSS sign.
+To restore a key and offset in a strip starting at the right, subtract the
+distance from the document's right edge to the clip's right edge and the
+saved offset from the maximum travel.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
 names the edge of a vertical list. On the web, a reveal first builds the item and
@@ -97,7 +100,8 @@ for placement, and UIKit includes the leading and trailing insets. Only list
 placement restores that axis after an edit. On iOS a status bar tap leaves a
 strip alone. An `x` snap port with aligned cards describes even unmounted
 targets as runs of equal strides. The stride includes the gap, which the snap
-area excludes.
+area excludes. Runs advance from left to right. For a strip starting on the
+right, emit the last key first and exchange start and end alignment.
 
 An Android build compiles the horizontal axis into its scroll code
 (`placement/ListStrip.kt`) only for a plan with a horizontal window. Other

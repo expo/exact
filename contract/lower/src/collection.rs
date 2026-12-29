@@ -9,6 +9,19 @@ use exact_kernel_style::style::{
 };
 use exact_kernel_style::{StyleId, StyleMask, StyleProps};
 
+/// Removing the grip alone leaves a right-to-left strip that cannot be windowed.
+pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
+    LowerError {
+        id: "lower-collection-reorder",
+        span,
+        message: format!(
+            "{target} cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. \
+             To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. \
+             Where virtualized strips are supported, use `direction=\"ltr\"` to keep virtualization."
+        ),
+    }
+}
+
 /// A fixed margin, in layout points or device pixels.
 #[derive(Clone, Copy, PartialEq)]
 enum WindowMargin {
@@ -1186,7 +1199,7 @@ impl Lowerer<'_> {
                 return err("lower-collection-reorder", "A horizontal strip moves items within one list. Remove `reorderGroup` or use vertical lists.", group.span);
             }
             if self.profile == super::Profile::Terminal {
-                return err("lower-collection-reorder", "The terminal cannot reorder a horizontal strip. Remove `reorderdrop` and `reorderFor` or target iOS or macOS.", span);
+                return Err(strip_reorder_refusal("The terminal", span));
             }
         }
         for gap in attrs

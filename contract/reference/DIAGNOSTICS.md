@@ -6845,9 +6845,8 @@ this target cannot open the origin collection `…`
 
 ```text
 A horizontal strip moves items within one list. Remove `reorderGroup` or use vertical lists.
-The terminal cannot reorder a horizontal strip. Remove `reorderdrop` and `reorderFor` or target iOS or macOS.
-`…` cannot reorder a horizontal strip. Remove `reorderdrop` and `reorderFor` or target iOS or macOS.
 reordering is not built for a virtualized list in another's row
+… cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. Where virtualized strips are supported, use `direction="ltr"` to keep virtualization.
 ```
 
 ### `lower-collection-served-write`
