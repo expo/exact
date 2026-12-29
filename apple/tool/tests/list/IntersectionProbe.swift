@@ -48,7 +48,8 @@ func exact_session_native(
   _ queued: inout Bool
 ) -> Bool {
   let s = Unmanaged<Snapshot>.fromOpaque(session).takeUnretainedValue()
-  precondition(kind == EXACT_GEOMETRY_INTERSECT && target.node == 2)
+  precondition(
+    (kind == EXACT_GEOMETRY_INTERSECT || kind == EXACT_GEOMETRY_TRUNCATION) && target.node == 2)
   precondition(target.generation == s.generations[2] && target.revision == s.header.revision)
   if s.refused {
     s.refused = false
@@ -97,6 +98,28 @@ final class SessionView: UIView {
 
 @main struct Check {
   @MainActor static func main() {
+    let observer = SessionView(frame: .zero)
+    let label = UILabel()
+    label.text = "Wednesday"
+    label.font = .systemFont(ofSize: 17)
+    label.allowsDefaultTighteningForTruncation = true
+    observer.views[2] = label
+    observer.scene.generations[2] = 1
+    var site = ExactSceneSite()
+    site.node = 2
+    let width = ceil(label.intrinsicContentSize.width)
+    for (delta, expected) in [(1, ["1:"]), (-1, []), (-8, ["1:"]), (-9, []), (-1, ["1:0"])] {
+      label.bounds = CGRect(x: 0, y: 0, width: width + CGFloat(delta), height: 30)
+      site.truncation = delta > 0 ? 1 : 2
+      observer.scene.sites[2] = site
+      observer.apply(true)
+      observer.expect(expected)
+    }
+
+    label.allowsDefaultTighteningForTruncation = false
+    observer.apply()
+    observer.expect(["1:"])
+
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
     host.addSubview(host.port)
     host.views[1] = host.port

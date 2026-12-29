@@ -184,12 +184,17 @@
           readings[id] = reading
         }
       }
-      if layout && site.truncation != reading.truncation {
-        guard finished < Self.batchLimit,
-          deliver(target, EXACT_GEOMETRY_TRUNCATION, "")
-        else { break }
-        reading.truncation = site.truncation
-        readings[id] = reading
+      if layout && site.truncation != 0 {
+        // The natural width can stay over the limit as the last letter comes back into view.
+        let fits = site.truncation == 2 && fitsAfterTightening(host, id)
+        let shown = fits ? 1 : site.truncation
+        if shown != reading.truncation {
+          guard finished < Self.batchLimit,
+            deliver(target, EXACT_GEOMETRY_TRUNCATION, fits ? "0" : "")
+          else { break }
+          reading.truncation = shown
+          readings[id] = reading
+        }
       }
       if site.intersect != 0 {
         guard finished < Self.batchLimit else { break }
@@ -213,6 +218,43 @@
       if !dirty.isEmpty { schedule(host) }
     }
     if finished > 0 { host.take() }
+  }
+
+  private func fitsAfterTightening(_ host: SessionView, _ id: UInt32) -> Bool {
+    #if os(macOS)
+      guard let view = host.views[id] as? SceneTextView, let label = view.label,
+        label.clamp == 1, label.ellipsis, label.tightens
+      else { return false }
+      let width = label.contentRect(view.bounds).width
+      let text = view.readerText(label)
+      let mode: NSLineBreakMode = label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail
+    #else
+      guard let label = host.views[id] as? UILabel, label.numberOfLines == 1,
+        label.allowsDefaultTighteningForTruncation,
+        label.lineBreakMode == .byTruncatingTail || label.lineBreakMode == .byTruncatingMiddle,
+        let text = label.attributedText
+      else { return false }
+      let width = label.bounds.width
+      let mode = label.lineBreakMode
+    #endif
+    guard width > 0, text.length > 0 else { return false }
+    let storage = NSTextStorage(attributedString: text)
+    let style = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    let paragraph = style?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+    paragraph.lineBreakMode = mode
+    paragraph.allowsDefaultTighteningForTruncation = true
+    storage.addAttribute(
+      .paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+    let layout = NSLayoutManager()
+    let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    container.maximumNumberOfLines = 1
+    container.lineBreakMode = mode
+    layout.addTextContainer(container)
+    storage.addLayoutManager(layout)
+    let glyphs = layout.glyphRange(for: container)
+    return glyphs.length > 0 && NSMaxRange(glyphs) == layout.numberOfGlyphs
+      && layout.truncatedGlyphRange(inLineFragmentForGlyphAt: 0).location == NSNotFound
   }
 
   private func intersection(
