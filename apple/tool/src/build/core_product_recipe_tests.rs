@@ -1211,6 +1211,7 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
             stateful: false,
             drawing: false,
             supply: exact_engine_carrier::Supply::Sdk,
+            grants: String::new(),
         }));
         let args = core_archive_recipe("rust-core", &core, Some("links.rs")).unwrap();
         assert!(
