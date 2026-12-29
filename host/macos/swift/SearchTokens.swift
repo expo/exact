@@ -31,6 +31,12 @@ extension Snapshot {
 }
 
 private final class MacTokenCell: MacHeaderSearchCell {
+  override func accessibilityChildren() -> [Any]? {
+    let controls = super.accessibilityChildren() ?? []
+    guard let field = controlView as? MacTokenSearch else { return controls }
+    return controls + (field.strip.accessibilityChildren() ?? [])
+  }
+
   func room(_ bounds: NSRect) -> NSRect { super.searchTextRect(forBounds: bounds) }
 
   override func searchTextRect(forBounds bounds: NSRect) -> NSRect {
@@ -49,7 +55,7 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   private var binding: (UInt32, UInt32)?
   private var shown = [SearchFilter]()
-  private let strip = NSScrollView()
+  fileprivate let strip = NSScrollView()
 
   override var host: SessionView? {
     if let owner, owner.views[nodeId] === self { return owner }
@@ -96,7 +102,7 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface {
       button.controlSize = .small
       button.refusesFirstResponder = true
       button.isEnabled = enabled
-      button.setAccessibilityLabel("Remove " + filter.title)
+      button.cell?.setAccessibilityLabel("Remove " + filter.title)
       button.sizeToFit()
       button.frame.origin = NSPoint(x: x, y: (20 - button.frame.height) / 2)
       x = button.frame.maxX + 2

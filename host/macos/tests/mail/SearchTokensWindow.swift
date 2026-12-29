@@ -20,9 +20,8 @@ extension ExactMacAppDelegate {
         let field = (host.views[id] ?? appSearchField(host, id)) as? NSSearchField,
         let editor = field.currentEditor() as? NSTextView
       else { fatalError("focus \(name)") }
-      func buttons() -> [NSButton] {
-        field.subviews.compactMap { ($0 as? NSScrollView)?.documentView?.subviews as? [NSButton] }
-          .first ?? []
+      func buttons() -> [NSButtonCell] {
+        field.cell?.accessibilityChildren()?.compactMap { $0 as? NSButtonCell } ?? []
       }
       func expect(_ event: String, _ count: Int) {
         expected += event + ";"
@@ -31,32 +30,30 @@ extension ExactMacAppDelegate {
         }
         precondition(field.currentEditor() === editor && window.firstResponder === editor)
       }
-      precondition(buttons().map(\.title) == ["Study ×", "Study ×", "Tag ×"])
+      let toolbar = name == "toolbar"
+      let labels =
+        toolbar ? ["Remove Study", "Remove Study", "Remove Tag"] : ["Remove Study", "Remove Tag"]
+      let decks = toolbar ? "deck-1,deck-2" : "deck-2"
+      let query = toolbar ? "海辺" : "海辺仮名"
+      precondition(buttons().map { $0.accessibilityLabel() } == labels)
       editor.setSelectedRange(NSRange(location: 0, length: 0))
       editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
-      expect("deck-1,deck-2", 2)
+      expect(decks, labels.count - 1)
       editor.undoManager!.undo()
-      expect("deck-1,deck-2,tag", 3)
-      precondition(editor.string == "海辺")
-      if name == "toolbar" {
-        buttons()[0].performClick(nil)
-        expect("deck-2,tag", 2)
-        editor.undoManager!.undo()
-        expect("deck-1,deck-2,tag", 3)
-        continue
-      }
+      expect(decks + ",tag", labels.count)
+      precondition(editor.string == query)
       editor.setMarkedText(
         "かな", selectedRange: NSRange(location: 2, length: 0),
-        replacementRange: NSRange(location: 2, length: 0))
+        replacementRange: NSRange(location: 2, length: query.utf16.count - 2))
       let mark = editor.markedRange()
       precondition(mark.length == 2)
-      expect("海辺かな", 3)
-      buttons()[2].performClick(nil)
-      expect("deck-1,deck-2", 2)
+      expect("海辺かな", labels.count)
+      _ = buttons()[toolbar ? 0 : 1].accessibilityPerformPress()
+      expect(toolbar ? "deck-2,tag" : "deck-2", labels.count - 1)
       field.layoutSubtreeIfNeeded()
       precondition(editor.markedRange() == mark)
       editor.insertText("仮名", replacementRange: mark)
-      expect("海辺仮名", 2)
+      expect("海辺仮名", labels.count - 1)
       precondition(editor.string == "海辺仮名")
     }
     window.orderOut(nil)
