@@ -16,13 +16,25 @@ extension ExactMacAppDelegate {
       return [layer] + (layer.sublayers ?? [])
     }
     func tracks(_ name: String) -> [String] {
-      layers(name).flatMap { $0.animationKeys() ?? [] }
+      if name == "gone" {
+        return layers("parent").compactMap { $0.name == "exact.exit" ? "ghost" : nil }
+      }
+      return layers(name).flatMap { $0.animationKeys() ?? [] }
         .filter { $0.hasPrefix("exact") && !$0.contains(".fill") }
     }
     // Core Animation discards the tracks of a window that is not on the screen.
     window.orderFrontRegardless()
     spin(0.5)
-    func run(_ name: String, atLeast seconds: Double, _ during: () -> Void = {}) {
+    func until(_ message: String, _ ready: () -> Bool) {
+      let limit = Date().addingTimeInterval(4)
+      while !ready() {
+        if Date() >= limit { fatalError(message) }
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+      }
+    }
+    func run(
+      _ name: String, atLeast seconds: Double, older: String? = nil, _ during: () -> Void = {}
+    ) {
       let before = text("log")
       let start = Date()
       press("go-\(name)")
@@ -30,22 +42,30 @@ extension ExactMacAppDelegate {
       let played = tracks(name)
       if played.isEmpty { fatalError("\(name) played nothing") }
       during()
-      while text("log") == before {
-        if Date().timeIntervalSince(start) > 4 { fatalError("\(name) had no answer: \(played)") }
-        spin(0.01)
-      }
+      until("\(name) had no answer for \(played)") { text("log") != before }
       let took = Date().timeIntervalSince(start)
-      if took < seconds || !tracks(name).isEmpty || text("log") != before + name {
-        fatalError("\(name) answered \(text("log")) after \(took) with \(tracks(name)) left")
+      let left = tracks(name)
+      let ended = older.map { left.contains($0) } ?? left.isEmpty
+      if took < seconds || !ended || text("log") != before + name {
+        fatalError("\(name) answered \(text("log")) after \(took) with \(left) left")
       }
     }
     for name in ["scale", "turn", "steps", "fill", "round", "edge"] { run(name, atLeast: 0.3) }
     // The keyframes start again at the new width and keep their clock.
     run("swing", atLeast: 0.6) { press("widen") }
+    run("spin", atLeast: 0.6) { press("resize") }
+    run("repaint", atLeast: 0.6) { press("widen") }
+    run("gone", atLeast: 0.6)
+    // Neither the fill nor the turn that started with prime belongs to the next update.
+    press("prime")
+    run("fresh", atLeast: 0.3, older: "exact.backgroundColor")
+    press("pause")
+    run("resume", atLeast: 0.3)
+    run("partial", atLeast: 0.3, older: "exact.rotate")
     // The system discards the playback after an update that leaves the card alone.
     run("fade", atLeast: 0.15) {
       press("tick")
-      while text("count") != "1" { spin(0.01) }
+      until("tick did not publish") { text("count") == "1" }
       for layer in layers("fade") { layer.removeAllAnimations() }
     }
   }

@@ -275,7 +275,9 @@
   static func reset(_ view: NSView) {
     MacHeights.drop(view)
     guard let layer = view.layer, let keys = layer.animationKeys() else { return }
-    for key in keys where allResetKeys.contains(key) { layer.removeAnimation(forKey: key) }
+    for key in keys where allResetKeys.contains(key) || isPoseClock(key) {
+      layer.removeAnimation(forKey: key)
+    }
   }
 
   func apply(_ host: SessionView, _ snapshot: Snapshot) {
@@ -417,7 +419,7 @@
       }
       if poses {
         MacPose.play(layer, from: old.row, to: row, now, resizes: boxClock != nil, still: still) {
-          watchMotion(host, id, $0)
+          watchPose(host, id, layer, $0, $1)
         }
       } else if row.transitions & 1 != 0, hidden || size == old.size {
         let timing = row.scale_timing
@@ -500,3 +502,8 @@ extension ExactSceneTransform {
 
 @inline(__always) private func watchMotion(_: some NSView, _: UInt32, _: CAAnimation) {}
 @inline(__always) private func watchMotionFill<T>(_: T, _: CAAnimation) {}
+
+@inline(__always) private func isPoseClock<T>(_: T) -> Bool { false }
+@inline(__always) private func watchPose(
+  _: some NSView, _: UInt32, _: CALayer, _: String, _: CABasicAnimation?
+) {}

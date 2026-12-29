@@ -153,6 +153,7 @@ extension CAAnimation {
         transfer.clock.keyPath = path
         transfer.clock.beginTime =
           target.convertTime(transfer.instant, from: nil) - transfer.elapsed
+        transferMotion(transfer.clock)
         target.add(transfer.clock, forKey: Self.key)
       }
       return
@@ -199,3 +200,5 @@ func crossingRows(
   }
   return moved
 }
+
+@inline(__always) private func transferMotion<T>(_: T) {}

@@ -167,7 +167,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       if parent == nil {
         depart(
           layer, old.exit, old.basis, shown(old, layer), scale: host.textScale,
-          finish: exitMotionResult(host, id))
+          finish: macExitResult(host, id))
       }
     }
   }
@@ -233,7 +233,11 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         old?.clear()
         if !driven {
           play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels) {
-            watchEntry(host, id, $0, $1, $2)
+            animation, key, i in
+            watchEntry(
+              host, id, animation, key,
+              !wasDriven && old?.enter.indices.contains(i) == true
+                && old?.enter[i] == decoded.enter[i])
           }
         }
       }
@@ -246,7 +250,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 
   func play(
     _ specs: [MotionAnimSpec], _ layer: CALayer, _ b: Basis, _ now: Double, clocks: [Clock]? = nil,
-    channels: Channels? = nil, observe: (CAAnimation, String, Bool) -> Void = { _, _, _ in }
+    channels: Channels? = nil, observe: (CAAnimation, String, Int) -> Void = { _, _, _ in }
   ) {
     let writers = channels ?? Channels(specs)
     let prefix = clocks == nil ? "exact.exit" : "exact.keyframe"
@@ -259,7 +263,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         specs[i], layer, key, elapsed, paused != nil || specs[i].paused, b.reduced, clocks == nil,
         now, track
       ) {
-        if !specs[i].infinite { observe($0, key, elapsed > 0) }
+        if !specs[i].infinite { observe($0, key, i) }
       }
     }
     install(writers.opacity, ("opacity", { $0.opacity.map(Double.init) }))
@@ -453,7 +457,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     let finish = finish()
     CATransaction.setCompletionBlock { [weak ghost] in
       ghost?.removeFromSuperlayer()
-      DispatchQueue.main.async { finish() }
+      finish()
     }
     let now = parent.convertTime(CACurrentMediaTime(), from: nil)
     play(specs, ghost, pose?.basis ?? b.shown(live.affineTransform()), now)
@@ -461,7 +465,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   }
 }
 
-@inline(__always) private func exitMotionResult<T>(_: T, _: UInt32) -> () -> Void { {} }
+@inline(__always) private func macExitResult<T>(_: T, _: UInt32) -> () -> Void { {} }
 @inline(__always) private func watchEntry<T>(
-  _: T, _: UInt32, _: CAAnimation, _: String, _: Bool
+  _: T, _: UInt32, _: CAAnimation, _: String, _: @autoclosure () -> Bool
 ) {}

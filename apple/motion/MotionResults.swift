@@ -127,3 +127,10 @@ private final class MotionStop: NSObject, CAAnimationDelegate {
   let end = MotionResults.of(host).group(id).start()
   return { end(true) }
 }
+
+/// A fill can move to a different layer. The old layer will report a cancelled copy.
+@MainActor func transferMotion(_ copy: CABasicAnimation) {
+  guard let old = copy.delegate as? MotionStop, let end = old.release() else { return }
+  copy.delegate = old.previous
+  copy.delegate = MotionStop(copy, end)
+}

@@ -26,7 +26,13 @@
 }
 
 @MainActor func watchEntry(
-  _ host: SessionView, _ id: UInt32, _ animation: CAAnimation, _ track: String, _ resumes: Bool
+  _ host: SessionView, _ id: UInt32, _ animation: CAAnimation, _ track: String,
+  _ reattaching: @autoclosure () -> Bool
 ) {
-  watchMotion(host, id, animation, track, resumes)
+  watchMotion(host, id, animation, track, reattaching())
+}
+
+@MainActor func macExitResult(_ host: SessionView, _ id: UInt32) -> () -> Void {
+  let finish = exitMotionResult(host, id)
+  return { DispatchQueue.main.async { finish() } }
 }
