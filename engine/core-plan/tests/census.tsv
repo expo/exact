@@ -317,7 +317,7 @@ used	opcode.LoadDerive	3356
 used	opcode.LoadIndex	112
 used	opcode.LoadItem	1647
 used	opcode.LoadLocal	4579
-used	opcode.LoadParam	762
+used	opcode.LoadParam	760
 used	opcode.LoadResource	885
 used	opcode.LoadSlot	3107
 used	opcode.Lt	122
@@ -329,7 +329,7 @@ used	opcode.Ne	399
 used	opcode.Neg	178
 used	opcode.None	750
 used	opcode.Not	575
-used	opcode.Number	13621
+used	opcode.Number	13619
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	28
 used	opcode.PendingResource	100
@@ -338,7 +338,7 @@ used	opcode.Record	371
 used	opcode.Refresh	29
 used	opcode.Rem	18
 used	opcode.RetryResource	2
-used	opcode.Return	38928
+used	opcode.Return	38926
 used	opcode.Send	85
 used	opcode.Some	128
 used	opcode.StoreSlot	2273
@@ -346,9 +346,9 @@ used	opcode.Str	28333
 used	opcode.Sub	436
 used	opcode.Unit	939
 used	opcode.Unwrap	939
-used	pool.code	275832
+used	pool.code	275826
 used	pool.data	834
-used	pool.strings	14734
+used	pool.strings	14733
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25
@@ -676,7 +676,7 @@ used	surfaces.mode.named	5
 used	surfaces.mode.positional	7
 used	table.actions	889
 used	table.activity_slots	16
-used	table.args	933
+used	table.args	931
 used	table.arms	1874
 used	table.bindings	33416
 used	table.component_def_frames	9
@@ -699,7 +699,7 @@ used	table.mutation_failures	3
 used	table.mutation_refreshes	14
 used	table.mutations	50
 used	table.nodes	6361
-used	table.params	327
+used	table.params	325
 used	table.query_params	5
 used	table.redirects	2
 used	table.regions	1057

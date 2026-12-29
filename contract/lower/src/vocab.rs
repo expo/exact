@@ -67,7 +67,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The current value of a button for screen readers on iOS, macOS and Android. Use `button value aria-label=\"Edit reading for 生\" -exact-accessibility-value=value press=edit`. An empty string clears the value.",
         ),
         "-exact-accessibility-action" => Some(
-            "Designate one visible button with a press action. Use `magic-tap` on iOS or `escape` on iOS and macOS.",
+            "Designate one visible button with a press action. Use `page-next` or `magic-tap` on iOS, or `escape` on iOS and macOS.",
         ),
         "-exact-rotor" => Some(
             "On iOS and macOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",

@@ -2350,9 +2350,17 @@ Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercan
 For a short tip, set `title` on the element. On a Mac, AppKit shows it. On an iPad, rest a mouse or trackpad pointer over the element for about two thirds of a second. Move to the next day to see its title. A press, a scroll or leaving the element hides the tip.
 
 ```contract
-row:
-  button "12" width=48 height=48 title="Tuesday, 12 May · 18 minutes" press=openDay
-  text "13" width=48 height=48 title="Wednesday, 13 May · No activity"
+component App:
+  state open = false
+  action openDay:
+    open = true
+  view:
+    column:
+      row:
+        button "12" width=48 height=48 title="Tuesday, 12 May · 18 minutes" press=openDay
+        text "13" width=48 height=48 title="Wednesday, 13 May · No activity"
+      if open:
+        text "18 minutes on Tuesday"
 ```
 
 Only the first day needs a `press` action. One tap opens it. On iPad the tip works on page elements with their own box, including plain text. It does not appear for a run inside a paragraph, on iPhone or on touch. For VoiceOver on iPad, use [`aria-description`](accessibility.md) on the control. Keep information everyone needs visible.

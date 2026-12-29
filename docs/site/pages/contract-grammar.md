@@ -2423,7 +2423,7 @@ Exact applies `scrollTop` once to each document, after its first layout. If the 
 
 The numbers are CSS pixels from the start of the document. The same number shows the same line only at the same width and text size. Give the frame a `height`: without one it is as high as its document and does not scroll. `scrollLeft` works the same way.
 
-On macOS, `scroll-padding-bottom` says how much of the frame a control over it covers, such as a playback bar. The document scrolls behind the control, and its last line scrolls clear of it.
+In a standalone iPhone or iPad app and on macOS, `scroll-padding-bottom` says how much of the frame a control over it covers, such as a playback bar. The document scrolls behind the control, and its last line scrolls clear of it.
 
 ```contract
 component App
@@ -2432,12 +2432,16 @@ component App
   action turn
     open = !open
   view
-    view height=480
+    view position="relative" height=480
       iframe src=chapter sandbox="" title="Chapter" width="100%" height="100%" scroll-padding-bottom=(open ? 80 : 34)
       button "Player" press=turn position="absolute" left=0 right=0 bottom=0 height=(open ? 80 : 34)
 ```
 
-Measure from the edge of the frame. If a safe area reaches into the frame there, the larger of the two counts, so do not add them. A new value keeps the document and its place. `scroll-padding-top`, `scroll-padding-left`, `scroll-padding-right` and `scroll-padding` work the same way.
+Measure from the edge of the frame and include the safe area. For an 80-point player over a 34-point safe area, use 80 when the player is open and 34 when it closes. Changing the padding keeps the document loaded. Use `scroll-padding-top`, `scroll-padding-left` or `scroll-padding-right` for another edge, or `scroll-padding` for all four.
+
+On iPhone and iPad, use `sandbox=""`. The reader uses the larger of the safe area and the padding at each edge. With `viewport-fit=cover`, the document handles the safe area and the reader uses the padding alone. **iOS 26 and later** also keep fixed and sticky elements, anchor jumps and scripted scrolling such as `scrollIntoView()` clear of the bar. Earlier versions give you the extra room to scroll by hand.
+
+On macOS, both `sandbox=""` and `sandbox="allow-scripts"` work. macOS 26 and later use the larger of the safe area and the padding. Earlier versions add the padding inside the document and leave safe-area adjustment to WebKit. Other hosts do not support scroll padding on an `iframe`.
 
 ### Event records
 
