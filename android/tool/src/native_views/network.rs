@@ -12,12 +12,25 @@ const NAME: &str = "plain-http.exact.invalid";
 const RESOURCE: &str = "@xml/exact_network";
 pub(super) const FILE: &str = "res/xml/exact_network.xml";
 
+#[cfg(test)]
 pub(super) fn check_offline(plan: &exact_plan::Plan, module: Option<&[u8]>) -> Result<()> {
+    check_offline_with_app_code(plan, module, false, false)
+}
+
+pub(super) fn check_offline_with_app_code(
+    plan: &exact_plan::Plan,
+    module: Option<&[u8]>,
+    has_app_code: bool,
+    app_code_sends: bool,
+) -> Result<()> {
     let refuse = |feature: &str| Err(format!("Remove {feature} or omit --offline."));
     if !plan.fetches.is_empty() {
         return refuse("remote data fetches");
     }
-    if module.is_none() && exact_core_plan::has_app_sources(plan) {
+    if app_code_sends {
+        return refuse("app.rs network requests");
+    }
+    if module.is_none() && !has_app_code && exact_core_plan::has_app_sources(plan) {
         return Err("Supply app.ibc to check network grants or omit --offline.".into());
     }
     if let Some(bytes) = module {
@@ -99,9 +112,7 @@ pub(super) fn sends(module: Option<&[u8]>) -> Result<bool> {
     Ok(sends.map_err(|e| e.to_string())? == Some(true))
 }
 
-/// An APK has the configuration exactly when its `app.ts` may send plain HTTP, and it opens only
-/// the one name. An APK that permits all plain HTTP for local development has none, because
-/// Android would obey only the configuration. `read` returns the text of a compiled XML file.
+#[cfg(test)]
 pub(crate) fn verify(
     tree: &str,
     entries: &HashMap<&str, &[u8]>,
@@ -109,15 +120,30 @@ pub(crate) fn verify(
     allow_cleartext: bool,
     read: impl FnOnce(&str) -> Result<String>,
 ) -> Result<()> {
-    let needed = !allow_cleartext && sends(module)?;
+    verify_with_app_code(tree, entries, module, false, allow_cleartext, read)
+}
+
+/// An APK has the configuration exactly when its `app.ts` or `app.rs` may send plain HTTP, and it
+/// opens only the one name. An APK that permits all plain HTTP for local development has none,
+/// because Android would obey only the configuration. `read` returns the text of a compiled XML
+/// file.
+pub(crate) fn verify_with_app_code(
+    tree: &str,
+    entries: &HashMap<&str, &[u8]>,
+    module: Option<&[u8]>,
+    app_code_plain_http: bool,
+    allow_cleartext: bool,
+    read: impl FnOnce(&str) -> Result<String>,
+) -> Result<()> {
+    let needed = !allow_cleartext && (sends(module)? || app_code_plain_http);
     let key = "networkSecurityConfig(0x01010527)";
     let named = crate::verify::attribute(tree, "      E: application ", key);
     let named = named.is_some_and(|values| !values.is_empty());
     if (named, entries.contains_key(FILE)) != (needed, needed) {
         return Err(if needed {
-            format!("app.ts may send plain HTTP and the APK lacks {FILE}. Rebuild the APK.")
+            format!("app code may send plain HTTP and the APK lacks {FILE}. Rebuild the APK.")
         } else {
-            "the APK has a network security configuration that its app.ts does not need. Rebuild the APK.".into()
+            "the APK has a network security configuration that its app code does not need. Rebuild the APK.".into()
         });
     }
     if needed {
