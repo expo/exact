@@ -70,6 +70,44 @@ test('a resize action that mounts observed boxes raises no loop error', async ()
   });
 });
 
+test('an embedded app that ends in the frame of a resize observes nothing again', async () => {
+  const {result, out} = build('geometry-ended', `component App:
+  state log = ""
+  action sized(w: number, h: number):
+    log = \`\${log}\${w}, \`
+  view:
+    column:
+      column resize=sized height=20
+      text log testId="log"
+`, false, {}, ['--embed']);
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  const script = readFileSync(`${out}/index.js`, 'utf8');
+  await visit('<!doctype html><div id="host" style="width:500px"></div>', async (page, url) => {
+    await page.goto(url.href);
+    await page.evaluate(async () => {
+      const {mount} = await import('/index.js'), {observe} = ResizeObserver.prototype, end = new AbortController();
+      window.again = 0;
+      window.finish = width => new Promise(done => {
+        const box = document.querySelector('[data-testid=log]');
+        // This observer is newer than the app's, so it runs after the app in the same frame.
+        observe.call(new ResizeObserver((_, self) => {
+          if (box.offsetWidth !== width) return;
+          self.disconnect();
+          end.abort();
+          ResizeObserver.prototype.observe = function (...args) { again++; return observe.apply(this, args); };
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        }), box);
+        host.style.width = `${width}px`;
+      });
+      mount(host, {signal: end.signal, shadow: false});
+    });
+    await settled(page, 'log', '500, ');
+    await page.evaluate(() => finish(400));
+    expect(await read(page, 'log')).toBe('500, 400, ');
+    expect(await page.evaluate(() => again)).toBe(0);
+  }, path => path === '/index.js' && new Response(script, {headers: {'content-type': 'text/javascript'}}) || undefined);
+});
+
 registerReveals(publish, visit, settled);
 registerTruncation(publish, visit, settled, build);
 

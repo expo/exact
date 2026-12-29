@@ -1,4 +1,5 @@
 const resizeTargets=new Map(),heldResizes=new Set();
+let resizeFrame=0;
 const resizeDepth=node=>{let depth=0;for(;node;node=node.parentElement)depth++;return depth;};
 const elementResize=new ResizeObserver(entries=>{
   const runs=[];
@@ -17,14 +18,15 @@ const elementResize=new ResizeObserver(entries=>{
   // In this frame the browser measures only deeper elements again, and raises an error if an
   // action resized or mounted another one. Those wait for the next frame.
   queueMicrotask(()=>{
-    if(!heldResizes.size)requestAnimationFrame(()=>{
-      for(const node of heldResizes)elementResize.observe(node,{box:'border-box'});
-      heldResizes.clear();
-    });
     for(const node of resizeTargets.keys())if(resizeDepth(node)<=cut){
       heldResizes.add(node);
       elementResize.unobserve(node);
     }
+    if(heldResizes.size)resizeFrame||=requestAnimationFrame(()=>{
+      resizeFrame=0;
+      for(const node of heldResizes)elementResize.observe(node,{box:'border-box'});
+      heldResizes.clear();
+    });
   });
   for(const [target,event] of runs)if(resizeTargets.get(event.target)===target)target.run(event);
 });
@@ -38,3 +40,9 @@ function retireResize(node){
     elementResize.unobserve(node);
   }
 }
+// An embedded app can end while boxes wait for the next frame.
+r.addEventListener('exact-retire',()=>{
+  resizeTargets.clear();
+  heldResizes.clear();
+  elementResize.disconnect();
+});

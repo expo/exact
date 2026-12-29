@@ -569,7 +569,7 @@ impl<
                         (crate::bars::Axis::Across, _x),
                         (crate::bars::Axis::Down, y),
                     ] {
-                        self.travel(node, axis, by);
+                        self.move_by(node, axis, by);
                     }
                     #[cfg(not(feature = "pointing"))]
                     self.scroll_node(node, y);
