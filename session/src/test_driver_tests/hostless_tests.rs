@@ -1101,7 +1101,6 @@ fn a_drag_that_does_more_or_less_than_scroll_needs_a_host() {
     for by in [
         "0 0",
         "0 -60 from 10 10",
-        "0 -60 release 10 10",
         "0 -60 press 10",
         "0 -60 over 10",
         "0 -60 hold 10",
@@ -1135,6 +1134,14 @@ fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
         said.contains("because group node ") && said.contains("at the center")
     };
     assert!(names_the_cover("0 -60"));
+    for view in [&covered, &plain] {
+        let test = dragged(view, "0 -60 release 10 10");
+        let said = test["unknown"].as_str().unwrap();
+        assert!(
+            said.contains("pointer handlers") && !said.contains("needs a host"),
+            "{said}"
+        );
+    }
     // This touch does not start in the center.
     assert!(!names_the_cover("0 -60 from 10 10"));
 

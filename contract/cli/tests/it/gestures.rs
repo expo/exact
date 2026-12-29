@@ -4,7 +4,7 @@ use super::*;
 fn a_test_drags_and_opens_at_its_size() {
     // a drag, as the driver's `tap … drag`, and the
     // viewport a test's session opens at, as its `--size`.
-    let src = "test \"board\"\n  size 1280x800\n  tap \"card\" drag 300 -60 hold 100\n  tap \"card\" drag -4.5 0 release -1 2.5\n  tap \"row\" drag 0 -100 from 12 8 mouse over 300\n";
+    let src = "test \"board\"\n  size 1280x800\n  tap \"card\" drag 300 -60 hold 100\n  tap \"card\" drag -4.5 0 from 1 2 press 3 over 4 hold 5 release -1 2.5\n  tap \"row\" drag 0 -100 from 12 8 mouse over 300\n";
     let tests = contract::tests(src).unwrap();
     let t = &tests[0];
     assert!(
@@ -13,7 +13,14 @@ fn a_test_drags_and_opens_at_its_size() {
     assert!(
         matches!(&t.steps[1], Step::Drag { dx, dy, hold: Some(h), press: None, .. } if *dx == 300.0 && *dy == -60.0 && *h == 100.0)
     );
-    assert!(matches!(&t.steps[2], Step::Drag { dx, .. } if *dx == -4.5));
+    assert!(matches!(
+        &t.steps[2],
+        Step::Drag {
+            dx: -4.5,
+            release: Some((-1.0, 2.5)),
+            ..
+        }
+    ));
     // Where in the node it starts, and the left button.
     assert!(
         matches!(&t.steps[3], Step::Drag { from: Some((x, y)), mouse: true, over: Some(o), .. } if *x == 12.0 && *y == 8.0 && *o == 300.0)
@@ -36,6 +43,18 @@ fn a_test_drags_and_opens_at_its_size() {
         "{json}"
     );
     assert!(json.contains(r#""release":[-1,2.5]"#), "{json}");
+    for drag in [
+        "1 2 release 3 4 hold 10",
+        "1 2 release 3 4 release 5 6",
+        "1 2 mouse release 3 4",
+        "1 2 into keyboard release 3 4",
+        "to \"b\" release 3 4",
+        "1 2 then 3 4 release 5 6",
+        "1 2 release 3",
+    ] {
+        let source = format!("test \"t\"\n  tap \"a\" drag {drag}\n");
+        assert!(contract::tests(&source).is_err(), "{drag}");
+    }
     // The session opens at its size: a later `size` is refused, as is an
     // option given twice, or a size not written as the driver's flag is.
     let e = contract::tests("test \"t\"\n  tap \"a\"\n  size 800x600\n").unwrap_err();

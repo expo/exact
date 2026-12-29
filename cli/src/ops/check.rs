@@ -1462,7 +1462,9 @@ fn test_steps(
     host: Option<&str>,
 ) -> (bool, Vec<(contract_syntax::Span, String)>) {
     let host_step = host.is_some()
-        && (text.contains("burst") || text.contains("fail") || text.contains("release"));
+        && (text.contains("burst")
+            || text.contains("fail")
+            || (text.contains("drag") && text.contains("release")));
     if !host_step && !text.contains("stored") {
         return (false, vec![]);
     }
