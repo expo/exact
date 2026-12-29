@@ -1495,7 +1495,18 @@ component Shelf:
           text `Card ${i}`
 ```
 
-On the web, the page still holds every item of a list with `scroll-snap-type`, and of one whose items have a percentage as their width, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
+On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
+
+```contract
+component Pages:
+  view:
+    list id="pages" virtualized=true height=320 display="flex" gap=8 scroll-snap-type="x mandatory":
+      for i in range(2000) key=i:
+        view width="100%" height="100%" scroll-snap-align="start" scroll-snap-stop="always":
+          text `Page ${i + 1}`
+```
+
+The page still holds every item of any other list that snaps, and of one whose items have another percentage as their width, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
 
 On iOS, build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app) without a Canvas drawer, `surfaces`, `worlds` or an origin. The resident and dynamic hosts used by `exact dev ios` refuse a virtualized strip. To snap to cards outside the window, use `scroll-snap-type="x mandatory"` on the strip and `scroll-snap-align="start"` on each card. With `both mandatory`, only mounted cards supply snap targets.
 

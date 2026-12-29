@@ -553,6 +553,19 @@ fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     })
 }
 
+// Read a checked record in the body, where a refusal belongs. Caching
+// one field separately would pull the record's dependencies all over again.
+fn checked_field(plan: &Plan, body: Code) -> bool {
+    let Some([read, field]) = crate::plan::pair(plan, body) else {
+        return false;
+    };
+    read.op == Opcode::LoadDerive
+        && field.op == Opcode::Field
+        && plan.facts.derive_cache.get()
+        && lazy_input(plan, read.args[0] as u32)
+        && !effects(plan, body).instance
+}
+
 // A body needs only the names of its callees. Queue them in read order so
 // lowering a dependency never nests another cached derive on the Rust stack.
 fn define(plan: &Plan, root: u32) -> Result<(), String> {
@@ -565,18 +578,31 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         };
         let d = &plan.derives[id as usize];
         let joined = d.owner.is_some() && crate::routes::joined(plan);
+        let thunk = crate::expr::capture_thunk(plan, d);
+        let release_scalar = joined
+            && !thunk
+            && !plan.facts.development
+            && !plan.facts.test_hooks
+            && matches!(
+                plan.type_(d.ty).kind,
+                TypeKind::Bool | TypeKind::String | TypeKind::Number
+            );
+        let field = release_scalar && checked_field(plan, d.body);
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;
         declared.pending_derives = Some(pending.clone());
         // A cached root can be reached first by either a view or a request.
         declared.page = d.owner.is_none() && !plan.resource_pages.is_empty();
-        declared.ordered = string_checks(plan, d.body)
-            || instructions(plan.code(d.body)).any(|i| {
-                i.is_ok_and(|i| i.op == Opcode::LoadDerive && lazy_input(plan, i.args[0] as u32))
-            });
+        // A single field has no second operand to order against its source.
+        declared.ordered = !field
+            && (string_checks(plan, d.body)
+                || instructions(plan.code(d.body)).any(|i| {
+                    i.is_ok_and(|i| {
+                        i.op == Opcode::LoadDerive && lazy_input(plan, i.args[0] as u32)
+                    })
+                }));
         let mut body = crate::expr::lower(plan, d.body, &declared)?;
-        let thunk = crate::expr::capture_thunk(plan, d);
         // A literal has no input that could change it. Development still counts its evaluation.
         let literal = !plan.facts.development
             && !d.unsettled
@@ -603,15 +629,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 _ => false,
             })
             && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
-        let scalar = joined
-            && !thunk
-            && !plan.facts.development
-            && !plan.facts.test_hooks
-            && matches!(
-                plan.type_(d.ty).kind,
-                TypeKind::Bool | TypeKind::String | TypeKind::Number
-            )
-            && (direct || row_scalar(plan, d.body, &mut 64));
+        let scalar = release_scalar && (field || direct || row_scalar(plan, d.body, &mut 64));
         if literal || scalar {
             if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);

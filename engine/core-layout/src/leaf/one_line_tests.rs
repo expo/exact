@@ -454,6 +454,49 @@ fn one_word_is_not_asked_for_its_narrowest_width() {
     }
 }
 
+#[test]
+fn a_text_that_never_wraps_is_not_asked_for_its_narrowest_width() {
+    let [nowrap, pre] = [2, 4].map(|n| (P::WHITE_SPACE, V::Keyword(n)));
+    for (label, letters) in [
+        ("two words", 9),
+        ("two  words ", 11),
+        ("a\tb", 3),
+        ("w\u{f6}rd", 4),
+    ] {
+        for space in [nowrap, pre] {
+            for style in [
+                &[][..],
+                &[(P::TEXT_OVERFLOW, V::Keyword(1))],
+                &[(P::OVERFLOW_WRAP, V::Keyword(2))],
+                &[(P::LETTER_SPACING, V::Factor(1f32.to_bits()))],
+            ] {
+                let style = [&[space], style].concat();
+                assert_eq!(
+                    narrowest(label, &style),
+                    (false, 8 * letters),
+                    "{label:?} {style:?}"
+                );
+            }
+            // A clamp lets the box be as narrow as the row.
+            let clamp = (P::LINE_CLAMP, V::Integer(1));
+            assert_eq!(narrowest(label, &[space, clamp]), (false, 10), "{label:?}");
+        }
+    }
+    assert_eq!(
+        narrowest_as(Kind::Plain, "two words", &[nowrap]),
+        (false, 9 * 8)
+    );
+    // These wrap, or a host was not checked.
+    for wraps in [0, 1, 3] {
+        assert!(
+            narrowest("two words", &[(P::WHITE_SPACE, V::Keyword(wraps))]).0,
+            "{wraps}"
+        );
+    }
+    assert!(narrowest("two words", &[nowrap, (P::WRITING_MODE, V::Keyword(1))]).0);
+    assert!(narrowest_as(Kind::Markdown, "two words", &[nowrap]).0);
+}
+
 /// Hosts differ in where they break these texts, and in what these styles do to one word.
 #[test]
 fn any_other_text_is_asked_for_its_narrowest_width() {

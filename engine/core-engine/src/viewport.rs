@@ -436,6 +436,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(not(exact_core_no_std))]
                 self.retire_clock_arm();
             }
+            // A box that a calculation moves leaves no edit in the core.
+            #[cfg(exact_translate_math)]
+            let split = split || self.view.sites.has_offsets();
             self.view.status.changed(split);
         }
         #[cfg(exact_engine_development)]
