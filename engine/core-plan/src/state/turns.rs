@@ -529,7 +529,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if current == page {
             return Ok(false);
         }
+        let mut intents = ActionIntents::default();
+        let counting = current.hidden != page.hidden
+            && self
+                .host_facts()
+                .is_some_and(HostFacts::samples_frames_on_visibility);
+        if counting {
+            self.sample_frames(&mut intents);
+        }
+        // An unchanged sample on departure must still allow the next one on return.
         self.update_host_value(
+            intents,
+            counting,
             Some(page),
             |plan, row| crate::host_facts::reads_window(plan, row, Some((current, page))),
             |facts, next| core::mem::replace(&mut facts.window_page, next),
@@ -551,29 +562,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Ok(false);
         }
         self.update_host_value(
+            ActionIntents::default(),
+            false,
             json.map(String::from),
             |plan, row| crate::host_facts::is_surface(plan, row, name),
             |facts, next| facts.replace_surface(name, next),
         )
     }
 
+    /// `keep` stores the value also when no resource has to refresh.
     fn update_host_value<T>(
         &mut self,
+        mut intents: ActionIntents,
+        keep: bool,
         next: T,
         reads: impl Fn(&Plan, &exact_plan::ResourcesRow) -> bool,
         replace: impl Fn(&mut HostFacts, T) -> T,
     ) -> Result<bool, super::ActionError> {
-        let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
-            return Ok(false);
-        };
-        let mut intents = ActionIntents::default();
-        let counting = current.hidden != page.hidden
-            && self
-                .host_facts()
-                .is_some_and(HostFacts::samples_frames_on_visibility);
-        if counting {
-            self.sample_frames(&mut intents);
-        }
         let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
             return Ok(false);
         };
@@ -583,9 +588,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         if intents.demands.is_empty() {
-            // An unchanged sample on departure must still allow the next one on return.
-            if counting {
-                data.replace_window_page(Some(page));
+            if let Some(facts) = data.host_facts_mut().filter(|_| keep) {
+                replace(facts, next);
             }
             return Ok(false);
         }
