@@ -4,7 +4,9 @@
 //! in development.
 
 use crate::Result;
-pub use exact_library_build::{detect, detect_for, Host, Language};
+pub use exact_library_build::{
+    check_kotlin_tools, detect, detect_for, kotlin_entry_class, Host, KotlinDevCompiler, Language,
+};
 use exact_library_build::{CrateType, Package};
 use exact_plan::Plan;
 use std::fs;
@@ -67,6 +69,9 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
         }
         exact_library_build::grants(&manifest.json)?;
     }
+    if lang == Language::Kotlin {
+        check_kotlin_tools()?;
+    }
     let exported = sources(app)?;
     let mut remaining = exact_core_plan::app_sources(plan);
     remaining.retain(|name| !exported.contains(name));
@@ -84,10 +89,11 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
     Ok(())
 }
 
-/// Build-time summary of `app.rs` for `android/hybrid/build.sh`.
+/// Build-time summary of compiled app code for `android/hybrid/build.sh`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Info {
     pub has_app_code: bool,
+    pub is_kotlin: bool,
     pub needs_ts: bool,
     pub sends_http: bool,
     pub plain_http: bool,
@@ -97,22 +103,39 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     if !present(app) {
         return Ok(Info {
             has_app_code: false,
+            is_kotlin: false,
             needs_ts: exact_core_plan::has_app_sources(plan),
             sends_http: false,
             plain_http: false,
         });
     }
     check_android(app, plan, has_collection, has_pack)?;
+    let lang = detect_for(app, Host::Android)?.map(|(lang, _)| lang);
     let config = crate::hybrid_verify::app_config(app)?;
     let exported = sources(app)?;
     let needs_ts =
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     Ok(Info {
         has_app_code: true,
+        is_kotlin: lang == Some(Language::Kotlin),
         needs_ts,
         sends_http: exact_library_build::sends(&config),
         plain_http: exact_library_build::sends_plain_http(&config)?,
     })
+}
+
+/// Locates `d8.jar` inside the installed Android SDK build-tools for Kotlin dev reloads.
+pub fn find_d8_jar() -> Result<PathBuf> {
+    let sdk = exact_toolchain_api::android_sdk::root()
+        .ok_or("Android SDK is missing; set ANDROID_HOME to the SDK directory")?;
+    let mut jars: Vec<PathBuf> = fs::read_dir(sdk.join("build-tools"))
+        .map_err(|e| format!("read build-tools: {e}"))?
+        .filter_map(|e| e.ok().map(|e| e.path().join("lib/d8.jar")))
+        .filter(|p| p.is_file())
+        .collect();
+    jars.sort();
+    jars.pop()
+        .ok_or_else(|| format!("missing build-tools/*/lib/d8.jar under {}", sdk.display()))
 }
 
 pub(crate) fn plain_http(app: &Path, config: &serde_json::Value) -> Result<bool> {

@@ -8,6 +8,9 @@ internal const val APP_CODE_DEV = false
 /** The app has only the library in its APK. */
 internal inline fun editedAppCode(context: Context): String? = null
 
+internal inline fun editedAppCodeLoader(context: Context): Pair<String?, ClassLoader> =
+    Pair(null, context.classLoader)
+
 internal typealias PageSlot = Any
 
 internal inline fun keptPage(context: Context): PageSlot? = null

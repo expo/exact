@@ -1,11 +1,13 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`) beside
 //! `app.contract` (LLP 1279 D2, D5, D6).
 mod c;
+mod kotlin;
 mod swift;
 #[cfg(test)]
 mod tests;
 
 pub use c::find_wasm_clang;
+pub use kotlin::{check_kotlin_tools, kotlin_entry_class, KotlinDevCompiler};
 
 use std::{
     fs,
@@ -548,7 +550,7 @@ impl Package<'_> {
             Language::Rust => self.build_rust(release),
             Language::C => self.build_c(release, &source),
             Language::Swift => self.build_swift(release, &source),
-            Language::Kotlin => Err("Kotlin app code compilation is not wired yet.".into()),
+            Language::Kotlin => self.build_kotlin(release, &source),
         }
     }
 

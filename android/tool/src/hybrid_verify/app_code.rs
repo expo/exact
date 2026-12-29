@@ -23,16 +23,18 @@ pub(super) fn check(
     let app_has_code = options.app_dir.as_deref().is_some_and(app_code::present);
     let Some(lib) = entries.get(LIB).copied() else {
         reject_if!(app_has_code =>
-            "app directory has app.rs but APK is missing {LIB}; rebuild the APK");
+            "app directory has compiled app code but APK is missing {LIB}; rebuild the APK");
         reject_if!(dex.contains(NATIVE_CLASS) =>
-            "APK without app.rs leaked {NATIVE_CLASS} in DEX (violates P9)");
+            "APK without compiled app code leaked {NATIVE_CLASS} in DEX (violates P9)");
+        reject_if!(dex.contains("exact.app.JniBridge") =>
+            "APK without app.kt leaked exact.app.JniBridge in DEX (violates P9)");
         reject_if!(dex.contains(STUB_CLASS) =>
             "DEX leaked compile-only {STUB_CLASS}");
         if let Some(leaked) = android_exports
             .iter()
             .find(|&&sym| sym.starts_with(JNI_EXPORT_PREFIX))
         {
-            bail!("APK without app.rs leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)");
+            bail!("APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)");
         }
         return Ok(None);
     };
@@ -64,7 +66,19 @@ pub(super) fn check(
         "{LIB} exports {names:?}, expected [{EXPORT:?}]");
 
     let sources = match options.app_dir.as_deref() {
-        Some(app) => app_code::sources(app)?,
+        Some(app) => {
+            if let Ok(Some((app_code::Language::Kotlin, _))) = app_code::detect(app) {
+                let entry_class = app_code::kotlin_entry_class(app)?;
+                for keep in ["exact.app.JniBridge", "exact.app.JniSession", &entry_class] {
+                    reject_if!(!dex.contains(keep) =>
+                        "APK with app.kt is missing R8-kept class `{keep}` in DEX");
+                }
+            } else {
+                reject_if!(dex.contains("exact.app.JniBridge") =>
+                    "APK without app.kt leaked exact.app.JniBridge in DEX (violates P9)");
+            }
+            app_code::sources(app)?
+        }
         None => Vec::new(),
     };
     Ok(Some(sources))
@@ -190,6 +204,26 @@ mod tests {
             check(&options, &with_lib, &with_dex, &with_jni, &bad_exports)
                 .unwrap_err()
                 .contains("expected")
+        );
+
+        // Kotlin APK must keep JniBridge, JniSession, and ExactAppEntry past R8.
+        std::fs::remove_file(dir.path().join("app.rs")).unwrap();
+        std::fs::write(
+            dir.path().join("app.kt"),
+            "val exactApp = exactExport(::Notes, \"greeting\")\n",
+        )
+        .unwrap();
+        let missing_keep = check(&options, &with_lib, &with_dex, &with_jni, &tools).unwrap_err();
+        assert!(missing_keep.contains("JniBridge"), "{missing_keep}");
+        let kotlin_dex = HashSet::from([
+            NATIVE_CLASS.to_owned(),
+            "exact.app.JniBridge".to_owned(),
+            "exact.app.JniSession".to_owned(),
+            "ExactAppEntry".to_owned(),
+        ]);
+        assert_eq!(
+            check(&options, &with_lib, &kotlin_dex, &with_jni, &tools).unwrap(),
+            Some(vec!["greeting".into()])
         );
     }
 
