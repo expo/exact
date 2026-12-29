@@ -172,7 +172,7 @@ final class RowRasterHost {
   private func settleProgrammaticScroll(_ id: UInt32, _ scroll: UIScrollView) {
     let work = DispatchWorkItem { [weak self, weak scroll] in
       guard let self, let view = self.owner else { return }
-      if let scroll, view.views[id] === scroll, self.currentScrollVelocity(id) > 100 {
+      if let scroll, view.views[id] === scroll, self.currentScrollVelocity(id) > 0 {
         self.settleProgrammaticScroll(id, scroll)
       } else {
         Self.setScrollerActive(view, scrollId: id, active: false)

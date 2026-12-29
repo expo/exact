@@ -145,16 +145,18 @@ extension RowRasterHost {
         continue
       }
       let velocity = currentScrollVelocity(sid)
-      guard velocity < 10_000, port.bounds.height > 0 else { continue }
+      guard velocity < 10_000, port.bounds.height > 0,
+        port.bounds.insetBy(dx: 0, dy: -port.bounds.height / 2).intersects(node.frame)
+      else { continue }
       if case .raster(let key) = entry.wait {
-        guard port.bounds.intersects(node.frame), !uncachedRedraw, !shelf.isRendering(key) else {
-          continue
+        // A completed tile can fill the overscan band without taking the redraw slot.
+        if shelf.cachedImage(for: key) == nil {
+          guard port.bounds.intersects(node.frame), !uncachedRedraw, !shelf.isRendering(key)
+          else { continue }
         }
       } else {
         // A worker finishing in another list cannot open this row's fetch window.
-        guard scroll != nil,
-          port.bounds.insetBy(dx: 0, dy: -port.bounds.height / 2).intersects(node.frame)
-        else { continue }
+        guard scroll != nil else { continue }
         if case .remote = entry.wait, velocity >= 1_500,
           isFarOffscreen(rowFrame: node.frame, scroll: port)
         {
@@ -260,11 +262,14 @@ extension RowRasterHost {
     switch result {
     case .failure(let error):
       guard (error as NSError).code != NSURLErrorCancelled else { return }
-      // A corrupt HTTP 200 has no transport backoff. Limit it to one try per two seconds.
-      let until =
-        asset.kind == 1
-        ? Double.infinity
-        : rowRasterBackedOff(view, asset) ? 0 : CACurrentMediaTime() + 2
+      let until: Double
+      if asset.kind == 1 {
+        // An app can write a new file at the same path between requests.
+        until = asset.name.utf8.starts(with: "app:/".utf8) ? 0 : .infinity
+      } else {
+        // A corrupt HTTP 200 has no transport backoff. Limit it to one try per two seconds.
+        until = rowRasterBackedOff(view, asset) ? 0 : CACurrentMediaTime() + 2
+      }
       outcomes[asset.nodeId] = (asset, until)
       rowRasterReportFailure(view, asset, error)
     case .success(let (image, natural)):
