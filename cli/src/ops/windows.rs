@@ -60,6 +60,7 @@ fn verify_runner(
         let features = match runner {
             api::Runner::Plain => "",
             api::Runner::Standard => " --features standard",
+            api::Runner::PictureCache => " --features picture-cache",
             api::Runner::Script => " --features script",
             api::Runner::Web => " --features web",
             api::Runner::Streams => " --features streams",

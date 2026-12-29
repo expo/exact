@@ -21,6 +21,8 @@ use std::collections::BTreeSet;
 pub enum Runner {
     Plain,
     Standard,
+    #[cfg(feature = "picture-cache")]
+    PictureCache,
     Script,
     /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
     Web,
@@ -31,9 +33,11 @@ pub enum Runner {
 }
 
 impl Runner {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 6 + cfg!(feature = "picture-cache") as usize] = [
         Self::Plain,
         Self::Standard,
+        #[cfg(feature = "picture-cache")]
+        Self::PictureCache,
         Self::Script,
         Self::Web,
         Self::Streams,
@@ -44,6 +48,8 @@ impl Runner {
         match self {
             Self::Plain => "plain",
             Self::Standard => "standard",
+            #[cfg(feature = "picture-cache")]
+            Self::PictureCache => "picture-cache",
             Self::Script => "script",
             Self::Web => "web",
             Self::Streams => "streams",
@@ -1403,6 +1409,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
     }
+    #[cfg(feature = "picture-cache")]
+    if let Err(message) = app.check_picture_cache(plan, calls, frames) {
+        report.refuse(message, None);
+    }
     if let Err(message) = app.check_id(plan) {
         report.refuse(message, None);
     }
@@ -1467,6 +1477,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),
+        #[cfg(feature = "picture-cache")]
+        Ok(()) if app.picture_cache.is_some() => Ok(Runner::PictureCache),
         Ok(()) => Ok(Runner::Standard),
         Err(message) => {
             let mut found = Vec::new();
