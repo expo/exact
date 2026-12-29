@@ -1364,9 +1364,18 @@ extension ExactMacAppDelegate {
     checkPresentation(actions.map(\.visibilityPriority) == [.low, .standard, .high])
     checkPresentation(actions.map(\.isEnabled) == [false, true, true])
     let originalSize = window.frame
-    window.setContentSize(NSSize(width: 320, height: originalSize.height))
-    window.layoutIfNeeded()
-    checkPresentation(window.toolbar!.visibleItems!.contains(actions[2]))
+    // The width available to the toolbar depends on the window controls and title.
+    var sawOverflow = false
+    for width in stride(from: 720, through: 280, by: -16) {
+      window.setContentSize(NSSize(width: width, height: Int(originalSize.height)))
+      window.layoutIfNeeded()
+      let visible = window.toolbar!.visibleItems ?? []
+      if visible.count == 3 { continue }
+      checkPresentation(visible == [actions[1], actions[2]] || visible == [actions[2]])
+      sawOverflow = true
+      break
+    }
+    checkPresentation(sawOverflow)
     window.setFrame(originalSize, display: true)
     let preview = mounted("preview")!
     checkPresentation(host.performAccessiblePress(find("open-tools")!))

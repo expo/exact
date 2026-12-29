@@ -138,11 +138,37 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
+        if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
+            let mut words = Vec::new();
+            crate::values::string_leaves(&attr.value, &mut words);
+            if words
+                .iter()
+                .any(|(word, _)| matches!(*word, "pinned-trailing" | "overflow"))
+            {
+                if !self.in_header
+                    || tag != "button"
+                    || !matches!(attr.value, Expr::Str(..))
+                    || !expanded.iter().any(|a| a.name == "press")
+                {
+                    return Err(LowerError {
+                        id: "lower-attr-tag",
+                        message: r#"Write toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow" as a literal on a header button with a press action. Elsewhere use a button that opens a menu."#.into(),
+                        span: attr.span,
+                    });
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.bar_placement.get_or_insert(attr.span);
+                }
+            }
+        }
         if let Some(priority) = expanded
             .iter()
             .find(|a| a.name == "-exact-visibility-priority")
         {
             if let Some(sites) = &mut self.sites {
+                if self.in_bottom_toolbar {
+                    sites.bottom_priority.get_or_insert(priority.span);
+                }
                 sites.visibility_priority.get_or_insert(priority.span);
             }
             if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {

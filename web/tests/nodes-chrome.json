@@ -770,6 +770,10 @@
    "reason": "Remove `-exact-rotor` outside iOS."
   },
   {
+   "property": "scrollerStyle",
+   "reason": "Remove `-exact-scroller-style` to use the browser’s default scrollbars"
+  },
+  {
    "property": "visibilityPriority",
    "reason": "Remove `-exact-visibility-priority` outside iOS and macOS."
   }

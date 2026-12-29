@@ -563,12 +563,20 @@ component App:
         column navigationKey=`${e.id}`:
           header:
             h2 "Review"
-            button "12 of 40" testId="count" press=play -exact-bar-axis="horizontal-only" -exact-visibility-priority=(reset ? "standard" : "high")
+            button "12 of 40" testId="count" press=play toolbarPlacement="pinned-trailing" -exact-bar-axis="horizontal-only" -exact-visibility-priority=(reset ? "standard" : "high")
+            button "Archive" testId="archive" disabled=true toolbarPlacement="overflow" press=play
           row role="toolbar" toolbarPlacement="bottom":
             button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred") -exact-visibility-priority="low"
 "#,
     );
+    let archive = host.node("archive");
+    let flags = host.scene.row::<ChromeItem>(archive).unwrap().0.flags;
+    assert_eq!((flags >> 23 & 3, flags & 2), (2, 2));
     let count = host.node("count");
+    assert_eq!(
+        host.scene.row::<ChromeItem>(count).unwrap().0.flags >> 23 & 3,
+        1
+    );
     let play = host.node("play");
     for expected in [2, 0, 2] {
         let axis = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 18) & 3;

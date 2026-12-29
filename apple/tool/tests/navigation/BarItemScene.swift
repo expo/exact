@@ -349,6 +349,7 @@ struct ChromeBarItemsMain {
 
     #if BUTTON
       checkBarItems(session, snap)
+      checkPlacement()
     #else
       checkConfirmation(session, snap)
       print("CONFIRMATION_PASSED")
@@ -461,6 +462,95 @@ struct ChromeBarItemsMain {
     session.modal = nil
     session.modals.navigation[9] = nil
     session.controllers[3] = nil
+  }
+
+  static func checkPlacement() {
+    let session = SessionView(frame: .zero)
+    let snap = Snapshot()
+    session.snapshot = snap
+    let detailVC = UIViewController()
+    let nav = BarNavigation(rootViewController: detailVC)
+    session.navigation[1] = nav
+    session.controllers[2] = detailVC
+    snap.entries = [ExactSceneEntry(visit: 2, node: 20, outlet: 1, column: 0)]
+    session.entriesByOutlet[1] = snap.entries
+    session.views[21] = UIView()
+    snap.kids[21] = [22, 23, 24, 25]
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
+    snap.covered[21] = ExactSceneCovered(node: 21, whole: 1)
+    for (offset, title) in ["Undo", "Done", "Archive", "Share"].enumerated() {
+      let id = UInt32(offset + 22)
+      snap.chromeItems[id] = ExactSceneChromeItem(
+        node: id, route: 20, header: 21, ordinal: UInt32(offset), flags: 1)
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | UInt64(id)] =
+        "\(title.utf8.count):\(title)0:0:"
+    }
+    let screen = ScreenController()
+    screen.soleSession = session
+    snap.store.texts[(UInt64(SceneTable.shortcut.rawValue) << 32) | 25] = "Meta+Shift+S"
+    let navigation = detailVC.navigationItem
+    snap.chromeItems[22]?.flags = 1 | 2 << 21
+    snap.chromeItems[23]?.flags = 1 | 1 << 23
+    snap.chromeItems[24]?.flags = 3 | 2 << 23
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    let search = UISearchController(searchResultsController: nil)
+    navigation.searchController = search
+    search.searchBar.text = "draft"
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 834, height: 900))
+    window.rootViewController = nav
+    window.isHidden = false
+    window.layoutIfNeeded()
+    UIView.performWithoutAnimation { search.isActive = true }
+    for (step, width) in [834, 375, 375, 834].enumerated() {
+      nav.view.frame = CGRect(x: 0, y: 0, width: width, height: 900)
+      if #available(iOS 17, *), step == 2 {
+        nav.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+      }
+      nav.view.layoutIfNeeded()
+      check(
+        navigation.pinnedTrailingGroup?.barButtonItems.first?.title == "Done"
+          && navigation.additionalOverflowItems != nil
+          && navigation.rightBarButtonItems?.compactMap(\.title) == ["Share", "Undo"]
+          && search.isActive && search.searchBar.text == "draft",
+        "lost reserved navigation commands")
+      let chords = screen.keyCommands?.filter { $0.input == "s" } ?? []
+      check(chords.count == 1, "missing or duplicate Share")
+      _ = screen.perform(chords[0].action, with: chords[0])
+      check(session.pressed.map { $0.0 } == [25], "Share must fire once")
+      session.pressed.removeAll()
+    }
+    UIView.performWithoutAnimation { search.isActive = false }
+    window.isHidden = true
+    window.rootViewController = nil
+    navigation.searchController = nil
+    if #available(iOS 17, *) {
+      nav.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+    }
+    func overflow() -> UIAction {
+      overflowCommands([session.projectedBarItems[24]!]).first as! UIAction
+    }
+    check(
+      overflow().title == "Archive" && overflow().attributes.contains(.disabled),
+      "disabled overflow command lost its name or state")
+    snap.chromeItems[24]?.flags = 1 | 2 << 23
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    let stale = overflow()
+    snap.generations[24] = 8
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    stale.performWithSender(nil, target: nil)
+    overflow().performWithSender(nil, target: nil)
+    check(
+      session.pressed.map { $0.0 } == [24] && session.pressed.first?.1 == 8,
+      "overflow dispatched a stale generation")
+    session.pressed.removeAll()
+    snap.generations[24] = nil
+    snap.chromeItems[23]?.flags = 1
+    snap.chromeItems[24]?.flags = 1
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(
+      navigation.pinnedTrailingGroup == nil && navigation.additionalOverflowItems == nil,
+      "retired commands still occupy the navigation bar")
   }
 
   static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {

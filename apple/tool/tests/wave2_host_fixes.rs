@@ -572,6 +572,8 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
+        "../panes/BarPlacement.swift",
+        "../panes/BarPriority.swift",
         "../panes/BarAxis.swift",
         "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",

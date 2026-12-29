@@ -1044,6 +1044,30 @@ component App:
             );
         }
     }
+    let bottom = view.replace(
+        "header:\n            h2 \"Edit\"",
+        r#"row role="toolbar" toolbarPlacement="bottom":"#,
+    );
+    std::fs::write(&path, &bottom).unwrap();
+    let (plan, _) = contract::compile_path_source_mapped(&path, &bottom).unwrap();
+    check("ios").unwrap();
+    assert!(check("macos").is_err());
+    assert!(contract::check_plan_target(&plan, "macos", None, &path).is_err());
+    for placement in ["pinned-trailing", "overflow"] {
+        let source = view.replace(
+            r#"-exact-visibility-priority="high""#,
+            &format!(r#"toolbarPlacement="{placement}""#),
+        );
+        std::fs::write(&path, source).unwrap();
+        check("ios").unwrap();
+        for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+            let errors = check(host).err().expect("unsupported placement");
+            assert!(
+                errors.iter().any(|e| e.message.contains(placement)),
+                "{host}: {errors:?}"
+            );
+        }
+    }
     for invalid in [
         view.replace("high", "urgent"),
         view.replace("header:", "column:"),

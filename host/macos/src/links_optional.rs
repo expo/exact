@@ -912,7 +912,7 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
                   @inline(__always) func macHeaderRoleTitle(_: UInt32) -> String? { nil }\n\
                   @MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
     }
-    swift_sources!(swift; selected.archive_plan.bar_axis && selected.nav_chrome => [r#"
+    swift_sources!(swift; selected.archive_plan.bar_priority && selected.nav_chrome => [r#"
 @inline(__always) var macPriorityMask: UInt32 { 3 << 21 }
 @MainActor func macApplyPriority(_ item: NSToolbarItem, _ flags: UInt32) {
   item.visibilityPriority =

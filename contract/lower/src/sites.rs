@@ -268,6 +268,10 @@ pub struct Sites {
     pub folder_input: Option<Span>,
     /// First file input whose `accept` the app computes.
     pub computed_accept: Option<Span>,
+    /// First button reserved for a navigation item’s trailing edge or overflow.
+    pub bar_placement: Option<Span>,
+    /// First priority on a button in the iOS bottom toolbar.
+    pub bottom_priority: Option<Span>,
     /// First bar button with a visibility preference.
     pub visibility_priority: Option<Span>,
     /// First bar button with an axis preference.

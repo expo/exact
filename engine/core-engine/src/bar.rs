@@ -35,27 +35,30 @@ fn button_role(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> u
 }
 
 fn bar_flags(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> u32 {
-    let role = button_role(columns) << 13;
-    if !cfg!(any(not(exact_core_product), exact_bar_axis)) {
-        return role;
+    let mut flags = button_role(columns) << 13;
+    let pair =
+        |key: PropId, first: &str, second: &str| match columns.and_then(|c| c.get(key as u16)) {
+            Some(Value::Str(s)) => s.with_str(|word| {
+                if word == first {
+                    1u32
+                } else if word == second {
+                    2
+                } else {
+                    0
+                }
+            }),
+            _ => 0,
+        };
+    if cfg!(any(not(exact_core_product), exact_bar_axis)) {
+        flags |= pair(PropId::BarAxis, "horizontal-only", "vertical-preferred") << 18;
     }
-    let axis = match columns.and_then(|c| c.get(PropId::BarAxis as u16)) {
-        Some(Value::Str(s)) => s.with_str(|word| match word {
-            "horizontal-only" => 1,
-            "vertical-preferred" => 2,
-            _ => 0,
-        }),
-        _ => 0,
-    };
-    let priority = match columns.and_then(|c| c.get(PropId::VisibilityPriority as u16)) {
-        Some(Value::Str(s)) => s.with_str(|word| match word {
-            "low" => 1,
-            "high" => 2,
-            _ => 0,
-        }),
-        _ => 0,
-    };
-    role | (axis << 18) | (priority << 21)
+    if cfg!(any(not(exact_core_product), exact_bar_priority)) {
+        flags |= pair(PropId::VisibilityPriority, "low", "high") << 21;
+    }
+    if cfg!(any(not(exact_core_product), exact_bar_placement)) {
+        flags |= pair(PropId::ToolbarPlacement, "pinned-trailing", "overflow") << 23;
+    }
+    flags
 }
 
 #[cfg_attr(not(exact_native), allow(dead_code))]

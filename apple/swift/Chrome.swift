@@ -586,7 +586,8 @@ extension SessionView {
     }
     guard !nav.isNavigationBarHidden else { return nil }
     let bar = controller.navigationItem
-    return bar.leftBarButtonItems?.contains(item) == true
+    return barPlacementMask != 0 && bar.pinnedTrailingGroup?.barButtonItems.contains(item) == true
+      || bar.leftBarButtonItems?.contains(item) == true
       || bar.rightBarButtonItems?.contains(item) == true ? (controller, item) : nil
   }
 
@@ -740,6 +741,7 @@ extension SessionView {
         if let spinner { showBarSpinner(spinner, in: barButton) }
         projectChromeBadge(self, id, barButton)
       }
+      applyBarPriority(barButton, item.flags)
       applyBarAxis(barButton, item.flags)
       barButton.accessibilityIdentifier = barIdentifier(testIdentifier(id))
       barButton.owner = controller
@@ -780,7 +782,17 @@ extension SessionView {
         showToolbar(nav, controller, animated: false)
       }
     }
-    leftItems.append(contentsOf: sig.leading.compactMap { makeBarItem($0) })
+    if barPlacementMask != 0 {
+      let commands = sig.leading + sig.trailing
+      func placed(_ value: UInt32) -> [UIBarButtonItem] {
+        commands.compactMap { $0.flags & barPlacementMask == value << 23 ? makeBarItem($0) : nil }
+      }
+      installBarPlacements(bar, placed(1), placed(2))
+    }
+    func ordinary(_ key: ChromeBarItemKey) -> UIBarButtonItem? {
+      key.flags & barPlacementMask == 0 ? makeBarItem(key) : nil
+    }
+    leftItems.append(contentsOf: sig.leading.compactMap(ordinary))
     if let button = title.button { leftItems.append(button) }
     if projecting || bar.hidesBackButton
       || bar.leftBarButtonItems?.contains(where: { $0 is ProjectedBarButton }) == true
@@ -793,7 +805,7 @@ extension SessionView {
     {
       // UIKit puts the first trailing item at the outside edge.
       bar.rightBarButtonItems = replacingProjectedButtons(
-        bar.rightBarButtonItems, with: sig.trailing.reversed().compactMap { makeBarItem($0) })
+        bar.rightBarButtonItems, with: sig.trailing.reversed().compactMap(ordinary))
     }
   }
 
