@@ -38,6 +38,88 @@ describe('a tab that loses the focus and gets it back in one task hands it to it
   }, 60000);
 });
 
+describe('an autofocus field that replaces the heading of its page takes the focus', () => {
+  let dir, site;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-late-field-'));
+    site = publishLiteral(dir, 'late', `routes nav:
+  home "/" render=client
+  book "/book" render=client
+  plain "/plain" render=client
+component App:
+  state ready = false
+  action load:
+    ready = !ready
+  action follow(url: string):
+    ready = false
+    nav = push(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button "Load" press=load
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=\`\${visit.id}\` inert=(visit.id != top(nav).id):
+          header:
+            if visit.name == "home":
+              link "Book" href="/book" autofocus=true
+              link "Plain" href="/plain"
+            elif ready:
+              input aria-label="Reply" autofocus=(visit.name == "book")
+            else:
+              h1 "Loading"
+          text \`Words of \${visit.name}\`
+          button \`Other \${visit.name}\`
+`, webPublisher(process.env.EXACT_WEB_PUBLISHER), false, {client_shell: true});
+    expect(site.ok, JSON.stringify(site.findings)).toBe(true);
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const focused = () => page.evaluate(() => {
+          const {ariaLabel, localName, textContent} = document.activeElement;
+          return localName === 'body' ? localName : ariaLabel ?? textContent;
+        });
+        // A scripted click leaves the focus alone, as a reply from a server does.
+        const load = () => page.evaluate(() => new Promise(done => {
+          [...document.querySelectorAll('button')].find(button => button.textContent === 'Load').click();
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        }));
+        const visit = async name => {
+          await open('/');
+          // The browser spends its own autofocus on this link.
+          await page.waitForFunction(() => document.activeElement.textContent === 'Book');
+          await page.getByRole('link', {name}).press('Enter');
+          await page.waitForFunction(() => document.activeElement.localName === 'h1');
+        };
+        await visit('Book');
+        await load();
+        await page.keyboard.type('w');
+        expect(await page.getByLabel('Reply').inputValue()).toBe('w');
+        // The person leaves the field. It takes the focus once.
+        await page.getByText('Words of book').click();
+        await load();
+        await load();
+        expect(await focused(), 'a second field').toBe('body');
+
+        await visit('Plain');
+        await load();
+        expect(await focused(), 'a field without autofocus').toBe('body');
+        await visit('Book');
+        await page.getByText('Words of book').click();
+        await load();
+        expect(await focused(), 'a press beside the heading').toBe('body');
+        await visit('Book');
+        await page.getByRole('button', {name: 'Other book'}).focus();
+        await load();
+        expect(await focused(), 'another control').toBe('Other book');
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 60000);
+});
+
 describe('Back returns to the control and the place that a document left', () => {
   let dir, sites, stateful;
   beforeAll(() => {
