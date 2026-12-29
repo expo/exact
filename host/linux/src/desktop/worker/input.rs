@@ -178,7 +178,8 @@ pub(in crate::desktop) enum Action {
     CanvasSize(canvas::WindowSample),
     Back(u64),
     Key(
-        Target,
+        u64,
+        Option<(u32, u32)>,
         keydown::Stroke,
         futures_channel::oneshot::Sender<bool>,
     ),

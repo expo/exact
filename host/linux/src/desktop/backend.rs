@@ -319,16 +319,13 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             Action::RequestClose => self.request_desktop_close(),
-            Action::Key(t, key, answer) => {
-                let secure = self.companion().node(t.node).is_some_and(|m| m.secure);
+            Action::Key(_, focus, key, answer) => {
+                let node = focus.map(|(node, _)| node);
+                let secure = node
+                    .and_then(|id| self.companion().node(id))
+                    .is_some_and(|m| m.secure);
                 let prevented = !secure
-                    && self.dispatch_key(
-                        Some(t.node),
-                        &key.name,
-                        key.held,
-                        key.repeat,
-                        key.locks,
-                    )?;
+                    && self.dispatch_key(node, &key.name, key.held, key.repeat, key.locks)?;
                 let _ = answer.send(prevented);
                 Ok(())
             }

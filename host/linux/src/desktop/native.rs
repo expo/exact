@@ -825,6 +825,19 @@ impl Native {
         }
         if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
             mounts.focus_ring(&widget);
+            let click = gtk4::GestureClick::new();
+            click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            click.connect_pressed(|click, _, x, y| {
+                let Some(group) = click.widget() else { return };
+                let hit = group.pick(x, y, gtk4::PickFlags::DEFAULT);
+                // A selectable label reports focusable even when it cannot take focus.
+                let mut path = std::iter::successors(hit, WidgetExt::parent);
+                let owner = path.find(|w| w.can_focus() && w.is_focusable());
+                if owner.as_ref() == Some(&group) {
+                    group.grab_focus();
+                }
+            });
+            widget.add_controller(click);
         }
         fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {

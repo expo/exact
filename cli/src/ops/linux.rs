@@ -472,6 +472,7 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
 /// Whether the plan uses what an installed presenter of the same protocol may not know.
 fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
     api::field_groups(plan)
+        || api::keydown(plan)
         || plan.reads_focus_pairs()
         || plan.reads_event_facts()
         || api::names_client(plan)
