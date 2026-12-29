@@ -249,7 +249,7 @@ fn a_need_that_is_no_storage_goes_to_the_other_host() {
 /// `ExactAppFiles.swift` reads the pictures and media of an app from the same places.
 #[test]
 fn an_apple_app_keeps_its_files_where_its_views_read_them() {
-    let home = Path::new("/home");
+    let home = Path::new("/person");
     let paths = |mac| {
         let folders = Folders::apple("", home, mac)?;
         let paths = [folders.data, folders.cache, folders.tmp];
@@ -259,16 +259,16 @@ fn an_apple_app_keeps_its_files_where_its_views_read_them() {
     assert_eq!(
         paths(None).unwrap(),
         [
-            "/home/Library/Application Support/data",
-            "/home/Library/Caches/cache",
-            "/home/tmp"
+            "/person/Library/Application Support/data",
+            "/person/Library/Caches/cache",
+            "/person/tmp"
         ]
     );
     assert_eq!(
         paths(Some(("com.example.notes", shared))).unwrap(),
         [
-            "/home/Library/Application Support/com.example.notes/data",
-            "/home/Library/Caches/com.example.notes/cache",
+            "/person/Library/Application Support/com.example.notes/data",
+            "/person/Library/Caches/com.example.notes/cache",
             "/private/tmp/com.example.notes"
         ]
     );
