@@ -696,3 +696,94 @@ fn with_style_reaches_a_component_used_under_it() {
         assert_eq!(framed, inline, "{src}");
     }
 }
+
+#[test]
+fn enum_and_bool_numeric_style_proof_admits_valid_and_rejects_out_of_bounds() {
+    let valid_enum = r#"enum ButtonSize = "xs" | "sm" | "md" | "lg" | "xl"
+fn iconGlyphSize(size: ButtonSize) -> number = size == "xs" ? 20 : size == "sm" || size == "md" ? 24 : size == "lg" ? 32 : 40
+component App:
+  view:
+    column:
+      Glyph(size="xs")
+      Glyph(size="lg")
+component Glyph(size: ButtonSize):
+  view:
+    text "a" font-size=iconGlyphSize(size)
+"#;
+    let (framed, inline) = lower_frames_and_inline(valid_enum, None);
+    let (framed, inline) = (
+        framed.expect("valid enum framed"),
+        inline.expect("valid enum inline"),
+    );
+    assert_eq!(
+        framed.component_uses.len(),
+        2,
+        "finite enum fn should frame"
+    );
+    assert_eq!(
+        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
+        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
+    );
+
+    let valid_bool = r#"component App:
+  view:
+    column:
+      Pill(large=true)
+      Pill(large=false)
+component Pill(large: bool):
+  derive px = large ? 24 : 16
+  view:
+    text "hi" font-size=px
+"#;
+    let (framed, inline) = lower_frames_and_inline(valid_bool, None);
+    let (framed, inline) = (
+        framed.expect("valid bool framed"),
+        inline.expect("valid bool inline"),
+    );
+    assert_eq!(
+        framed.component_uses.len(),
+        2,
+        "bool-derived font-size should frame"
+    );
+    assert_eq!(
+        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
+        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
+    );
+
+    // Negative: out-of-bounds enum arm (negative font-size) refuses identically to inline.
+    let bad_enum = r#"enum Sz = "ok" | "bad"
+fn badSize(s: Sz) -> number = s == "ok" ? 16 : -4
+component App:
+  view:
+    column:
+      Glyph(size="ok")
+      Glyph(size="bad")
+component Glyph(size: Sz):
+  view:
+    text "a" font-size=badSize(size)
+"#;
+    let (f_bad, i_bad) = lower_frames_and_inline(bad_enum, None);
+    assert_eq!(f_bad.as_ref().err(), i_bad.as_ref().err());
+
+    // Negative: fractional z-index fails integer check and stays inline.
+    let bad_z = r#"enum Layer = "base" | "top"
+fn layerZ(l: Layer) -> number = l == "base" ? 2 : 1.5
+component App:
+  view:
+    column:
+      Box(layer="base")
+      Box(layer="base")
+component Box(layer: Layer):
+  view:
+    view z-index=layerZ(layer):
+      text "z"
+"#;
+    let (fz, iz) = lower_frames_and_inline(bad_z, None);
+    assert_eq!(fz.as_ref().err(), iz.as_ref().err());
+    if let Ok(fp) = fz {
+        assert!(
+            fp.component_defs.is_empty(),
+            "out-of-bounds z-index arm stays unframed"
+        );
+    }
+}
