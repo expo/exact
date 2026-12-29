@@ -175,7 +175,7 @@ On macOS, such a chord also does not press its button in these cases:
 
 On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover, unless a dialog without that popover is open.
 
-On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
+On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A dialog on Linux does the same. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
 
 On Android, the shortcuts work with a hardware keyboard:
 
@@ -241,7 +241,7 @@ Opening a sheet keeps the release with the original button. Disconnecting the co
 - A name takes no modifier. If the value is computed, write each name in full in the source.
 - On iOS and macOS, a small controller without sticks or triggers works with the buttons that it has. A controller in its keyboard mode sends keys, so name those keys.
 - On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser may hide a controller until someone uses it on the page. Only a controller with the standard layout works. Release a button held when the controller appears before pressing it again.
-- On Linux, no shortcut works while a dialog is open, so a controller cannot press a button in the dialog. The face buttons of Sony and Nintendo controllers go by their place, so `GamepadA` is the lowest one. The app reads the controller from `/dev/input`, which a sandbox can close to it.
+- On Linux, the face buttons of Sony and Nintendo controllers go by their place, so `GamepadA` is the lowest one. The app reads the controller from `/dev/input`, which a sandbox can close to it.
 - A world in a `canvas` hears the controller as well.
 - `exact check` refuses these names for Android, Windows and terminal apps when they stand in the attribute itself. A computed value does nothing there. Put the button in a file [for one platform](contract.md#use-another-file-on-one-platform).
 - `formatShortcut` gives `""` for a controller button. The shortcuts do not read stick movement.
