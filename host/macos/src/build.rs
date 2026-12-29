@@ -982,6 +982,7 @@ fn build_compiled(
         &resources_dir,
         (plan, &compiled.plan_bytes),
         &vectors,
+        matches!(product, Product::Update),
     )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",

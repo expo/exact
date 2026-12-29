@@ -729,8 +729,8 @@ impl<'a> NodeContext<'a> {
         live_styles.extend(
             editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
         );
-        if census.control_paint.contains_key(&id) {
-            attrs.push(format!("'data-exact-control':'{id}'"));
+        if let Some(number) = census.control_number(id) {
+            attrs.push(format!("'data-exact-control':'{number}'"));
         }
         let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {
@@ -754,7 +754,7 @@ impl<'a> NodeContext<'a> {
         if let Some(site) = census.sites.get_mut(id) {
             if let Some(selection) = crate::provenance::selection_expression(
                 plan,
-                census.selections.as_ref().expect("development sites"),
+                census.selections.as_mut().expect("development sites"),
                 id,
                 scope,
             )? {

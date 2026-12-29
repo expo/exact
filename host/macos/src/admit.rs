@@ -530,6 +530,12 @@ pub(super) fn plan_refusals(
             "setSelectionRange with then= needs an `input` or a `textarea` in the app",
         ));
     }
+    if is_origin && exact_core_link::plan_restarts_session(plan) {
+        out.push(keyed(
+            "command.restartSession",
+            "restartSession requires a standalone Mac window. Close and reopen this window instead.",
+        ));
+    }
     if is_origin && exact_core_plan::uses_motion_results(plan) {
         out.push(keyed(
             "command.motion.then",

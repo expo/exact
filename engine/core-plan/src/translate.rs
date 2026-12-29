@@ -527,7 +527,10 @@ pub(super) fn scene<'a, const SELECT: u32>(
         }
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);
-            if defer_properties || SELECT & crate::LISTS != 0 && crate::implicit_control_size(&b) {
+            if defer_properties
+                || crate::support::browser_only(&b)
+                || SELECT & crate::LISTS != 0 && crate::implicit_control_size(&b)
+            {
                 continue;
             }
             let key = binding_name(&b);

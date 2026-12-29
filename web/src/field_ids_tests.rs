@@ -183,3 +183,12 @@ fn a_reference_beside_a_component_finds_a_field_with_a_suffix() {
     assert_eq!(ids, ["children@field", "email", "phone"]);
     assert!(page.contains(r#"aria-controls="children@field""#));
 }
+
+#[test]
+fn field_ids_share_the_publications_constant_guards() {
+    let view = format!("      if false:\n        input id=\"children\" {FIELD} submit=flip");
+    let compiled = contract::compile(&source(&view)).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert!(super::find(&plan).is_empty());
+    assert_eq!(plan.facts.view.constant_guards.get().unwrap(), &[(0, 1)]);
+}

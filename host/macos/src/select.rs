@@ -328,7 +328,8 @@ selection_flags! {
         bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
         bar_groups: false,
-        bar_placement: false,
+        bar_placement: true [hint] from plan.bindings.iter().any(|b|
+            b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
@@ -365,6 +366,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        restart_session: true [input, standard_library] from exact_core_link::plan_restarts_session(plan),
         motion_results: true [input, standard_library] from exact_core_plan::uses_motion_results(plan),
         motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
@@ -1150,6 +1152,7 @@ pub(crate) fn select_with_modules(
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
     s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
+    s.nav_chrome |= s.archive_plan.bar_placement;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action || controls.search || controls.segments;
@@ -1296,7 +1299,7 @@ pub(crate) fn select_with_modules(
         arrow && modifiers.iter().any(|m| keys.contains(m))
     };
     s.menu_shortcuts = s.shortcuts
-        && ((s.nav_chrome && selection::header_shortcuts(plan))
+        && ((s.nav_chrome && (selection::header_shortcuts(plan) || s.archive_plan.bar_placement))
             || plan.bindings.iter().any(|b| {
                 b.is_prop(PropId::AccessibilityKeyShortcuts)
                     && b.direct_text(plan).is_none_or(command_arrow)

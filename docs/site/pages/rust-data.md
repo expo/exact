@@ -8,7 +8,7 @@ There are two forms, and an app uses one of them:
 | --- | --- | --- |
 | Rust runs | Once, before you build | Each time the app asks |
 | Arguments | Known when you build | Any value, such as a page number |
-| Web | Yes | No |
+| Web | Yes | Beside `app.ts`, in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust) |
 | iOS | Yes, from a clone | Yes, from a clone |
 | Linux | Yes | Yes |
 | macOS | No | Yes, from a clone |
@@ -136,7 +136,7 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 - The crate is one file, `rust/src/lib.rs`, that uses only the standard library and the two Exact crates. It cannot read a file, the clock or the network.
 - Every `resource` that Rust answers needs arguments that are known when you build.
-- The app has no `app.ts`: a crate in `rust/` cannot share the app with one.
+- The app has no `app.ts`: a crate in `rust/` with saved answers cannot share the app with one.
 - A saved file holds up to 1,024 answers and 16 MiB.
 
 ## Live queries
@@ -465,7 +465,7 @@ impl DataSource for Notes {
 
 ## What a query can do
 
-- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls only `parse` among them, after a [storage request](#read-and-write-files). Any other request in `Answer::Later` fails the query.
+- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls only `parse` among them, after a [storage request](#read-and-write-files). Any other request in `Answer::Later` fails the query. The web differs: a source beside `app.ts` [can make HTTP requests and send app files](../../@main/web/DATA.md#send-the-parts-from-rust), and has no wakes, secrets or storage requests.
 - **A query returns when it is done.** There is no `async` form. A slow one delays the queries after it, and the screen stays responsive.
 - **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. Avoid panics in a query.
 
