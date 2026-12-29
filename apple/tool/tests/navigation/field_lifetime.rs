@@ -616,20 +616,32 @@ fn keyboard_done(device: &mut Simulator, product: &Product) -> Result<()> {
         json!({"focus": "Message"}),
         json!({"keyboard-fit": "done", "press": "Done"}),
         json!({"keyboard-fit": "advance"}),
+        json!({"keyboard-fit": "advance"}),
         json!({"keyboard-fit": "read"}),
     ];
     let motion = walk_capturing(device, product, "/", &steps, "", |_| false)?;
     let rows = &motion["walk"];
     assert_eq!(rows[1]["editorFocused"], true);
     assert_eq!(rows[2]["editorFocused"], false);
-    let from = rows[1]["startY"].as_f64().unwrap();
-    let to = rows[2]["endY"].as_f64().unwrap();
-    let shown = rows[3]["shownY"].as_f64().unwrap();
-    let gap = rows[3]["shownGap"].as_f64().unwrap();
-    eprintln!("Done: editor {from} -> {to}, shown {shown}, list gap {gap}");
+    let sample = |row: usize, key: &str| rows[row][key].as_f64().expect(key);
+    let from = sample(1, "startY");
+    let to = sample(2, "endY");
     assert!(to - from > 150.0, "Done did not dismiss a docked keyboard");
-    assert!(from < shown && shown < to, "editor jumped to {shown}");
-    assert!((gap - 12.0).abs() < 1.0, "list missed the editor by {gap}");
+    let first = sample(3, "shownY");
+    let second = sample(4, "shownY");
+    assert!(
+        from < first && first < second && second < to,
+        "expected motion on both ticks, saw {from}, {first}, {second}, {to}"
+    );
+    for (row, key) in [
+        (1, "startGap"),
+        (2, "endGap"),
+        (3, "shownGap"),
+        (4, "shownGap"),
+    ] {
+        let gap = sample(row, key);
+        assert!((gap - 12.0).abs() < 1.0, "list gap {gap} at step {row}");
+    }
     Ok(())
 }
 
@@ -738,9 +750,12 @@ pub(super) fn field_answer_identity(device: &mut Simulator) -> Result<()> {
             include_str!("keyboard_routed.contract"),
         ),
     ] {
-        let product = field_product(name, &fixture(name, contract), false)?;
-        keyboard_fit(device, &product, true)?;
-        keyboard_done(device, &product)?;
+        let source = fixture(name, contract);
+        for development in [true, false] {
+            let product = field_product(name, &source, development)?;
+            keyboard_fit(device, &product, true)?;
+            keyboard_done(device, &product)?;
+        }
     }
     Ok(())
 }

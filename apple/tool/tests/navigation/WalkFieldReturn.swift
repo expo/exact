@@ -167,6 +167,7 @@ final class WalkKeyboard {
       let tick = 1.0 / 60
       if phase == "advance" {
         record("end")
+        record("shown")
         layer.timeOffset += 1.0 / 30
         return
       }

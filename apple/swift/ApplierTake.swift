@@ -353,14 +353,9 @@ extension SessionView {
       }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       intersections.apply(self, accepted)
-      // Resigning can publish the keyboard's next layout synchronously.
       if blur != nil, self.session != session || self.acknowledgement !== observer { return }
       self.acknowledgement = nil
       setViewportAck(self, nil)
-      if let blur {
-        self.applyFocusCommand(3, blur)
-        guard self.session == session else { return }
-      }
       settleSheetReturn(self, accepted)
       if accepted {
         // UIKit can ask for the resized page inside animateChanges. Its measured
@@ -378,6 +373,12 @@ extension SessionView {
         self.heldDialogPresses = []
         if accepted { held.forEach { $0() } }
       #endif
+      // Finish this frame's commands first. Resigning can take the keyboard layout synchronously.
+      if let blur {
+        guard self.session == session, self.snapshot?.header.revision == h.revision else { return }
+        self.applyFocusCommand(3, blur)
+        guard self.session == session else { return }
+      }
       if accepted { self.notifyCanvasImageMountAcknowledged() }
       if accepted { offerDefaultFocus(self) }
       if accepted { watchAccessFocus(self) }
