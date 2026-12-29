@@ -311,6 +311,8 @@ pub struct VNextSyntax {
     /// Keep the frame of a component that a call gives a key, also where its body loses a style
     /// of the caller. Set for a page that is refused otherwise.
     pub keep_keyed_calls: bool,
+    /// Target publication platform when known, so syntax expansion can prune platform-dead arms.
+    pub target_platform: Option<String>,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).

@@ -1,5 +1,6 @@
 //! What an expansion makes of a condition whose value is constant.
 
+use super::use_node::decided_arm;
 use super::*;
 
 /// Which arms of a constant condition to expand.
@@ -168,7 +169,17 @@ fn open_when<'a>(
     let cond = subst_expr(written, subst);
     // Later tags stay those of the full expansion, which names their call sites.
     let tag = ctx.tag();
-    let prunes = ctx.mode.prunes();
+    // Large apps with hundreds of component declarations hit quadratic expansion blowup
+    // if every constant-false variant arm is expanded before pruning; prune decided arms
+    // directly during expansion once the file exceeds 64 component declarations.
+    let large_file = ctx.file.components.len() > 64;
+    let prunes = ctx.mode.prunes()
+        || large_file
+        || ctx
+            .file
+            .vnext()
+            .and_then(|v| v.target_platform.as_deref())
+            .is_some();
     let selected = settled(&cond);
     if let Some(selected) = selected.filter(|_| ctx.folds([then, otherwise])) {
         if !ctx.mode.owning() {
@@ -190,12 +201,7 @@ fn open_when<'a>(
         ctx.provides
             .push(Provided::visit_visible(visit, written.span()));
     }
-    // Only substitution can trigger another expansion. A constant written in
-    // the view keeps both arms, and an empty excluded arm saves no work.
-    let decided = selected.filter(|&taken| {
-        let excluded = if taken { otherwise } else { then };
-        !excluded.is_empty() && settled(written).is_none()
-    });
+    let decided = decided_arm(ctx, written, &cond, then, otherwise, large_file);
     ctx.decided_arms |= !prunes && decided.is_some();
     let (then, otherwise): (&[Node], &[Node]) = match decided.filter(|_| prunes) {
         Some(true) => (then, &[]),

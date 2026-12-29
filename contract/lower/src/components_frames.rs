@@ -1171,6 +1171,125 @@ pub(crate) fn is_non_literal_symbol_expr(
     }
 }
 
+/// Whether `value` on a `PropSyntax::Symbol` prop references a prop of `comp_name` that
+/// no `Node::Use` in `file` passes a `"symbol:..."` literal for.
+pub(crate) fn no_symbol_literal_in_uses(
+    file: &contract_syntax::File,
+    comp_name: &str,
+    value: &Expr,
+) -> bool {
+    let Expr::Ident(prop_name, _) = value else {
+        return false;
+    };
+    let mut saw_use = false;
+    for comp in &file.components {
+        for node in Node::walk(&comp.view) {
+            if let Node::Use { name, args, .. } = node {
+                if name != comp_name {
+                    continue;
+                }
+                saw_use = true;
+                if let Some(arg) = args.iter().find(|a| a.name == *prop_name) {
+                    if arg
+                        .value
+                        .walk()
+                        .any(|e| matches!(e, Expr::Str(s, _) if s.starts_with("symbol:")))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    saw_use
+}
+
+/// Whether `target_node` sits strictly inside a platform-dead `if` arm of `c` for the
+/// file's `target_platform` (e.g. `if onApple(page):` when compiling for `"web"`).
+pub(crate) fn is_platform_dead_in_view(
+    file: &contract_syntax::File,
+    c: &Component,
+    target_node: &Node,
+) -> bool {
+    let Some(target) = file.vnext().and_then(|v| v.target_platform.as_deref()) else {
+        return false;
+    };
+    let target_ptr = target_node as *const Node;
+    let is_page = |e: &Expr| match e {
+        Expr::Ident(n, _) => c
+            .resources
+            .iter()
+            .any(|r| r.name == *n && r.source == "exactPage"),
+        _ => false,
+    };
+    let eval_bool = |cond: &Expr| -> Option<bool> {
+        match cond {
+            Expr::Call(fname, args, _)
+                if fname == "onApple" && args.len() == 1 && is_page(&args[0]) =>
+            {
+                Some(matches!(target, "ios" | "macos" | "tvos"))
+            }
+            Expr::Binary(op, l, r, _) => {
+                let is_plat = |e: &Expr| matches!(e, Expr::Member(obj, f, _) if f == "platform" && is_page(obj));
+                fn str_val(e: &Expr) -> Option<&str> {
+                    match e {
+                        Expr::Str(s, _) => Some(s.as_str()),
+                        _ => None,
+                    }
+                }
+                let eq = match (is_plat(l), str_val(r), str_val(l), is_plat(r)) {
+                    (true, Some(s), _, _) | (_, _, Some(s), true) => Some(target == s),
+                    _ => None,
+                }?;
+                match op {
+                    contract_syntax::BinOp::Eq => Some(eq),
+                    contract_syntax::BinOp::Ne => Some(!eq),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    };
+    fn walk_dead(
+        nodes: &[Node],
+        target_ptr: *const Node,
+        dead: bool,
+        eval_bool: &impl Fn(&Expr) -> Option<bool>,
+    ) -> bool {
+        for n in nodes {
+            if (n as *const Node) == target_ptr {
+                return dead;
+            }
+            match n {
+                Node::When {
+                    cond,
+                    then,
+                    otherwise,
+                    ..
+                } => {
+                    let decided = eval_bool(cond);
+                    let then_dead = dead || decided == Some(false);
+                    let else_dead = dead || decided == Some(true);
+                    if walk_dead(then, target_ptr, then_dead, eval_bool)
+                        || walk_dead(otherwise, target_ptr, else_dead, eval_bool)
+                    {
+                        return true;
+                    }
+                }
+                _ => {
+                    for list in n.child_lists() {
+                        if walk_dead(list, target_ptr, dead, eval_bool) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+    walk_dead(&c.view, target_ptr, false, &eval_bool)
+}
+
 /// Whether every prop/derive referenced by a `StyleSyntax::Sides` attribute (`border-radius=radius`,
 /// `padding=pad`) is strictly `Ty::Number` (no string/template multi-value splitting possible).
 pub(crate) fn is_numeric_only_sides_expr(
