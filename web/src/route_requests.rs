@@ -539,6 +539,8 @@ pub(crate) struct Transport<'a> {
     pub bare: bool,
     pub direct: bool,
     pub app_mutations: bool,
+    /// A send can write the clipboard, and other copies wait for it.
+    pub copies: bool,
     pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
@@ -1166,6 +1168,17 @@ pub(crate) fn wire_transport(
         app.patch(
             "/*login.complete*/",
             pick(transport.account, "if (entry.request.gen === accountGen) "),
+        )?;
+        app.patch(
+            "/*copies.wait*/",
+            pick(
+                transport.copies,
+                "await copyTurn(entry);if(!current())return;",
+            ),
+        )?;
+        app.patch(
+            "/*copies.end*/",
+            pick(transport.copies, "finally{entry.copy?.end();}"),
         )?;
         carrier.push_str(&app);
     }

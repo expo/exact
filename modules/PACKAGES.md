@@ -1025,14 +1025,13 @@ macOS the title goes with that address, as its `public.url-name`. The call
 fails for an address without a scheme, or with a space in it. The code is
 `invalidArgument` on iOS and macOS, and `INVALID_URL` on Linux and the web.
 
-On Linux, writes from one press run in order. On the web, calls to
-`@exact/clipboard` from `app.ts` run in order. The last successful write
-stays on the clipboard. For example, calling `writeHtml` then `writeText`
-from the same function leaves only plain text.
-
-In a web Contract action, make one copy per press. The built-in `copyText`
-runs separately, and a `writeText` command can run before an earlier
-`send` to `writeHtml`. On other hosts, make one copy per press too.
+On Linux and the web, the writes of a Contract action run in order, and
+the last successful one stays on the clipboard. For example, `writeHtml`
+then `writeText` leaves only plain text. On the web this includes the
+built-in `copyText`, but a `send` to a `queue` mutation that is still busy
+copies when its turn comes. Calls to `@exact/clipboard` from one `app.ts`
+function run in order too. On the web they are not ordered with the copies
+of the action that called it. On other hosts, make one copy per press.
 
 ```contract
 use writeHtml, writeUrl from "@exact/clipboard"
