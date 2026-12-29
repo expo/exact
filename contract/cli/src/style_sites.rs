@@ -2,6 +2,7 @@
 use super::{Origin, SourceMap};
 use contract_syntax::Span;
 use exact_kernel_style::StyleId;
+use std::collections::HashMap;
 
 impl SourceMap {
     /// The authored attribute and its range, before shorthand expansion.
@@ -73,6 +74,9 @@ impl SourceMap {
             }
         }
         let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+        // Resolve names before numbering links. The app replaces a package
+        // token in full, even when another package token refers to it.
+        let mut declarations = HashMap::new();
         for (source, text) in self.sources.texts.iter().enumerate() {
             if !self
                 .sources
@@ -82,57 +86,45 @@ impl SourceMap {
                 continue;
             }
             let design = exact_forma::parse(text).map_err(|e| format!("{e:?}"))?;
-            for (index, token) in plan.theme.iter().enumerate() {
-                let name = plan.str(token.name);
-                let mut links = vec![];
-                token_links(&design, name, &mut vec![], &mut links);
-                for (link, (line, col)) in links.into_iter().enumerate() {
-                    let end = text
-                        .lines()
-                        .nth(line.saturating_sub(1) as usize)
-                        .ok_or("a token's source line is absent")?
-                        .len() as u32
-                        + 1;
-                    let span = Span::at(line, col, end, source as u32);
-                    rows.push((6, ((index as u64) << 32) | link as u64, span, span));
+            let lines: Vec<_> = text.lines().collect();
+            let tokens = design
+                .tokens
+                .into_iter()
+                .chain(design.params)
+                .map(|t| (t.name, t.value));
+            for (name, value) in tokens.chain(design.dials.into_iter().map(|d| (d.name, d.value))) {
+                let line = lines
+                    .get(name.line as usize - 1)
+                    .ok_or("a token's source line is absent")?;
+                let span = Span::at(name.line, name.col, line.len() as u32 + 1, source as u32);
+                let entry = declarations.entry(name.value);
+                if Some(source) == self.sources.app_design_source {
+                    entry.insert_entry((span, value.value));
+                } else {
+                    entry.or_insert((span, value.value));
                 }
+            }
+        }
+        for (index, token) in plan.theme.iter().enumerate() {
+            let mut links = vec![];
+            token_links(&declarations, plan.str(token.name), &mut links);
+            for (link, span) in links.into_iter().enumerate() {
+                rows.push((6, ((index as u64) << 32) | link as u64, span, span));
             }
         }
         Ok(rows)
     }
 }
 
-fn token_links(
-    design: &exact_forma::Design,
-    name: &str,
-    seen: &mut Vec<String>,
-    out: &mut Vec<(u32, u32)>,
-) {
-    if seen.iter().any(|s| s == name) {
-        return;
-    }
-    seen.push(name.into());
-    let found = design
-        .tokens
-        .iter()
-        .chain(&design.params)
-        .find(|t| t.name.value == name)
-        .map(|t| (&t.name, &t.value))
-        .or_else(|| {
-            design
-                .dials
-                .iter()
-                .find(|d| d.name.value == name)
-                .map(|d| (&d.name, &d.value))
-        });
-    let Some((at, value)) = found else {
+fn token_links(declarations: &HashMap<String, (Span, String)>, name: &str, links: &mut Vec<Span>) {
+    let Some(&(span, ref value)) = declarations.get(name) else {
         return;
     };
-    out.push((at.line, at.col));
-    for word in value
-        .value
-        .split(|c: char| !c.is_alphanumeric() && !"._-".contains(c))
-    {
-        token_links(design, word, seen, out);
+    if links.contains(&span) {
+        return;
+    }
+    links.push(span);
+    for word in value.split(|c: char| !c.is_alphanumeric() && !"._-".contains(c)) {
+        token_links(declarations, word, links);
     }
 }

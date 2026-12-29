@@ -539,3 +539,38 @@ fn a_dials_name_in_a_package_value_is_a_read_only_where_the_fold_reads_the_dial(
     package(&dir, "reading", Some("forma reading\n\ntheme\n  reading.card = rgb(17 34 51)\n  reading.ink = #00face\n  reading.gap = 12px\n"));
     plan(&app(&dir, &["reading"], Some("forma app\n\ndials\n  rgb: color = #123456\n  face: color = #654321\n\ntheme\n  brand = light-dark(rgb, face)\n")));
 }
+
+#[test]
+fn development_links_follow_package_aliases_into_app_overrides() {
+    let dir = Dir::new("links");
+    package(&dir, "reading", Some("forma reading\n\ntheme\n  reading.card = reading.ink\n  reading.ink = #112233\n  reading.gap = 12px\n"));
+    let root = app(
+        &dir,
+        &["reading"],
+        Some("forma app\n\ntheme\n  reading.ink = #abcdef\n  reading.gap = 8px\n"),
+    );
+    let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+    let bytes = plan.encode();
+    let sites = map
+        .development_table(&bytes, root.parent().unwrap())
+        .unwrap();
+    let table = contract::SourceMap::read_development_table(&sites, &bytes).unwrap();
+    let key = |name: &str| {
+        let index = plan
+            .theme
+            .iter()
+            .position(|t| plan.str(t.name) == name)
+            .unwrap();
+        (index as u64) << 32
+    };
+    let card = key("reading.card");
+    let declaration = table.get(6, card).unwrap();
+    assert!(declaration.path.ends_with("reading.forma"));
+    assert_eq!(declaration.position[0], 4);
+    for (id, line) in [(card + 1, 4), (key("reading.gap"), 5)] {
+        let site = table.get(6, id).unwrap();
+        assert_eq!(site.path, "app.forma");
+        assert_eq!(site.position[0], line);
+        assert!(table.get(6, id + 1).is_none());
+    }
+}
