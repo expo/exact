@@ -460,6 +460,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_strip)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_pins)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_pins");

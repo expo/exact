@@ -248,8 +248,8 @@ than the beta still needs that reason answered.
   navigation on every account change. Changing only the user in state
   or following a guard redirect to login leaves the client intact.
   Neither `exact check` nor `exact build` can detect a missing reset.
-  Release stays closed until the owner decides whether this contract
-  protects users and the client passes qualification on a physical iPhone.
+  Release for iOS and macOS stays closed until the owner decides whether this
+  contract protects users and the client passes qualification on a physical iPhone.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In standalone Apple development
   apps the owner also released incremental response reads for chat replies.
@@ -258,6 +258,8 @@ than the beta still needs that reason answered.
   clear them, with at most 256 timers waiting in one actor. It also covers the
   web's `WebSocket` under a `net.websocket` grant, with at most eight sockets
   open in one actor and 1 MiB in one message.
+  The same waiver opens the actor to the web, in development and release
+  builds, with the same limits. Android remains closed.
   Other new globals, durable state, streaming source results and heap migration
   remain deferred.
 
