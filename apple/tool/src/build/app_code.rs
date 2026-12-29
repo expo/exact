@@ -125,14 +125,21 @@ impl<'a> Build<'a> {
         let mut link = self.clang()?;
         link.args(["-dynamiclib", "-O1"])
             .arg(write_entry(&self.work, self.manifest)?)
-            .arg(&built.library)
-            .args([
-                "-Wl,-adhoc_codesign",
-                "-Wl,-dead_strip",
-                "-Wl,-exported_symbol,_exact_app_libraries",
-            ])
-            .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
-            .arg(&library);
+            .arg(&built.library);
+        if lang == Language::Swift {
+            let sdk = self.sdk_path()?;
+            link.arg("-L").arg(sdk.join("usr/lib/swift"));
+            if self.target.ends_with("-darwin") {
+                link.args(["-L", "/usr/lib/swift", "-Wl,-rpath,/usr/lib/swift"]);
+            }
+        }
+        link.args([
+            "-Wl,-adhoc_codesign",
+            "-Wl,-dead_strip",
+            "-Wl,-exported_symbol,_exact_app_libraries",
+        ])
+        .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
+        .arg(&library);
         run(link, &format!("link {}", lang.file_name()))?;
         Ok(Built { library, ..built })
     }
@@ -223,6 +230,24 @@ impl<'a> Build<'a> {
             platform.system, self.minimum
         ));
         Ok(clang)
+    }
+
+    fn sdk_path(&self) -> Result<PathBuf, String> {
+        let platform = self.platform()?;
+        let output = crate::tool_command("xcrun")
+            .args(["--sdk", platform.sdk, "--show-sdk-path"])
+            .output()
+            .map_err(|e| format!("xcrun --sdk {} --show-sdk-path: {e}", platform.sdk))?;
+        if !output.status.success() {
+            return Err(format!(
+                "xcrun --sdk {} --show-sdk-path:\n{}",
+                platform.sdk,
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Ok(PathBuf::from(
+            String::from_utf8_lossy(&output.stdout).trim(),
+        ))
     }
 
     fn compile(&self, release: bool) -> Result<Built, String> {

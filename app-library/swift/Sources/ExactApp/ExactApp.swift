@@ -56,7 +56,7 @@ public struct Waker: @unchecked Sendable {
 
 /// Closes this library after the turn. The next call opens a new one.
 public func reopen() throws {
-  guard let runtime = currentRuntimeOnTurnThread() else {
+  guard #available(macOS 15.0, iOS 18.0, *), let runtime = currentRuntimeOnTurnThread() else {
     throw ExactError.code(
       "E_CONTEXT", "only the code of a source can do this, on the library's thread")
   }
@@ -65,7 +65,7 @@ public func reopen() throws {
 
 /// Returns a waker for the open library, callable from any thread.
 public func waker() throws -> Waker {
-  guard let runtime = currentRuntimeOnTurnThread() else {
+  guard #available(macOS 15.0, iOS 18.0, *), let runtime = currentRuntimeOnTurnThread() else {
     throw ExactError.code(
       "E_CONTEXT", "only the code of a source can do this, on the library's thread")
   }
@@ -75,7 +75,8 @@ public func waker() throws -> Waker {
 /// Number of executor jobs run during the previous turn of this opening (tests only).
 @_spi(ExactTesting)
 public func lastTurnJobCount() -> Int {
-  currentRuntimeOnTurnThread()?.lastTurnJobCount ?? -1
+  guard #available(macOS 15.0, iOS 18.0, *) else { return -1 }
+  return currentRuntimeOnTurnThread()?.lastTurnJobCount ?? -1
 }
 
 /// One entry in a library's `exports` list.
@@ -113,9 +114,34 @@ public typealias OpenCallback =
 public func open<A: App>(_ type: A.Type, host: UnsafePointer<exact_host>?)
   -> UnsafeMutableRawPointer?
 {
+  open(host: host, makeApp: { A(afterFailure: $0) })
+}
+
+/// Opens an `App` built by `makeApp` for Exact.
+public func open(
+  host: UnsafePointer<exact_host>?,
+  makeApp: @escaping (Bool) -> any App
+) -> UnsafeMutableRawPointer? {
   guard let host else { return nil }
-  let session = OpenSession(host: host.pointee, makeApp: { A(afterFailure: $0) })
+  guard #available(macOS 15.0, iOS 18.0, *) else { return nil }
+  let session = OpenSession(host: host.pointee, makeApp: makeApp)
   return Unmanaged.passRetained(session).toOpaque()
+}
+
+/// Exported sources and factory for an `App` type, named once in `app.swift` with `exactExport`.
+public struct AppExport: @unchecked Sendable {
+  public let exports: [UInt8]
+  public let makeApp: (Bool) -> any App
+
+  public init<A: App>(_ type: A.Type, sources: [String]) {
+    self.exports = Export.encode(sources.map { Export.source($0, digest: "") })
+    self.makeApp = { A(afterFailure: $0) }
+  }
+}
+
+/// Names the `App` type and its exported sources once in `app.swift`.
+public func exactExport<A: App>(_ type: A.Type, _ sources: String...) -> AppExport {
+  AppExport(type, sources: sources)
 }
 
 /// Constant `exact_library` table pointer, safe to store in a `static let` under Swift 6.

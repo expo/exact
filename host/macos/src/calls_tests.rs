@@ -125,4 +125,16 @@ fn app_c_coexists_with_app_ts_and_app_kt_or_two_compiled_files_are_refused() {
     assert!(config.app_code);
     let kt = compile(&plan, dir.path(), &config, false, false).unwrap_err();
     assert!(kt.contains("app.kt") && kt.contains("macOS"), "{kt}");
+
+    // Swift coexists with app.ts on macOS.
+    fs::remove_file(dir.path().join("app.kt")).unwrap();
+    write(
+        "app.swift",
+        "let exactApp = exactExport(Notes.self, \"quick\")\n",
+    );
+    let config = MacosAppConfig::load(dir.path()).unwrap();
+    assert!(config.app_code);
+    assert!(compile(&plan, dir.path(), &config, false, false)
+        .unwrap()
+        .is_some());
 }
