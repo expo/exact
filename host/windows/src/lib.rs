@@ -70,10 +70,14 @@ mod playlist;
 pub use playlist::PlaylistNames;
 #[cfg(feature = "dialog-blur")]
 mod backdrop;
+#[cfg(feature = "canvas-capture")]
+mod canvas_capture;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]
 mod surfaces;
+#[cfg(feature = "canvas-capture")]
+pub use canvas_capture::CanvasRead;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};

@@ -294,6 +294,13 @@ canvas has its own thread and device. In both the software and Direct3D paths th
 its latest picture in document order, clipped as an image. The program of an app without these
 canvases links neither the worker nor the library.
 
+The Windows host's optional `canvas-capture` reader takes the node and generation after
+the turn sends its arguments. A draw answers only the reads queued when it took its inputs.
+At rest the worker shares the last RGBA picture of the same pixel size. Suspension and
+unmount cancel pending reads. Off the window thread, the writer converts premultiplied
+pixels to straight alpha and atomically replaces a file under `fs.write`. The worker test
+queues a read between two draws and checks that only the second can answer it.
+
 A press focuses the canvas. Windows accepts `inputmode="text"` and `inputmode="none"` on a
 surface. Neither hint opens a software keyboard. The drawer hears physical keys, including Tab.
 Ctrl+Tab and Ctrl+Shift+Tab leave the canvas in either direction. A failed canvas takes no input or focus.

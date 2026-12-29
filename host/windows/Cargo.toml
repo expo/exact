@@ -63,6 +63,7 @@ required-features = ["koma"]
 
 [features]
 surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
+canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
 shell = [
     "display/clear-ground",
@@ -338,6 +339,7 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+png = { version = "0.18", optional = true }
 exact-core = { path = "../../engine/core", optional = true }
 exact-core-engine = { path = "../../engine/core-engine", optional = true }
 exact-core-layout = { path = "../../engine/core-layout", optional = true }

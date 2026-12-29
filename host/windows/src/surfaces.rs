@@ -149,6 +149,21 @@ impl Canvases {
         }
     }
 
+    #[cfg(feature = "canvas-capture")]
+    pub(super) fn read(
+        &self,
+        node: u32,
+        generation: u32,
+    ) -> Option<mpsc::Receiver<thread::Snapshot>> {
+        self.live
+            .iter()
+            .find(|live| {
+                live.shown && !live.ended && (live.node, live.generation) == (node, generation)
+            })?
+            .inbox
+            .snapshot()
+    }
+
     pub fn drain<C: Sources>(
         &mut self,
         host: &mut Host<C>,
@@ -506,6 +521,20 @@ mod tests {
 
     fn send(page: &mut Display, input: Input) {
         page.dispatch(input, |frame, _| Ok(frame)).unwrap();
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    #[test]
+    fn reads_belong_to_one_visible_mount() {
+        let (mut page, _) = mount(
+            "component App:\n  view:\n    canvas surface=meter() width=60 height=20 aria-label=\"Level\"\n",
+        );
+        let live = &page.view.surfaces.live[0];
+        let (node, generation) = (live.node, live.generation);
+        assert!(page.read_canvas(node, generation.wrapping_add(1)).is_none());
+        assert!(page.read_canvas(node, generation).is_some());
+        send(&mut page, Input::Size(0, 0));
+        assert!(page.read_canvas(node, generation).is_none());
     }
 
     #[test]
