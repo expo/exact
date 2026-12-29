@@ -197,7 +197,7 @@ mod state;
 pub use exact_core::layout_seam::{measured_button_size, read_border};
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
-pub use kinds::kinds;
+pub use kinds::{kinds, native_controls, plan_uses_inline_controls, plan_uses_text_control};
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
 pub use sites::{
@@ -606,6 +606,13 @@ pub fn has_accessibility_action(plan: &Plan, action: exact_schema::Accessibility
 /// Whether an element names keys that press it.
 pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+}
+
+/// Whether a route offers inline title editing.
+pub fn title_editor(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        literal_text(plan, &node, crate::vocab::PropId::ToolbarPlacement) == Some("title")
+    })
 }
 
 /// Whether a header reserves commands for the trailing edge or overflow.

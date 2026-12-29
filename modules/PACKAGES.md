@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 29 standard packages, named `@exact/<name>`. Their
+Exact includes 30 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -72,7 +72,7 @@ a host that cannot link these providers.
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and
+with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
@@ -115,6 +115,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
+| [`@exact/login-item`](#exactlogin-item) | Open a Mac app at login | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
@@ -1718,6 +1719,23 @@ component App:
 `lock` leaves an open prompt alone, because a passcode screen of the system can
 hide the app while the person types. [Page fields](BUILTINS.md#page-fields) says when
 each host reports `"hidden"`, and how to cover content in the iOS app switcher.
+
+### `@exact/login-item`
+
+Run `exact module install login-item` to add `"@exact/login-item"` to
+`packages` in `app.json`. On macOS 13 and later, `loginItem()` reports
+the app's registration at launch, after a change and whenever the app
+becomes active. Other hosts refuse the import.
+
+The [Mac example](../docs/site/pages/platforms/macos.md#add-commands-to-the-menu-bar)
+uses two actions that need a press. `setLoginItem(enabled=true)` registers
+the main app and `setLoginItem(enabled=false)` unregisters it. Both return
+a fresh `LoginItem`. A failed request sets the mutation's error.
+`openLoginItemSettings()` opens Login Items in System Settings.
+
+- `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
+- `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
+- `launchedAtLogin` tells whether macOS opened this app at login. Changing the setting leaves this value alone.
 
 ### `@exact/local-network`
 

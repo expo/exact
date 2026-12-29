@@ -106,6 +106,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "an opaque bar must not cover a large title",
         ),
         (
+            "projectTitleEditor(self, controller, routeNode, hasHeader ? chrome?.header : nil, in: s)",
+            "",
+            "missing Rename menu",
+        ),
+        (
             "projectWordmark(self, controller, chrome)",
             "",
             "missing inline wordmark",

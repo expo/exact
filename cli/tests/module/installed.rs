@@ -983,7 +983,7 @@ test "a folder is listed and kept":
 
 /// The page of the guide. `exact-linux` runs it too.
 #[test]
-fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant() {
+fn the_process_module_checks_each_program_on_linux_and_macos() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let write_for = |hosts: &str, grants: &str| {
@@ -1029,8 +1029,10 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
         ),
     ] {
         write(grants);
-        let (passed, said) = check(page, "linux");
-        assert!(!passed && said.contains(remedy), "{grants}: {said}");
+        for host in ["linux", "macos"] {
+            let (passed, said) = check(page, host);
+            assert!(!passed && said.contains(remedy), "{host} {grants}: {said}");
+        }
     }
     write(r#""process.run git","process.run node""#);
     let (passed, said) = check(page, "linux");
@@ -1047,8 +1049,18 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     assert_ne!(computed, page);
     let (passed, said) = check(&computed, "linux");
     assert!(passed, "{said}");
+    for source in [page, &computed] {
+        let (passed, said) = check(source, "macos");
+        assert!(passed, "{said}");
+    }
+    let (passed, said) = check(page, "macos --profile direct");
+    assert!(passed, "{said}");
+    let (passed, said) = check(page, "macos --profile app-store");
+    assert!(
+        !passed && said.contains("process.run") && said.contains("--profile direct"),
+        "{said}"
+    );
     for (host, instead) in [
-        ("macos", "with `Process`"),
         ("windows", "with `std::process::Command`"),
         ("ios", "on a server"),
         ("android", "on a server"),
@@ -1056,14 +1068,17 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     ] {
         let (passed, said) = check(page, host);
         assert!(
-            !passed && said.contains("runs programs on Linux") && said.contains(instead),
+            !passed && said.contains("runs programs on macOS and Linux") && said.contains(instead),
             "{host}: {said}"
         );
         // A host that never runs the module needs no grant for it.
         for grants in ["", r#""process.run git""#] {
             write(grants);
             let (passed, said) = check(page, host);
-            assert!(!passed && said.contains("runs programs on Linux"), "{said}");
+            assert!(
+                !passed && said.contains("runs programs on macOS and Linux"),
+                "{said}"
+            );
             assert!(!said.contains("manifest-grant-missing"), "{host}: {said}");
         }
         write(r#""process.run git","process.run node""#);
@@ -1072,11 +1087,20 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     let widens = "Add `node` to `process.run git`";
     write_for(r#""macos":{}"#, r#""process.run git""#);
     let (passed, said) = check(page, "");
-    assert!(!passed && said.contains("runs programs on Linux"), "{said}");
-    assert!(!said.contains(widens), "{said}");
+    assert!(!passed && said.contains(widens), "{said}");
     write_for(r#""linux":{},"macos":{}"#, r#""process.run git""#);
     let (passed, said) = check(page, "");
     assert!(!passed && said.contains(widens), "{said}");
+
+    write(r#""process.run git node""#);
+    let folder = app.join("modules/process/macos");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("Provider.swift"), "").unwrap();
+    let (passed, said) = check(page, "macos");
+    assert!(
+        !passed && said.contains("requires a Rust provider"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1267,5 +1291,62 @@ fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) 
             why.contains(operation) && why.contains("macos"),
             "{host}: {why}"
         );
+    }
+}
+
+#[test]
+fn login_item_installs_a_mac_only_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.login","name":"Login"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/packages/login-item/tests/app.contract"),
+    )
+    .unwrap();
+    let run = |line: &str| {
+        let args = line
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        exact_cli::run(&args, app)
+    };
+    for line in ["module install login-item", "check macos"] {
+        let out = run(line);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    }
+    assert!(!app.join("modules").exists());
+    for host in ["ios", "android", "web", "windows", "linux"] {
+        let out = run(&format!("check {host}"));
+        assert_ne!(out.verdict, Verdict::Pass);
+        assert!(
+            format!("{:?}", out.findings).contains("@exact/login-item"),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    let typo = run("module install login-typo");
+    assert!(format!("{:?}", typo.findings).contains("login-item"));
+    for version in ["13.0", "12.9"] {
+        let path = app.join("app.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["host"] = serde_json::json!({"macos":{"minimumOS":version}});
+        fs::write(path, manifest.to_string()).unwrap();
+        let out = run("check macos");
+        if version == "13.0" {
+            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+        } else {
+            assert_ne!(out.verdict, Verdict::Pass);
+            let error = format!("{:?}", out.findings);
+            assert!(
+                error.contains("@exact/login-item") && error.contains("13.0"),
+                "{error}"
+            );
+        }
     }
 }
