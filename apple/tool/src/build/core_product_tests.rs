@@ -763,6 +763,30 @@ fn native_archive_args(app: &exact_plan::Plan, hints: bool) -> Vec<String> {
 }
 
 #[test]
+fn only_a_foreground_event_links_the_emission_entry() {
+    let fixtures = root().join("modules/packages/notifications/tests");
+    for (fixture, hears) in [("shows", true), ("clicks", false)] {
+        let dir = fixtures.join(fixture);
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios").unwrap()
+        else {
+            panic!("expected an ordinary app")
+        };
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_plan_providers(&plan, &serde_json::Value::Null, &dir, (false, false, false))
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        assert!(archive.app_modules);
+        assert_eq!(
+            archive
+                .product_rustflags()
+                .contains(&"exact_module_emissions"),
+            hears
+        );
+    }
+}
+
+#[test]
 fn a_window_listener_selects_a_shown_key_session_without_fields() {
     for (event, expect) in [
         ("", false),

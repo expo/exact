@@ -778,9 +778,9 @@ fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
 }
 
 fn page_motion_error(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "android" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("`{target}` cannot play `::view-transition-new` and `::view-transition-old` yet. Without the blocks, a route moves there as the platform moves it. Leave them out there, as in `class=(page.platform == \"{target}\" ? none : Fades)` with `page` from `exactPage()`. Android and an app of one page on the web (`web_routes.client_shell`) play them, and macOS, Linux and Windows change pages at once."),
+        message: format!("`{target}` cannot play `::view-transition-new` and `::view-transition-old` yet. Without the blocks, a route moves there as the platform moves it. Leave them out there, as in `class=(page.platform == \"{target}\" ? none : Fades)` with `page` from `exactPage()`. iOS, Android and an app of one page on the web (`web_routes.client_shell`) play them, and macOS, Linux and Windows change pages at once."),
         span,
     }.into())
 }

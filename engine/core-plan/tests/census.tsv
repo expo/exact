@@ -696,7 +696,7 @@ used	table.list_maxima	166
 used	table.locales	3
 used	table.modules	33
 used	table.mutation_failures	3
-used	table.mutation_refreshes	16
+used	table.mutation_refreshes	14
 used	table.mutations	50
 used	table.nodes	6365
 used	table.params	326
@@ -712,7 +712,7 @@ used	table.route_sheet_sizes	3
 used	table.route_splits	1
 used	table.routes	235
 used	table.slots	638
-used	table.source_params	171
+used	table.source_params	157
 used	table.sources	183
 used	table.stack_members	1048
 used	table.stacks	1048
@@ -723,7 +723,7 @@ used	table.theme	15
 used	table.timers	21
 used	table.types	1224
 used	table.views	20
-used	table.writes	1919
+used	table.writes	1312
 used	timers.change	7
 used	timers.frame	2
 used	timers.gate	16
