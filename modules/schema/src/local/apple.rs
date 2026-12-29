@@ -554,6 +554,24 @@ pub fn apple_access(
     required: &[GrantSpec],
 ) -> Result<AppleAccess, AppleAccessError> {
     let mut result = AppleAccess::default();
+    let pulse = match id {
+        "local/watch-pulse" => app
+            .join("modules/watch-pulse/ios/Subscription.swift")
+            .is_file(),
+        "local/watch-workout" => app
+            .join("modules/watch-workout/watchos/Feed.swift")
+            .is_file(),
+        _ => false,
+    };
+    if target == Target::Ios && pulse {
+        let manifest = release::read_manifest(app)?;
+        if manifest["watch"].get("sync").is_some() {
+            return Err(format!("{id} and watch.sync both use the WatchConnectivity delegate. Remove watch.sync from app.json or remove {id}.").into());
+        }
+        if !manifest["watch"].is_object() {
+            return Err(format!("{id} needs an Apple Watch companion. Declare watch.source and watch.component in app.json.").into());
+        }
+    }
     if required.is_empty() {
         return Ok(result);
     }

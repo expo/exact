@@ -103,6 +103,10 @@ import Foundation
 
   /// Runs after each turn. A turn behind the Home Screen saves at once.
   @MainActor func saveWidgetValues(_ host: SessionView) {
+    saveWidgetValues(host, immediately: UIApplication.shared.applicationState == .background)
+  }
+
+  @MainActor func saveWidgetValues(_ host: SessionView, immediately: Bool) {
     let app = UIApplication.shared
     let held = objc_getAssociatedObject(app, WidgetValues.key) as? WidgetValues
     let values = held ?? WidgetValues()
@@ -110,6 +114,6 @@ import Foundation
     if held == nil {
       objc_setAssociatedObject(app, WidgetValues.key, values, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
-    if app.applicationState == .background { values.save() }
+    if immediately { values.save() }
   }
 #endif

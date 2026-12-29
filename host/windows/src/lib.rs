@@ -9,6 +9,8 @@ pub use display::paint::{self, Effect, Quad};
 pub use display::place;
 #[cfg(feature = "modules")]
 pub use display::providers as modules;
+#[cfg(feature = "picture-cache")]
+pub use display::reads::Reads;
 /// What an embedding gives a window that writes or keeps values.
 #[cfg(feature = "storage")]
 pub use display::{

@@ -237,3 +237,30 @@ component Search:
         expanded.visit_inputs
     );
 }
+
+/// Every visit stays mounted, so the open visit's key on a screen is on all of them at once.
+#[test]
+fn a_screen_of_an_outlet_cannot_take_the_key_of_the_open_visit() {
+    let refused = |screen: &str| {
+        let source = format!(
+            "routes nav:\n  tab one \"/\" One\n  tab two \"/two\" Two\n\
+             component App:\n  view:\n    main navigationKey=`${{top(nav).id}}`:\n      outlet\n\
+             component One(visitId: string, entry: Entry):\n{screen}\n      text \"One\"\n\
+             component Two:\n  view:\n    column:\n      text \"Two\"\n"
+        );
+        let file = crate::parse(&source).unwrap_or_else(|e| panic!("{e:?}: {source}"));
+        super::expand(&file).err().map(|e| e.id)
+    };
+    for (screen, takes) in [
+        ("  view:\n    column navigationKey=`${top(nav).id}`:", true),
+        ("  view:\n    column navigationKey=top(nav).id.toString():", true),
+        ("  derive open = top(nav)\n  view:\n    column navigationKey=`${open.id}`:", true),
+        ("  state n = 0\n  view:\n    if n == 0:\n      column navigationKey=`${top(nav).id}`:\n        text \"None\"\n    column:", true),
+        ("  view:\n    column navigationKey=visitId:", false),
+        ("  view:\n    column navigationKey=`${entry.id}`:", false),
+        ("  view:\n    column:", false),
+    ] {
+        let expected = takes.then_some("syntax-outlet-key");
+        assert_eq!(refused(screen), expected, "{screen}");
+    }
+}
