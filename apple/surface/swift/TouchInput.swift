@@ -32,8 +32,9 @@ private final class SurfacePan: UIPanGestureRecognizer, UIGestureRecognizerDeleg
     return scroll.panGestureRecognizer === other || scroll.pinchGestureRecognizer === other
   }
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-    let speed = velocity(in: surface)
-    return surface?.leaves(speed == .zero ? translation(in: surface) : speed) == false
+    let delta = translation(in: nil)
+    let finger = delta == .zero ? velocity(in: nil) : delta
+    return surface?.leaves(CGPoint(x: -finger.x, y: -finger.y)) == false
   }
   func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer

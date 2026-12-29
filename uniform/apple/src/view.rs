@@ -358,6 +358,7 @@ impl View {
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                ..Part::default()
             };
             match exact_painted::read_part(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),

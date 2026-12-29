@@ -1237,6 +1237,7 @@ impl Lowerer<'_> {
         }
         crate::attrs::check_owner_clearance(expanded)?;
         crate::attrs::check_layout_pan(expanded)?;
+        crate::attrs::check_gesture_offset(expanded)?;
         self.check_gesture_handlers(expanded, span, &handlers);
         // @ref LLP 1069.001 D8 — rows a control derives.
         if control.is_some() && controls::derived_rows(&mut bindings) {
@@ -1298,7 +1299,14 @@ impl Lowerer<'_> {
             );
         }
         if t.node_type.is_text_leaf() {
-            text_children::check(tag, positional, expanded, vertical, children)?;
+            text_children::check(
+                tag,
+                positional,
+                expanded,
+                vertical,
+                children,
+                &self.components,
+            )?;
         }
         self.record_text_style(tag, native_font, expanded, *span, *instance);
         // Before the node is made: a refusal leaves no node behind.

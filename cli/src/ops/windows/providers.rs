@@ -1,5 +1,7 @@
-//! Compile a program of its own for an app with native modules (LLP 1271.008).
-use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage};
+//! Compile a program of its own for an app with native modules (LLP 1271.008) or with the uniform
+//! renderer (LLP 1172.023.007 D19).
+use crate::ops::providers::{quoted, sdk_identity, uniform, Sdk, Stage, UNIFORM_FLAGS};
+use exact_core_plan::{vocab::StyleId, BindingKey};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use exact_windows_api as api;
@@ -65,12 +67,16 @@ pub(super) fn collect(
     plan: &Plan,
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
+    let uniform = uniform(root)?;
     // A page can link a module's view and call none of its functions.
-    if plan.modules.is_empty() && plan.views.is_empty() && plan.surfaces.is_empty() {
+    let modules = !plan.modules.is_empty() || !plan.views.is_empty();
+    if uniform {
+        drawn(plan)?;
+    } else if !modules && plan.surfaces.is_empty() {
         return Ok(None);
     }
     let mut stage = Stage::default();
-    if !plan.modules.is_empty() || !plan.views.is_empty() {
+    if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
                 let schema = local::app_icon::desktop_provider(plan, id)?;
@@ -101,9 +107,26 @@ pub(super) fn collect(
             stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
         }
     }
-    let digest = stage.identity(&app.id);
+    let digest = match uniform {
+        true => stage.identity(&format!("{} uniform", app.id)),
+        false => stage.identity(&app.id),
+    };
     app.providers = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
     Ok(Some(stage))
+}
+
+/// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
+fn drawn(plan: &Plan) -> Result<(), String> {
+    let what = if !plan.surfaces.is_empty() {
+        "a canvas"
+    } else if plan.bindings.iter().any(|b| b.is_style(StyleId::Scale)) {
+        "a box with `scale`"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "The uniform renderer does not draw {what} on Windows yet. Remove it, or remove `renderer` from app.json."
+    ))
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.
@@ -126,7 +149,7 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
     }
     let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
         format!(
-            "An app with native modules or surfaces is compiled on this computer. Install {}, then open a new terminal.",
+            "An app with native modules, surfaces or the uniform renderer is compiled on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
     })?;
@@ -167,7 +190,7 @@ fn source() -> Result<PathBuf, String> {
         files.iter().all(|file| source.join(file).is_file())
     };
     sources.into_iter().find(whole).ok_or_else(|| format!(
-        "Native modules and surfaces need the source of the Windows host. Put the Exact source of this version in {}.",
+        "Native modules, surfaces and the uniform renderer need the source of the Windows host. Put the Exact source of this version in {}.",
         installed.display()
     ))
 }
@@ -253,8 +276,9 @@ pub(super) fn link(
             digest: Some(digest),
         };
     }
+    let uniform = uniform(root)?;
     let (stage, manifest) = program(
-        stage,
+        (stage, uniform),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -272,13 +296,17 @@ pub(super) fn link(
     sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
         // The program then runs on a computer without the C runtime's installer. Every crate
         // gets the flag, because some compile C or C++ for the same runtime.
-        cargo.env("RUSTFLAGS", "-Ctarget-feature=+crt-static");
+        let more = if uniform { UNIFORM_FLAGS } else { "" };
+        cargo.env(
+            "RUSTFLAGS",
+            format!("-Ctarget-feature=+crt-static {more}").trim_end(),
+        );
     })?;
     Ok(built_surface)
 }
 
 fn program(
-    stage: &Stage,
+    (stage, uniform): (&Stage, bool),
     source: &Path,
     runner: api::Runner,
     identity: &str,
@@ -297,6 +325,9 @@ fn program(
     if let Some(digest) = surface {
         extra_args = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
+    }
+    if uniform {
+        feature.push_str(r#", "uniform""#);
     }
     if stage.files.contains_key(IMAGE) {
         feature.push_str(r#", "clipboard-image""#);

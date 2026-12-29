@@ -355,7 +355,9 @@ class ExactCanvasView(
     /** A placed list sends its last offset and its `scrollend` together, so a snap change goes first. */
     internal fun restPlaced(held: Boolean = false) {
         if (SCROLL_SNAP && activeScrollId in scene.unrested) return
-        if (SNAP_CHANGES && !held && scene.nodes[activeScrollId]?.reportsScrollX == false) snaps?.rested()
+        if (SNAP_CHANGES && !held) scene.nodes[activeScrollId]?.let {
+            if (!it.reportsScrollX || LIST_STRIP && scene.placements.owns(it)) snaps?.rested()
+        }
         scene.placements.rest(scene, activeScrollId, downHit)
     }
 
@@ -492,9 +494,14 @@ class ExactCanvasView(
             val landing = if (LIST_REVEALS) downHit?.landing else null
             val end = if (landing != null && scroller.isFinished) landing() ?: return stopFling() else null
             val across = activeScrollAxis == SCROLL_AXIS_X
-            val newX = end?.first ?: if (across || landing != null) (scroller.currX / density + node.glideX).coerceIn(0f, node.maxScrollX) else node.scrollX
+            // A reveal animates toward an offset in the new document.
+            val newX = end?.first ?: if (across || landing != null) {
+                val start = if (!LIST_STRIP || landing != null) 0f else scene.scrollStart(node, true)
+                val shift = if (LIST_STRIP && SCROLL_SNAP) scene.placedStart(node, start) else 0f
+                (scroller.currX / density + node.glideX + shift)
+                    .coerceIn(start, if (LIST_STRIP && landing == null) scene.scrollLimit(node, true) else node.maxScrollX)
+            } else node.scrollX
             val newY = end?.second ?: if (!across || landing != null) {
-                // A reveal animates toward an offset in the new document.
                 val start = if (landing != null) 0f else scene.scrollStart(node, false)
                 val shift = if (SCROLL_SNAP && landing == null) scene.glideShift(node, start) else 0f
                 (scroller.currY / density + shift).coerceIn(start, scene.scrollLimit(node, false))
@@ -1090,7 +1097,7 @@ class ExactCanvasView(
                         }
                         if (SCROLL_DRAGS) scene.nodes[lock.nodeId]?.let { drags?.began(it) }
                         if (SWIPE_ROWS && lock.axis == SCROLL_AXIS_X) scene.nodes[lock.nodeId]?.let { swipes?.rowMoves(it) }
-                        if (LIST_PLACEMENT && lock.axis == SCROLL_AXIS_Y) {
+                        if (LIST_PLACEMENT && lock.axis == scene.placementAxis(lock.nodeId)) {
                             downHit?.let { scene.placements.begin(scene, activeScrollId, it) }
                         }
                     }
@@ -1226,7 +1233,7 @@ class ExactCanvasView(
         if (SCROLL_DRAGS) drags?.ended()
         if (PULL_REFRESH) scene.cancelPull(this)
         if (SCROLL_SNAP) holdStop()
-        if (LIST_PLACEMENT && activeScrollAxis == SCROLL_AXIS_Y) restPlaced()
+        if (LIST_PLACEMENT && activeScrollAxis == scene.placementAxis(activeScrollId)) restPlaced()
         val captured = capturedScroll
         activeScrollAxis = SCROLL_AXIS_NONE
         edges.release()
@@ -1235,7 +1242,7 @@ class ExactCanvasView(
     }
 
     private fun finishTouch() {
-        if (LIST_PLACEMENT && !flinging && activeScrollAxis == SCROLL_AXIS_Y) {
+        if (LIST_PLACEMENT && !flinging && activeScrollAxis == scene.placementAxis(activeScrollId)) {
             restPlaced()
         }
         dragging = false

@@ -246,6 +246,7 @@ exclude = [
     "game",
     "uniform/checks",
     "uniform/linux",
+    "uniform/windows",
     "canvas-painter/checks",
     "js/test262",
 ]

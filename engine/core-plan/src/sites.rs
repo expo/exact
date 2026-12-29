@@ -603,24 +603,24 @@ pub fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> boo
 }
 
 /// Whether a native host can shrink this text to its box, if it does not wrap.
-pub fn shrinks_one_line(
-    p: &Plan,
+pub fn shrinks_one_line<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
     id: NodesId,
     fit: &BindingsRow,
     leaf: impl Fn(NodesId) -> bool,
 ) -> bool {
-    never_shrinks(p, fit) || plain_line(p, id, leaf)
+    never_shrinks(mounts.plan, fit) || plain_line(mounts, id, leaf)
 }
 
 /// Whether a host that also shrinks a text that wraps can shrink this one.
 #[cfg(exact_text_fit)]
-pub fn shrinks_lines(
-    p: &Plan,
+pub fn shrinks_lines<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
     id: NodesId,
     fit: &BindingsRow,
     leaf: impl Fn(NodesId) -> bool,
 ) -> bool {
-    never_shrinks(p, fit) || plain_text(p, id, leaf)
+    never_shrinks(mounts.plan, fit) || plain_text(mounts, id, leaf)
 }
 
 fn never_shrinks(p: &Plan, fit: &BindingsRow) -> bool {
@@ -629,22 +629,33 @@ fn never_shrinks(p: &Plan, fit: &BindingsRow) -> bool {
 }
 
 /// A line of its own that never wraps.
-pub fn plain_line(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
+pub fn plain_line<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+    id: NodesId,
+    leaf: impl Fn(NodesId) -> bool,
+) -> bool {
+    let p = mounts.plan;
     let node = p.node(id);
     let white_space = styles(p, &node).filter(|(id, _)| *id == StyleId::WhiteSpace);
     white_space.last().is_some_and(|(_, b)| {
         crate::style_selection::unthemed_literal(p, &b)
             .is_some_and(|v| v.as_str() == Some("nowrap"))
-    }) && plain_text(p, id, leaf)
+    }) && plain_text(mounts, id, leaf)
 }
 
 /// A paragraph of its own, whose elements `leaf` accepts. A native control lays out its own text.
-fn plain_text(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
+fn plain_text<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+    id: NodesId,
+    leaf: impl Fn(NodesId) -> bool,
+) -> bool {
     use NodeType::{Control, Text, TextInput};
+    let p = mounts.plan;
     let node = p.node(id);
-    // The compiler expands a component inside a paragraph, so its text has the paragraph around it.
+    // The root of a shared component has a parent at each call.
     let owned = || {
-        enclosing(p, id).is_some_and(|at| {
+        let around = mounts.ancestors_until(node.parent, node.arm, None, |_, _, _| true);
+        around.into_iter().any(|at| {
             let kind = NodeType::from_wire(p.node(at).node_type);
             matches!(kind, Some(Control | Text | TextInput))
         })

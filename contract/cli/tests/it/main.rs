@@ -36,6 +36,7 @@ mod button_role;
 mod button_spinner;
 mod button_value;
 mod byte_bound;
+mod calculated_translate;
 mod calls;
 mod child_looks;
 mod child_state_lifetime;

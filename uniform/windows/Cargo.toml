@@ -1,0 +1,41 @@
+# The uniform renderer in a window of Windows (LLP 1172.023.007): a scene drawn as tiles that the system's
+# compositor shows. Its own library, and in the checks' workspace, because the root one links no GPU
+# executor.
+[package]
+workspace = "../checks"
+name = "exact-uniform-windows"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[target.'cfg(target_os = "windows")'.dependencies]
+exact-uniform = { path = ".." }
+exact-uniform-text = { path = "../text" }
+exact-layout = { path = "../../layout/api" }
+exact-vector = { path = "../../vector" }
+exact-gpu-device = { path = "../../gpu/device" }
+exact-gpu-d3d11 = { path = "../../gpu/d3d11" }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+harfrust = "0.12"
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }
+windows-core = "0.62"
+windows-numerics = "0.3"
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+exact-uniform = { path = ".." }
+exact-gpu-bake = { path = "../../gpu/bake" }
+exact-gpu-d3d11 = { path = "../../gpu/d3d11" }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }

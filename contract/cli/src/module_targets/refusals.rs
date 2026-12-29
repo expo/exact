@@ -613,19 +613,13 @@ pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError>
 }
 
 pub(crate) fn image_fade_refusal(target: &str, span: Span) -> Option<CompileError> {
-    if matches!(target, "web" | "android" | "linux") {
+    if matches!(target, "web" | "android" | "linux" | "ios" | "macos") {
         return None;
     }
-    let fade = match target {
-        "ios" | "macos" => {
-            " To fade the picture in, give it a `transition` and set its `opacity` from its `load`."
-        }
-        _ => "",
-    };
     Some(contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` does not show a stand-in for an `image` or fade its picture in yet. Remove `placeholder` and `fadeDuration` from this entry, and put a smaller `image` under this one.{fade} The web and Android do both, and Linux shows the stand-in."),
+        message: format!("`{target}` does not show a stand-in for an `image` or fade its picture in yet. Remove `placeholder` and `fadeDuration` from this entry, and put a smaller `image` under this one. The web, Android, iOS and macOS do both, and Linux shows the stand-in."),
     }.into())
 }
 
@@ -731,7 +725,7 @@ pub(crate) fn refusal_for_calls<'a>(
 ) -> String {
     use local::device::{pin_refusal, EXIT_REASONS, PACKAGE_ID, REQUEST_PIN_WIDGET};
     let names: BTreeSet<_> = names.collect();
-    let exits = "exitReasons works on Android; this platform keeps no such record for an app.";
+    let exits = "exitReasons works on Android, iOS and macOS. This platform keeps no such record for an app.";
     let own = [
         (EXIT_REASONS, exits.to_owned()),
         (REQUEST_PIN_WIDGET, pin_refusal(target)),
