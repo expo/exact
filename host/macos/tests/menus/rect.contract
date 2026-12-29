@@ -14,7 +14,7 @@ component App:
         button "Resize" press=resize testId="resize"
         button "Toggle" press=toggle testId="toggle"
       row:
-        column width=(wide ? 140 : 80)
+        column id="sidebar" testId="sidebar" width=(wide ? 140 : 80) height=200
         image "symbol:book" alt="Page" id="page" testId="page" width=600 height=400
       column id="definition" testId="definition" popover="manual" width=180 height=100:
         input aria-label="Note"

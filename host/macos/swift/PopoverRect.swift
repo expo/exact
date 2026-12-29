@@ -6,20 +6,53 @@ func macSourceRect(_ p: UnsafePointer<Double>?) -> CGRect? {
 
 /// Keep the last visible position in the window while a resize hides the source.
 private final class MacRectAnchor: NSObject {
-  weak var source: NSView?
+  private weak var source: NSView?
   let rect: CGRect
+  private var layoutFrame: CGRect?
+  private var restore: [() -> Void] = []
   var moved: (() -> Void)?
 
-  init(_ source: NSView, _ rect: CGRect) {
-    self.source = source
+  init?(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ rect: CGRect) {
     self.rect = rect
-    super.init()
+    if let view = host.views[id] {
+      source = view
+    } else {
+      guard let node = snapshot.node(id), snapshot.tier(node) == .nothing else { return nil }
+      let place = host.placement(id, in: snapshot)
+      source = place.parent
+      layoutFrame = place.frame
+    }
+  }
+
+  func refresh(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+    guard let source, source.window != nil else { return false }
+    guard layoutFrame != nil else { return host.views[id] === source }
+    let place = host.placement(id, in: snapshot)
+    layoutFrame = place.frame
+    return place.parent === source
+  }
+
+  func watch() {
+    guard let source else { return }
     for view in sequence(first: source, next: \.superview) {
+      if !view.postsFrameChangedNotifications {
+        view.postsFrameChangedNotifications = true
+        restore.append { [weak view] in view?.postsFrameChangedNotifications = false }
+      }
+      if !view.postsBoundsChangedNotifications {
+        view.postsBoundsChangedNotifications = true
+        restore.append { [weak view] in view?.postsBoundsChangedNotifications = false }
+      }
       for event in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
         NotificationCenter.default.addObserver(
           self, selector: #selector(move), name: event, object: view)
       }
     }
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+    for reset in restore { reset() }
   }
 
   @objc private func move() { moved?() }
@@ -29,7 +62,7 @@ private final class MacRectAnchor: NSObject {
       [rect.origin.x, rect.origin.y, rect.width, rect.height].allSatisfy(\.isFinite),
       rect.size.width > 0, rect.size.height > 0
     else { return nil }
-    let bounds = source.bounds
+    let bounds = layoutFrame ?? source.bounds
     let y = source.isFlipped ? bounds.minY + rect.minY : bounds.maxY - rect.maxY
     let local = CGRect(x: bounds.minX + rect.minX, y: y, width: rect.width, height: rect.height)
     let part = local.intersection(bounds).intersection(source.visibleRect)
@@ -44,13 +77,14 @@ func applyMacSourceRect(
   guard let rect = command.sourceRect else { return false }
   let id = command.target
   let source = command.source
-  guard let view = host.views[source], !snapshot.inert(source) else { return true }
-  let track = MacRectAnchor(view, rect)
-  guard let anchor = track.visible() else {
+  guard !snapshot.inert(source), let track = MacRectAnchor(host, source, snapshot, rect),
+    let anchor = track.visible()
+  else {
     NSLog(
       "Exact refused sourceRect. Give a finite rectangle with positive size visible in the source.")
     return true
   }
+  dialogs.finishPendingHide(id)
   let open = dialogs.isOpenDialog(id)
   if !open {
     dialogs.showDialog(id, invoker: source, explicit: true, at: anchor)
@@ -74,13 +108,14 @@ func applyMacSourceRect(
     }
   }
   opening.movePopover = { [weak dialogs, weak host] next in
-    guard next.node(source)?.generation == command.sourceGeneration, let view = track.source,
-      host?.views[source] === view, view.window != nil
+    guard let host, next.node(source)?.generation == command.sourceGeneration,
+      track.refresh(host, source, next)
     else {
       dialogs?.dismissDialog(id, notifyClose: true)
       return
     }
     track.moved?()
   }
+  track.watch()
   return true
 }

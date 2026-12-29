@@ -31,18 +31,18 @@ extension ExactMacAppDelegate {
       }
       print("Word in window", surface.convert(expected, to: nil))
     }
-    func send(_ rect: CGRect) {
+    func send(_ rect: CGRect, from source: UInt32) {
       let snapshot = host.snapshot!
       dialogs.applyDialogCommands([
         MacDialogCommand(
           target: target, action: 4, generation: snapshot.node(target)!.generation,
-          source: page, sourceGeneration: snapshot.node(page)!.generation, sourceRect: rect)
+          source: source, sourceGeneration: snapshot.node(source)!.generation, sourceRect: rect)
       ])
     }
     for x in [CGFloat.nan, 610] {
-      send(CGRect(x: x, y: 32, width: 64, height: 18))
+      send(CGRect(x: x, y: 32, width: 64, height: 18), from: page)
     }
-    send(.zero)
+    send(.zero, from: page)
     precondition(panel() == nil)
     press("open")
     check(image, x: 20)
@@ -53,11 +53,30 @@ extension ExactMacAppDelegate {
     press("resize")
     until("sidebar") { image.frame.minX == start + 60 }
     check(image, x: 20)
+    let editorWindow = draft.window!
+    precondition(editorWindow.makeFirstResponder(draft))
+    let editor = draft.currentEditor()!
     press("next")
     check(image, x: 120)
     precondition(
       panel() === first && dialogs.presentedCount == 1 && draft.window != nil
-        && draft.stringValue == "draft")
+        && draft.stringValue == "draft" && editorWindow.firstResponder === editor
+        && draft.currentEditor() === editor)
+    let word = CGRect(x: 20, y: 32, width: 64, height: 18)
+    let sidebar = id("sidebar")
+    let place = host.placement(sidebar, in: host.snapshot!)
+    precondition(host.views[sidebar] == nil && place.parent.isFlipped)
+    send(word, from: sidebar)
+    let box = word.offsetBy(dx: place.frame.minX, dy: place.frame.minY)
+    until("layout-only source") {
+      panel()?.positioningRect == place.parent.convert(box, to: surface)
+    }
+    // The clipboard completion can dismiss only the opening that requested the hide.
+    let pending = dialogs.stack.last!
+    pending.hiding = true
+    send(word, from: page)
+    precondition(dialogs.stack.last !== pending && dialogs.stack.last?.hiding == false)
+    check(image, x: 20)
     press("toggle")
     until("toggle closed") { panel() == nil }
     let clip = NSClipView(frame: CGRect(x: 120, y: 100, width: 300, height: 180))
@@ -66,13 +85,18 @@ extension ExactMacAppDelegate {
       view.frame = CGRect(x: 0, y: 0, width: 600, height: 180)
       clip.documentView = view
       clip.scroll(to: .zero)
+      clip.postsFrameChangedNotifications = false
+      clip.postsBoundsChangedNotifications = false
       host.views[page] = view
       press("toggle")
+      check(view, x: 20)
+      clip.frame.origin.x += 10
       check(view, x: 20)
       clip.scroll(to: CGPoint(x: 52, y: 0))
       check(view, x: 52, width: 32)
       press("toggle")
       until("closed") { panel() == nil }
+      precondition(!clip.postsFrameChangedNotifications && !clip.postsBoundsChangedNotifications)
     }
     host.views[page] = image
     press("open")

@@ -487,10 +487,7 @@ final class MacDialogHost {
     guard let host else { return }
     switch cmd {
     case 1, 4:  // show-modal / show-popover
-      // A hide followed by a show replaces the opening even while a copy is pending.
-      if stack.contains(where: { $0.node == id && $0.hiding }) {
-        dismissDialog(id, notifyClose: true)
-      }
+      finishPendingHide(id)
       showDialog(id, invoker: source, explicit: explicit, modal: cmd == 1)
     case 5 where host.window?.isVisible == false && stack.last?.node == id:
       guard let panel = stack.last, !panel.hiding else { return }
@@ -505,6 +502,13 @@ final class MacDialogHost {
       requestCloseDialog(id)
     default:
       break
+    }
+  }
+
+  // A show after a hide replaces the opening even while a copy is pending.
+  func finishPendingHide(_ id: UInt32) {
+    if stack.contains(where: { $0.node == id && $0.hiding }) {
+      dismissDialog(id, notifyClose: true)
     }
   }
 
@@ -808,6 +812,7 @@ final class MacDialogHost {
     if stack.last?.node == dialogId { cancelPointer() }
     guard alert != nil || sheetWin != nil || popover != nil else { return }
     let opening = stack.first { $0.node == dialogId }
+    opening?.movePopover = nil
     opening?.detach?()
     sheetWin?.makeFirstResponder(nil)
     if sheetWin != nil, !background, let host {
