@@ -321,6 +321,12 @@ impl CoreLayoutDriver {
                 env: self.inline_env_revision(),
                 ..Default::default()
             };
+            #[cfg(exact_native_slots)]
+            let cs = if meta.root.as_ref().is_some_and(|r| r.slot_top.is_some()) {
+                Self::slot_space(cs, w)
+            } else {
+                cs
+            };
             root_specs.push((viewport, cs, Solver::Block));
         }
         let mut dirty_emit: Vec<SlotId> = core::mem::take(&mut self.releafed);
@@ -432,9 +438,14 @@ impl CoreLayoutDriver {
             {
                 stats.measured_leaf_questions += u64::from(res.measured_leaf_questions);
             }
+            #[cfg(exact_native_slots)]
+            let resized = self.fit_slots(&mut root_specs, &mut dirty_emit, &mut dirty_seen);
+            #[cfg(not(exact_native_slots))]
+            let resized = false;
             if !self
                 .refresh_observations(slices, &mut dirty_emit, &mut released, pass == MAX_PASSES)
                 .await?
+                && !resized
             {
                 break;
             }

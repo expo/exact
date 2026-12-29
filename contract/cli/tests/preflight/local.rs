@@ -1094,3 +1094,46 @@ fn restoration_selects_one_local_visit_read() {
         assert!(format!("{errors:?}").contains("restore="), "{errors:?}");
     }
 }
+
+#[test]
+fn only_the_view_that_declares_a_slot_can_place_children() {
+    let app = meters();
+    let module = "modules/one/module.contract";
+    let source = TWO.replace(
+        "height=60\n      right",
+        "height=60:\n        text \"Child\"\n      right",
+    );
+    app.write("app.contract", &source);
+    let compile = || contract::compile_path(&app.0.join("app.contract"));
+    let refusal = compile().unwrap_err();
+    assert_eq!(refusal.id, "lower-leaf-children");
+    assert!(refusal.message.contains("`slot`") && refusal.message.contains("module.contract"));
+    let schema = std::fs::read_to_string(app.0.join(module)).unwrap();
+    for (line, fix) in [
+        ("slot footer", "without a name"),
+        ("slot\n    slot", "duplicate slot"),
+    ] {
+        app.write(module, &format!("{schema}    {line}\n"));
+        let error = compile().unwrap_err();
+        assert!(error.message.contains(fix), "{error:?}");
+    }
+    app.write(module, &format!("{schema}    slot\n"));
+    compile().unwrap();
+    for target in ["web", "android"] {
+        let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.remedy.contains("meter-view")
+                && e.remedy.contains("`slot`")
+                && e.remedy.contains("column")),
+            "{errors:?}"
+        );
+    }
+    app.write(
+        "app.contract",
+        &source.replace(
+            "height=60\n      button",
+            "height=60:\n        text \"Other\"\n      button",
+        ),
+    );
+    assert_eq!(compile().unwrap_err().id, "lower-leaf-children");
+}

@@ -185,7 +185,7 @@ final class NativeMount {
   private var identifier: String?
   private var node: UInt32 = 0
   private var generation: UInt32 = 0
-  private var tag = ""
+  private(set) var tag = ""
   private var propsJSON = ""
   private var unbind: (() -> Void)?
   private(set) var nonce: UInt64 = 0
@@ -292,6 +292,7 @@ final class NativeMount {
         #endif
         // UIKit starts no animation while layer actions are off, as they are beside a canvas.
         if animates { CATransaction.setDisableActions(false) }
+        resetSlotGrowth(instance)
         try instance.setProps(props)
         #if !os(macOS)
           syncContainerMask(parent, instance.containerAutoresizingMask)
@@ -435,6 +436,7 @@ final class NativeMount {
         parent.insertSubview(picture, belowSubview: child)
       }
     #endif
+    retireNativeSlots(attachment.instance)
     attachment.detach()
     attachment.instance?.destroy()
   }
@@ -464,3 +466,6 @@ final class NativeMount {
     return out
   }
 }
+
+@inline(__always) private func retireNativeSlots<T>(_: T) {}
+@inline(__always) private func resetSlotGrowth<T>(_: T) {}

@@ -107,6 +107,7 @@ impl PresentedApp {
             self.account.is_some(),
         );
         selected.rust_streams = self.packages.rust_streams();
+        selected.native_slots = self.packages.slots;
         selected.module_launch = self.packages.launches();
         selected.picked_files = self.packages.calls && self.packages.picked_files;
         selected.protocol_handlers = self.packages.opens_window_routes();

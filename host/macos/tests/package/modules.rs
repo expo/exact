@@ -807,3 +807,16 @@ fn goal_gauge_tracks_the_committed_count() {
         false,
     );
 }
+
+#[test]
+#[ignore = "places live Contract rows in an AppKit box"]
+fn native_slot_card() {
+    let ws = workspace_root();
+    exercise_window(
+        &ws.join("apple/tool/tests/native_views/slots"),
+        &ws.join("target/macos-d2-native-children"),
+        "Slots",
+        include_str!("SlotWindow.swift"),
+        false,
+    );
+}

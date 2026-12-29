@@ -75,6 +75,7 @@ pub struct Packages {
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
     pub(super) resident: bool,
+    pub slots: bool,
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
@@ -975,7 +976,7 @@ impl Packages {
     }
 
     fn can_register(&self) -> bool {
-        self.mac_widgets.is_none() && !self.temporary_files
+        !self.slots && self.mac_widgets.is_none() && !self.temporary_files
             && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
@@ -1263,6 +1264,9 @@ impl Packages {
         }
         if self.views {
             sources.push(host.join("NativeMount.swift"));
+            if self.slots {
+                sources.push(host.join("NativeSlots.swift"));
+            }
         }
         if !self.legacy.is_empty() && sdk != "macosx" {
             sources.push(host.join("ExactHatchProvider.swift"));
@@ -1337,6 +1341,9 @@ impl Packages {
             ];
             // The published SDK must support later grants, independent of the
             // example app. Each service checks the current call and manifest.
+            if self.slots {
+                runtime.push(sdk.join("ExactSlotted.swift"));
+            }
             if self.needs_capture_permission() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
                 #[cfg(test)]

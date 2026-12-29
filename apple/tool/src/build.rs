@@ -882,6 +882,7 @@ fn build_at(
                     back_history: hooks.back_history || own.config.playback.picture,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
+                    slot_owner: own.packages.slots,
                     core_in_app: navigation && own.is_core(),
                     styled: text_styles,
                     worker: worker_engine,

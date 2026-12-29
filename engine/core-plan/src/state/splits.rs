@@ -547,6 +547,17 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         Ok(changed)
     }
 
+    /// Only the width belongs to the provider. The child supplies its content height.
+    pub fn offer_slot(
+        &mut self,
+        slot: SlotId,
+        owner: Option<OwnerBlock>,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core
+            .turn(|turn| turn.set_owner(slot, owner, owner.map(|o| (o.size.width, None))))?;
+        Ok(())
+    }
+
     /// Stage one mounted route's allocation in the same transaction as layout.
     pub fn update_owner(
         &mut self,

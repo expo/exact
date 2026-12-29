@@ -33,8 +33,13 @@ fn fields(name: &str, props: &[FieldDecl], out: &mut String) {
 pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out: &mut String) {
     for view in &schema.views {
         let class = swift_view(module, &view.name);
+        let base = if view.slot {
+            "ExactSlotInstance"
+        } else {
+            "ExactNativeInstance"
+        };
         writeln!(out,r#"
-@MainActor class {class}: ExactNativeInstance {{
+@MainActor class {class}: {base} {{
   static let tag = {:?}
   static func factory(_ make: @escaping ({provider_type}, ExactNativeEvents) -> {class}) -> ExactNativeFactory {{
     ExactNativeFactory(for: {provider_type}.self, firstFrame: true) {{ module, props, events in

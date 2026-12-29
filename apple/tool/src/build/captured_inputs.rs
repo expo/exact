@@ -21,6 +21,7 @@ pub struct LinkSelection {
     pub back_history: bool,
     pub live_routes: bool,
     pub dialog_owner: bool,
+    pub slot_owner: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -217,10 +218,13 @@ impl CapturedInputs {
         if self.shown && links.motion && !links.worker {
             *swift += "@MainActor func pendingTapInputs(_ host: SessionView, _ raw: UnsafeMutableRawPointer) -> Int? { exact_session_pending_inputs(raw) }\n";
         }
-        super::measured::bind(header, swift, |kind, _| {
+        super::measured::bind(header, swift, |kind, name| {
             use super::measured::Measured::*;
             let (selected, (_, prefix)) = match kind {
-                Page => (controller, publisher),
+                Page => (
+                    controller || links.slot_owner && name == "update_owner",
+                    publisher,
+                ),
                 PageKeyboard => (navigation, publisher),
                 PageBars => (controller && links.native, publisher),
                 Window => (direct, publisher),

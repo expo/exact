@@ -367,6 +367,9 @@ fn link_product<const EMIT: bool>(
     if any || exact_core_plan::uses_fixed(p) {
         out.push_str(exact_plan::code_links::FIXED_BOXES);
     }
+    if any || plan_uses_native_slots(p) {
+        out.push_str(exact_plan::code_links::NATIVE_SLOTS);
+    }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }

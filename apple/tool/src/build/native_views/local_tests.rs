@@ -376,6 +376,24 @@ fn legacy_sdk_can_supply_a_controller_without_naming_the_hook_in_app_source() {
 }
 
 #[test]
+fn only_a_slot_links_child_placement() {
+    let root = root().join("apple/tool/tests/native_views");
+    for (name, slotted) in [("slots", true), ("gauge", false)] {
+        let dir = root.join(name);
+        let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+        assert_eq!(exact_core_link::plan_uses_native_slots(&plan), slotted);
+        let packages = resolve(&plan, &dir, Target::Ios).unwrap();
+        let mut files = Vec::new();
+        packages.add_host_sources("iphonesimulator", &mut files);
+        assert!(files.iter().any(|path| path.ends_with("NativeMount.swift")));
+        assert_eq!(
+            files.iter().any(|path| path.ends_with("NativeSlots.swift")),
+            slotted
+        );
+    }
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

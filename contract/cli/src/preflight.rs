@@ -155,6 +155,8 @@ pub(crate) struct ModuleRequirements {
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct ModuleOperation {
+    #[serde(default)]
+    slot: bool,
     #[serde(flatten)]
     operation: Operation,
     slice: String,
@@ -842,7 +844,16 @@ impl ModuleRequirements {
                 });
             }
             for (operation, call) in &package.operations {
-                let refusal = crate::module_targets::call_refusal(name, operation, target);
+                let refusal = if !matches!(*target, "ios" | "macos")
+                    && self
+                        .operations
+                        .iter()
+                        .any(|op| op.slot && op.operation.name == *operation)
+                {
+                    Some(format!("`{operation}` declares `slot`, which `{target}` cannot place. Use a column around the view and its children on this target or build for iOS or macOS."))
+                } else {
+                    crate::module_targets::call_refusal(name, operation, target)
+                };
                 let Some(remedy) = refusal else {
                     continue;
                 };

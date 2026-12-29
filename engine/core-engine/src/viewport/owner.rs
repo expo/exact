@@ -529,6 +529,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::StaleGeneration;
         };
         let snapshot = self.view.scene.snapshot();
+        #[cfg(all(exact_native, exact_native_slots))]
+        if snapshot
+            .parent(owner.node)
+            .and_then(|p| snapshot.item(p))
+            .is_some_and(|p| p.node.kind == exact_scene::Kind::NativeView as u32)
+        {
+            let epoch = reader.epoch();
+            if let Err(error) = session.offer_slot(slot, next) {
+                self.explain_measure(ActionError::Core(error));
+                return Verdict::CommitRefused;
+            }
+            return if session.reader().epoch() != epoch {
+                self.view.status.changed(false);
+                Verdict::Accepted
+            } else {
+                Verdict::Idle
+            };
+        }
         let mounted = row
             .properties
             .string(exact_core::scene_delta::StringProperty::NavigationKey)

@@ -971,6 +971,15 @@ pub fn plan_uses_native_views(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == native_view)
 }
 
+/// A native view can get all its children from conditional or repeated sites.
+pub fn plan_uses_native_slots(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .filter_map(|node| node.parent)
+        .chain(exact_core_plan::mount_parents(p))
+        .any(|id| p.node(id).node_type == NodeType::NativeView as u8)
+}
+
 /// A text node can own inline runs directly or through a dynamic child site.
 pub fn plan_uses_paragraphs(p: &Plan) -> bool {
     p.nodes

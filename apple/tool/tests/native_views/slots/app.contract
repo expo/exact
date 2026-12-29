@@ -1,0 +1,24 @@
+use glass-card from "local/card"
+
+component App:
+  state count = 0
+  state small = false
+  state reversed = false
+  state shown = true
+  action add:
+    count = count + 1
+  action resize:
+    small = !small
+  action swap:
+    reversed = !reversed
+  action remove:
+    shown = false
+  view:
+    column padding=24 gap=8:
+      glass-card title=`Total ${count}` width=(small ? 200 : 300) height=260:
+        if shown:
+          for row in (reversed ? ["Two", "One"] : ["One", "Two"]) key=row:
+            button row press=add width="100%" aspect-ratio=2.5
+      button "Resize" press=resize
+      button "Swap" press=swap
+      button "Remove" press=remove
