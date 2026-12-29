@@ -13,7 +13,7 @@ A scenarios file is a JSON array with one object per scenario. Save the example 
 | Key | Required | Value |
 | --- | --- | --- |
 | `name` | Yes | A name that no other scenario on the board uses. |
-| `host` | Yes | `engine` runs the app in the session's engine, with no window. `web` opens it in Chrome, and `ios` in the iOS Simulator. |
+| `host` | Yes | `engine` runs the app in the session's engine, with no window. `web` opens it in Chrome, `ios` in the iOS Simulator and `macos` in an AppKit window on a Mac. |
 | `url` | Yes | The route to open first, such as `/`. |
 | `prefix` | Yes | The inputs to replay after the route opens: `{"press": "<testId>"}`, `{"type": {"test_id": "<testId>", "text": "<text>"}}` or `"back"`. Use `[]` for none. |
 | `fixture` | Yes | Answers for the app's network requests, each with `method`, `url` and `reply`. A reply is `{"response": {"status": 200, "body": "<text>"}}` or `{"failed": "<message>"}`. Use `[]` for none. |
@@ -61,6 +61,19 @@ The [Notes example](../../@main/apps/notes/app.contract) loads its notes from `h
 ```
 
 A `web` scenario opens the page in Chrome. Set `CHROME` to the Chrome executable before the session starts: a session started without it cannot launch a `web` copy, and setting it later in another shell does not reach the session.
+
+On a Mac with Xcode and an iOS Simulator runtime, try this board in a copy of [Apple Navigation](../../@main/apps/apple-navigation/app.contract).
+
+```json
+[
+  {"name":"mac","host":"macos","url":"/","prefix":[{"press":"sheet"}],"fixture":[],"reads":[]},
+  {"name":"phone","host":"ios","url":"/","prefix":[{"press":"sheet"}],"fixture":[],"reads":[]}
+]
+```
+
+Run `exact studio declare board.json --live 2`, then `exact studio select mac` and `exact studio select phone`. Press Escape in the Mac sheet. The sheet stays open on the phone. Run `exact studio deselect mac` to close just the Mac copy or `exact close` to end the session.
+
+The Mac copy runs the full development app. Use empty `fixture` and `reads` arrays on Mac. Studio records the URL when it previews the window. A token edit rebuilds the Mac copy and replays the opening URL and Studio inputs. Changes made directly in the window, including keyboard focus, do not replay.
 
 ## Declare the board
 
