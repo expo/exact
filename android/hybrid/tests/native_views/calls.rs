@@ -85,54 +85,133 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
     }
 }
 
-/// The session does not know whose account it opens for, so a recreated activity gets back its page
-/// but no `restore` value.
-#[test]
-fn an_app_with_an_account_saves_no_restored_value() {
-    let source = r#"type Account = { state: string }
+/// A window of an app with an account, and what the activity saves for it.
+struct AccountWindow {
+    session: Session,
+    mirror: Mirror,
+}
+
+impl AccountWindow {
+    const SOURCE: &str = r#"type Account = { state: string }
 component App:
   resource account = exactAccount() as shape Account
   state selection = "" restore
   action choose:
     selection = "A"
+  action refresh:
+    refresh account
   view:
     column:
       text `selected ${selection}` testId="selected"
       button account.state testId="choose" press=choose
+      button "Refresh" testId="refresh" press=refresh
 "#;
+
+    fn open(app: &exact_android::window::AndroidApp, saved: Option<&[u8]>) -> Self {
+        let bars = SafeAreaInsets::default();
+        let (window, measure) = (viewport(), FixedMeasure);
+        let session = Session::new_in_app(
+            app,
+            1,
+            true,
+            false,
+            "/",
+            saved,
+            window,
+            bars,
+            measure,
+            || {},
+        );
+        let mut window = Self {
+            session: session.unwrap(),
+            mirror: Mirror::default(),
+        };
+        window.draw();
+        window
+    }
+
+    fn draw(&mut self) {
+        // A turn can change nothing on the screen.
+        if let Some(delta) = self.session.take_and_acknowledge_delta() {
+            self.mirror.apply(&delta);
+        }
+    }
+
+    fn press(&mut self, id: &str) {
+        let node = self.mirror.by_test_id(id).unwrap();
+        let generation = self.mirror.nodes[&node].generation;
+        assert!(self
+            .session
+            .press(self.mirror.revision, node, generation, 12));
+        self.draw();
+    }
+
+    /// Answer the waiting `exactAccount`, as the generated Kotlin does, and return the selection.
+    fn answer(&mut self, subject: &str) -> String {
+        use exact_plan::Value;
+        let calls = self.session.take_local_calls();
+        let none = Value::list(vec![]);
+        let (ticket, _) = super::wire::local_call(&calls, "exact/account", "exactAccount", none);
+        let state = ["signed-in", "signed-out"][usize::from(subject.is_empty())];
+        let mut bytes = Value::str(subject).to_bytes();
+        bytes.extend(Value::record(vec![Value::str(state)]).to_bytes());
+        assert!(self.session.complete_local_call(ticket, Some(bytes), 10));
+        self.draw();
+        self.selected()
+    }
+
+    /// The account changes while the window is open.
+    fn change(&mut self, subject: &str) -> String {
+        self.press("refresh");
+        self.answer(subject)
+    }
+
+    fn selected(&self) -> String {
+        let node = self.mirror.by_test_id("selected").unwrap();
+        self.mirror.nodes[&node].text.clone()
+    }
+}
+
+/// The host keeps a login for the life of the activity, so a recreated one starts signed out.
+#[test]
+fn a_restored_value_waits_for_the_account_that_chose_it() {
     for routes in ["", "routes nav:\n  home \"/\"\n"] {
-        let plan = contract::compile(&format!("{routes}{source}")).unwrap();
-        let app = exact_android::window::AndroidApp::from_bytes(&plan.encode()).unwrap();
-        let boot = |saved: Option<&[u8]>| {
-            let session = Session::new_in_app(
-                &app,
-                1,
-                true,
-                false,
-                "/",
-                saved,
-                viewport(),
-                SafeAreaInsets::default(),
-                FixedMeasure,
-                || {},
-            );
-            let mut session = session.unwrap();
-            let mut mirror = Mirror::default();
-            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-            (session, mirror)
+        let source = format!("{routes}{}", AccountWindow::SOURCE);
+        let plan = contract::compile(&source).unwrap().encode();
+        let app = exact_android::window::AndroidApp::from_bytes(&plan).unwrap();
+        let open = |saved: &[u8]| {
+            let mut window = AccountWindow::open(&app, Some(saved));
+            assert_eq!(window.session.last_error(), "");
+            assert_eq!(window.answer(""), "selected ");
+            window
         };
-        let shown = |mirror: &Mirror| {
-            let node = mirror.by_test_id("selected").unwrap();
-            mirror.nodes[&node].text.clone()
-        };
-        let (mut session, mut mirror) = boot(None);
-        let node = mirror.by_test_id("choose").unwrap();
-        assert!(session.press(mirror.revision, node, mirror.nodes[&node].generation, 12));
-        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        assert_eq!(shown(&mirror), "selected A");
-        let saved = session.export_nav_snapshot();
-        assert_eq!(saved.is_some(), !routes.is_empty());
-        assert_eq!(shown(&boot(saved.as_deref()).1), "selected ");
+
+        let mut first = AccountWindow::open(&app, None);
+        first.answer("");
+        first.press("choose");
+        let nobody = first.session.export_nav_snapshot();
+        assert_eq!(nobody.is_some(), !routes.is_empty());
+        assert_eq!(first.change("ann"), "selected ", "chosen while signed out");
+        first.press("choose");
+        let saved = first.session.export_nav_snapshot().unwrap();
+        assert_eq!(first.change("bob"), "selected ");
+        let bobs = first.session.export_nav_snapshot().unwrap();
+        assert_eq!(open(&bobs).change("ann"), "selected ");
+
+        // The activity can go again before anyone signs in.
+        let saved = open(&saved).session.export_nav_snapshot().unwrap();
+        let mut again = open(&saved);
+        assert_eq!(again.change("ann"), "selected A");
+        assert_eq!(again.change(""), "selected ");
+        assert_eq!(
+            again.change("ann"),
+            "selected ",
+            "a sign-out ends the value"
+        );
+
+        let mut other = open(&saved);
+        assert_eq!(other.change("bob"), "selected ");
+        assert_eq!(other.change("ann"), "selected ", "bob's sign-in drops it");
     }
 }
 

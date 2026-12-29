@@ -147,18 +147,23 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
 }
 
 impl swift_hooks::SwiftHooks {
-    pub(super) fn needs_app_files(&self, audio: bool) -> bool {
+    pub(super) fn needs_app_files(&self, config: &CoreArchivePlan) -> bool {
         self.images
             || self.video
             || self.canvas_capture
-            || audio
+            || config.playback.audio
+            || config.uikit.show_file
             || self.app_upload
             || self.app_download
             || self.drag_files
     }
 
-    pub(super) fn attach_image_sources(&self, sources: &mut Vec<PathBuf>, audio: bool) {
-        sources.swift(self.needs_app_files(audio), "image-pipeline/ExactAppFiles");
+    pub(super) fn attach_image_sources(
+        &self,
+        sources: &mut Vec<PathBuf>,
+        config: &CoreArchivePlan,
+    ) {
+        sources.swift(self.needs_app_files(config), "image-pipeline/ExactAppFiles");
         if !self.images {
             return;
         }

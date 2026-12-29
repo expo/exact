@@ -602,6 +602,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         self.ended.as_ref()
     }
 
+    /// Whether another holder had the store's lease at the last read of the record. The door then
+    /// withholds what the engine asks.
+    pub fn contended(&self) -> bool {
+        self.contended
+    }
+
     /// Whether nothing waits on a writer or a retry: a host waits for a wake, or until
     /// [`Self::deadline`], only while this is false.
     pub fn settled(&self) -> bool {

@@ -11,7 +11,7 @@ use exact_js_ibex::{carrier::LocalCall, IbexAppCarrier};
 use exact_module_schema::local::provider_interface;
 use exact_plan::{Plan, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
@@ -28,18 +28,21 @@ enum Message {
     Closed,
 }
 
+/// The calls that the engine still waits for, each with what it has asked of packages.
+type Live = BTreeMap<u64, Vec<u64>>;
+
 pub(super) struct Script {
     send: mpsc::Sender<Message>,
-    /// The calls that the engine still waits for.
-    live: Arc<Mutex<BTreeSet<u64>>>,
+    live: Arc<Mutex<Live>>,
+    gate: Arc<Gate>,
 }
 
 impl Script {
     pub fn open(plan: Plan, module: Vec<u8>, gate: Arc<Gate>) -> Result<Self, String> {
         let (send, messages) = mpsc::channel();
         let (ready, started) = mpsc::sync_channel(1);
-        let live = Arc::<Mutex<BTreeSet<u64>>>::default();
-        let (calls, wake) = (live.clone(), send.clone());
+        let live = Arc::<Mutex<Live>>::default();
+        let (calls, wake, packages) = (live.clone(), send.clone(), gate.clone());
         thread::Builder::new()
             .name("exact-app".into())
             .spawn(move || {
@@ -52,7 +55,7 @@ impl Script {
                 }));
                 let running = Running {
                     app,
-                    gate,
+                    gate: packages,
                     replies,
                     live: calls,
                     requests: 0,
@@ -65,13 +68,13 @@ impl Script {
         started
             .recv()
             .map_err(|_| "The app.ts worker stopped before startup")??;
-        Ok(Self { send, live })
+        Ok(Self { send, live, gate })
     }
 
     pub fn call(&self, source: &str, args: &[Value], answer: Answer) {
         let mut live = self.live.lock().unwrap();
         if live.len() < QUEUE_CAPACITY {
-            live.insert(answer.key());
+            live.insert(answer.key(), Vec::new());
             let args = Value::List(args.to_vec().into()).to_bytes();
             // A thread that has ended drops the answer, which fails the call.
             let _ = self.send.send(Message::Call(source.into(), args, answer));
@@ -81,8 +84,13 @@ impl Script {
         answer.give(Err("The application worker is busy".into()));
     }
 
+    /// The thread can be running the call, or another one, so the packages hear of it from here.
     pub fn cancel(&self, key: u64) {
-        if self.live.lock().unwrap().remove(&key) {
+        let asked = self.live.lock().unwrap().remove(&key);
+        if let Some(asked) = asked {
+            asked
+                .into_iter()
+                .for_each(|package| self.gate.cancel(package));
             let _ = self.send.send(Message::Cancelled(key));
         }
     }
@@ -99,7 +107,7 @@ struct Running {
     app: IbexAppCarrier,
     gate: Arc<Gate>,
     replies: Arc<Mailbox>,
-    live: Arc<Mutex<BTreeSet<u64>>>,
+    live: Arc<Mutex<Live>>,
     requests: u64,
     calls: BTreeMap<u64, (Answer, LocalCall)>,
     /// The call and the request that each package call answers.
@@ -113,7 +121,7 @@ impl Running {
         }) {
             match message {
                 Message::Call(source, args, answer) => {
-                    if !self.live.lock().unwrap().contains(&answer.key()) {
+                    if !self.live.lock().unwrap().contains_key(&answer.key()) {
                         answer.discard();
                         continue;
                     }
@@ -126,14 +134,7 @@ impl Running {
                     if let Some((answer, _)) = self.calls.remove(&key) {
                         answer.discard();
                     }
-                    let (gate, waiting) = (&self.gate, &mut self.waiting);
-                    waiting.retain(|&package, (call, _)| {
-                        let other = *call != key;
-                        if !other {
-                            gate.cancel(package);
-                        }
-                        other
-                    });
+                    self.waiting.retain(|_, (call, _)| *call != key);
                 }
                 Message::Closed => {
                     let calls = self.calls.into_values();
@@ -184,7 +185,17 @@ impl Running {
             let export = self.gate.exports.values().find(|export| {
                 export.package == interface && export.operation == request.operation
             });
-            if let Some((package, job)) = self.gate.admit(export, &args, reply) {
+            // The lock stays until the package has the request: a cancellation finds it, or comes
+            // first and stops it.
+            let mut live = self.live.lock().unwrap();
+            let Some(asked) = live.get_mut(&key) else {
+                reply.discard();
+                break;
+            };
+            asked.push(package);
+            let admitted = self.gate.admit(export, &args, reply);
+            drop(live);
+            if let Some((package, job)) = admitted {
                 self.gate.dispatch(package, job);
             }
         }
@@ -192,7 +203,7 @@ impl Running {
     }
 
     fn finish(&mut self, answer: Answer, reply: Reply) {
-        if !self.live.lock().unwrap().remove(&answer.key()) {
+        if self.live.lock().unwrap().remove(&answer.key()).is_none() {
             return answer.discard();
         }
         if let Reply::Called(result) = reply {
