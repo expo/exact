@@ -290,8 +290,36 @@ pub(crate) fn module_entitlements(
     development: bool,
     groups: &[&str],
 ) -> String {
+    let keychain = packages
+        .declared_widgets()
+        .is_some_and(|w| w.requires_secrets());
+    bundle_entitlements(packages, id, development, groups, keychain.then_some(id))
+}
+
+pub(crate) fn bundle_entitlements(
+    packages: &Packages,
+    id: &str,
+    development: bool,
+    groups: &[&str],
+    keychain: Option<&str>,
+) -> String {
     let mut xml =
         String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#);
+    if let Some(app) = keychain {
+        // The external signer substitutes the prefix authorized by both profiles.
+        let prefix = "$(AppIdentifierPrefix)";
+        string_entry(
+            &mut xml,
+            "com.apple.application-identifier",
+            &format!("{prefix}{id}"),
+        );
+        write!(
+            xml,
+            "<key>keychain-access-groups</key><array><string>{prefix}{}</string></array>",
+            xml_escape(app)
+        )
+        .unwrap();
+    }
     for name in &packages.entitlements {
         write!(xml, "<key>{name}</key><true/>").unwrap();
     }

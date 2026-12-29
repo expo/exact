@@ -29,16 +29,18 @@ pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerErr
     }
 }
 
-/// The preview cannot drag tiles on a mounted grid.
+/// The preview cannot reorder a mounted grid or a virtualized strip.
 pub(crate) fn check_preview(app: PortCompiled) -> Result<PortCompiled, Vec<CompileError>> {
-    let map = match &app {
-        PortCompiled::Ordinary(_, map) => map,
-        PortCompiled::Collection(app) => &app.map,
+    let (plan, map) = match &app {
+        PortCompiled::Ordinary(plan, map) => (plan, map),
+        PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
-    let (sites, _) = map.unpruned().map_or(map, |(_, full)| full).parts();
+    let (plan, full) = map.unpruned().map_or((plan, map), |(p, m)| (p, m));
+    let (sites, _) = full.parts();
     let grids = sites.grid_reorder.iter();
     let errors: Vec<_> = grids
         .map(|&span| grid_refusal("preview", span).into())
+        .chain(crate::map::reorder_refusals(plan, "preview", Some(full)))
         .map(|error| map.parts().1.resolve(error))
         .collect();
     if errors.is_empty() {

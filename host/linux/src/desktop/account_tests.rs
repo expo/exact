@@ -666,6 +666,91 @@ fn session(
     handle.join().unwrap().unwrap();
 }
 
+/// Timers run on the page before sign-in and on the page of the account.
+#[test]
+fn timers_run_before_and_after_sign_in() {
+    let source = fixture::NOTES
+        .replacen(
+            "  action typeDraft",
+            "  state welcome = \"Wait\"
+  state beats = 0
+  task greet mount:
+    after(20, greeted)
+  task beat when signedIn && beats < 3:
+    every(20, beaten)
+  action greeted:
+    welcome = signedIn ? \"Inside\" : \"Outside\"
+  action beaten:
+    beats = beats + 1
+  action typeDraft",
+            1,
+        )
+        .replacen(
+            "    column gap=8:\n",
+            "    column gap=8:\n      button `${welcome} ${beats}`\n",
+            1,
+        );
+    let fixture = fixture::notebook(&source).unwrap();
+    let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
+    let authorize: Authorize = Arc::new(|step, _| north(step));
+    let (input, mut pages, ended) = window_of(&fixture, &store, authorize, false, |_| {});
+    let outside = wait_for(&input, &mut pages, |f| target(f, "Outside 0").is_some());
+    input.send(Action::Presented(outside.receipt.id)).unwrap();
+    let sign_in = Action::Press(target(&outside, "Sign in").unwrap());
+    input.send(sign_in).unwrap();
+    wait_for(&input, &mut pages, |f| target(f, "Inside 3").is_some());
+    input.send(Action::End).unwrap();
+    ended().unwrap();
+}
+
+/// The wall clock is read in a wake of an app that reads a date, and in no other.
+#[test]
+fn a_timer_reads_the_wall_clock_only_for_an_app_that_reads_a_date() {
+    let ticking = fixture::NOTES.replacen(
+        "  action typeDraft",
+        "  state beats = 0
+  task beat mount:
+    every(20, beaten)
+  action beaten:
+    beats = beats + 1
+  action typeDraft",
+        1,
+    );
+    let undated = ticking
+        .replace("  resource wall = exactTime() as shape Clock\n", "")
+        .replace("wall.epochAtZero + ", "");
+    for (source, dated) in [(ticking, true), (undated, false)] {
+        let fixture = fixture::notebook(&source).unwrap();
+        let store = SharedStore::new(OAuthMemoryStore::new());
+        let (mut channels, _pages) = origin::tests::channels(
+            Default::default(),
+            #[cfg(feature = "commands")]
+            true,
+        );
+        let mut session = start(
+            fixture.config,
+            &store,
+            Arc::new(|step, _| north(step)),
+            crate::desktop::screen::tests::facts::font(),
+            &mut channels,
+            (540, 480),
+            false,
+            Answers::default(),
+        )
+        .unwrap();
+        assert_eq!(session.timed, dated);
+        assert_eq!(session.wall.deadline(None), Some(1000.));
+        // The window has been open for five seconds.
+        session.wall.origin -= Duration::from_secs(5);
+        assert!(session.deadline().is_some_and(|due| due < 5000.));
+        session.wake(5000.).unwrap();
+        let engine = session.door.engine_ref().unwrap();
+        assert!(matches!(engine.slot("beats"), Some(exact_plan::Value::Number(n)) if *n > 0.));
+        let next = session.wall.deadline(None).unwrap();
+        assert_eq!(next > 1000., dated, "the next read is due at {next}");
+    }
+}
+
 #[test]
 fn seeded_submit_only_writes_the_current_account_field() {
     let source = fixture::NOTES.replace("input=typeDraft", "input=typeDraft submit=add");
