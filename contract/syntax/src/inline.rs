@@ -34,6 +34,7 @@ mod subst;
 #[cfg(test)]
 mod tests;
 mod use_node;
+pub mod visit_visible;
 mod vnext;
 
 pub use arms::settled;
@@ -116,6 +117,10 @@ pub struct Expanded {
     pub framed_tasks: Vec<crate::ast::Task>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
     pub task_frames: BTreeMap<String, crate::Span>,
+    /// The first call of `visitVisible()`.
+    pub visit_visible: Option<crate::Span>,
+    /// The first use of a component on an `outlet`'s page that runs its own tasks.
+    pub page_task: Option<crate::Span>,
     /// Literal string arguments and the input types they read after substitution.
     pub string_inputs: BTreeMap<crate::Span, crate::Span>,
     /// At-read instance expressions available for sharing during lowering.
@@ -577,6 +582,7 @@ fn expand_once<'a>(
         span: source.span,
     };
     let app_root = matches!(root_kind, Root::App);
+    let visit_visible = file.components.iter().find_map(visit_visible::asked);
     // Only the app owns the device facts shared by all instances.
     if app_root {
         for c in file.components.iter().skip(1) {
@@ -608,6 +614,9 @@ fn expand_once<'a>(
                     span: routes.span,
                 },
             );
+        }
+        if visit_visible.is_some() {
+            root.states.push(visit_visible::state(routes.span));
         }
     }
     let mut counter = 0u32;
@@ -664,6 +673,8 @@ fn expand_once<'a>(
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
         route_entry: None,
+        visit_visible,
+        page_task: None,
         instance: 0,
         capture_callers,
         mode,
@@ -738,6 +749,8 @@ fn expand_once<'a>(
         root,
         framed_tasks: ctx.framed_tasks,
         task_frames: ctx.task_frames,
+        visit_visible: ctx.visit_visible,
+        page_task: ctx.page_task,
         string_inputs: ctx
             .string_inputs
             .into_iter()
@@ -846,6 +859,9 @@ struct Ctx<'a> {
     requests: BTreeMap<String, (Owner, u32)>,
     visits: BTreeMap<String, (Owner, String)>,
     route_entry: Option<RouteVisit>,
+    /// The first call of `visitVisible()`.
+    visit_visible: Option<crate::Span>,
+    page_task: Option<crate::Span>,
     /// The instantiation whose view is being inlined: 0 at the root.
     instance: u32,
     capture_callers: bool,

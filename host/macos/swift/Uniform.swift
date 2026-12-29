@@ -14,6 +14,11 @@ let uniformSettling = 2
 /// What says that a window shows other colours or pixels, as on another display.
 let uniformDisplayChange: Notification.Name? = NSWindow.didChangeBackingPropertiesNotification
 
+extension UniformPages {
+  /// A Mac app draws whether its windows are covered or not.
+  func watch() {}
+}
+
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { !host.retired && host.layer != nil }
 
 @MainActor func uniformDrawings(_ host: SessionView) -> Data { macUniformDrawings() }

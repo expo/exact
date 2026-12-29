@@ -63,19 +63,24 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 "#] else r#"typealias AppMenuBar = NSMenu
 @inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
 "#);
-    swift_sources!(swift; menus || selected.tab_sidebar || (selected.native_hints && selected.nav_chrome) => [r#"private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
-  var bytes = ArraySlice(raw.utf8)
-  func nextPart() -> String {
+    swift_sources!(swift; menus || selected.tab_sidebar || (selected.native_hints && selected.nav_chrome) => [r#"private struct LengthPrefixedParts {
+  private var bytes: ArraySlice<UInt8>
+  init(_ raw: String) { bytes = ArraySlice(raw.utf8) }
+
+  mutating func next() -> String? {
     guard let colon = bytes.firstIndex(of: 58),
       let length = Int(String(decoding: bytes[..<colon], as: UTF8.self)),
       length >= 0, length < bytes.endIndex - colon
-    else { return "" }
+    else { return nil }
     let start = colon + 1
     let end = start + length
     defer { bytes = bytes[end...] }
     return String(decoding: bytes[start..<end], as: UTF8.self)
   }
-  return (nextPart(), nextPart(), nextPart())
+}
+private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
+  var parts = LengthPrefixedParts(raw)
+  return (parts.next() ?? "", parts.next() ?? "", parts.next() ?? "")
 }
 "#]);
     hooks! { swift, selected.menu_alternates;

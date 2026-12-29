@@ -873,9 +873,10 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             .borrow_mut()
             .insert(drags::RESET.into());
     }
+    // Keep the session script off the import stack, as for the module host.
     format!("let $motion,$motionClosed=false;function retireMotion(){{$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}}function motionHide(e){{if(!e.persisted)retireMotion();}}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    (()=>import('/{}'))().then(m=>m.mountMotion(r)).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
+    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r)).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
 }
 
 pub(crate) fn dynamic_style(
