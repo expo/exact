@@ -720,9 +720,10 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     precondition(published.suffix(2) == [Data("9".utf8), last] && recent == last)
     let final = try await invoke(113, "samples", ["mode": "panic"])
     precondition(final == Data("7".utf8))
-    for (mode, error) in [("empty", "empty stream"), ("fail", "offline")] {
+    // Cancellation can reach the worker after the next stream opens.
+    for (id, mode, error) in [(114, "empty", "empty stream"), (115, "fail", "offline")] {
       do {
-        _ = try await invoke(114, "samples", ["mode": mode])
+        _ = try await invoke(UInt64(id), "samples", ["mode": mode])
         fatalError("missing stream refusal")
       } catch ModuleCallError.declaredRefusal(let reason) { precondition(reason == error) }
     }
