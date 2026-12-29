@@ -8,9 +8,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 
-// Hold the parser before activation. Clearing the field is an edit even
-// when it leaves the same text as the original HTML.
-async function clearDuringReload(page, url, html) {
+// Hold the parser before activation.
+async function beforeActivation(page, url, html, edit) {
   const held = Promise.withResolvers();
   const at = html.lastIndexOf('<script>');
   expect(at).toBeGreaterThan(0);
@@ -22,9 +21,7 @@ async function clearDuringReload(page, url, html) {
   });
   try {
     await page.reload({ waitUntil: 'commit' });
-    const draft = page.getByLabel('Draft');
-    await draft.fill('Early edit');
-    await draft.clear();
+    await edit();
     expect(await page.evaluate(() => document.readyState)).toBe('loading');
   } finally {
     held.resolve();
@@ -42,6 +39,63 @@ async function storageChange(page, change) {
 
 export function registerPublications(build, visit, read, cli) {
   registerRoutedForms(build, visit);
+  for (const engine of ['chromium', 'firefox', 'webkit']) for (const dev of [false, true]) {
+    for (const viewport of [true, false]) {
+      test(`an edit after a live symbol survives activation in ${engine} (dev=${dev}, viewport=${viewport})`, async () => {
+        // A larger page with no viewport reader takes the release path that
+        // checks the address before adopting the rows by position.
+        const labels = viewport ? '' : '      text "Label"\n'.repeat(48);
+        const {result, out} = build(`symbol-edit-${engine}-${dev}-${viewport}`, `routes nav:
+  home "/" ?tag: string = "" render=build
+type Window = { width: number }
+component App:
+${viewport ? '  resource viewport = exactViewport() as shape Window' : ''}
+  state mark = "symbol:add"
+  state note = ""
+  action change:
+    mark = "symbol:search"
+  view:
+    column:
+      text ${viewport ? '`${top(nav).name} ${viewport.width}`' : 'top(nav).name'} testId="width"
+      button "Switch" press=change
+      for i in range(2) key=i:
+        image mark alt=\`Mark \${i}\` width=20 height=20
+        input aria-label=\`Note \${i}\` bind=note
+      if note != "":
+        text note testId="value"
+${labels}`, dev);
+        expect(result.exitCode, result.stdout.toString()).toBe(0);
+        const html = readFileSync(join(out, 'index.html'), 'utf8');
+        const host = await suiteBrowser(engine);
+        try {
+          await visit(html, async (page, url) => {
+            if (!viewport) url.search = '?tag=arrive';
+            await page.goto(url.href);
+            let input, drawing;
+            await beforeActivation(page, url, html, async () => {
+              drawing = await page.locator('svg').first().elementHandle();
+              input = await page.getByLabel('Note 0').elementHandle();
+              await input.waitForElementState('visible');
+              await input.focus();
+              await page.keyboard.type('cedar');
+              await page.keyboard.press('ArrowLeft');
+              expect(await input.inputValue()).toBe('cedar');
+            });
+            if (viewport) expect(await read(page, 'width')).toBe('home ' + page.viewportSize().width);
+            expect(await page.getByLabel('Note 0').inputValue()).toBe('cedar');
+            expect(await input.evaluate(n => [n === document.activeElement, n.selectionStart])).toEqual([true, 4]);
+            await page.keyboard.type('!');
+            expect(await input.evaluate(n => n === document.activeElement)).toBe(true);
+            expect(await drawing.evaluate(n => n.isConnected)).toBe(true);
+            expect(await read(page, 'value')).toBe('ceda!r');
+          }, undefined, host);
+        } finally {
+          await host.close();
+        }
+      });
+    }
+  }
+
   function traceBoot(out) {
     return readFileSync(join(out, 'index.html'), 'utf8')
       .replace('api=_boot(1,iu)', 'window.booted=true;$&');
@@ -367,7 +421,12 @@ component App:
           expect(await page.getByRole('button', { name: 'Shrink' }).count()).toBe(1);
 
           if (name === 'named') {
-            await clearDuringReload(stale, url, html);
+            // Clearing a field is an edit even when it restores the original text.
+            await beforeActivation(stale, url, html, async () => {
+              const draft = stale.getByLabel('Draft');
+              await draft.fill('Early edit');
+              await draft.clear();
+            });
             expect(await read(stale, 'edits'), engine).toBe('1');
             await page.goto(url.href);
             expect(await draft.inputValue(), engine).toBe('');
