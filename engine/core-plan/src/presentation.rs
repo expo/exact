@@ -256,6 +256,12 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
+/// The matrix of a `transform` list.
+#[cfg(not(exact_core_product))]
+pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
+    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
+}
+
 /// Sorted by property after applying the last declaration for each property.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CssList(pub Cow<'static, [(u32, TransitionTiming)]>);
