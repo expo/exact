@@ -70,7 +70,11 @@ pub(super) fn write(
         (
             hooks.motion,
             "MotionWire.swift",
-            if hooks.view_timelines {
+            if hooks.box_transforms && hooks.view_timelines {
+                exact_scene::VIEW_LIST_MOTION_SWIFT
+            } else if hooks.box_transforms {
+                exact_scene::LIST_MOTION_SWIFT
+            } else if hooks.view_timelines {
                 exact_scene::VIEW_MOTION_SWIFT
             } else {
                 exact_scene::MOTION_SWIFT

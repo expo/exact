@@ -15,6 +15,7 @@ use alloc::{
 #[doc(hidden)]
 pub mod reply_authority;
 
+use alloc::collections::VecDeque;
 use core::num::NonZeroU64;
 pub use exact_location::{location_of, Refusal};
 pub use exact_model::{
@@ -1114,6 +1115,74 @@ impl Event {
             } => Some(target.node),
             _ => None,
         }
+    }
+
+    /// The input that a displayed target carries, or this one.
+    fn shown_input(&self) -> &Self {
+        match self {
+            Self::Shown { input, .. } => input,
+            input => input,
+        }
+    }
+
+    /// Whether this edit makes `held`, an earlier edit of the same field, unnecessary. An edit
+    /// carries the whole text. An app can tell a provisional IME edit from a committed one, so
+    /// neither replaces the other.
+    pub fn replaces_edit(&self, held: &Self) -> bool {
+        if let (Self::Shown { generation: a, .. }, Self::Shown { generation: b, .. }) = (self, held)
+        {
+            if a != b {
+                return false;
+            }
+        }
+        let (edit, held) = (self.shown_input(), held.shown_input());
+        edit.text_edit_node().is_some()
+            && edit.text_edit_node() == held.text_edit_node()
+            && core::mem::discriminant(edit) == core::mem::discriminant(held)
+    }
+
+    /// The field whose next edit has this selection. UIKit posts the two one after the other.
+    fn edit_selection_node(&self) -> Option<Node> {
+        #[cfg(exact_native)]
+        if let Self::Native {
+            target,
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request: 0,
+            ..
+        } = self
+        {
+            return Some(target.node);
+        }
+        None
+    }
+}
+
+/// Waiting inputs from which a newer edit of a field takes the place of the one before it. The
+/// rest of a host's queue is for what follows the text, such as a press on Save.
+pub const WAITING_EDITS: usize = 8;
+
+/// Remove the edit that `edit` replaces, with its selection. Any other input after the waiting
+/// edit keeps it, because that input must see it.
+pub fn retire_waiting_edit<T>(
+    waiting: &mut VecDeque<T>,
+    edit: &Event,
+    event: impl Fn(&T) -> &Event,
+) {
+    let field = edit.shown_input().text_edit_node();
+    if field.is_none() || waiting.len() < WAITING_EDITS {
+        return;
+    }
+    let selects = |waiting: &VecDeque<T>, i: usize| {
+        event(&waiting[i]).shown_input().edit_selection_node() == field
+    };
+    let newest = waiting.len() - 1;
+    let held = newest - usize::from(selects(waiting, newest));
+    if !edit.replaces_edit(event(&waiting[held])) {
+        return;
+    }
+    waiting.remove(held);
+    if selects(waiting, held - 1) {
+        waiting.remove(held - 1);
     }
 }
 

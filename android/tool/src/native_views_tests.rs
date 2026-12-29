@@ -238,6 +238,7 @@ component App:
 mod manifest_tests;
 #[path = "native_views/protocol_tests.rs"]
 mod protocol;
+mod view_reach_tests;
 
 #[test]
 fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {

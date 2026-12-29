@@ -166,7 +166,7 @@ fn each_host_without_it_refuses_the_colour_by_its_name() {
             contract::check_plan_target(&plan, target, None, &app.entry()),
         ];
         for checked in checks {
-            if matches!(target, "web" | "android") {
+            if matches!(target, "web" | "android" | "ios" | "macos") {
                 checked.unwrap();
                 continue;
             }
@@ -195,7 +195,7 @@ theme
         "component App:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
     let app = App::new(design, source);
     let (plan, map) = app.compile();
-    for target in ["web", "android"] {
+    for target in ["web", "android", "ios", "macos"] {
         let checked = contract::check_plan_target(&plan, target, Some(&map), &app.entry());
         let why = format!("{:?}", checked.unwrap_err());
         assert!(why.contains("follows a mode or a dial"), "{why}");
@@ -210,7 +210,7 @@ fn a_refusal_names_the_file_of_the_canvas() {
         "component Board:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
     std::fs::write(app.0.join("board.contract"), board).unwrap();
     let (plan, map) = app.compile();
-    let errors = contract::check_plan_target(&plan, "ios", Some(&map), &app.entry()).unwrap_err();
+    let errors = contract::check_plan_target(&plan, "linux", Some(&map), &app.entry()).unwrap_err();
     let error = errors
         .iter()
         .find(|e| e.message.contains("`a=color(…)`"))

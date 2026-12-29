@@ -481,7 +481,7 @@ impl Tiles {
     }
 
     /// Lets go of the pictures that are in every tile that shows them, by a frame that the host submits
-    /// if it has commands. Only a scroll back would draw them again.
+    /// if it has commands. Only a scroll back would draw them again. After [`Self::clear`] that is all.
     pub fn forget(&mut self) -> Frame {
         let mut frame = Frame {
             commands: vec![],
