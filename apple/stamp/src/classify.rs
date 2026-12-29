@@ -1157,6 +1157,8 @@ fn classify_plan(
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
+        ("brightness_unlinked", unlinked_brightness(plan)),
+        ("scene_capture_unlinked", unlinked_scene_capture(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
         ("reader_unlinked", unlinked_reader(plan)),
     ] {
