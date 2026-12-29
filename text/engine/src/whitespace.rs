@@ -36,47 +36,37 @@ struct RawCell<'a> {
     kind: &'a ItemKind,
 }
 
-// push_text splits tabs and segment breaks into separate items. For adjacent
-// text runs, only repeated spaces can still change the source offsets.
+// The collector cuts long text into adjacent items, and push_text gives tabs
+// and segment breaks items of their own. In adjacent text of one style, only
+// repeated spaces can still change the source offsets.
 async fn text_flow(
     items: &Items,
     styles: &[TextStyle],
     work: &mut crate::work::Work,
 ) -> Option<Flow> {
-    let mut styled = false;
-    let mut collapse = false;
     for item in items.iter() {
         charge!(work);
-        if item.kind != ItemKind::Text || item.source != item.bytes {
+        if item.kind != ItemKind::Text || item.style != 0 || item.source != item.bytes {
             return None;
         }
-        styled |= item.style != 0;
-        collapse |= collapses(styles[item.style].white_space);
     }
-
     let s = items.text();
-    if collapse {
-        let mut dropped = 0;
-        for start in (1..s.len()).step_by(256) {
-            let end = (start + 256).min(s.len());
-            charge_chunk!(work, end - start);
-            dropped += s.as_bytes()[start - 1..end]
-                .windows(2)
-                .filter(|pair| *pair == b"  ")
-                .count();
-            if styled && dropped != 0 {
-                return None;
+    let mut dropped = 0;
+    if !s.is_empty() && collapses(styles[0].white_space) {
+        let mut prev_space = false;
+        for chunk in s.as_bytes().chunks(256) {
+            charge_chunk!(work, chunk.len());
+            for &b in chunk {
+                dropped += usize::from(prev_space && b == b' ');
+                prev_space = b == b' ';
             }
         }
-        if dropped != 0 {
-            return Some(Flow::from_collapsed_spaces_steps(s, s.len() - dropped, work).await);
-        }
     }
-    let mut flow = Flow::from_plain_text_steps(s, work).await;
-    if styled {
-        flow.apply_styles(items, work).await;
-    }
-    Some(flow)
+    Some(if dropped == 0 {
+        Flow::from_plain_text_steps(s, work).await
+    } else {
+        Flow::from_collapsed_spaces_steps(s, s.len() - dropped, work).await
+    })
 }
 
 /// `phase_one`, reading past out-of-flow places when `places` is set: a

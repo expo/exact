@@ -519,15 +519,6 @@ impl Flow {
         flow
     }
 
-    pub(crate) async fn apply_styles(&mut self, items: &Items, work: &mut crate::work::Work) {
-        self.cell_styles.reserve(self.cells.len());
-        for item in items.iter() {
-            let end = self.index(item.bytes.end);
-            let style = u32::try_from(item.style).expect("style index exceeds u32 range");
-            crate::work::grow(work, &mut self.cell_styles, style, end).await;
-        }
-    }
-
     /// Single-pass constructor for plain single-style text with only repeated
     /// ASCII spaces to collapse, avoiding temporary `RawCell` storage and reallocs.
     pub(crate) async fn from_collapsed_spaces_steps(
