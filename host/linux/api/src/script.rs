@@ -2,7 +2,7 @@
 use super::*;
 pub use exact_js_ibex::IbexAppCarrier;
 
-pub fn describe(root: &Path, p: &Plan, dev: bool, module: Vec<u8>) -> Result<App, String> {
+pub fn describe(root: &Path, p: &Plan, dev: bool, module: Vec<u8>) -> Result<App, Refusals> {
     prepared(root, p, dev, module, documents::read(root, p)?)
 }
 
@@ -13,7 +13,7 @@ pub fn prepared(
     dev: bool,
     module: Vec<u8>,
     binding: Option<documents::Binding>,
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     let payload = match binding {
         None => Payload::Script(module),
         Some(binding) => Payload::Documents(Box::new(binding), module),

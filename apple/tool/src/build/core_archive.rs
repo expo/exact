@@ -159,6 +159,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     // AppKit module packs need these callbacks even without a per-plan links file.
     flags.extend(cfgs([
+        (
+            plan.ibex_carrier && plan.uikit.delivery_check,
+            "exact_update_script",
+        ),
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
@@ -403,6 +407,10 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_search_tokens"),
         (true, "exact_live_options"),
         (true, SHARED_SETTINGS),
+        (
+            host.config.ibex_carrier && host.config.uikit.delivery_check,
+            "exact_update_script",
+        ),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),

@@ -545,7 +545,9 @@ pub(super) fn hooks(
     match (json, origin, probe) {
         (None, _, _) => swift_hooks::DeliveryHooks::None,
         (Some(_), Some(origin), None) if origin.account.is_some() => {
-            swift_hooks::DeliveryHooks::Account
+            swift_hooks::DeliveryHooks::Account {
+                script: origin.account_sources,
+            }
         }
         (Some(_), Some(_), None) => swift_hooks::DeliveryHooks::Origin,
         (Some(_), _, _) => swift_hooks::DeliveryHooks::View,
@@ -655,6 +657,7 @@ pub(super) struct AccountArchive<'a> {
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
+    pub update_script: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub list_rotors: bool,
@@ -700,6 +703,7 @@ pub(super) fn archive_command(
     let package = format!("exact-apple-{unit}");
     let suffix: String = selected([
         (development, "-development"),
+        (account.is_some_and(|a| a.update_script), "-update-script"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
@@ -785,6 +789,10 @@ pub(super) fn archive_command(
             account.is_some_and(|a| a.archive.system_spacing),
             "-spacing",
         ),
+        (
+            account.is_some_and(|a| a.archive.button_subtitles),
+            "-subtitles",
+        ),
         (account.is_some_and(|a| a.archive.list_pins), "-list-pins"),
         (
             account.is_some_and(|a| a.archive.list_selection),
@@ -842,6 +850,7 @@ pub(super) fn archive_command(
             (account.archive.root_settings, "exact_root_settings"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (account.archive.page, "exact_page"),
+            (account.update_script, "exact_update_script"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
@@ -849,6 +858,7 @@ pub(super) fn archive_command(
             (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
+            (account.archive.button_subtitles, "exact_button_subtitles"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
             (
                 account.archive.conditional_pan || development,

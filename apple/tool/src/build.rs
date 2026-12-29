@@ -226,6 +226,7 @@ fn build_at(
             &out,
             options,
             app_canvas,
+            own.config.uikit.widget_values,
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
@@ -569,6 +570,9 @@ fn build_at(
         delivery_json =
             delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
+        if let Some(archive) = &mut session_archive {
+            archive.update_script = ibex_carrier && delivery_json.is_some();
+        }
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
         {
@@ -1169,7 +1173,15 @@ fn build_at(
             &mut sources,
         );
         sources.applier_sources(&hooks, app == "notes");
+        if hooks.checks_script() {
+            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
+        }
         hooks.emit(&mut registry);
+        if origin.as_ref().is_some_and(|o| o.archive.widget_values) {
+            header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
+            registry
+                .push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
+        }
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
@@ -1216,6 +1228,10 @@ fn build_at(
         );
         let transport = account_origin::transport(transport, origin.as_ref());
         let launch_transport = transport::should_link(transport, reloadable, &plan);
+        let live_reads = reloadable || plan.has_live_sources();
+        let account_live = live_reads && account;
+        sources.swift(account_live, "transport/ReplyProtocol");
+        sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
         if hooks.source_pictures {
             images::link_source_pictures(&mut header, &mut registry, false, images, account);
         }
@@ -1328,6 +1344,7 @@ import ExactVectors
                 &triple,
                 development,
                 carrier_prefix,
+                live_reads,
                 &mut sources,
             )?;
         }
