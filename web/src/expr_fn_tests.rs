@@ -207,3 +207,182 @@ fn selection_count_shares_a_length_with_another_branch() {
     ));
     assert_eq!(run.stdout, b"2 3\n", "{js}");
 }
+
+#[test]
+fn repeated_each_over_closed_record_list_interns_once_and_preserves_runtime_semantics() {
+    let src = r##"type Entry = { glyph: string, icon: string, filled: bool }
+
+fn iconTable() -> Entry[] = [
+  Entry(glyph="a", icon="person.crop.circle", filled=true),
+  Entry(glyph="b", icon="storefront.circle", filled=true),
+  Entry(glyph="c", icon="plus.circle", filled=true),
+  Entry(glyph="d", icon="photo.badge.plus", filled=false),
+  Entry(glyph="e", icon="sparkles.rectangle.stack", filled=true),
+  Entry(glyph="f", icon="bookmark.circle.fill", filled=false)
+]
+
+fn singletonTable() -> Entry[] = [
+  Entry(glyph="x", icon="singleton.only.one", filled=true),
+  Entry(glyph="y", icon="singleton.only.two", filled=false),
+  Entry(glyph="z", icon="singleton.only.three", filled=true),
+  Entry(glyph="w", icon="singleton.only.four", filled=false)
+]
+
+component App:
+  state q1 = "a"
+  state q2 = "b"
+  state q3 = "c"
+  state escaped: Entry[] = []
+  state dynIcon = "star.circle"
+  action escapeAndMutate:
+    escaped = iconTable().filter(x => x.glyph == q1).map(x => x).concat([Entry(glyph="z", icon="mutated.copy", filled=false)])
+    q1 = q1 == "a" ? "d" : "a"
+  derive r1 = iconTable().filter(x => x.glyph == q1).map(x => x.icon).join(",")
+  derive r2 = iconTable().filter(x => x.filled && x.glyph == q2).map(x => x.icon).join(",")
+  derive r3 = iconTable().filter(x => x.glyph == q3).map(x => `${x.glyph}:${x.icon}`).join(",")
+  derive rSingle = singletonTable().filter(x => x.glyph == "x").map(x => x.icon).join(",")
+  derive rDyn = [Entry(glyph="a", icon=dynIcon, filled=true), Entry(glyph="b", icon="storefront.circle", filled=true), Entry(glyph="c", icon="plus.circle", filled=true), Entry(glyph="d", icon="photo.badge.plus", filled=false)].filter(x => x.glyph == q1).map(x => x.icon).join(",")
+  view:
+    column:
+      button "Mutate" press=escapeAndMutate
+      text r1 testId="r1"
+      text r2 testId="r2"
+      text r3 testId="r3"
+      text rSingle testId="rs"
+      text rDyn testId="rd"
+      text (escaped.map(x => x.icon).join(",")) testId="esc"
+"##;
+    let html = build(src).unwrap();
+    let defs: Vec<_> = html.match_indices("const $ct_").collect();
+    assert_eq!(
+        defs.len(),
+        1,
+        "only repeated closed table should intern; singleton must stay inline"
+    );
+    let name_start = defs[0].0 + "const ".len();
+    let name_end = name_start + html[name_start..].find('=').unwrap();
+    let name = &html[name_start..name_end];
+    assert_eq!(
+        html.matches("sparkles.rectangle.stack").count(),
+        1,
+        "repeated table body must appear only once in {name}"
+    );
+    assert!(
+        html.matches(name).count() >= 4,
+        "expected 1 def + >=3 refs to {name}, got {}",
+        html.matches(name).count()
+    );
+    assert!(
+        html.contains("singleton.only.three"),
+        "singleton table must stay inline"
+    );
+    assert_eq!(
+        html.matches("photo.badge.plus").count(),
+        2,
+        "1 in interned table + 1 in dynamic inline list"
+    );
+
+    // Web vs native CoreEngine parity.
+    let ids = ["r1", "r2", "r3", "rs", "rd", "esc"].map(String::from);
+    let [shown] = pages(&[html.clone()], &ids).try_into().unwrap();
+    assert_eq!(shown, engine(src, &ids), "web vs native parity");
+
+    // Net UTF-8 byte savings vs unshared lowering of the 3 repeated derives + action.
+    let compiled = contract::compile(src).unwrap();
+    let measure = |shares_fns: bool| -> usize {
+        let wp = crate::plan::Plan::new(&compiled);
+        let mut sc = super::Scope::default();
+        sc.shares_fns = shares_fns;
+        let mut code = String::new();
+        for d in &wp.derives {
+            code.push_str(&super::lower(&wp, d.body, &sc).unwrap());
+        }
+        for a in &wp.actions {
+            code.push_str(&super::lower(&wp, a.body, &sc).unwrap());
+        }
+        super::fns::inline_singleton_const_tables(&wp, &mut code, &[]);
+        let defs = super::fns::definitions(&wp, &[&code]);
+        code.len() + defs.len()
+    };
+    let shared_bytes = measure(true);
+    let unshared_bytes = measure(false);
+    assert!(
+        shared_bytes < unshared_bytes,
+        "expected net UTF-8 byte savings: shared={shared_bytes} vs unshared={unshared_bytes}"
+    );
+
+    // Runtime mutation-isolation check: filtering/mapping/concatenating leaves `$ct_` untouched.
+    let def_slice = &html[defs[0].0..];
+    let def_stmt = &def_slice[..def_slice.find(';').unwrap() + 1];
+    let js_probe = format!(
+        "{def_stmt} const before = JSON.stringify({name}); let esc = {name}.filter(x => x[0]==='a').map(x => x).concat([['z','mutated.copy',false]]); esc = esc.map(x => [x[0],'changed',!x[2]]); if (JSON.stringify({name}) !== before) throw Error('mutated'); if (esc[0][1] !== 'changed' || {name}[0][1] !== 'person.crop.circle') throw Error('aliased'); console.log('ISOLATION_OK');"
+    );
+    let out = crate::tests::run_js(&js_probe);
+    assert!(
+        String::from_utf8_lossy(&out).contains("ISOLATION_OK"),
+        "runtime isolation check failed: {out:?}"
+    );
+}
+
+#[test]
+fn const_table_collision_probing_route_merge_and_scanner_safety() {
+    let src = "component App:\n  view:\n    text \"ok\"\n";
+    let compiled = contract::compile(src).unwrap();
+    let wp = crate::plan::Plan::new(&compiled);
+    let ct_name = super::fns::intern_const_table(&wp, "[[1,2,3],[4,5,6]]");
+    assert_eq!(
+        super::fns::intern_const_table(&wp, "[[1,2,3],[4,5,6]]"),
+        ct_name,
+        "identical literal reuses exact name"
+    );
+
+    // Local hash-collision probing allocates `<name>_1`.
+    let wp2 = crate::plan::Plan::new(&compiled);
+    let _ = super::fns::intern_const_table(&wp2, "[[1,2,3],[4,5,6]]");
+    wp2.facts
+        .printed_fns
+        .borrow_mut()
+        .get_mut(&ct_name)
+        .unwrap()
+        .definition = format!("const {ct_name}=[[9,9,9]];");
+    let probed = super::fns::intern_const_table(&wp2, "[[1,2,3],[4,5,6]]");
+    assert_eq!(
+        probed,
+        format!("{ct_name}_1"),
+        "collision must probe to distinct suffix"
+    );
+
+    // Cross-route merge resolves same-key/different-value collision via rename without touching strings or regexes.
+    let mut dst = wp.facts.printed_fns.borrow().clone();
+    let mut incoming = crate::expr::fns::Printed::new();
+    let mut colliding = dst[&ct_name].clone();
+    colliding.definition = format!("const {ct_name}=[[9,9,9]];");
+    incoming.insert(ct_name.clone(), colliding);
+    let renames = super::fns::merge_printed(&mut dst, incoming);
+    assert_eq!(renames, vec![(ct_name.clone(), format!("{ct_name}_1"))]);
+    let mut script = format!(
+        "const re=/[!'()*]/g;const msg=\"{ct_name}\";const r=`{ct_name} ${{{ct_name}.length}}`;return {ct_name}.filter(x=>x);"
+    );
+    super::fns::rewrite_const_refs(&mut script, &renames);
+    assert!(script.contains(&format!("const msg=\"{ct_name}\";")));
+    assert!(script.contains(&format!("const r=`{ct_name} ${{{ct_name}_1.length}}`;")));
+    assert!(script.contains(&format!("return {ct_name}_1.filter(x=>x);")));
+
+    // Singleton inlining ignores quoted strings, respects `after` scripts, and rejects prefix matches.
+    let mut s_quote = format!("const label=\"{ct_name}\";const x={ct_name}.filter(f);");
+    super::fns::inline_singleton_const_tables(&wp, &mut s_quote, &[]);
+    assert_eq!(
+        s_quote,
+        format!("const label=\"{ct_name}\";const x=[[1,2,3],[4,5,6]].filter(f);")
+    );
+    let mut main_only_quote = format!("const label=\"{ct_name}\";");
+    let after_ref = format!("{ct_name}.filter(f)");
+    super::fns::inline_singleton_const_tables(&wp, &mut main_only_quote, &[after_ref.as_str()]);
+    assert_eq!(main_only_quote, format!("const label=\"{ct_name}\";"));
+    assert!(
+        super::fns::definitions(&wp, &[main_only_quote.as_str(), after_ref.as_str()])
+            .contains(&format!("const {ct_name}=[[1,2,3],[4,5,6]];"))
+    );
+    assert!(super::fns::definitions(&wp, &[main_only_quote.as_str()]).is_empty());
+    assert!(super::fns::definitions(&wp, &[&format!("{ct_name}_extra")]).is_empty());
+}

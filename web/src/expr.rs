@@ -164,6 +164,7 @@ struct Entry {
     condition_taken: Option<bool>,
     subject: Option<std::rc::Rc<printer::Subject>>,
     scalar: bool,
+    const_literal: bool,
     option: bool,
     option_tag: Option<bool>,
     failure: bool,
@@ -282,6 +283,7 @@ fn known(v: Value) -> Option<Entry> {
     Some(Entry {
         js: literal(&v)?,
         scalar: !option,
+        const_literal: true,
         option,
         option_tag: match &v {
             Value::Option(payload) => Some(payload.is_some()),

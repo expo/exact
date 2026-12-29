@@ -675,11 +675,13 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
         let (all, route) = (&plan.facts, &selected.facts);
         let functions = route.printed_fns.take();
-        all.printed_fns.borrow_mut().extend(functions);
+        let const_renames =
+            crate::expr::fns::merge_printed(&mut all.printed_fns.borrow_mut(), functions);
         all.materials.borrow_mut().extend(route.materials.take());
         all.part_rules.borrow_mut().extend(route.part_rules.take());
         page.route_href |= route.route_href.get();
         let mut script = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut page.activation));
+        crate::expr::fns::rewrite_const_refs(&mut script, &const_renames);
         if !census.refusals.is_empty() {
             page.shape_data.clear();
             return Ok(());
