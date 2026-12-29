@@ -247,7 +247,11 @@ pub const fn dynamic_images(column: StyleColumn) -> Links {
 /// Android can answer account calls in an Auth Tab without opening a partition.
 pub fn android_accounts(mut links: Links, plan: &Plan) -> Links {
     if plan.account_call().is_some() {
-        links.data = Some(&const { development::DATA.with_public_account() });
+        links.data = Some(if exact_core_plan::secret_header_names(plan).is_empty() {
+            &const { development::DATA.with_public_account() }
+        } else {
+            &const { development::DATA.with_public_account().with_accounts() }
+        });
     }
     links
 }

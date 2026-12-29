@@ -100,6 +100,22 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
             if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
         }
     }
+    val url = preloadCache.rewriteOrigin(r.url)
+    val headers = if (EXACT_LOCAL_CALLS && r.headers.any { it.second.startsWith('\u0000') }) {
+        r.headers.map { (key, value) ->
+            if (!value.startsWith('\u0000')) return@map key to value
+            val bearer = if (key.equals("Authorization", true)) {
+                localCalls?.authorization(value.drop(1), url)
+            } else null
+            if (bearer == null) {
+                Native.failHttp(sessionHandle, r.id, HTTP_FAIL_REFUSED,
+                    "Sign in and check the API origin in auth.resource", nowMs())
+                scheduleOnOwner { drainOwner() }
+                return
+            }
+            key to bearer
+        }
+    } else r.headers
     val picture = SOURCE_PICTURES && r.picture
     val preloaded = if (picture) null else preloadCache.take(r.method, r.url, r.headers, r.body)
     val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
@@ -110,8 +126,8 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
     httpCoordinator.dispatch(
         id = r.id,
         method = r.method,
-        url = preloadCache.rewriteOrigin(r.url),
-        headers = r.headers,
+        url = url,
+        headers = headers,
         body = r.body,
         maxBytes = if (picture) IMAGE_BODY_CEILING_BYTES else API_BODY_CEILING_BYTES,
         priority = priority,

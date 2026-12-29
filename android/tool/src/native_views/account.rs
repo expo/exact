@@ -8,6 +8,16 @@ pub(super) fn stage(
     presentations: &mut String,
 ) -> Result<String> {
     let auth = crate::account_provider(app)?;
+    let resource = if exact_core_plan::secret_header_names(plan).is_empty() {
+        String::new()
+    } else {
+        contract::Manifest::read(app)?
+            .json
+            .pointer("/auth/resource")
+            .and_then(|v| v.as_str())
+            .ok_or("Set auth.resource for Android bearer headers")?
+            .to_owned()
+    };
     let config = [
         auth.issuer,
         auth.authorization_endpoint,
@@ -16,6 +26,8 @@ pub(super) fn stage(
         auth.client_id,
         auth.callback,
         auth.scopes.join(" "),
+        auth.secret,
+        resource,
     ]
     .iter()
     .map(|s| serde_json::to_string(s).unwrap().replace('$', "\\$"))
@@ -53,5 +65,5 @@ pub(super) fn stage(
             fields.len
         ));
     }
-    Ok(format!("    private val account = Account({config}) {{ name, result ->\n        val out = Answer()\n        when (name) {{\n{branches}            else -> error(\"Unknown account operation\")\n        }}\n        out.finish()\n    }}\n"))
+    Ok(format!("    override fun authorization(name: String, url: String) = account.authorization(name, url)\n    private val account = Account({config}) {{ name, result ->\n        val out = Answer()\n        when (name) {{\n{branches}            else -> error(\"Unknown account operation\")\n        }}\n        out.finish()\n    }}\n"))
 }

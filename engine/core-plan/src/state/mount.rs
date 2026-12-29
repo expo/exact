@@ -376,9 +376,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
     }
     #[cfg(not(exact_core_no_std))]
-    if DATA && links.data.is_some_and(|d| d.accounts) {
-        if let Some(data) = state.data.as_mut() {
-            let _ = data.enable_accounts();
+    if let (true, Some(link), Some(data)) = (DATA, links.data, state.data.as_mut()) {
+        if link.accounts {
+            let _ = data.enable_accounts(link.public_account);
         }
     }
     let guard_res = match state.routing() {

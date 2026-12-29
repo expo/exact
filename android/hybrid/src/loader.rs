@@ -55,6 +55,22 @@ impl Session {
             request.picture = asker.is_some_and(|cap| cap.picture.is_some());
             let limit = asker.and_then(|cap| self.engine.request_limit(cap));
             request.limit = limit.unwrap_or(0);
+            #[cfg(exact_local_calls)]
+            if let Some(seal) = self.engine.account_seal() {
+                // Only a checked seal can produce the NUL prefix. The fetch encoder
+                // rejects NUL in both literal headers and interpolated arguments.
+                for (key, value) in &mut request.headers {
+                    if key.eq_ignore_ascii_case("Authorization") {
+                        if let Some(name) = value
+                            .strip_prefix("Bearer \u{1}")
+                            .and_then(|v| v.strip_prefix(seal))
+                            .and_then(|v| v.strip_suffix('\u{1}'))
+                        {
+                            *value = format!("\0{name}");
+                        }
+                    }
+                }
+            }
         }
         started
     }

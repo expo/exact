@@ -241,6 +241,34 @@ mod protocol;
 mod view_reach_tests;
 
 #[test]
+fn android_bearer_requires_the_declared_origin_and_header() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
+    let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
+    let (dir, _, _) = compile_app(app, source);
+    let root = dir.path().join("app");
+    android_plan(&root);
+    let path = root.join("app.contract");
+    for (from, to) in [
+        ("example.org/me", "example.org:444/me"),
+        ("example.org/me", "example.org.other.test/me"),
+        ("Authorization", "X-Other"),
+        ("Bearer ", "Basic "),
+    ] {
+        std::fs::write(&path, source.replace(from, to)).unwrap();
+        let errors = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+            .unwrap()
+            .compiled
+            .0
+            .err()
+            .expect("refuse the header");
+        assert!(
+            errors.iter().any(|e| e.id == "target-secret-header"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
     let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
     let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
@@ -1041,14 +1069,28 @@ fn the_account_of_an_app_with_restore_states_compiles() {
     let (dir, plan, _) = compile_app(app, &source);
     let staged = dir.path().join("staged");
     stage_android_native_views(&plan, &dir.path().join("app"), &staged).unwrap();
-    let jdk = tools::Jdk::resolve(&["java"]);
-    let compiled = compile_generated_calls(&jdk, &staged, &[activity_types(dir.path())])
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        tools::diagnostic(&compiled.stderr)
+    let test = dir.path().join("Authorization.kt");
+    std::fs::write(
+        &test,
+        r#"package exact.android.app
+fun main() {
+    val login = Login("reader", "test", 100)
+    val resource = "https://example.org/books"
+    check(login.authorization(resource, "https://EXAMPLE.org:443/me", 99) == "Bearer test")
+    check(login.authorization(resource, resource, 100) == null)
+    check(Login().authorization(resource, resource, 1) == null)
+    for (url in listOf("https://example.org:444/", "http://example.org/",
+        "https://example.org@other.test/", "https://example.org.other.test/", "invalid")) {
+        check(login.authorization(resource, url, 1) == null)
+    }
+}
+"#,
+    )
+    .unwrap();
+    run_staged(
+        &staged,
+        "exact.android.app.AuthorizationKt",
+        &[activity_types(dir.path()), test],
     );
 }
 

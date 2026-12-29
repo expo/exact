@@ -481,6 +481,10 @@ impl Session {
         let verdict = self.engine.deliver(&cap, reply);
         if self.local_calls.account_change == Some(id) {
             self.local_calls.account_change = None;
+            // A different login must not hit the earlier login's HTTP cache.
+            if self.engine.account_seal().is_some() {
+                self.engine.enable_accounts();
+            }
             let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
         }
         self.pump_loader(now_ms);

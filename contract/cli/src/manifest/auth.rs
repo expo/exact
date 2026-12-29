@@ -695,15 +695,17 @@ pub(crate) fn missing_imported_account(root: &Path, file: &File) -> Option<Compi
 // secret at each declaration, even if the header contains several placeholders.
 fn check_headers(
     file: &File,
-    granted: impl Fn(&str) -> bool,
+    granted: impl Fn(&contract_syntax::SourceDecl, &str) -> bool,
     refusal: impl Fn(&str, Span) -> CompileError,
 ) -> Result<(), Vec<CompileError>> {
     let mut seen = BTreeSet::new();
     let errors: Vec<_> = file
         .sources
         .iter()
-        .flat_map(contract_lower::header_secrets)
-        .filter(|(name, span)| !granted(name) && seen.insert(*span))
+        .flat_map(|source| {
+            contract_lower::header_secrets(source).filter(|(name, _)| !granted(source, name))
+        })
+        .filter(|(_, span)| seen.insert(*span))
         .map(|(name, span)| refusal(name, span))
         .collect();
     errors.is_empty().then_some(()).ok_or(errors)
@@ -713,12 +715,44 @@ pub(crate) fn check_unsealed_headers(
     host: &str,
     file: &File,
     sources: &crate::sources::Sources,
+    manifest: &Manifest,
+    plan: &exact_plan::Plan,
 ) -> Result<(), Vec<CompileError>> {
+    let android = std::cell::LazyCell::new(|| {
+        if host != "android" || plan.account_call().is_none() {
+            return None;
+        }
+        let auth = manifest.auth_on(host).ok()??;
+        let resource = manifest.json.pointer("/auth/resource")?.as_str()?;
+        let origin = exact_grants::origin_of(resource).ok()?;
+        (origin.scheme == "https" && auth.user_info_endpoint.is_some())
+            .then_some((auth.secret, origin))
+    });
     check_headers(
         file,
-        |_| false,
+        |source, name| {
+            let Some((secret, origin)) = android.as_ref() else {
+                return false;
+            };
+            let Some(fetch) = plan.fetch_named(&source.name) else {
+                return false;
+            };
+            let mut headers = plan.fetch_parts(fetch.headers).filter(|(key, value)| {
+                key.eq_ignore_ascii_case("Authorization") || value.contains("{secret:")
+            });
+            !source.streamed
+                && name == secret
+                && exact_grants::origin_of(plan.str(fetch.url)).as_ref() == Ok(origin)
+                && headers.next().is_some_and(|(key, value)| {
+                    key.eq_ignore_ascii_case("Authorization")
+                        && value == format!("Bearer {{secret:{secret}}}")
+                })
+                && headers.next().is_none()
+        },
         |name, span| {
-            let message = if host == "web" {
+            let message = if host == "android" {
+                format!("Android cannot fill `{name}` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {{secret:{name}}}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin.")
+            } else if host == "web" {
                 format!("The web host cannot fill this app's source secret header with the kept secret `{name}`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.")
             } else {
                 format!("The `{host}` host cannot fill the kept secret `{name}` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.")
@@ -779,7 +813,7 @@ pub(crate) fn check_build(
     let implicit = auth.secret_grant();
     let implicit = grants::parse(&implicit).expect("the manifest validates the secret grant");
     let explicit = std::cell::LazyCell::new(|| crate::grants::kept_names(root));
-    let granted = |name: &str| {
+    let granted = |_: &contract_syntax::SourceDecl, name: &str| {
         valid_secret(name)
             && (implicit.secrets().any(|secret| secret == name)
                 || explicit.iter().any(|secret| secret == name))

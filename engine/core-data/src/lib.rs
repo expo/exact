@@ -693,11 +693,12 @@ struct Data<
 struct AccountState {
     seal: String,
     cached: Option<Value>,
+    activity: bool,
 }
 
 #[cfg(not(exact_core_no_std))]
 impl AccountState {
-    fn fresh() -> Self {
+    fn fresh(activity: bool) -> Self {
         use std::hash::{BuildHasher, Hasher};
         let draw = || {
             let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
@@ -707,6 +708,7 @@ impl AccountState {
         Self {
             seal: format!("{:016x}{:016x}", draw(), draw()),
             cached: None,
+            activity,
         }
     }
 }
