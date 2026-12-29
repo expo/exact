@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
+import { webPublisher } from './support/browser.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const EXACT_BIN = process.env.EXACT_BIN || join(ROOT, 'target/debug/exact');
+const EXACT_BIN = webPublisher(process.env.EXACT_BIN);
 
 const NOTES_CONTRACT = `type Added = { status: number, body: string }
 
