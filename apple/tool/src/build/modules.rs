@@ -64,6 +64,7 @@ pub use origin_product::{
     origin_session_links,
 };
 mod app_bytecode;
+pub mod app_code;
 pub use app_bytecode::admit_kept;
 
 pub mod actor;
