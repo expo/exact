@@ -1331,5 +1331,10 @@ fn grouped_section_fonts_keep_the_host_paragraph_with_an_inline_shaper() {
             section,
             "{family}"
         );
+        if section {
+            style.text.alignment = 4;
+            assert!(driver.is_tier2_text(LayoutKind::Text, &style), "justify");
+            assert_eq!(face_font_id(style.text.face, 17.), FontId(0).at_size(17.));
+        }
     }
 }
