@@ -7,7 +7,7 @@ use exact_engine_api::{FailureKind, Reply, Work};
 use exact_linux_api::SOURCE_PICTURE;
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 
 const MOST: usize = 16 << 20;
 const WORKERS: usize = 4;
@@ -20,6 +20,9 @@ struct Fetch {
 
 type Forget = Box<dyn Fn(&str) + Send>;
 
+/// Decodes a HEIC or AVIF still and gives its upright size.
+type Codec = Box<dyn Fn(&[u8]) -> Result<(u32, u32), String> + Send>;
+
 #[derive(Default)]
 struct Held {
     last: u64,
@@ -30,16 +33,22 @@ struct Held {
 struct Store {
     held: Mutex<Held>,
     forget: Mutex<Option<Forget>>,
+    /// One worker at a time decodes with it, because a codec holds the whole photo.
+    codec: Mutex<Option<Codec>>,
 }
 
 impl Store {
     /// Keep the bytes until the resource lets go of `picture`, and answer with its `Image`.
     fn keep(self: &Arc<Self>, picture: &Picture, bytes: Vec<u8>) -> Reply {
-        let Ok((width, height)) = exact_linux_api::picture_size(&bytes) else {
-            return Reply::Failed {
-                kind: FailureKind::Decode,
-                message: "the reply is no picture".into(),
-            };
+        let (width, height) = match self.size(&bytes) {
+            Ok(size) => size,
+            Err(error) => {
+                eprintln!("A source answered no picture that can be shown: {error}");
+                return Reply::Failed {
+                    kind: FailureKind::Decode,
+                    message: "the reply is no picture".into(),
+                };
+            }
         };
         let key = {
             let mut held = self.held.lock().unwrap();
@@ -62,6 +71,17 @@ impl Store {
         }
     }
 
+    /// The upright size of a picture that decodes to its end with the decoder that will show it.
+    fn size(&self, bytes: &[u8]) -> Result<(u32, u32), String> {
+        if !exact_linux_api::heif(bytes) {
+            // A box of one pixel has a large JPEG reduced the most.
+            return exact_linux_api::own_still(bytes, (1, 1)).map(|still| still.natural);
+        }
+        exact_linux_api::heif_fits(bytes)?;
+        let codec = self.codec.lock().unwrap_or_else(PoisonError::into_inner);
+        codec.as_ref().ok_or("this host has no codec for it")?(bytes)
+    }
+
     fn release(&self, key: &str) {
         self.held.lock().unwrap().files.remove(key);
         if let Some(forget) = &*self.forget.lock().unwrap() {
@@ -79,11 +99,19 @@ pub struct SourcePictures {
 
 impl SourcePictures {
     pub(super) fn new(agent: ureq::Agent) -> Self {
-        Self {
+        let pictures = Self {
             store: Arc::default(),
             agent,
             queue: Mutex::default(),
-        }
+        };
+        #[cfg(all(target_os = "linux", feature = "reads"))]
+        pictures.decode_with(Box::new(crate::desktop::heif_size));
+        pictures
+    }
+
+    /// Read HEIC and AVIF with the `codec` of the computer. Without one they are no pictures.
+    pub fn decode_with(&self, codec: Codec) {
+        *self.store.codec.lock().unwrap() = Some(codec);
     }
 
     /// The file at an address that a resource still holds.

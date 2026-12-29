@@ -108,6 +108,12 @@ impl Load {
     }
 }
 
+/// The upright size of a photo that the installed loaders decode.
+#[cfg(feature = "reads")]
+pub(crate) fn decoded_size(bytes: &[u8]) -> Result<(u32, u32), String> {
+    installed(bytes, 1).map(|(_, natural)| natural)
+}
+
 fn installed(bytes: &[u8], edge: u16) -> Result<(api::Raster, (u32, u32)), String> {
     // The loaders decode the whole photo before they report its size.
     api::heif_size(bytes)?;

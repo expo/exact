@@ -960,6 +960,7 @@ has_accent_color=0
 has_head=0
 has_caret_color=0
 has_images=0
+has_source_pictures=0
 has_image_events=0
 case "$3" in
     image) has_images=1 ;;

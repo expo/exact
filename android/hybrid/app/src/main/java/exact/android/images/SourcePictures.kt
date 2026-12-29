@@ -2,6 +2,8 @@ package exact.android.images
 
 import android.graphics.ImageDecoder
 import android.util.Size
+import exact.android.ExactActivity
+import exact.android.FileInputActivity
 import exact.android.HTTP_FAIL_CATEGORY_PROTOCOL
 import exact.android.HTTP_FAIL_DECODE
 import exact.android.HttpReply
@@ -90,4 +92,28 @@ internal class SourcePictures {
         readers.shutdownNow()
         files.clear()
     }
+}
+
+/** Holds the pictures of the window's session. */
+open class SourcePictureActivity : FileInputActivity() {
+    internal val sourcePictures = SourcePictures()
+
+    override fun onDestroy() {
+        sourcePictures.shutdown()
+        super.onDestroy()
+    }
+}
+
+internal fun ExactActivity.showSourcePictures(images: ImageStore) {
+    images.pictures = sourcePictures
+}
+
+internal fun ExactActivity.readPicture(id: Long) = sourcePictures.expect(id)
+
+internal fun ExactActivity.releasePicture(id: Long) = sourcePictures.release(id)
+
+/** Drops the pixels of released pictures. The scene that no longer shows them must have arrived. */
+internal fun ExactActivity.forgetPictures(images: ImageStore) {
+    val released = sourcePictures.takeReleased()
+    if (released.isNotEmpty()) postOwnerResult { if (!activityDestroyed) released.forEach(images::forget) }
 }

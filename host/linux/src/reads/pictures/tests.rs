@@ -48,6 +48,23 @@ fn webp() -> Vec<u8> {
     file
 }
 
+/// A PNG of 3 by 2 whose frame is whole and whose pixels are not.
+fn damaged() -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 3, 2);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[208; 24]).unwrap();
+    writer.finish().unwrap();
+    let pixels = file.windows(4).position(|name| name == b"IDAT").unwrap() + 4;
+    file[pixels..pixels + 8].fill(0);
+    file
+}
+
+/// The boxes of a HEIC of 3 by 2, without its pixels.
+const HEIC: &[u8] = b"\0\0\0\x10ftypheic\0\0\0\0\
+    \0\0\0\x1cmeta\0\0\0\x14ispe\0\0\0\0\0\0\0\x03\0\0\0\x02";
+
 /// A server of pictures for the bearer of `ana`.
 pub(crate) fn serve() -> String {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -71,6 +88,8 @@ pub(crate) fn serve() -> String {
                     ),
                     "/html" => ("200 OK", b"<!doctype html><p>Sign in".to_vec()),
                     "/cut" => ("200 OK", webp()[..40].to_vec()),
+                    "/damaged" => ("200 OK", damaged()),
+                    "/heic" => ("200 OK", HEIC.to_vec()),
                     "/most" => ("200 OK", padded(super::MOST)),
                     "/more" => ("200 OK", padded(super::MOST + 2)),
                     _ => ("200 OK", webp()),
@@ -103,8 +122,12 @@ struct Window(Host<(), Reads>, Receiver<()>);
 
 impl Window {
     fn open(source: &str) -> Self {
+        Self::reading(source, Reads::open().unwrap())
+    }
+
+    fn reading(source: &str, http: Reads) -> Self {
         let plan = contract::compile(source).unwrap();
-        let mut host = Host::boot(plan, "/", (), Reads::open().unwrap(), (256, 144)).unwrap();
+        let mut host = Host::boot(plan, "/", (), http, (256, 144)).unwrap();
         let (wake, woken) = mpsc::channel();
         host.wake_with(Box::new(move || {
             let _ = wake.send(());
@@ -175,8 +198,21 @@ fn a_reply_that_is_no_picture_fails_its_resource() {
     ends("ok", "ana", "3");
     ends("most", "ana", "3");
     ends("more", "ana", "refused");
-    for path in ["svg", "html", "cut"] {
+    for path in ["svg", "html", "cut", "damaged", "heic"] {
         ends(path, "ana", "error");
     }
     ends("ok", "bo", "error");
+}
+
+#[test]
+fn a_heic_has_the_size_that_the_codec_of_the_computer_reads() {
+    let http = Reads::open().unwrap();
+    (http.pictures).decode_with(Box::new(|bytes| {
+        assert_eq!(bytes, HEIC);
+        Ok((2, 3))
+    }));
+    let source = ONE.replace("ORIGIN", &serve()).replace("PATH", "heic");
+    let mut window = Window::reading(&source.replace("TOKEN", "ana"), http);
+    window.until("the photo", |host| host.text("end").as_deref() == Some("2"));
+    assert_eq!(window.held(), 1);
 }

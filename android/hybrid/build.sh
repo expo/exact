@@ -479,6 +479,10 @@ if [ "$has_markdown" = 1 ]; then
     has_paragraphs=1
     rustflags="--cfg exact_markdown_labels $rustflags"
 fi
+# The image store shows what such a source answers.
+if [ "$has_source_pictures" = 1 ]; then
+    has_images=1
+fi
 if [ "$has_video_poster" = 1 ]; then
     has_images=1
     rustflags="--cfg exact_video_poster $rustflags"

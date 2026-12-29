@@ -91,6 +91,7 @@ fn android_http_settlement_redaction_and_handle_registration_contracts_hold() {
     for needle in [
         "httpCoordinator = OwnerHttpCoordinator(",
         "httpCoordinator.abortOnOwner(id)",
+        "if (SOURCE_PICTURES && !withheld) forgetPictures(images)",
         "httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)",
         "httpCoordinator.dispatch(",
         "preloadCache.take(r.method, r.url, r.headers, r.body)",

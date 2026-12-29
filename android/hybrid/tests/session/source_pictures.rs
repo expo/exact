@@ -124,3 +124,27 @@ fn a_reply_that_the_host_cannot_decode_fails_its_resource() {
     assert_eq!(app.there(), "0 of page 0");
     assert!(app.session.take_aborted_http().is_empty());
 }
+
+/// The activity keeps the pixels until `has_pending_revision` is false.
+#[test]
+fn a_picture_can_be_released_while_its_scene_waits_behind_another() {
+    let mut app = App::open();
+    let press = |app: &mut App, name: &str| {
+        let id = app.scene.by_test_id(name).unwrap();
+        let generation = app.scene.nodes[&id].generation;
+        let revision = app.scene.revision;
+        assert!(app.session.press(revision, id, generation, 1));
+    };
+    press(&mut app, "turn");
+    assert!(app.session.take_delta().is_some());
+    app.session.take_aborted_http();
+    let next = app.session.take_http_requests()[0].id;
+    let body = br#"{"src":"picture:0","width":3,"height":2}"#.to_vec();
+    assert!(app.session.complete_http(next, 200, Vec::new(), body, 1));
+    press(&mut app, "turn");
+    assert!(app.session.take_delta().is_none());
+    assert!(app.session.take_aborted_http().contains(&next));
+    assert!(app.session.has_pending_revision());
+    assert!(app.session.acknowledge_in_flight());
+    assert!(app.session.take_delta().is_some());
+}

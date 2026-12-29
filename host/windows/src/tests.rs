@@ -2,10 +2,10 @@
 mod large;
 use super::{
     detail::Detail,
-    picture::{still, Decodes, File},
+    picture::{still, Codec, Decode, Decodes, File},
     web_pictures, Program,
 };
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -111,11 +111,17 @@ fn a_picture_that_its_resource_let_go_leaves_no_pixels() {
             .encode(&[208; 16], 2, 2, image::ExtendedColorType::Rgba8)
             .unwrap();
         for mut peer in server.incoming().map_while(Result::ok) {
-            let lines = BufReader::new(&peer).lines().map_while(Result::ok);
+            let mut lines = BufReader::new(&peer).lines().map_while(Result::ok);
+            let photo = lines.next().unwrap().contains("/b ");
             lines.take_while(|line| !line.is_empty()).for_each(drop);
+            let file = if photo {
+                b"\0\0\0\x10ftypheic\0\0\0\0"
+            } else {
+                &file[..]
+            };
             let head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length:";
             let _ = write!(peer, "{head} {}\r\n\r\n", file.len());
-            let _ = peer.write_all(&file);
+            let _ = peer.write_all(file);
         }
     });
     let source = r#"source thumb(id: string) -> Image:
@@ -138,8 +144,17 @@ component App:
     let (send, woken) = mpsc::channel();
     let ready = send.clone();
     let wake = Arc::new(move || drop(ready.send(())));
+    let decode: Decode = |_, _| {
+        let (width, height, rgba) = (2, 2, vec![208; 16]);
+        let raster = exact_linux_api::Raster {
+            width,
+            height,
+            rgba,
+        };
+        Ok((raster, width, height))
+    };
     let (pictures, web) = web_pictures::open(
-        Default::default(),
+        Codec(Arc::new(Mutex::new(decode))),
         Detail::default(),
         display::Http::pictures(&http).cloned(),
         Arc::downgrade(&wake),

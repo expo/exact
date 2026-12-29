@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : FileInputActivity() {
+open class ExactActivity : SourcePictureActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -67,7 +67,6 @@ open class ExactActivity : FileInputActivity() {
     @Volatile internal var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     internal lateinit var httpCoordinator: OwnerHttpCoordinator
-    internal val sourcePictures = SourcePictures()
     private lateinit var keptStore: ExactKeptStore
     internal lateinit var preloadCache: ExactPreloadCache
     internal val quietScratch = FloatArray(2)
@@ -82,7 +81,7 @@ open class ExactActivity : FileInputActivity() {
     internal lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
     private lateinit var fonts: ExactFontRegistry
-    internal lateinit var images: ImageStore
+    private lateinit var images: ImageStore
     internal val scene = SceneState()
     internal val externalLink = ExactExternalLink()
 
@@ -297,7 +296,7 @@ open class ExactActivity : FileInputActivity() {
         images = ImageStore(this, assets, httpTransport, preloadCache::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
-        if (SOURCE_PICTURES) images.pictures = sourcePictures
+        if (SOURCE_PICTURES) showSourcePictures(images)
         if (IMAGE_SIZES) images.bindImageSizes(scene, owner, { sessionHandle }, ::drainOwnerAndNotifyUi)
         if (IMAGE_EVENTS) images.bindImageEvents(scene, owner, { sessionHandle }, ::nowMs, ::drainOwnerAndNotifyUi)
         val vectors = ExactVectorRenderer(releaseFiles()).also { it.attach(scene) }
@@ -1001,7 +1000,7 @@ open class ExactActivity : FileInputActivity() {
                 repeat(n.coerceAtMost(abuf.remaining() / 8)) {
                     val id = abuf.long
                     httpCoordinator.abortOnOwner(id)
-                    if (SOURCE_PICTURES) sourcePictures.release(id)
+                    if (SOURCE_PICTURES) releasePicture(id)
                 }
             }
         }
@@ -1221,12 +1220,13 @@ open class ExactActivity : FileInputActivity() {
                 }
                 scene.keyboardMotion.release()
             }
-            if (SOURCE_PICTURES) forgetPictures()
+            if (SOURCE_PICTURES) forgetPictures(images)
             ownerSettleWaiters?.takeReadyOnDelta(settledFlightSeq, flightSeq)?.let(::dispatchSettledWaiters)
             return DrainOutcome.DELTA
         }
-        if (SOURCE_PICTURES) forgetPictures()
         val withheld = Native.hasPendingRevision(h)
+        // The scene that no longer shows a released picture can still wait here.
+        if (SOURCE_PICTURES && !withheld) forgetPictures(images)
         val scheme = if (APP_SCHEME) null else themeState.takeScheme(!withheld)
         val palette = themeState.takePalette(!withheld)
         if (scheme != null || palette != null) {
@@ -1362,7 +1362,6 @@ open class ExactActivity : FileInputActivity() {
         }
         if (::httpTransport.isInitialized) httpTransport.shutdown()
         if (::images.isInitialized) images.shutdown()
-        if (SOURCE_PICTURES) sourcePictures.shutdown()
         super.onDestroy()
     }
 

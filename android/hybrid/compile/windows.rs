@@ -119,7 +119,7 @@ impl Features {
         let atoms = exact_core_plan::atom_faces(plan);
         let markdown = atoms || exact_core_plan::shows_markdown(plan);
         // An icon can be a picture that only the running app names.
-        let images = atoms || link::plan_uses_images(plan);
+        let images = atoms || plan.has_pictures() || link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
         let tier2 = link::plan_needs_tier2_text(plan);
         let colours = link::plan_uses_android_palette(plan);
