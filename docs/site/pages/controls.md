@@ -309,6 +309,26 @@ On iOS, give each editing role a stable name so UIKit can remember the keyboard 
 
 On iOS, write `-exact-keyboard-accessory="done"` on a `textarea` to put a Done button above the keyboard. Return still inserts a line break. Done ends editing. With `keyboardDismissMode="interactive"`, the button follows the keyboard as you drag and stays if you reverse the drag. A field without the attribute does not inherit the button.
 
+On iOS, buttons directly after a plain `input` or `textarea` can act on that field. Give the field a literal `id`, and name it in `aria-controls` for a keyboard button or in `commandfor` for Scan Text:
+
+```contract
+component App:
+  state sentence = "a red book"
+  action clear:
+    sentence = ""
+  view:
+    column:
+      textarea id="sentence" bind=sentence aria-label="Sentence"
+      button "Clear" aria-controls="sentence" toolbarPlacement="keyboard" press=clear
+      button "Scan Text" commandfor="sentence" command="capture-text-from-camera"
+```
+
+- `toolbarPlacement="keyboard"` needs a `press` and keeps the button in the page. On iPad the button also shows in the keyboard's shortcuts bar while the field has focus and accepts edits.
+- `command="capture-text-from-camera"` opens the system's Scan Text camera. Accepted text replaces the selection or goes in at the caret. Leave off `press`. The button is disabled when the device cannot scan or the field does not accept edits.
+- Write both values as literals. Password, search and `multiple` inputs cannot have either button.
+
+`exact check` refuses both for the web, Android, macOS, Linux and Windows. For an app that also runs there, put the field and its buttons under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). In the `else:`, write the field with an ordinary Clear button and let the person type or paste. An `if` around the buttons alone is refused, because the field has to come directly before them.
+
 iOS and macOS can turn a typed straight quote into a curly one and two hyphens into a dash. Where the text must stay as typed, as in a tag, a code or a search, write `-exact-smart-quotes=false` or `-exact-smart-dashes=false` on the `input` or `textarea`. With `markup="markdown"` both are off unless you write `true`. On macOS, `-exact-text-replacement=false` also keeps the person's own text replacements out of the field. iOS cannot turn these off for one field and ignores that attribute. On the web, the browser decides.
 
 iOS and macOS also add spaces around a pasted word and take the extra space away with a cut one. Where each character counts, as in an answer that is compared or annotated by position, write `-exact-smart-insert-delete=false` on the `input` or `textarea`. That field then inserts exactly what was copied and removes exactly what was selected. Its smart quotes, dashes and correction stay as they are. On the web, the browser decides. Android ignores the attribute, Linux accepts only `false`, and `exact check` refuses it for Windows.
