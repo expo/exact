@@ -78,7 +78,7 @@ component Search:
 - On iOS and macOS, write `textarea maxlength=2 -exact-maxlength-boundary="grapheme"` to keep only whole graphemes from each insertion. The budget stays at two UTF-16 units. Pasting `A` followed by `か` and its combining mark (U+3099) into an empty field inserts just `A`. Pasting `👍🏽` or `🇯🇵` inserts nothing. This also works on a text `input` with a fixed type and a single value.
 - The web, iOS, macOS, Android, Linux and Windows accept [commands to select text](contract-grammar.md#focus-and-selection). On all but Windows, use `selectText("draft")` to focus a field and select all its text. To select a range on iOS, Android or Windows, call `focus("draft")` before `setSelectionRange("draft", 0, 4)`. Android and Windows accept this command only without `then=`.
 - To replace a range, use `setRangeText` on the web, iOS, macOS and Linux. On Android and Windows, assign the new value to the field’s state. `exact check windows` refuses `selectText` and `setRangeText`. On the web, iOS and macOS, you can [save a range to replace later](contract-grammar.md#replace-a-range-later), for example when a transcript arrives.
-- A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, macOS, Android and Linux, for the part of the selection that is inside it. On Linux, that `text` has no other handler and is outside any button or other `text`. `exact check linux` refuses `selectionchange` and `removeAllRanges()` in an app with Rust modules or queries, live activities, signed updates, server regions or a game. The clipboard package counts as a Rust module, except in an app with a collection. The web sends `select` from any text field. Linux sends it only from an editable `textarea` with `markup="markdown"`, to report the active formats.
+- A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, macOS, Android and Linux, for the part of the selection that is inside it. On Linux, that `text` has no other handler and is outside any button or other `text`. `exact check linux` refuses `selectionchange` and `removeAllRanges()` in an app with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also refuses them with reminders, or with `openWindow` beside native modules or the clipboard. The web sends `select` from any text field. Linux sends it only from an editable `textarea` with `markup="markdown"`, to report the active formats.
 - Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android, Linux and the web. The `text` can hold elements with a background, and on hosts other than Linux elements with a press or a link. On Linux, put it on a single paragraph. On Android, put it on a `column` to let readers drag between paragraphs. **Select all** takes the group and **Copy** puts a line break between paragraphs. Set `user-select="none"` on a text or box to skip it. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS you cannot exclude a run inside a selectable paragraph.
 - Put separate `text` paragraphs in an `article user-select="text"` to keep their selections independent. On iOS 18 and later, VoiceOver can move to the previous or next paragraph. On macOS, the article groups the native text readers in document order. It skips paragraphs drawn as separate pieces, paragraphs with an inline `time` and paragraphs drawn as glyphs. A nested `scroll` keeps its place in the order on both hosts.
 
@@ -154,7 +154,10 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
 - On iOS, macOS and Android, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
 - Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. A `canvas` or `view` needs its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture` or a `keycapture` around it. A `keydown` around a field that has none does not run. A field’s action runs before the key edits the text, and `preventDefault()` does not keep the key from the field. The software keyboard sends no key from a field, so use `input` and `submit` there. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts. `exact check android` warns about each handler that never runs and lists every place that uses it.
-- `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
+- Linux sends `keydown` from the focused element out to the page or the open dialog, and to the page or dialog when nothing has the focus. An action that takes only the key's name and calls neither `preventDefault()` nor `stopPropagation()` keeps the key from the elements around it. Shift, Control, Alt or Meta alone calls the action too, and `code` is always empty.
+- On Linux, `preventDefault()` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
+- `exact check linux` accepts `keyup` and `keycapture` too, but no window sends them. Use `keydown`, or `aria-keyshortcuts` on a button for a shortcut.
+- In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. `preventDefault()` does not keep the key from the field there. `exact check linux` also refuses `keydown` in an app with `worlds`.
 - Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup` and `keycapture`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
@@ -293,11 +296,12 @@ A page listening for `keydown` hears only finished characters. The canvas has no
 
 - On Android, a [GPU surface](../../@main/contract/reference/docs/recipes/gpu-module.md#on-android) with `inputmode="text"` takes text on a tap without a page key handler. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion. The keyboard uses the same inset as a field.
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
-- On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. Linux refuses `tabindex`. Use an `input` for typing. On Linux, a canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
+- On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. The canvas can have `inputmode="text"`, `"none"` or a choice between them, as in the example above, and the drawer gets the same keys with each. `exact check windows` refuses an `inputmode` that reads its text from a state variable. Use an `input` for typing.
+- Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. Use an `input` for typing there too. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
-- On Windows, a `view` with `tabindex=0` hears `keydown` while it has the focus.
+- On Windows and Linux, a `view` with `tabindex=0` hears `keydown` while it has the focus. `exact check linux` refuses that `keydown` in an app with a `canvas` drawer or `worlds`.
 - On iOS and Android, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
 - On Android, Tab and Shift+Tab call `keydown` and then move the focus to the next text field, slider, button, link, `canvas` or box, unless the action calls `preventDefault()`. A terminal that uses Tab needs that call. Tab passes by a `canvas` or box with a negative `tabindex`, which `focus("id")` still reaches. The arrow keys never move the focus away. The element that Tab reaches has a ring until a touch.
 - On Android, Back closes the software keyboard first and does not call `keydown`. The volume keys and other system keys do not call it either, and Android keeps every chord with Meta for itself. In a canvas that a game draws, the game gets each key first and `keydown` hears the ones that the game does not take.
@@ -931,6 +935,8 @@ This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses 
 
 The rows share one panel, which sits outside the loop. The button's `press` action runs as the panel opens, so it can choose what the panel shows. iOS needs this shape: it refuses a panel inside a `for` or an `if`, one with a computed `id`, and `popover="hint"`.
 
+A [hint that `interestfor` names](../../@main/web/INTERACTIONS.md#show-a-tooltip) is an exception. On iOS it can be inside a `for` or an `if`, unless a button or an action also opens it there. It still needs a literal `id`. iOS does not show it on hover. With `aria-describedby`, VoiceOver reads its text as the control's hint.
+
 | `popover` | A press outside | Use it for |
 | --- | --- | --- |
 | `auto` | Closes it | Details, pickers and menus |
@@ -957,6 +963,26 @@ component App:
 The arrow follows the visible part of the rectangle when a sidebar or the window changes size. If the view scrolls its own content, call `showPopover` again with the new rectangle. The panel moves without closing. A compact iOS window shows a sheet.
 
 A rectangle must be finite, have positive width and height and be visible at least in part. Otherwise the panel stays closed. If a resize hides the rectangle while the panel is open, it keeps its last position until the rectangle reappears. Removing the source or making it inert closes the panel.
+
+**Point at words in a text field.** On iOS, iPadOS and macOS, pass `selectionStart` and `selectionEnd` to `showPopover` with the ID of an `input` or `textarea` in `source`. Offsets 4 through 7 cover "tide". Pass 8 as the end, just past the last letter.
+
+```contract
+component App:
+  action point:
+    showPopover("reading", source="sentence", selectionStart=4, selectionEnd=8)
+  view:
+    column:
+      textarea id="sentence" aria-label="Sentence" value="The tide is low"
+      button "Point" press=point
+      column id="reading" popover="auto":
+        text "Reading"
+```
+
+- The offsets count UTF-16 units from zero and must be whole numbers. The start must be less than the end, and the end can be at most the length of the text. Neither offset can split a surrogate pair, such as the two units of 😀.
+- The field needs a unique constant `id` outside any `for`. On iOS it must also be outside any `if`. Password and search fields, Markdown fields and fields with `atoms` are refused.
+- The arrow follows the first visible part of the range as the text scrolls or wraps. If the range becomes invalid or scrolls entirely out of view, the panel closes. It cannot open while the range is invalid or hidden.
+- `togglePopover` does not take the offsets.
+- The web, Android, Linux and Windows refuse the offsets. On the web, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
@@ -995,7 +1021,7 @@ In a right-to-left layout, a sideways `scroll` starts at its right edge and cont
 
 A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
-A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
+A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux and Windows. `scrollIntoView("id")` scrolls an element into view.
 
 ```contract
 component Chapters:
@@ -1016,13 +1042,15 @@ component Chapters:
           text "The end" id="end"
 ```
 
-- Every host except Windows sends `scroll` and `scrollend`. Windows refuses both. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- Every host except Windows sends `scroll`. Windows refuses both `scroll` and `scrollend`. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- On Linux, `scrollend` does not wait until scrolling stops. With a `scroll` action on the same element, it runs on each offset change. Without one it can miss the movement, so bind both. An app that shows a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) gets no `scrollend` there.
 - `scroll` runs each time the position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - Only standalone iOS and macOS apps support `flashScrollIndicators`. Call `flashScrollIndicators("details")` in the action that expands the content of `scroll id="details"`. After layout, the system decides how to show the indicators. The command leaves the offset unchanged and sends no `scrollend`. It does nothing if the content fits or the relevant indicators are hidden.
+- On iPhone, in an app without a `canvas` drawer, tapping the status bar scrolls one `scroll`, `list` or `textarea` of the page to the top. To choose it, set [`navigationScroll`](navigation.md#what-a-header-becomes) on the route's outer element to the `id` of a `scroll` or `list`. If the route names none, or the named one is hidden or its content fits, the tap goes to the visible one with the tallest box whose content overflows vertically. A `textarea` moves only if no visible `scroll` or `list` can scroll vertically.
 - `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS and Linux.
 - On iOS, Android, macOS and Linux, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and the host logs why in development builds and in all Linux builds. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
 - On iOS and macOS, `exact check` refuses `scrollBy(x, y)` in apps with a local or account collection. These hosts cannot deliver page scroll commands. The same limit applies to Canvas on iOS.
@@ -1170,7 +1198,11 @@ On macOS, a trackpad gesture, a mouse wheel or a scroll bar drag sends `scrolldr
 
 On macOS, `scrolldragend` runs once on release or when a wheel without phases comes to rest. Both velocity fields are zero. During momentum, `e.settling` is true and `e.targetLeft` and `e.targetTop` give the position at release because the destination is unknown. For a snap without momentum, the target is the stop. Only a glide there sets `e.settling` to true. A list that jumps straight to the stop is already at rest.
 
-The web, Linux and Windows send neither drag event. On the web a wheel event alone cannot tell whether a view moved or when the reader released the wheel.
+The web, Linux and Windows send neither drag event.
+
+- `exact check web` warns at each drag handler. The web build leaves both handlers out of the page, so you can share the view with native apps.
+- `exact check linux` refuses both attributes. Use `scroll` to follow movement.
+- `exact check windows` refuses both attributes, and also `scroll` and `scrollend`. To load more rows, use `reachend` on a virtualized `list`.
 
 ### Follow until a person scrolls
 
@@ -1587,7 +1619,7 @@ component Groceries:
             text i
 ```
 
-- Every host draws a virtualized list and sends `reachend`. Every host except Windows also sends `reachstart`.
+- Every host draws a virtualized list and sends `reachstart` and `reachend`.
 - On iOS, macOS, Android and the web, the rows on screen stay in place when keyed rows arrive or leave above them, also during a scroll. A reader at the very start sees new first rows instead. With `reachstart` the list has asked for those rows, so the reader stays there too. The [long list recipe](../../@main/contract/reference/docs/recipes/long-lists.md) pages in both directions.
 - On the web, on Android and in standalone iOS and macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On its own, `scrollFollowEnd` does not need a standalone app. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
 - Write `scrollFollowEnd` as `true` or `false`. Only macOS also takes an expression.
@@ -2474,7 +2506,7 @@ An element that an `if` removes during a hold hears nothing more, so end the hol
 
 On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself.
 
-On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with Rust queries, local reminders, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) and no collection can use them if it has no `app.ts` and does not call `openWindow()`.
+On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with Rust queries, local reminders, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) and no collection can use them if it does not call `openWindow()`.
 
 This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
 

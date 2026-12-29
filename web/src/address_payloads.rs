@@ -1,7 +1,7 @@
 //! Values supplied by the browser in addition to a handler's authored arguments.
 use super::Graph;
 use crate::{
-    events::{self, Carried, Disposition},
+    events::{self, selection, Carried, Disposition},
     mode::ancestry,
     plan::Plan,
     projection::props,
@@ -175,12 +175,11 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 Carried::Location => navigation.extend(parameter(plan, &handler, 0)),
                 Carried::Selection => {
                     if let Some(p) = parameter(plan, &handler, 0) {
-                        let properties: &[PropId] =
-                            if events::selection::source_selection(plan, &node) {
-                                &[PropId::Dataset]
-                            } else {
-                                &[PropId::Text, PropId::Value]
-                            };
+                        let properties: &[PropId] = if selection::source_selection(plan, &node) {
+                            &[PropId::Dataset]
+                        } else {
+                            &[PropId::Text, PropId::Value]
+                        };
                         for &property in properties {
                             connect(graph, plan, site, property, p)?;
                         }

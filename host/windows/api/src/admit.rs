@@ -427,6 +427,7 @@ const COMMANDS: &[(&str, u64)] = &[
     ("copyText", 1),
     ("openURL", 1),
     ("saveFile", 4),
+    ("showFile", 2),
     ("setScheme", 1),
     // The engine runs it, so no host sees the command.
     ("setMode", 2),
@@ -929,6 +930,8 @@ impl Report<'_> {
                     message.push_str(" Remove `rotate` from the Windows entry.");
                 } else if style == StyleId::TextDecorationColor {
                     message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
+                } else if style == StyleId::TextUnderlineOffset {
+                    message.push_str(" Remove it from the Windows entry. The underline is where the font puts it.");
                 } else if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }
@@ -1184,13 +1187,33 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         outside |= matches!(
             (name, arity),
             (
-                "blur" | "copyText" | "hideWindow" | "openURL" | "saveFile" | "setScheme",
+                "blur"
+                    | "copyText"
+                    | "hideWindow"
+                    | "openURL"
+                    | "saveFile"
+                    | "showFile"
+                    | "setScheme",
                 _
             ) | ("close" | "focus", 0)
         );
         if name == "hideWindow" && !app.window.keep_running && !status {
             report.refuse(
                 "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),
+                None,
+            );
+        }
+        #[cfg(not(feature = "preview"))]
+        if name == "showFile" {
+            report.refuse(
+                "Use the standard Windows runner for `showFile`.".into(),
+                None,
+            );
+        }
+        #[cfg(feature = "preview")]
+        if name == "showFile" && app.preview_reads().next().is_none() {
+            report.refuse(
+                "`showFile` needs a read grant in app.json, such as `fs.read app:/data`.".into(),
                 None,
             );
         }

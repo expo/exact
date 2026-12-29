@@ -691,6 +691,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         Ok(changed)
     }
+    /// The ticket of the next request. Tickets count up.
+    pub fn next_ticket(&self) -> u64 {
+        self.data().map_or(0, |data| data.next_ticket())
+    }
     /// Whether the answer to `cap` may be kept: no `reset` came after its request.
     pub fn keeps(&self, cap: Capability) -> bool {
         (self.state.as_ref()).is_some_and(|state| cap.ticket() >= state.kept_from)

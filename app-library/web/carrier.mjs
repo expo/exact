@@ -613,18 +613,9 @@ export function start(module, services) {
     if (closed) return;
     flushing = true;
     try {
-      // Always take at least one message so a library that fills every batch still hears close.
-      if (inbox.length > 0) {
-        let taken = 0;
-        while (inbox.length > 0) {
-          const message = inbox.shift();
-          taken++;
-          if (!take(message)) {
-            closeSession('the session closed');
-            return;
-          }
-          if (taken > 0 && opening !== null && opening.events.isFull()) break;
-        }
+      while (inbox.length > 0) {
+        take(inbox.shift());
+        if (opening !== null && opening.events.isFull()) break;
       }
       if (isReady()) {
         runTurn();
@@ -645,7 +636,7 @@ export function start(module, services) {
     switch (message.type) {
       case 'ask':
         handleAsk(message);
-        return true;
+        break;
       case 'drop':
         if (opening !== null) {
           const call = opening.calls.get(message.id);
@@ -656,7 +647,7 @@ export function start(module, services) {
             opening.dropped.add(message.id);
           }
         }
-        return true;
+        break;
       case 'reply':
         if (
           opening !== null
@@ -666,9 +657,8 @@ export function start(module, services) {
           opening.lastHandle += 1n;
           opening.events.reply(message.token.request, message.reply, opening.lastHandle);
         }
-        return true;
+        break;
     }
-    return true;
   }
 
   function handleAsk(asked) {

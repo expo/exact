@@ -194,7 +194,6 @@ pub(crate) fn script(
         drag.script(&mut js);
     }
     let launch = !page.request_head.sources.is_empty();
-    page.cold.launch = launch;
     let routed = crate::routes::activated(plan, development);
     let standalone =
         routed && local && !development && selection::standalone(authored.unwrap_or(plan), census);
@@ -1184,7 +1183,7 @@ pub(crate) fn script(
         let bytes = &census.publication_work.activation_bytes;
         bytes.set(bytes.get() + activation.len());
     }
-    page.activation = activation;
+    page.activation = activation.into();
     page.control_hooks = Some(controls);
     if !detached && !data_module {
         page.shape_data = shapes.data();

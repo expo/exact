@@ -175,7 +175,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let reader = session.reader();
         let mut geometry = exact_core_plan::Geometry::default();
-        (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
+        #[cfg(not(exact_core_product))]
+        let page = view.measured.as_ref().map_or([0.; 2], |m| m.page);
+        #[cfg(exact_core_product)]
+        let page = [0_f32; 2];
+        #[cfg(not(any(exact_native, exact_core_product)))]
+        let poses = {
+            #[cfg(exact_engine_development)]
+            let authored = _inspect.dev.as_ref().is_some_and(|dev| dev.authored);
+            #[cfg(not(exact_engine_development))]
+            let authored = false;
+            point_reads::DRAWS_POSES || authored
+        };
+        const LAYERS: bool = cfg!(any(exact_point_reads, not(exact_core_product)));
+        let read = |node: &exact_scene::Node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row
                 .properties
@@ -218,8 +231,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .fields
                     .insert(id.clone(), [node.node, node.generation]);
             }
-            Some((row.id, row.layout.and_then(|l| l.parent), name, travel))
-        });
+            Some(exact_scene::Mounted {
+                key: row.id,
+                parent: row.layout.and_then(|l| l.parent),
+                name,
+                travel,
+                #[cfg(any(exact_point_reads, not(exact_core_product)))]
+                stand: view.stand(node, &row),
+                #[cfg(not(any(exact_point_reads, not(exact_core_product))))]
+                stand: exact_scene::Stand::Parent,
+                #[cfg(not(any(exact_native, exact_core_product)))]
+                pose: poses
+                    .then(|| terminal_motion::pose(session, view, node, &row))
+                    .flatten(),
+            })
+        };
+        (geometry.frames, geometry.transformed) =
+            tables.action_frames::<LAYERS, _>(page.map(f64::from), read);
         #[cfg(any(exact_range_frames, not(exact_core_product)))]
         {
             geometry.ranges = view.measured.as_ref().and_then(|m| m.ranges.clone());

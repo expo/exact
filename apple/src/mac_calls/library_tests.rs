@@ -52,6 +52,14 @@ impl App for Probe {
                         other => Err(Error::code("E_STATUS", other.to_string())),
                     }
                 }
+                #[cfg(exact_app_http)]
+                ("blocks", [Value::Text(url)]) => {
+                    let _ended = network::Ended;
+                    network::BLOCKED.see(0);
+                    network::MAY_GO_ON.until(0, 1);
+                    let sent = http::post(url.as_str(), "late").send().await;
+                    sent.map(|_| Value::Number(0.))
+                }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
         })
@@ -63,7 +71,12 @@ unsafe extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
     LIBRARY.get_or_init(|| {
         let source = |name: &str| Value::List(vec![Value::Number(1.), name.into(), "".into()]);
         let mut exports = Vec::new();
-        Value::List(["count", "held", "release", "add"].map(source).into()).encode(&mut exports);
+        Value::List(
+            ["count", "held", "release", "add", "blocks"]
+                .map(source)
+                .into(),
+        )
+        .encode(&mut exports);
         exact_app::library::<Probe>(exports.leak(), &[])
     })
 }
@@ -248,27 +261,45 @@ mod network {
 
     #[test]
     fn a_source_sends_a_write_and_waits_for_the_reply() {
-        let mut window = Window::granted(ADD, "net.fetch http://127.0.0.1:9");
+        let grants = "net.listen.loopback\nnet.fetch\thttp://127.0.0.1:9";
+        let mut window = Window::granted(ADD, grants);
         // SAFETY: the callbacks live as long as the process.
         assert!(unsafe { exact_http_sender_install(window.worker, answer, control) });
         window.until("added", &exact_plan::Value::str("added"));
     }
 
-    /// How many requests started, and how many were cancelled.
-    static SEEN: (Mutex<[usize; 2]>, Condvar) = (Mutex::new([0; 2]), Condvar::new());
+    pub struct Seen(Mutex<[usize; 2]>, Condvar);
 
-    fn see(event: usize) {
-        SEEN.0.lock().unwrap()[event] += 1;
-        SEEN.1.notify_all();
+    impl Seen {
+        const NONE: Self = Self(Mutex::new([0; 2]), Condvar::new());
+
+        pub fn see(&self, event: usize) {
+            self.0.lock().unwrap()[event] += 1;
+            self.1.notify_all();
+        }
+
+        pub fn until(&self, event: usize, count: usize) {
+            let seen = self.0.lock().unwrap();
+            let limit = Duration::from_secs(10);
+            let less = |seen: &mut [usize; 2]| seen[event] < count;
+            let waited = self.1.wait_timeout_while(seen, limit, less);
+            assert_eq!(waited.unwrap().0[event], count);
+        }
     }
 
-    fn until_seen(event: usize, count: usize) {
-        let seen = SEEN.0.lock().unwrap();
-        let limit = Duration::from_secs(10);
-        let waited = SEEN
-            .1
-            .wait_timeout_while(seen, limit, |seen| seen[event] < count);
-        assert_eq!(waited.unwrap().0[event], count);
+    /// How many requests started, and how many were cancelled.
+    static SEEN: Seen = Seen::NONE;
+    pub static BLOCKED: Seen = Seen::NONE;
+    pub static MAY_GO_ON: Seen = Seen::NONE;
+    static ENDED: Seen = Seen::NONE;
+
+    /// Tells that a library dropped its call.
+    pub struct Ended;
+
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            ENDED.see(0);
+        }
     }
 
     unsafe extern "C" fn never(
@@ -288,7 +319,7 @@ mod network {
             let (out, event) = *Box::from_raw(task.cast::<(*const c_void, Event)>());
             event(out, 3, 0, std::ptr::null(), 0);
         }
-        see(usize::from(!resume));
+        SEEN.see(usize::from(!resume));
     }
 
     #[test]
@@ -300,13 +331,34 @@ mod network {
             assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
             window.pump();
         }
-        until_seen(0, 2);
+        SEEN.until(0, 2);
         let [mut hides, closes] = windows;
         crate::tests::pressed(&mut hides.session, "hide");
         hides.pump();
-        until_seen(1, 1);
+        SEEN.until(1, 1);
         drop(closes);
-        until_seen(1, 2);
+        SEEN.until(1, 2);
+        a_closed_window_waits_for_no_library();
+    }
+
+    /// The library's thread is in a turn as the window closes, and asks for one more request.
+    fn a_closed_window_waits_for_no_library() {
+        let app = ADD.replace("shown = false", "asks = true").replace(
+            "  action",
+            "  state asks = false\n  resource late = blocks(\"http://127.0.0.1:9/late\") when asks as shape number\n  action",
+        );
+        let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
+        window.pump();
+        SEEN.until(0, 3);
+        crate::tests::pressed(&mut window.session, "hide");
+        window.pump();
+        BLOCKED.until(0, 1);
+        drop(window);
+        SEEN.until(1, 3);
+        MAY_GO_ON.see(0);
+        ENDED.until(0, 1);
     }
 
     #[test]

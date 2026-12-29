@@ -3,10 +3,10 @@
 use super::{package_dir, read_app_json, valid_workspace, TABLE_PACKAGE};
 use crate::Result;
 use exact_plan::{NodesId, Plan};
-use exact_plan_analysis::surface_record::SHADER;
 use exact_shader_build::{read_from_two_places, Canvas, ONE_PLACE};
 use exact_surface_build as shared;
 use sha2::{Digest, Sha256};
+use shared::shader::{shader_canvases, shaders, Shaders, SHADERS, SHADERS_PACKAGE};
 use shared::Rows;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -40,29 +40,6 @@ pub(crate) fn world_and_shader(name: &str) -> String {
 }
 
 const BOTH: &str = "Android draws \"worlds\" or \"surfaces\", not both yet. Keep one of them in app.json, or build this app for iOS or macOS.";
-
-/// The crate that the build writes for the shader canvases, as Rust and as Cargo call it.
-const SHADERS: &str = "exact_app_shaders";
-const SHADERS_PACKAGE: &str = "exact-app-shaders";
-
-/// Every canvas that draws a shader, with its name.
-fn shader_canvases(plan: &Plan) -> impl Iterator<Item = (&str, NodesId)> {
-    let nodes = (0..).map(NodesId).zip(plan.nodes.iter());
-    nodes.filter_map(|(id, node)| {
-        let name = plan.str(plan.surface(node.surface?).name);
-        name.starts_with(SHADER).then_some((name, id))
-    })
-}
-
-/// The first canvas of each name that draws a shader. A component that is used twice gives its
-/// canvases one name, one WGSL file and the same argument names.
-fn shaders(plan: &Plan) -> BTreeMap<&str, NodesId> {
-    let mut canvases = BTreeMap::new();
-    for (name, id) in shader_canvases(plan) {
-        canvases.entry(name).or_insert(id);
-    }
-    canvases
-}
 
 /// Whether the library of an app that has one holds only shader canvases, which leave their
 /// background on a device without Vulkan 1.1.
@@ -229,7 +206,7 @@ pub fn generate(workspace: &Path, app: &Path, plan: &Path, out: &Path) -> Result
     }
     let shaders = shaders(&plan);
     if !shaders.is_empty() {
-        write_shaders(&resolved.app, &plan, &shaders, &engine, &out.join(SHADERS))?;
+        Shaders::read(&plan, &resolved.app, |_, _| Ok(()))?.write(&engine, &out.join(SHADERS))?;
         let dependency = shared::path_dependency(Path::new(SHADERS));
         dependencies.insert(SHADERS_PACKAGE.into(), dependency);
     }
@@ -280,84 +257,6 @@ pub fn generate(workspace: &Path, app: &Path, plan: &Path, out: &Path) -> Result
     };
     write().map_err(|e| format!("write {}: {e}", out.display()))?;
     Ok(true)
-}
-
-/// Writes the crate with the type of each shader canvas.
-fn write_shaders(
-    app: &Path,
-    plan: &Plan,
-    shaders: &BTreeMap<&str, NodesId>,
-    engine: &Path,
-    out: &Path,
-) -> Result<()> {
-    let mut dependencies = toml::map::Map::new();
-    for (name, dir) in [
-        ("exact-gpu-shader", "gpu/shader"),
-        ("exact-gpu-surface", "gpu/surface"),
-    ] {
-        dependencies.insert(name.into(), shared::path_dependency(&engine.join(dir)));
-    }
-    let mut manifest = toml::toml! {
-        [package]
-        name = SHADERS_PACKAGE
-        version = "0.1.0"
-        edition = "2021"
-        publish = false
-    };
-    manifest.insert("dependencies".into(), dependencies.into());
-    let manifest = toml::to_string(&manifest).map_err(|e| e.to_string())?;
-    let mut source = String::from(
-        "//! The app's shader canvases, written by the Android build.\n#![forbid(unsafe_code)]\nuse exact_gpu_shader::{pipeline, wgsl, Canvas, Shader};\nuse exact_gpu_surface::{Arg, Pipeline};\n",
-    );
-    let write = |file: &Path, text: &str| {
-        std::fs::write(file, text).map_err(|e| format!("write {}: {e}", file.display()))
-    };
-    std::fs::create_dir_all(out.join("src")).map_err(|e| format!("{}: {e}", out.display()))?;
-    for (index, (_, node)) in shaders.iter().enumerate() {
-        let surface = plan.node(*node).surface.expect("a shader canvas");
-        let canvas = Canvas::read(plan, surface, app).map_err(|why| format!("shader: {why}"))?;
-        let shader = &canvas.shader;
-        let args: String = (plan.surface(surface).args.iter())
-            .map(|id| {
-                let name = plan.str(plan.surface_arg(id).name);
-                let member = shader.members.iter().find(|m| m.name == name);
-                let kind = match (name, member) {
-                    ("src" | "alphaMode", _) => "string",
-                    (_, Some(member)) if member.kind.starts_with("vec") => "list",
-                    _ => "number",
-                };
-                format!("Arg::{kind}({name:?}).loose(), ")
-            })
-            .collect();
-        let members: Vec<_> = (shader.members.iter())
-            .map(|m| (m.name.as_str(), m.kind, m.offset))
-            .collect();
-        // A refusal of the bake names the file.
-        let file = format!("{index}/{}", canvas.src);
-        let path = out.join("src").join(&file);
-        let parent = path.parent().expect("a file under src");
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        write(&path, &canvas.wgsl)?;
-        write!(
-            source,
-            "
-pub struct Uniforms{index};
-impl Shader for Uniforms{index} {{
-    const ARGS: &'static [Arg] = &[{args}];
-    const PIPELINES: &'static [Pipeline] = &[pipeline(wgsl!({file:?}), {:?}, {})];
-    const SIZE: usize = {};
-    const MEMBERS: &'static [(&'static str, &'static str, usize)] = &{members:?};
-}}
-pub type Shader{index} = Canvas<Uniforms{index}>;
-",
-            shader.entry,
-            shader.size > 0,
-            shader.size,
-        )
-        .unwrap();
-    }
-    write(&out.join("Cargo.toml"), &manifest)?;
-    write(&out.join("src/lib.rs"), &source)
 }
 
 const LIBRARY: &str = r#"//! The app's surfaces, written by the Android build.

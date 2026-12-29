@@ -2,6 +2,8 @@ import ObjectiveC
 import UIKit
 
 let chromeReadoutFlag: UInt32 = 1 << 5
+/// A button inside the inline title.
+let chromeTitleButton: UInt32 = 1 << 26
 /// A tab of the header’s tab list. The title view shows it.
 let chromeSegmentFlag: UInt32 = 1 << 17
 /// A tap opens the item's menu, so the item has no action of its own.
@@ -381,6 +383,7 @@ private final class ChromeTitle {
     item.scrollEdgeAppearance = face(2, bar.scrollEdgeAppearance)
     item.compactScrollEdgeAppearance = face(3, bar.compactScrollEdgeAppearance)
     updateLeadingTitleStyle(item)
+    updateTitleGroupStyle(item)
   }
 }
 
@@ -716,6 +719,7 @@ extension SessionView {
   func updateChromeBarItemTestIdentifier(_ id: UInt32, _ identifier: String?) {
     guard let cache = ChromeBarCache.attached(to: self) else { return }
     let next = barIdentifier(identifier)
+    updateTitleButtonIdentifier(self, id, next)
     if let item = cache.itemsByNode[id], item.accessibilityIdentifier != next {
       item.accessibilityIdentifier = next
     }
@@ -754,6 +758,7 @@ extension SessionView {
     let toolbar = bottomToolbar(routeNode, chrome, in: s)
     let projecting = hasHeader || backKey != nil || toolbar != nil
     var rows: [(UInt32, ChromeBarItemKey)] = []
+    var titleGroup: UInt32?
     var segments: [UInt32] = []
     func collect(_ root: UInt32) {
       var stack = s.children(root).reversed().map { ($0, UInt32?.none) }
@@ -766,6 +771,10 @@ extension SessionView {
           if root == toolbar { continue }
           let enclosing = s.role(id) == .group ? id : group
           for child in s.children(id).reversed() { stack.append((child, enclosing)) }
+          continue
+        }
+        if row.flags & chromeTitleButton != 0, let group {
+          titleGroup = group
           continue
         }
         if row.flags & chromeSegmentFlag != 0 { segments.append(id) }
@@ -787,6 +796,7 @@ extension SessionView {
     if let toolbar { collect(toolbar) }
     projectTitleSegments(self, controller, segments, in: s)
     projectWordmark(self, controller, chrome)
+    projectTitleGroup(self, controller, titleGroup, s)
     projectTitleEditor(self, controller, routeNode, hasHeader ? chrome?.header : nil, in: s)
     rows.sort { $0.0 < $1.0 }
     let bottom: UInt32 = 1 << 6
@@ -1216,8 +1226,15 @@ private func searchDetailRoot(_: some UINavigationController) -> UIViewControlle
 func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UInt32) {
   setPageTitle(host, c, node)
   projectWordmark(host, c, host.chrome(node))
+  syncTitleGroup(host, c, node)
 }
 
+@MainActor private func updateTitleGroupStyle(_: some UINavigationItem) {}
+@MainActor private func updateTitleButtonIdentifier(_: some UIView, _: UInt32, _: String?) {}
+@MainActor private func syncTitleGroup(_: some UIView, _: UIViewController, _: UInt32) {}
+@MainActor private func projectTitleGroup(
+  _: some UIView, _: UIViewController, _: UInt32?, _: Snapshot
+) {}
 @MainActor private func refreshWordmarks(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 
 @MainActor private func projectWordmark(_: some UIView, _: UIViewController, _: ExactSceneChrome?) {

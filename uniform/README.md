@@ -70,6 +70,20 @@ cargo test --manifest-path uniform/checks/Cargo.toml --test pixels -- --ignored
 
 To use a machine's own GPU, set `VK_DRIVER_FILES` to its driver's file after the first line.
 
+On an Android phone the tests run from its shell. With the two lines above, build them for it:
+
+```sh
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=<the NDK's bin folder>/aarch64-linux-android29-clang
+cargo test --manifest-path uniform/checks/Cargo.toml --test pixels --target aarch64-linux-android --no-run
+```
+
+Push the program that Cargo names to a folder of the phone as `pixels`, and beside it
+`uniform/checks/tests` and `painted/tests/pixels` under these paths. Run in that folder:
+
+```sh
+CARGO_MANIFEST_DIR=$PWD/uniform/checks ./pixels --ignored --test-threads=1
+```
+
 After a change to `page.wgsl` or `copy.wgsl`, the Linux tests name the new digest for
 `checks/tests/vulkan.sha256`. If the picture was meant to change, draw the stored ones again with the
 software driver: run `EXACT_UNIFORM_WRITE=1` with the filter `every_device`, and look at the

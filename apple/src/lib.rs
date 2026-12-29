@@ -85,6 +85,8 @@ mod list_rotors;
 mod meter;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion;
 #[cfg(exact_scroll_clip)]
 mod scroll_clip;
 #[cfg(exact_scroll_zoom)]

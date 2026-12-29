@@ -1801,6 +1801,7 @@ name = "exact-apple-inputs"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-app",
  "exact-apple-session",
  "exact-core-engine",
  "exact-engine-api",
@@ -1926,6 +1927,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-svg-file",
  "exact-toolchain",
  "exact-toolchain-api",
  "exact-vector",
@@ -1975,6 +1977,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-kernel-style",
+ "exact-library-build",
  "exact-loader",
  "exact-module-schema",
  "exact-native-cache",
@@ -2002,6 +2005,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-shader-build",
  "exact-static-web",
  "exact-stdlib",
  "exact-store-file-host",
@@ -3240,6 +3244,14 @@ name = "exact-library-abi"
 version = "0.1.0"
 
 [[package]]
+name = "exact-library-build"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "exact-library-carrier"
 version = "0.1.0"
 dependencies = [
@@ -4398,6 +4410,7 @@ dependencies = [
  "exact-grants",
  "exact-js-ts-build",
  "exact-kernel-style",
+ "exact-library-build",
  "exact-location",
  "exact-markdown",
  "exact-module-schema",
@@ -4624,6 +4637,7 @@ dependencies = [
  "exact-core-plan",
  "exact-plan",
  "exact-schema",
+ "exact-shader-build",
  "serde_json",
  "toml",
 ]

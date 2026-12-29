@@ -91,6 +91,8 @@ Repeat with 3 and check that each share is 28.00.
   Tapping it runs `done`. The field keeps focus unless the action changes it.
   Here `done` calls `blur()` to dismiss the keyboard. When the text in People changes,
   `commitPeople` runs before `done`.
-- The decimal pad has no minus key. For signed amounts, offer a way to change the sign.
+- With `inputmode="decimal"`, the decimal pad has no minus key. For signed amounts, offer a way
+  to change the sign. On iOS, an editable `input type="number"` without `inputmode` requests the
+  decimal pad and adds a minus key above it, unless `min` is zero or more.
 - In a form that saves: `submit=save` on the field (Enter saves; no `form`), `aria-invalid`
   while the text is bad, Save disabled until valid, saying why ([grouped form](grouped-form.md)). Money: [money](money.md); a big result: [numeric readout](numeric-readout.md).

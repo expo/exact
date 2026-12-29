@@ -775,8 +775,8 @@ pub(super) struct Projection {
         any(exact_app_http, exact_app_library, exact_live_queries)
     ))]
     pub(super) retired: Vec<Ticket>,
-    /// The queries that main took and the engine still waits for.
-    #[cfg(all(exact_mac_calls, exact_live_queries))]
+    /// The calls that main took and the engine still waits for.
+    #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
     pub(super) asked: Vec<<CoreEngine as Engine>::Capability>,
     #[cfg(exact_mac_modules)]
     pub(super) modules: modules::Projection,
@@ -1019,10 +1019,10 @@ impl WorkerCore {
         drop(meta);
     }
 
-    /// Tell main which queries the engine stopped waiting for. The loader reports only the
+    /// Tell main which calls the engine stopped waiting for. The loader reports only the
     /// requests of its own.
-    #[cfg(all(exact_mac_calls, exact_live_queries))]
-    pub(super) fn retire_queries(&mut self) {
+    #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
+    pub(super) fn retire_calls(&mut self) {
         let engine = &self.loaded.engine;
         let mut meta = self.meta.0.lock().unwrap();
         let app = &mut meta.appkit;
@@ -1146,7 +1146,7 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
             }
             let app = &mut s.meta.0.lock().unwrap().appkit;
             let calls = std::mem::take(&mut app.calls);
-            #[cfg(exact_live_queries)]
+            #[cfg(any(exact_live_queries, exact_app_library))]
             app.asked.extend(calls.iter().map(|c| c.capability.clone()));
             Ok(calls)
         },

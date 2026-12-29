@@ -129,7 +129,7 @@ class GlyphTextRenderer {
         }
         if (maxX <= minX) return glyphs()
         val thickness = max(1f, round(fontSizePx / 16f))
-        val uy = baseline + max(1.8f * density, fontSizePx * 0.12f)
+        val uy = baseline + inks.underlineAt(max(1.8f * density, fontSizePx * 0.12f), density)
         val sy = baseline - fontSizePx * 0.30f
         canvas.drawInkedLines(inks, minX, maxX, uy, sy, thickness, paint, glyphs)
         val plain = run.decorations and inks.plain

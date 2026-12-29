@@ -548,11 +548,17 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/GroupedLines.swift"),
             include_str!("../swift/DocumentMotion.swift"),
             include_str!("../../../apple/fonts/FaceOptionsStub.swift"),
-            // `Controls.swift` has the same private stub, and one file takes only one.
-            &include_str!("../swift/Applier.swift").replace(
-                "private func applyBoxEdges(_: some NSView, _: UInt32) {}\n",
-                "",
-            ),
+            // `Controls.swift` and `Hover.swift` have the same private stubs, and one file takes
+            // only one of each.
+            &include_str!("../swift/Applier.swift")
+                .replace(
+                    "private func applyBoxEdges(_: some NSView, _: UInt32) {}\n",
+                    "",
+                )
+                .replace(
+                    "private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }\n",
+                    "",
+                ),
             include_str!("../swift/Hover.swift"),
             include_str!("../swift/Placement.swift"),
             include_str!("../swift/ViewRecycling.swift"),

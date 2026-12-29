@@ -183,8 +183,10 @@ fn run<P: Service + Default>(queue: Receiver<Job>, data_dir: &Path, calls: &Arc<
             }
             context
         };
-        let mut call =
-            |context: &Context| module.call(context, &job.operation, json::read(&job.fields));
+        let Job {
+            operation, fields, ..
+        } = job;
+        let mut call = |context: &Context| module.call(context, &operation, json::read(&fields));
         let (reply, result) = if cfg!(target_os = "macos") {
             let slot = Mutex::new(Some(Pending {
                 ticket: job.ticket,

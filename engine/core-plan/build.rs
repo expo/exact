@@ -114,7 +114,7 @@ macro_rules! admission {
                 .filter(|id| face_options || !FACE_OPTIONS.contains(id))
                 .filter(|id| text_limit || *id != StyleId::MaxTextSize)
                 .filter(|id| numerals || *id != StyleId::ContentTransition)
-                .filter(|id| decoration_ink || *id != StyleId::TextDecorationColor)
+                .filter(|id| decoration_ink || !matches!(id, StyleId::TextDecorationColor | StyleId::TextUnderlineOffset))
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
         }
@@ -211,7 +211,7 @@ macro_rules! admission {
                 && (face_options || !matches!($key, "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"))
                 && (text_limit || $key != "style.max_text_size")
                 && (styles.contains(&StyleId::ContentTransition) || $key != "style.content_transition")
-                && (decoration_ink || $key != "style.text_decoration_color")
+                && (decoration_ink || !matches!($key, "style.text_decoration_color" | "style.text_underline_offset"))
                 && (image_nodes || $key != "node.Image")
                 && (vectors && !host_tool || $key != "style.transform")
                 && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.svg_mask"))
@@ -393,6 +393,34 @@ fn main() {
     let mut format: Value = serde_json::from_slice(&fs::read(schema).unwrap()).unwrap();
     assert_eq!(format["formatVersion"], 7);
     let mut out = format!("pub const KERNEL_DIGEST: u64 = {SCHEMA_DIGEST};\n");
+    // The native provider and the test clock both deliver the notification event slice.
+    let notifications = "../../modules/registry/declarations/notifications.json";
+    println!("cargo:rerun-if-changed={notifications}");
+    let package: Value = serde_json::from_slice(&fs::read(notifications).unwrap()).unwrap();
+    let mut emitted = Vec::new();
+    for (name, stream) in package["streams"].as_object().unwrap() {
+        let contract = &stream["contract"];
+        if contract["kind"] != "event" {
+            continue;
+        }
+        let slice = &package["slices"][stream["slice"].as_str().unwrap()];
+        let supports = |host: &str| {
+            package["targetRefusals"][host].is_null() && slice["targetRefusals"][host].is_null()
+        };
+        emitted.push((
+            package["name"].as_str().unwrap(),
+            name,
+            contract["hold"].as_u64().unwrap(),
+            supports("ios"),
+            supports("macos"),
+        ));
+    }
+    writeln!(
+        out,
+        "#[cfg(any(not(exact_core_product), feature = \"app-modules\"))]\n\
+         pub const EMITTED: &[(&str, &str, u32, bool, bool)] = &{emitted:?};"
+    )
+    .unwrap();
     // Only names are needed at admission. The links already carry each column's values.
     let bases: Vec<_> = exact_schema::SCALE.iter().map(|row| row.name).collect();
     writeln!(out, "pub const BASE_LENGTHS: &[&str] = &{bases:?};").unwrap();

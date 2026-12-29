@@ -786,6 +786,21 @@ fn an_edit_of_app_rs_starts_the_same_program_with_the_new_library() {
     );
     runner.reload(&mut inputs).unwrap();
     assert_ne!(running(&runner).1, first.1);
+
+    let still = view.replace("  resource greeting = greeting() as shape string\n", "");
+    let still = still.replace("text greeting", "text \"Still\"");
+    write("app.contract", &still);
+    runner.reload(&mut inputs).unwrap();
+    let library = |runner: &MacosRunner| {
+        let bundle = runner.current_bundle.as_ref().unwrap();
+        bundle.join(app_code::BUNDLED).exists()
+    };
+    fs::remove_file(app.path().join("app.rs")).unwrap();
+    runner.reload(&mut inputs).unwrap();
+    assert!(!library(&runner));
+    write("app.rs", &code("\"third\""));
+    runner.reload(&mut inputs).unwrap();
+    assert!(library(&runner));
 }
 
 #[test]
