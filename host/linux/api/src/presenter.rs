@@ -137,6 +137,17 @@ pub(super) fn commands(plan: &Plan) -> Commands {
     found
 }
 
+/// Linux can answer a geometry request from the measured rows alone.
+pub(super) fn list_geometry(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .filter(|r| plan.str(r.source) == "exactGeometry")
+        .all(|row| {
+            plan.type_(row.ty).fields.len == 1
+                && exact_core_plan::visible_rows(plan, &row).is_some()
+        })
+}
+
 /// Whether the window itself supplies each source. A surface's record is one of them where
 /// `surfaces` draw its canvases.
 pub(super) fn viewport_only(plan: &Plan, surfaces: bool) -> bool {
@@ -201,7 +212,8 @@ pub fn module_commands(app: &App, plan: &Plan) -> bool {
             && !super::providers::reminders(plan)
             && !commands(plan).open_window
             && (interactions(plan, false).collection_commands
-                || sources.any(|name| matches!(name, "exactPage" | "exactViewport")));
+                || sources
+                    .any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")));
     }
     let _ = (app, plan);
     false
@@ -742,7 +754,7 @@ impl App {
             other_commands,
             ..
         } = interactions(plan, false);
-        let window = collection_commands
+        let mut window = collection_commands
             || other_commands
             || self.workspace.is_some()
             || pointed_menus(plan);
@@ -752,6 +764,7 @@ impl App {
         for source in plan.sources.iter() {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
+                "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
                 "exactSurface" if self.surfaces.is_some() => {}
                 _ => self_contained = false,

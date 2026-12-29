@@ -114,3 +114,18 @@ fn a_page_of_text_follows_the_languages_in_order() {
     let mut display = placed_plan(plan, || SYSTEM.with_borrow(|p| Ok(p.clone().unwrap())));
     assert_eq!(said(&read(&mut display)), "Hallo, Exact");
 }
+
+#[test]
+fn visible_keys_follow_the_wheel_in_the_standard_window() {
+    let source = include_str!("../../../../apps/apple-list/visible.contract")
+        .replace(" listStyle=\"none\"", "");
+    let mut window = open(&source);
+    show(&mut window);
+    let keys = |window: &Display<Standard>| window.host.text("keys").unwrap();
+    assert_eq!(keys(&window), "w0 w1 w2");
+    let [x, y, ..] = bounds(&window, "words");
+    for (delta, expected) in [(20., "w0 w1 w2"), (1., "w1 w2"), (-1., "w0 w1 w2")] {
+        send(&mut window, Input::Wheel(x + 8, y + 8, delta));
+        assert_eq!(keys(&window), expected);
+    }
+}
