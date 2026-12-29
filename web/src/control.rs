@@ -14,7 +14,7 @@ pub(crate) mod large_presses;
 mod needs;
 use crate::events::Template;
 use needs::editable;
-pub(crate) use needs::{needs, readonly_diagnostic, Needs};
+pub(crate) use needs::{needs, readonly_diagnostic, tracks_composition, Needs};
 #[path = "control/adopt.rs"]
 mod adopt;
 #[path = "control/doors.rs"]
@@ -464,13 +464,18 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
                 continuing,
             ));
         }
-        page.activation
+        std::sync::Arc::make_mut(&mut page.activation)
             .insert_str(crate::expr::SCRIPT_START.len(), &activation);
     } else if crate::projection::nodes::controlled(plan) {
         return Err("Controlled inputs need a row writer; restore the control hooks".into());
     }
     page.shift_activation_view(page.row_helpers.len());
-    crate::projection::nodes::insert_helpers(&mut page.activation, &page.row_helpers)?;
+    if !page.row_helpers.is_empty() {
+        crate::projection::nodes::insert_helpers(
+            std::sync::Arc::make_mut(&mut page.activation),
+            &page.row_helpers,
+        )?;
+    }
     Ok(())
 }
 

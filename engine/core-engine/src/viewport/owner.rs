@@ -144,7 +144,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Whether an action can ask at any time what a scroller shows, so that the host reports
     /// each movement.
     pub(crate) fn reads_offsets(&self) -> bool {
-        self.reads_scroll_metrics() || self.reads_points()
+        self.reads_scroll_metrics() || self.reads_places()
+    }
+
+    /// Whether an action can ask where an element is in the window, of a host that says what
+    /// it moves itself, or what is under a point.
+    pub fn reads_places(&self) -> bool {
+        cfg!(feature = "placed-boxes") && self.admitted.used().contains_key("stdlib.frame")
+            || self.reads_points()
     }
 
     /// Whether an action can ask what is under a point, or under the pointer.

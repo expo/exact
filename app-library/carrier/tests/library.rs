@@ -30,8 +30,8 @@ use std::{
 const LONG: Duration = Duration::from_secs(10);
 
 fn libraries() -> [(&'static str, Library); 2] {
-    let rust = unsafe { Library::new(exact_library_notes_rust()) };
-    let c = unsafe { Library::new(exact_library_notes_c()) };
+    let rust = unsafe { Library::new(exact_library_notes_rust(&abi::Platform::NONE)) };
+    let c = unsafe { Library::new(exact_library_notes_c(&abi::Platform::NONE)) };
     [("Rust", rust.unwrap()), ("C", c.unwrap())]
 }
 
@@ -222,6 +222,8 @@ fn the_header_and_the_rust_types_agree() {
         offset_of!(abi::Library, turn),
         offset_of!(abi::Library, release),
         offset_of!(abi::Library, close),
+        size_of::<abi::Platform>(),
+        offset_of!(abi::Platform, class_loader),
         abi::limit::RECORDS,
         abi::limit::BYTES,
     ];
@@ -493,7 +495,7 @@ impl App for Careless {
     fn call(
         self: Rc<Self>,
         source: &str,
-        _: Vec<exact_app::Value>,
+        args: Vec<exact_app::Value>,
         tables: Vec<exact_app::Table>,
     ) -> Answering {
         let source = source.to_owned();
@@ -540,6 +542,13 @@ impl App for Careless {
                     number(0)
                 }
                 "large" => Ok(exact_app::Value::Text("x".repeat(abi::limit::BYTES))),
+                "as large as a batch" => {
+                    let Some(exact_app::Value::Number(less)) = args.first() else {
+                        unreachable!("the test passes a number")
+                    };
+                    let text = "x".repeat(abi::limit::BYTES - *less as usize);
+                    Ok(exact_app::Value::Text(text))
+                }
                 "large post" => {
                     let body = vec![0; abi::limit::BYTES];
                     let sent = http::post("https://notes.test/", body).send().await;
@@ -601,6 +610,19 @@ impl Drop for Careless {
             *READ_AT_CLOSE.lock().unwrap() = Some(read.is_ok());
         }
     }
+}
+
+/// A batch has some bytes of its own around its one answer.
+#[test]
+fn an_answer_that_no_batch_can_hold_fails_at_every_size() {
+    let session = careless();
+    let answers =
+        (80..112).map(|less| session.ask("as large as a batch", vec![Value::Number(less.into())]));
+    let sent = answers
+        .map(|answer| value(&answer).is_ok())
+        .collect::<Vec<_>>();
+    assert!(!sent[0] && sent[31] && sent.is_sorted(), "{sent:?}");
+    session.carrier.close();
 }
 
 fn careless() -> Session {
@@ -875,7 +897,7 @@ fn a_dropped_call_gets_no_answer_and_stops_its_request() {
 
 #[test]
 fn work_that_is_not_allowed_ends_the_library_before_any_of_it_happens() {
-    let c = unsafe { Library::new(exact_library_notes_c()) }.unwrap();
+    let c = unsafe { Library::new(exact_library_notes_c(&abi::Platform::NONE)) }.unwrap();
     for how in 0..=7 {
         let session = Session::new(c.clone());
         let failed = session.get("misbehave", vec![Value::Number(f64::from(how))]);

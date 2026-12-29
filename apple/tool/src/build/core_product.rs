@@ -263,6 +263,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.select_vector_features(plan);
+        self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
@@ -279,6 +280,7 @@ impl Selected {
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
+        self.config.uikit.route_motion = exact_core_plan::page_motion::has_page_motion(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
         self.config.uikit.button_metrics =
@@ -411,6 +413,8 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
+        self.config.load_sizes =
+            self.links_every_reader(resident) || exact_core_plan::load_sizes(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);

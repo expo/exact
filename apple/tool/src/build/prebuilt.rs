@@ -9,6 +9,10 @@ use std::time::Instant;
 
 include!("../../../link_table.rs");
 
+pub(super) fn route_motion(canvas: bool, reloadable: bool, blocks: bool) -> bool {
+    !canvas && (reloadable || blocks)
+}
+
 /// Every row, reading accessibility through scene receipts; a host that may open a list
 /// (`lists`) pairs its rows, and one that cannot links no list row.
 pub(super) fn links(lists: bool) -> (String, String) {
@@ -204,6 +208,10 @@ impl Recipe {
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
+            (
+                route_motion(canvas, shared, app.route_motion),
+                "exact_route_motion",
+            ),
             (
                 shared || app.accessibility_actions,
                 "exact_accessibility_actions",
@@ -822,7 +830,7 @@ pub(super) fn stamp_with<'a>(
     if app.join("assets").is_dir() {
         resident::copy(&app.join("assets"), &bundle.join("assets"))?;
         manifest.omit_assets(app, "ios", &bundle, &plan)?;
-        exact_apple_stamp::stamp::bake_svg_images(&bundle, &map)
+        exact_apple_stamp::stamp::bake_svg_images(&bundle, &plan, &map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
     steps.push(step(

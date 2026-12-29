@@ -165,7 +165,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Run the root's action for an event of a package, and return the slots it wrote.
-    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    #[cfg(any(
+        feature = "app-modules",
+        not(any(exact_core_product, exact_core_no_std))
+    ))]
     pub fn module_event_at(
         &mut self,
         id: ActionsId,

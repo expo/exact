@@ -120,7 +120,8 @@ final class UNUserNotificationCenter: NSObject, @unchecked Sendable {
     prompts += 1
     return true
   }
-  func add(_ request: UNNotificationRequest) async throws {}
+  var posted: UNNotificationRequest?
+  func add(_ request: UNNotificationRequest) async throws { posted = request }
   func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
   func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {}
 }

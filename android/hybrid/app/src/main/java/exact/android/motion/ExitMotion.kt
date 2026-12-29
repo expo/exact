@@ -64,6 +64,9 @@ internal class ExitMotion {
     var sheet: ((SceneNode) -> ExactCanvasView?)? = null
     val running get() = leaving.isNotEmpty()
 
+    /** Whether an element that has gone still plays its exit, though the window may show no frames. */
+    fun plays(id: Int) = ValueAnimator.areAnimatorsEnabled() && leaving.any { it.id == id && show(it) }
+
     /** Take the pictures while the elements are still in the scene. */
     fun read(scene: SceneState, buf: ByteBuffer) {
         val count = buf.int

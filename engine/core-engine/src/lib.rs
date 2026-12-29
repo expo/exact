@@ -34,6 +34,8 @@ pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::Capability;
+#[cfg(feature = "clipboard-order")]
+pub use data::ClipboardWrite;
 pub use exact_core_plan::Picture;
 
 /// The source declared by the live owner of a one-shot HTTP capability.
@@ -144,6 +146,11 @@ mod origin_hooks;
     any(exact_point_reads, not(exact_core_product))
 ))]
 mod point_reads;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(exact_point_reads, not(exact_core_product))
+))]
+pub use state::ShownLayer;
 mod publication;
 mod publish;
 #[cfg(all(
@@ -189,6 +196,7 @@ pub use reorder::{ListAnchor, ListDestination, ReorderPart};
     exact_orientationlock,
     exact_wakelock,
     exact_window_requests,
+    exact_point_reads,
     feature = "development"
 ))]
 mod screen;
