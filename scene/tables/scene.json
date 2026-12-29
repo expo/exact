@@ -4118,7 +4118,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Android builds with descriptions publish aria-description. Other native builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. UIKit builds with pointer titles and AppKit builds with descriptions publish title followed by a NUL and the description when present. Android builds with descriptions publish aria-description. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [

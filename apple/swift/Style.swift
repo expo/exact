@@ -231,6 +231,9 @@ private func sceneHitChild(
   guard let p = boxPoint(child, point, view) else { return nil }
   guard leafClipContains(child, p) else { return nil }
   if !mayHit(child, p, event) { return nil }
+  if !child.isUserInteractionEnabled && titleHit(child, p, event) && cssCanReceive(child) {
+    return child
+  }
   guard
     let target = contextLabel(child, p, event)
       ?? (takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event)),
@@ -345,6 +348,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
       if view is SceneBox || view is UILabel, ignoresTouch(node) { return nil }
     }
   #endif
+  if inside && !clipped && titleHit(view, point, event) { return hitSelf() }
   if isInlineLabel(view) { return hoverHit(view, point, event) }
   if let box = view as? SceneBox, let node = box.host?.snapshot?.node(UInt32(box.tag)) {
     return ignoresTouch(node) ? nil : hitSelf()
@@ -1211,6 +1215,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
   false
 }
 @inline(__always) private func takesKeyFocus(_: some UIView) -> Bool { false }
+@inline(__always) private func titleHit(_: some UIView, _: CGPoint, _: UIEvent?) -> Bool { false }
 @inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {
   nil
 }

@@ -671,6 +671,7 @@ final class SessionView: UIView {
   }
   override func layoutSubviews() {
     super.layoutSubviews()
+    installPointerTips(self)
     #if APPEARANCE
       if needsAppearanceRefresh {
         needsAppearanceRefresh = false
@@ -1084,6 +1085,7 @@ private func loadDeliveryPlan(_: some UIView) -> Data? { nil }
 
 /// `Moments.swift` has the functions of this kind for what an app links.
 private func closeLinkedHosts(_: some UIView) {}
+@inline(__always) private func installPointerTips(_: some UIView) {}
 
 private func closeAuthHost(_: some UIView) {}
 

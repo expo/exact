@@ -1,0 +1,13 @@
+component Calendar:
+  state details = false
+  action openDay:
+    details = true
+  view:
+    scroll width="100%" height=320:
+      column padding=80 height=720 flex-shrink=0:
+        row:
+          button "12" width=48 height=48 title="Tuesday, 12 May · 18 minutes" press=openDay testId="active" aria-description="Opens details" -exact-input-labels=["May 12"]
+          text "13" width=48 height=48 title="Wednesday, 13 May · No activity" testId="empty"
+          box width=48 height=48 title=(details ? "" : "Thursday") testId="next" background-color="AccentColor"
+        if details:
+          text "Details" testId="details"

@@ -531,7 +531,9 @@ fn build_at(
             || reloadable
             || hooks.needs_native_hints(&plan)
             || own.config.uikit.hatches
-            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+            || (dedicated
+                && !own.is_core()
+                && (shortcuts || own.config.button_hints || own.config.uikit.pointer_titles));
         sources.swift(flags.nav_chrome, "swift/Chrome");
         let bar_select = hooks.select_control && (reloadable || header_controls.select);
         sources.swift(flags.nav_chrome && bar_select, "controls/BarSelect");

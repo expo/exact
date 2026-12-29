@@ -297,7 +297,8 @@ fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
 #[test]
 fn described_controls_select_the_hint_publisher() {
     for (element, enabled) in [
-        (r#"button "Share" title="Send""#, false),
+        (r#"button "Share""#, false),
+        (r#"button "Share" title="Send""#, true),
         (r#"button "Share" aria-description="Send""#, true),
         (
             r#"input aria-label="Name" aria-description="Full name""#,
@@ -331,6 +332,10 @@ fn described_controls_select_the_hint_publisher() {
         for catalogue in ["rust", "rust-native", "rust-admission"] {
             let archive = own.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), true);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_pointer_titles")),
+                element.contains("title=")
+            );
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_advisory")),
                 enabled,

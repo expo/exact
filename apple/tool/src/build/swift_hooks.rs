@@ -432,6 +432,7 @@ pub(super) struct SwiftHooks {
     pub icon_items: bool,
     pub local_collection: bool,
     pub button_hints: bool,
+    pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
     pub accessibility_actions: bool,
@@ -458,6 +459,7 @@ pub(super) struct SwiftHooks {
     pub field_atom_checks: bool,
     pub atom_press_checks: bool,
     pub run_checks: bool,
+    pub tip_checks: bool,
     pub fit_checks: bool,
     pub leaving_checks: bool,
     pub language_checks: bool,
@@ -794,6 +796,7 @@ impl SwiftHooks {
             field_atom_checks, "field-atoms", "FieldAtomChecks";
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
+            tip_checks, "pointer-tips", "TipChecks";
             fit_checks, "fitting", "FitChecks";
             leaving_checks, "leaving", "LeavingChecks";
             language_checks, "languages", "LanguageChecks";
@@ -1136,10 +1139,13 @@ struct HistoryPop {
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
             self.accessibility, "retireAccess(_ id: UInt32)";
             self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" =>
-                swift(self.access_options, "accessAdvice(scene, id).hint", r"
+                swift(self.access_options, "accessAdvice(scene, id).hint", swift(self.pointer_titles, r"
+    let row = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
+    return spokenHint(row[...])
+  ", r"
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint
-  "), "nil";
+  ")), "nil";
             self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" =>
                 swift(self.access_options, "applyAccessAdvice(view, node, scene)", r"
     if node.kind != SceneKind.nativeview.rawValue {

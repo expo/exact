@@ -149,7 +149,9 @@ impl swift_hooks::SwiftHooks {
         required: bool,
         sources: &mut Vec<PathBuf>,
     ) -> bool {
+        sources.swift(self.pointer_titles, "tooltips/PointerTips");
         let enabled = required
+            || self.pointer_titles
             || self.apple_backdrop
             || self.colour_scopes
             || self.file_drops
