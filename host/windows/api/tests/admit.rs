@@ -42,6 +42,24 @@ fn hello() -> (exact_windows_api::App, Plan) {
     (describe(&root, false).unwrap(), plan)
 }
 
+/// `exact check windows` compiles first, and refuses the path of a request that Windows makes.
+#[test]
+fn a_request_of_the_web_page_keeps_its_path() {
+    let p = plan(
+        r#"type Page = { platform: string }
+source items() -> string:
+  origin serving
+  url "/items"
+component App:
+  resource page = exactPage() as shape Page
+  resource value = items() when page.platform == "web" as shape string else empty()
+  view:
+    text value
+"#,
+    );
+    assert_eq!(refused(&p), "");
+}
+
 #[test]
 fn a_grading_button_keeps_its_two_captions() {
     let p = plan(

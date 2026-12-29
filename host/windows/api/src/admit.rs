@@ -1396,6 +1396,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
+        // The compiler accepts this address only for a request that this host never makes.
+        if plan.str(request.origin) == Plan::SERVING_ORIGIN {
+            continue;
+        }
         if exact_linux_api::socket_message(&app.streams, plan, &request) {
             continue;
         }
@@ -1409,10 +1413,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             ("POST" | "PATCH", "" | "json") => headers,
             _ => false,
         };
-        if !sent
-            || plan.str(request.origin) == Plan::SERVING_ORIGIN
-            || !exact_linux_api::declared_url(&app.streams, plan, &request)
-        {
+        if !sent || !exact_linux_api::declared_url(&app.streams, plan, &request) {
             if let Some(why) = exact_linux_api::invalid_socket_url(url) {
                 report.refuse(format!("Windows cannot open `{url}`. {why}"), None);
                 continue;

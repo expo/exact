@@ -166,6 +166,10 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
                 ));
             }
         }
+        // The compiler accepts this address only for a request that this host never makes.
+        if plan.str(read.origin) == Plan::SERVING_ORIGIN && sources.insert(read.source.0 as usize) {
+            continue;
+        }
         // The connection carries the message, so it has no address of its own.
         let message = socket_message(&app.streams, plan, &read);
         let headers = request_headers(plan, &read);
@@ -182,7 +186,6 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         };
         if !valid
             || !sources.insert(read.source.0 as usize)
-            || plan.str(read.origin) == Plan::SERVING_ORIGIN
             || !(message || declared_url(&app.streams, plan, &read))
         {
             if let Some(why) = invalid_socket_url(plan.str(read.url)) {
@@ -243,6 +246,29 @@ component App:
             let refusal = check(lines).unwrap_err();
             assert!(refusal.contains("`preview`"), "{lines}: {refusal}");
         }
+    }
+
+    /// `exact check linux` compiles first, and refuses the path of a request that Linux makes.
+    #[test]
+    fn a_request_of_the_web_page_keeps_its_path() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.client","name":"Client","dev":true}"#)
+                .unwrap();
+        let mut plan = contract::compile(
+            r#"type Page = { platform: string }
+source items() -> string:
+  origin serving
+  url "/items"
+component App:
+  resource page = exactPage() as shape Page
+  resource value = items() when page.platform == "web" as shape string else empty()
+  view:
+    text value
+"#,
+        )
+        .unwrap();
+        plan.app_id.clone_from(&app.id);
+        assert_eq!(network(&app, &plan), Ok(()));
     }
 
     #[test]
