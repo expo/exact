@@ -620,10 +620,13 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = view.companion.node(id);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if snapshot.display_none(id)
-        || navigation.covered(snapshot, id)
-        || (!top_root && (dialog || menu))
-    {
+    // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
+    let hidden = if top_root {
+        navigation.covered(snapshot, id)
+    } else {
+        navigation.hidden.contains(&id)
+    };
+    if snapshot.display_none(id) || hidden || (!top_root && (dialog || menu)) {
         return;
     }
     out.visited += 1;
