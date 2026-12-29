@@ -490,7 +490,11 @@ fn prepare_value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<ValueBinding, String> {
-    if scope.direct_rows || !is_dynamic(plan, code) || scope.component_def.is_some() {
+    if value.is_empty()
+        || scope.direct_rows
+        || !is_dynamic(plan, code)
+        || scope.component_def.is_some()
+    {
         return Ok(ValueBinding::plain(value));
     }
     let value = if census.development {

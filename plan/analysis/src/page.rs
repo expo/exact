@@ -16,7 +16,6 @@ pub fn skips_with_file_sharing(
     host: &str,
     files: bool,
 ) -> bool {
-    use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
     let op = &ops[at];
     let skipped = match op.op {
         Opcode::Command => {
@@ -26,9 +25,18 @@ pub fn skips_with_file_sharing(
         Opcode::Send => plan.str(StrId(op.args[1] as u32)) == exact_plan::SHARE_SEND,
         _ => false,
     };
-    if !skipped {
-        return false;
-    }
+    skipped && excluded_by_page(plan, ops, at, host, files)
+}
+
+/// Whether a test of a known page field excludes this instruction on the target.
+pub fn excluded_by_page(
+    plan: &Plan,
+    ops: &[Instruction],
+    at: usize,
+    host: &str,
+    files: bool,
+) -> bool {
+    use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
     let field = |page: &Instruction, field: &Instruction| {
         let row = (page.op == LoadResource && field.op == Field)
             .then(|| &plan.resources[page.args[0] as usize])

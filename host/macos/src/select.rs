@@ -440,7 +440,7 @@ selection_flags! {
         show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
         system_scheme: true derived(base.screen_reader || base.fullscreen || base.color_scheme
             || base.reduced_motion || base.reduced_transparency || base.contrast
-            || base.color_differentiation || base.show_borders),
+            || base.color_differentiation || base.show_borders || !config.window.traffic_lights),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         access_details: true from exact_core_plan::access_details(plan),
@@ -462,6 +462,7 @@ selection_flags! {
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,
         hidden_title: true => "macosHasHiddenTitle" from config.window.hidden_title,
+        hide_buttons: true => "macosCanHideButtons" from !config.window.traffic_lights,
         window_background: true => "macosHasWindowBackground" from config.window.background.is_some(),
         accessory: true from config.accessory,
         automatic_activation: true from config.automatic_activation,
