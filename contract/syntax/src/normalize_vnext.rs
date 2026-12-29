@@ -65,6 +65,7 @@ pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
 
 fn normalize(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
     normalize_syntax(file, whole)?;
+    crate::inline::routes::resolve_split_defaults(file)?;
     crate::inline::visit_visible::declare(file);
     Ok(())
 }

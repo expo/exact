@@ -171,6 +171,43 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   }, engines);
 
+  regressionTest('split-default', 800, 'shows the default child without a visit', async (page, url) => {
+    const row = page.getByRole('link', { name: 'All Decks' });
+    const title = page.getByRole('heading', { name: 'All Decks' });
+    const deck = page.getByText('One deck');
+    await page.goto(url.href);
+    await frames(page);
+    assert.equal(await row.getAttribute('aria-current'), 'page');
+    assert.ok(await title.isVisible());
+    assert.equal(await page.locator('[data-exact-visit]').count(), 1);
+    await page.getByRole('link', { name: 'Open deck' }).click();
+    await deck.waitFor();
+    assert.equal(new URL(page.url()).pathname, '/deck');
+    assert.equal(await title.count(), 0);
+    await resizeAndPaint(page, 500);
+    assert.ok(await deck.isVisible());
+    await resizeAndPaint(page, 800);
+    assert.ok(await deck.isVisible());
+    assert.equal(await row.getAttribute('aria-current'), 'false');
+    await resizeAndPaint(page, 500);
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.ok(await row.isVisible());
+    assert.equal(await title.count(), 0);
+    await row.click();
+    await title.waitFor();
+    assert.equal(new URL(page.url()).pathname, '/all');
+    await backAndPaint(page);
+    assert.equal(await title.count(), 0);
+    await resizeAndPaint(page, 800);
+    assert.ok(await title.isVisible());
+    await page.goto(new URL('/deck', url).href);
+    await frames(page);
+    assert.ok(await deck.isVisible());
+    assert.equal(await row.getAttribute('aria-current'), 'false');
+    assert.equal(await title.count(), 0);
+  }, engines);
+
   regressionTest('split-reader', 699, 'reads splitCollapsed from the outlet', async (page, url) => {
     const list = page.getByRole('button', { name: 'Book list' });
     const check = async wide => {

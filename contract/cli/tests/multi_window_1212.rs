@@ -1312,3 +1312,59 @@ component App:
         "route-guard-cycle"
     );
 }
+
+#[test]
+fn split_default_names_an_unconditional_child() {
+    let source = r#"
+routes nav:
+  library "/" split Library width=240 minWidth=600 default=all:
+    all "/all" Decks
+    deck "/deck" Deck
+  notfound Missing
+component App:
+  view:
+    main position="relative":
+      outlet
+component Library:
+  derive selected = top(nav).name == "all" || (top(nav).name == "library" && !splitCollapsed(nav, "library"))
+  view:
+    link "All Decks" href="/all" aria-current=(selected ? "page" : "false")
+component Decks:
+  view:
+    column:
+      header:
+        text "All Decks" role="heading" aria-level=1
+        link "Open deck" href="/deck"
+component Deck:
+  view:
+    text "One deck"
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for target in ["ios", "macos", "web"] {
+        contract::check_plan_target(&plan, target, Some(&map), path).unwrap();
+    }
+    for (from, to) in [
+        ("default=all", "default=unknown"),
+        ("outlet", "text \"No outlet\""),
+        (
+            "Decks\n",
+            "Decks:\n      when false else redirect library\n",
+        ),
+        ("default=all", "default=all empty=Decks"),
+        ("split Library", "Library"),
+        ("/all", "/all/:id"),
+        ("all\" Decks", "all\" modal Decks"),
+    ] {
+        let error = contract::compile(&source.replace(from, to))
+            .err()
+            .expect(to);
+        assert_eq!(error.id, "route-split-field", "{to}: {error:?}");
+        assert!(error.message.contains("default="));
+    }
+}

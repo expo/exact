@@ -189,6 +189,7 @@ fn declared_split_regression_publication() {
             .replace("split Two width=240 minWidth=600 minPane=200 maxPane=400", "split Two width=220 minWidth=480")
             .replace("width=640", "width=(nav.tab == \"one\" ? 640 : 492)"),
         "empty-tabs" => EMPTY_TABS.to_owned(),
+        "split-default" => SPLIT_DEFAULT.to_owned(),
         "split-reader" => READER.to_owned(),
         "split-empty-reader" => READER
             .replace("empty=Books", "empty=Nothing")
@@ -378,6 +379,37 @@ fn fixture(directory: &Path, name: &str, source: &str) {
         publish(&app, development);
     }
 }
+
+const SPLIT_DEFAULT: &str = r#"routes nav:
+  library "/" split Library width=240 minWidth=600 default=all render=build:
+    all "/all" Decks render=build
+    deck "/deck" Deck render=build
+  notfound Missing
+component App:
+  view:
+    main height=480 position="relative":
+      outlet
+component Library:
+  derive selected = top(nav).name == "all" || (top(nav).name == "library" && !splitCollapsed(nav, "library"))
+  view:
+    column position="absolute" inset=0:
+      link "All Decks" href="/all" aria-current=(selected ? "page" : "false")
+component Decks:
+  view:
+    column:
+      header:
+        text "All Decks" role="heading" aria-level=1
+        link "Open deck" href="/deck"
+component Deck:
+  view:
+    column position="absolute" inset=0:
+      text "One deck"
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
 
 const REVISIT: &str = r#"routes nav:
   home "/" split Home width=320 minWidth=600 minPane=200 maxPane=600 empty=Nothing render=build:

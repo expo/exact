@@ -433,6 +433,56 @@ fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
     }
 }
 
+/// A default shows the child's view without creating a visit. Resolve it
+/// before checking the component and projecting the outlet on each host.
+pub(crate) fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
+    let (Some(routes), Some(root)) = (&mut file.routes, file.components.first()) else {
+        return Ok(());
+    };
+    for parent in 0..routes.rows.len() {
+        let row = &routes.rows[parent];
+        let Some(index) = row.fields.iter().position(|f| f.name == "default") else {
+            continue;
+        };
+        let field = &row.fields[index];
+        let refuse = |reason: &str| SyntaxError {
+            id: "route-split-field",
+            message: format!("`default=` on route `{}` {reason}", row.name),
+            span: field.span,
+        };
+        if !row.split || !has_outlet(&root.view) {
+            return Err(refuse(
+                "requires a split with an `outlet`. Add both or remove the field.",
+            ));
+        }
+        if row.fields.iter().any(|f| f.name == "empty") {
+            return Err(refuse(
+                "already supplies the detail. Remove `empty=` or `default=`.",
+            ));
+        }
+        let child = routes.rows.iter().find(|r| {
+            r.parent == Some(parent)
+                && matches!(&field.value, Expr::Ident(name, _) if name == &r.name)
+        });
+        let Some(component) = child
+            .filter(|r| {
+                !r.split
+                    && r.guard.is_none()
+                    && r.presentation.is_none()
+                    && !r.pattern.split('/').any(|part| part.starts_with(':'))
+                    && r.query_params.is_empty()
+            })
+            .and_then(|r| r.component.clone())
+        else {
+            return Err(refuse("must name a direct child page with a component. Choose a page without parameters, a guard, a split or a presentation."));
+        };
+        let field = &mut routes.rows[parent].fields[index];
+        field.name = "empty".into();
+        field.value = Expr::Ident(component, field.span);
+    }
+    Ok(())
+}
+
 fn build_split_empty_nodes(
     routes: &RoutesDecl,
     tabbed: bool,
