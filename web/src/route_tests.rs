@@ -786,6 +786,39 @@ fn scripted_documents_carry_the_paint_of_controls_shown_later() {
     assert_eq!(html.matches("[data-exact-control=").count(), 2, "{html}");
 }
 
+/// Buttons that the script creates later print the numbers that the page's rules name. Two that look
+/// alike share one, but a button that gives a child a look keeps its own, or its child would lose it.
+#[test]
+fn scripted_controls_share_a_number_unless_a_child_names_them() {
+    let mut source = String::from(
+        "component App:\n  state open = false\n  action show:\n    open = !open\n  view:\n    column:\n      button \"Show\" press=show\n      if open:\n",
+    );
+    for child in ["            #name:\n              color=\"#ff0000\"\n", ""] {
+        for name in ["One", "Two"] {
+            source.push_str(&format!(
+                "        button press=show appearance=\"none\":\n          :hover:\n            background-color=\"#eeeeee\"\n{child}          text \"{name}\" id=\"name\"\n"
+            ));
+        }
+    }
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let buttons: Vec<_> = html
+        .split("type:\"button\",'data-exact-control':'")
+        .skip(1)
+        .map(|rest| rest.split_once('\'').unwrap().0)
+        .collect();
+    let [first, second, plain, same] = buttons[..] else {
+        panic!("{buttons:?}: {html}");
+    };
+    assert_ne!(first, second);
+    assert_eq!(plain, same);
+    for number in buttons {
+        assert!(html.contains(&format!(r#"[data-exact-control="{number}"]"#)));
+    }
+}
+
 #[test]
 fn seeded_read_only_window_link_needs_no_command_queue() {
     let compiled = contract::compile(
