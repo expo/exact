@@ -981,8 +981,9 @@ component App:
     registry.check_session_bytes(&plan.encode()).unwrap();
 }
 
-/// The system hands an app URLs only in schemes it registers, cold (the first open) and warm.
-/// Each opens its location: a triple slash, an authority read as the first segment, any case.
+/// The system hands an app URLs in schemes it registers and its web addresses, cold (the first
+/// open) and warm. Each opens its location: a triple slash, an authority read as the first
+/// segment, any case.
 #[test]
 fn a_url_in_a_registered_scheme_opens_its_location_cold_and_warm() {
     let source = include_str!("../../apps/web-fixture/routes/app.contract");
@@ -999,11 +1000,13 @@ fn a_url_in_a_registered_scheme_opens_its_location_cold_and_warm() {
         assert!(s.open(url), "{url}: {}", s.error);
         assert_eq!(s.engine().unwrap().url(), location, "{url}");
     }
-    // A web URL is not one the system hands an app by scheme; it stays as it is and is refused.
-    let web = "https://routes.example/items/3";
+    // The host is no part of a web address's location, and other sites add parameters to one.
+    let web = "https://routes.example/items/3?utm_source=mail";
     assert_eq!(strip_app_scheme(web), web);
-    assert!(!s.open(web));
-    assert_eq!(s.engine().unwrap().url(), "/people/ada");
+    assert!(s.open(web), "{}", s.error);
+    assert_eq!(s.engine().unwrap().url(), "/items/3");
+    assert!(!s.open("lab://items/4?utm_source=mail"));
+    assert_eq!(s.engine().unwrap().url(), "/items/3");
 }
 
 #[test]

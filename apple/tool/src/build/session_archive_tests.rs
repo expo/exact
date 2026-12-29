@@ -223,6 +223,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shared_labels: false,
             suggestions: false,
             inset_clip: false,
+            button_subtitles: false,
             text_size_limit: false,
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,

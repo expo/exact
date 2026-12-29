@@ -356,10 +356,14 @@ private final class GlassHost {
   }
 }
 
+@MainActor func materialBackdropLayer(_ host: SessionView, _ id: UInt32) -> CALayer? {
+  host.glassHost?.entries[id]?.layer
+}
+
 extension SessionView {
   private static let glassToken = NSObject()
   private static let glassKey = UnsafeRawPointer(Unmanaged.passUnretained(glassToken).toOpaque())
-  private var glassHost: GlassHost? {
+  fileprivate var glassHost: GlassHost? {
     get { objc_getAssociatedObject(self, Self.glassKey) as? GlassHost }
     set {
       objc_setAssociatedObject(self, Self.glassKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

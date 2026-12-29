@@ -1335,10 +1335,44 @@ type Reading = {{ {shape} }}
 
 #[test]
 fn size_classes_follow_only_the_measured_view() {
-    let plan = compile(
+    check_view_traits(
+        "horizontalSizeClass: string?, verticalSizeClass: string?",
+        r#"`${t.horizontalSizeClass ?? "-"} ${t.verticalSizeClass ?? "-"}`"#,
+        "resource.exactGeometry.sizeClasses",
+        256,
+        [
+            (0x2100, "compact regular"),
+            (0x1200, "regular compact"),
+            (0x2000, "- regular"),
+        ],
+        "- -",
+    );
+}
+
+#[test]
+fn accessory_environment_follows_only_the_measured_view() {
+    check_view_traits(
+        "tabAccessoryEnvironment: string?",
+        r#"t.tabAccessoryEnvironment ?? "-""#,
+        "resource.exactGeometry.tabAccessoryEnvironment",
+        512,
+        [(0x4000, "regular"), (0x8000, "inline"), (0x4000, "regular")],
+        "-",
+    );
+}
+
+fn check_view_traits(
+    fields: &str,
+    label: &str,
+    key: &str,
+    mask: u16,
+    states: [(u16, &str); 3],
+    absent: &str,
+) {
+    let plan = compile(&format!(
         r#"
-type Traits = { horizontalSizeClass: string?, verticalSizeClass: string? }
-fn classes(t: Traits) -> string = `${t.horizontalSizeClass ?? "-"} ${t.verticalSizeClass ?? "-"}`
+type Traits = {{ {fields} }}
+fn classes(t: Traits) -> string = {label}
 component App
   resource a = exactGeometry("left") as shape Traits
   resource b = exactGeometry("right") as shape Traits
@@ -1348,8 +1382,8 @@ component App
         text classes(a) testId="first"
       column id="right" testId="right"
         text classes(b) testId="second"
-"#,
-    );
+"#
+    ));
     let sample = sample_at(402., 874.);
     let mut inputs = host(sample.viewport());
     inputs.column = exact_core_plan::StyleColumn::Ios;
@@ -1357,9 +1391,7 @@ component App
     use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, Gtk};
     for target in [AndroidCanvas, AppKit, Gtk] {
         let admission = links.admit_on(target, &plan, |_, _| {}).unwrap();
-        assert!(admission
-            .missing
-            .contains_key("resource.exactGeometry.sizeClasses"));
+        assert!(admission.missing.contains_key(key));
     }
     links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
     let mut engine = CoreEngine::selected(&plan, 1, inputs, links).unwrap();
@@ -1371,13 +1403,13 @@ component App
     let right = mounted(&mut engine, &scene, "right");
     let mut cursor = 0;
     let asked: Vec<_> = std::iter::from_fn(|| engine.next_view_geometry(&mut cursor)).collect();
-    assert_eq!(asked, [(left, 256), (right, 256)]);
-    assert_eq!(node_text(&mut engine, &scene, "first"), "- -");
+    assert_eq!(asked, [(left, mask), (right, mask)]);
+    assert_eq!(node_text(&mut engine, &scene, "first"), absent);
     for (id, state, expected) in [
-        (right, 0x2100u16, "- -"),
-        (left, 0x1200, "regular compact"),
-        (left, 0x2000, "- regular"),
-        (left, 0, "- -"),
+        (right, states[0].0, absent),
+        (left, states[1].0, states[1].1),
+        (left, states[2].0, states[2].1),
+        (left, 0, absent),
     ] {
         let revision = scene.header.revision;
         let mut report = || {
@@ -1387,6 +1419,6 @@ component App
         assert_eq!(report(), Verdict::Idle);
         sync_snapshot(&mut engine, &mut scene);
         assert_eq!(node_text(&mut engine, &scene, "first"), expected);
-        assert_eq!(node_text(&mut engine, &scene, "second"), "compact regular");
+        assert_eq!(node_text(&mut engine, &scene, "second"), states[0].1);
     }
 }
