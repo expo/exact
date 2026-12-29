@@ -13,6 +13,85 @@ extension ExactMacAppDelegate {
     }
     until("search") { find("toolbar") != nil && find("inline") != nil }
     if !window.isKeyWindow { window.becomeKey() }
+    var failures = [String]()
+    func check(_ holds: Bool, _ label: String) {
+      if !holds { failures.append(label) }
+    }
+    func field(_ name: String) -> MacTokenSearch {
+      let id = find(name)!
+      return (host.views[id] ?? appSearchField(host, id)) as! MacTokenSearch
+    }
+    func press(_ name: String) {
+      let before = host.snapshot!.header.revision
+      precondition(host.performAccessiblePress(find(name)!))
+      until(name) { host.snapshot!.header.revision != before && macEditsSettled(host) }
+    }
+    func buttons(_ field: NSSearchField) -> [NSButtonCell] {
+      field.cell?.accessibilityChildren()?.compactMap { $0 as? NSButtonCell } ?? []
+    }
+    let scene = host.snapshot!
+    let old = ["inline", "toolbar"].map { name in
+      let before = field(name)
+      return (name, before, scene.node(scene.tokenOwner(before.nodeId)!)!)
+    }
+    press("mount")
+    for (name, before, _) in old {
+      check(find(name) == nil && before.host == nil, "retired \(name)")
+    }
+    press("mount")
+    for (name, before, owner) in old {
+      let after = field(name)
+      let current = scene.node(scene.tokenOwner(after.nodeId)!)!
+      check(current.node != owner.node || current.generation != owner.generation, "owner \(name)")
+      check(after !== before && buttons(after).count == 3, "new \(name)")
+    }
+    let inline = field("inline")
+    let toolbar = field("toolbar")
+    for field in [inline, toolbar] {
+      let id = field.nodeId
+      let owner = scene.tokenOwner(id)!
+      check(macTokenFields(scene, [owner]) == [id], "token owner")
+      let node = scene.node(id)!
+      let hints = snapshotFieldHints(scene, id)
+      let plain = MacHeaderSearch(host, node)
+      check(!matchesMacSearch(plain, scene, id), "retained plain toolbar")
+      let text = SceneTextField(nodeId: id)
+      check(
+        !matchesMacFieldView(text, node, scene, multiline: false, hints: hints),
+        "retained plain line")
+      var replacement = node
+      replacement.generation += 1
+      check(
+        !matchesMacFieldView(field, replacement, scene, multiline: false, hints: hints),
+        "generation")
+    }
+    let ink = inline.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil)
+    check(ink as? NSColor == packedNSColor(0xd520_52ff), "inactive decoration")
+    inline.layoutSubtreeIfNeeded()
+    let strip = inline.subviews.compactMap { $0 as? NSScrollView }.first!
+    let room = (inline.cell as! NSSearchFieldCell).searchTextRect(forBounds: inline.bounds)
+    check(strip.frame.minX >= room.maxX, "RTL strip \(strip.frame) editor \(room)")
+    check(
+      strip.hasHorizontalScroller && strip.documentView!.frame.width > strip.bounds.width,
+      "overflow")
+    let row = strip.documentView!
+    let leading = row.subviews.first!
+    let trailing = row.subviews.last!
+    check(
+      leading.frame.minX > trailing.frame.minX
+        && strip.documentVisibleRect.intersects(leading.frame), "leading token")
+    trailing.scrollToVisible(trailing.bounds)
+    check(strip.documentVisibleRect.intersects(trailing.frame), "last token")
+    let stale = buttons(inline).last!
+    press("toggle")
+    _ = stale.accessibilityPerformPress()
+    for field in [inline, toolbar] {
+      check(buttons(field).isEmpty, "hidden tokens \(field.nodeId)")
+    }
+    press("toggle")
+    for field in [inline, toolbar] {
+      check(buttons(field).count == 3, "restored tokens")
+    }
     var expected = ""
     for name in ["toolbar", "inline"] {
       let id = find(name)!
@@ -20,13 +99,10 @@ extension ExactMacAppDelegate {
         let field = (host.views[id] ?? appSearchField(host, id)) as? NSSearchField,
         let editor = field.currentEditor() as? NSTextView
       else { fatalError("focus \(name)") }
-      func buttons() -> [NSButtonCell] {
-        field.cell?.accessibilityChildren()?.compactMap { $0 as? NSButtonCell } ?? []
-      }
       func expect(_ event: String, _ count: Int) {
         expected += event + ";"
-        until("\(name) \(expected) \(buttons().count)") {
-          log() == expected && buttons().count == count
+        until("\(name) \(expected) \(buttons(field).count)") {
+          log() == expected && buttons(field).count == count
         }
         precondition(field.currentEditor() === editor && window.firstResponder === editor)
       }
@@ -35,7 +111,7 @@ extension ExactMacAppDelegate {
         toolbar ? ["Remove Study", "Remove Study", "Remove Tag"] : ["Remove Study", "Remove Tag"]
       let decks = toolbar ? "deck-1,deck-2" : "deck-2"
       let query = toolbar ? "海辺" : "海辺仮名"
-      precondition(buttons().map { $0.accessibilityLabel() } == labels)
+      precondition(buttons(field).map { $0.accessibilityLabel() } == labels)
       editor.setSelectedRange(NSRange(location: 0, length: 0))
       editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
       expect(decks, labels.count - 1)
@@ -48,7 +124,7 @@ extension ExactMacAppDelegate {
       let mark = editor.markedRange()
       precondition(mark.length == 2)
       expect("海辺かな", labels.count)
-      _ = buttons()[toolbar ? 0 : 1].accessibilityPerformPress()
+      _ = buttons(field)[toolbar ? 0 : 1].accessibilityPerformPress()
       expect(toolbar ? "deck-2,tag" : "deck-2", labels.count - 1)
       field.layoutSubtreeIfNeeded()
       precondition(editor.markedRange() == mark)
@@ -56,6 +132,44 @@ extension ExactMacAppDelegate {
       expect("海辺仮名", labels.count - 1)
       precondition(editor.string == "海辺仮名")
     }
+    check(inline.activeEditor?.typingAttributes[.kern] as? CGFloat == 2, "letter spacing")
+    saveMacFieldEdit(inline)
+    check(inline.interruptedSelection != nil, "interrupted edit")
+    let editor = inline.activeEditor!
+    let undo = editor.undoManager!
+    let delete = #selector(NSResponder.deleteBackward(_:))
+    press("reset")
+    let first = buttons(inline)[0].controlView as! NSButton
+    first.tag = buttons(inline).count
+    _ = first.cell!.accessibilityPerformPress()
+    first.tag = 0
+    check(log().isEmpty, "invalid index")
+    undo.removeAllActions()
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    _ = buttons(inline).last!.accessibilityPerformPress()
+    until("declined") { !log().isEmpty && macEditsSettled(host) }
+    check(!undo.canUndo && buttons(inline).count == 3, "declined undo")
+    editor.isEditable = false
+    check(!inline.control(inline, textView: editor, doCommandBy: delete), "read-only delete")
+    editor.isEditable = true
+    let visit = scene.node(inline.nodeId)!
+    host.fieldFocus = (visit.node, visit.generation, true)
+    check(inline.host === host && host.fieldFocus == nil, "pending blur")
+    until("read only") { macEditsSettled(host) }
+    press("reset")
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    editor.doCommand(by: delete)
+    editor.doCommand(by: delete)
+    until("rapid") { !log().isEmpty && macEditsSettled(host) }
+    check(log() == "deck-1,deck-2;deck-1;", "rapid \(log())")
+    undo.undo()
+    until("undo both") { macEditsSettled(host) }
+    check(buttons(inline).count == 3 && editor.string == "海辺仮名", "undo both \(log())")
+    check(!undo.canUndo && undo.canRedo, "undo direction")
+    let drop = host.dragDropHostStorage as! MacDragDropHost
+    let point = inline.convert(NSPoint(x: room.midX, y: room.midY), to: nil)
+    check(drop.insert(in: host, location: { point }, read: { "a" }), "text drop")
+    if !failures.isEmpty { fatalError("search checks \(failures)") }
     window.orderOut(nil)
   }
 }

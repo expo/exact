@@ -45,7 +45,9 @@
   let identifier = NSToolbarItem.Identifier(spec.identifier)
   let item: NSSearchToolbarItem
   let field: MacHeaderSearch
-  if let current, current.itemIdentifier == identifier, let previous {
+  if let current, current.itemIdentifier == identifier, let previous,
+    previous.generation == node.generation, matchesMacSearch(previous, scene, spec.nodeId)
+  {
     item = current
     field = previous
   } else {

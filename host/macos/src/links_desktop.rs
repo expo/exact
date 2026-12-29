@@ -1003,7 +1003,10 @@ extension SessionView {
     for id in selectPicks {
       if !refused, let node = snapshot.node(id), !macFieldSettled(self, node) { continue }
       selectPicks.remove(id)
-      (views[id] as? SceneSelectView)?.updateChoices(snapshot)
+"#, optional(selected.search_tokens(), r#"      if let field = snapshot.tokenField(id) {
+        ((views[field] ?? appSearchField(self, field)) as? MacTokenSearch)?.settleTokens(snapshot, refused)
+      }
+"#), r#"      (views[id] as? SceneSelectView)?.updateChoices(snapshot)
     }
   }
 }

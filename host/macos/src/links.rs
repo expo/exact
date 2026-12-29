@@ -1057,6 +1057,11 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   if !NSEdgeInsetsEqual(clip.contentInsets, NSEdgeInsets()) { clip.contentInsets = NSEdgeInsets() }
 }"#];
         }
+        if selected.search_tokens() {
+            swift_sources!(swift; selected.spaced_field => [
+                "private class MacTokenCellBase: MacHeaderSearchCell, MacSpacedCell {\n", SPACING, "}\n"
+            ] else "private typealias MacTokenCellBase = MacHeaderSearchCell\n");
+        }
         swift_sources!(swift; selected.spaced_field => [include_str!("../swift/FieldSpacing.swift")]
             else "@MainActor @inline(__always) func spaceMacEditor(_ view: NSView) {}\n");
         // A secure cell wraps even in single line mode, which hides the caret below a short field.
@@ -1152,7 +1157,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return (editor as? MacDraftEditor)?.nodeId
 }"#], "nil";
         "deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) -> Bool" => "host.deliverFieldSubmit(nodeId: id)", "false";
-        @MainActor "saveMacFieldEdit(_ view: NSView)" => "(view as? SceneTextField)?.saveInterruptedEdit()";
+        @MainActor "saveMacFieldEdit(_ view: NSView)" => "(view as? any MacSingleLine)?.saveInterruptedEdit()";
     }
     let vertical = optional(
         selected.archive_plan.vertical_input,
@@ -1177,11 +1182,12 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   field.host = host
   return (field, false)
 }
-func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?) -> Bool {
+func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapshot, multiline: Bool, hints: MacFieldHints?) -> Bool {
   if multiline"#, vertical, r#" { return view is SceneTextAreaScroll }
 "#,
         recipient("  if hints?.multiple == 1 { return view is SceneRecipientField }\n"),
-        optional(selected.search_tokens(), "  if view is MacTokenSearch { return true }\n"),
+        optional(selected.search_tokens(), r#"  if scene.tokenOwner(node.node) != nil { return (view as? MacTokenSearch)?.generation == node.generation }
+"#),
         r#"  return hints?.secure == 1 ? (view is SceneSecureTextField) : (view is SceneTextField)
 }
 @MainActor func configureMacFieldView(
@@ -1230,7 +1236,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
         "    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }\n",
         optional(selected.spaced_field, "    field.applyMacSpacing(CGFloat(ts?.spacing ?? 0))\n"),
-        optional(selected.archive_plan.field_decorations, "    if let line = field as? SceneTextField { paintMacLine(line) }\n"),
+        optional(selected.archive_plan.field_decorations, "    if let line = field as? any MacSingleLine { paintMacLine(line) }\n"),
         r#"  } else if let areaScroll = scroll {
     let area = areaScroll.textArea
     area.isEditable = editable
@@ -1268,7 +1274,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
 }
 "#
     ] else r#"@inline(__always) func makeMacFieldView(_ id: UInt32, multiline: Bool, hints: MacFieldHints?, host: SessionView) -> (NSView, Bool) { (SceneBoxView(nodeId: id, frame: .zero), false) }
-@inline(__always) func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?) -> Bool { false }
+@inline(__always) func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapshot, multiline: Bool, hints: MacFieldHints?) -> Bool { false }
 @inline(__always) func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ disabled: Bool, _ inert: Bool, _ testId: String?, _ fonts: inout MacUpdateFonts
