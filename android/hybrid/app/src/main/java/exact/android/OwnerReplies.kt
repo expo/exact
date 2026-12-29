@@ -106,9 +106,10 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
         scheduleOnOwner { drainOwner() }
     }
     // A marker left after the session checked its seal belongs to an earlier login.
-    if (EXACT_LOCAL_CALLS && r.headers.any { '\u0001' in it.second }) return refuse()
+    if (EXACT_LOCAL_CALLS && r.headers.any { '\u0001' in it.second || "{secret:" in it.second }) return refuse()
     val url = preloadCache.rewriteOrigin(r.url)
-    val headers = if (EXACT_LOCAL_CALLS && r.headers.any { it.second.startsWith('\u0000') }) {
+    val needsBearer = EXACT_LOCAL_CALLS && r.headers.any { it.second.startsWith('\u0000') }
+    val headers = if (needsBearer) {
         r.headers.map { (key, value) ->
             if (!value.startsWith('\u0000')) return@map key to value
             val bearer = if (key.equals("Authorization", true)) {
@@ -119,7 +120,7 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
         }
     } else r.headers
     val picture = SOURCE_PICTURES && r.picture
-    val preloaded = if (picture) null else preloadCache.take(r.method, r.url, r.headers, r.body)
+    val preloaded = if (picture || needsBearer) null else preloadCache.take(r.method, r.url, r.headers, r.body)
     val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
         HTTP_PRIORITY_NORMAL
     } else {

@@ -38,6 +38,8 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
             "login = Login(\"reader\", bearer, expires)\n            val subject = identity(",
         ),
         ("stale seal", "'\\u0001' in it.second", "false"),
+        ("preload lookup", "picture || needsBearer", "picture"),
+        ("literal placeholder", r#""{secret:" in it.second"#, "false"),
         ("wrong name", "if (name != secret) return null", ""),
         (
             "subject mismatch",

@@ -711,6 +711,43 @@ fn check_headers(
     errors.is_empty().then_some(()).ok_or(errors)
 }
 
+// java.net.URI reads the written host. Require the spelling the grant parser
+// compares, including compressed IPv6 and ASCII labels for international names.
+fn android_https_origin(url: &str) -> Option<String> {
+    let origin = exact_grants::origin_of(url).ok()?;
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") || origin.port == 0 {
+        return None;
+    }
+    let host = origin.host;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let explicit = format!("{host}:{}", origin.port);
+    let implicit = origin.port == 443 && authority.eq_ignore_ascii_case(&host);
+    if !implicit && !authority.eq_ignore_ascii_case(&explicit) {
+        return None;
+    }
+    if !host.starts_with('[') && host.parse::<std::net::Ipv4Addr>().is_err() {
+        let dns = host.strip_suffix('.').unwrap_or(&host);
+        let valid_suffix = dns
+            .rsplit_once('.')
+            .is_none_or(|(_, last)| last.starts_with(|c: char| c.is_ascii_alphabetic()));
+        if !valid_suffix || !dns.split('.').all(dns_label) {
+            return None;
+        }
+    }
+    Some(format!("https://{explicit}"))
+}
+
+impl Manifest {
+    /// The API origin both the Android compiler and the staged account provider use.
+    pub fn android_bearer_origin(&self) -> Result<String, String> {
+        self.json.pointer("/auth/resource")
+            .and_then(|v| v.as_str())
+            .and_then(android_https_origin)
+            .ok_or_else(|| "Set auth.resource to an HTTPS URL with an ASCII DNS name or canonical IP address for Android bearer headers".into())
+    }
+}
+
 pub(crate) fn check_unsealed_headers(
     host: &str,
     file: &File,
@@ -723,10 +760,8 @@ pub(crate) fn check_unsealed_headers(
             return None;
         }
         let auth = manifest.auth_on(host).ok()??;
-        let resource = manifest.json.pointer("/auth/resource")?.as_str()?;
-        let origin = exact_grants::origin_of(resource).ok()?;
-        (origin.scheme == "https" && auth.user_info_endpoint.is_some())
-            .then_some((auth.secret, origin))
+        auth.user_info_endpoint?;
+        Some((auth.secret, manifest.android_bearer_origin().ok()?))
     });
     check_headers(
         file,
@@ -741,14 +776,15 @@ pub(crate) fn check_unsealed_headers(
                 key.eq_ignore_ascii_case("Authorization") || value.contains("{secret:")
             });
             // A source shared with a regular resource has `streamed` set to false.
-            let streamed = file.components.first().is_some_and(|root| {
-                root.resources.iter().any(|r| {
-                    r.source == source.name && manifest.json["event_streams"].get(&r.name).is_some()
-                })
+            let streamed = plan.resources.iter().any(|r| {
+                plan.str(r.source) == source.name
+                    && manifest.json["event_streams"]
+                        .get(plan.str(r.name))
+                        .is_some()
             });
             !streamed
                 && name == secret
-                && exact_grants::origin_of(plan.str(fetch.url)).as_ref() == Ok(origin)
+                && android_https_origin(plan.str(fetch.url)).as_ref() == Some(origin)
                 && headers.next().is_some_and(|(key, value)| {
                     key.eq_ignore_ascii_case("Authorization")
                         && value == format!("Bearer {{secret:{secret}}}")
@@ -757,7 +793,7 @@ pub(crate) fn check_unsealed_headers(
         },
         |name, span| {
             let message = if host == "android" {
-                format!("Android cannot fill `{name}` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {{secret:{name}}}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin.")
+                format!("Android cannot fill `{name}` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {{secret:{name}}}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.")
             } else if host == "web" {
                 format!("The web host cannot fill this app's source secret header with the kept secret `{name}`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.")
             } else {
@@ -827,4 +863,39 @@ pub(crate) fn check_build(
     check_headers(file, granted, |name, span| {
         refusal("app-auth-source-secret", format!("Source secret `{name}` needs a valid `secret.keep {name}` grant or the name in app.json auth.secret"), span)
     })
+}
+
+#[test]
+fn android_bearer_checks_the_lowered_stream_even_in_a_child() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/account");
+    let mut manifest = Manifest::read(&root).unwrap();
+    manifest.json["auth"]["resource"] = "https://example.org/books".into();
+    manifest.json["auth"]["userInfoEndpoint"] = "https://id.example.org/user".into();
+    let source = r#"type Account = { state: string }
+source profile() -> string:
+  url "https://example.org/me"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+component App:
+  resource account = exactAccount() as shape Account
+  view:
+    Reader()
+component Reader:
+  resource event = profile() as shape string
+  view:
+    text event
+"#;
+    let (file, sources) = crate::sources::load(&root.join("app.contract"), source, &root).unwrap();
+    let plan = crate::compile(source).unwrap();
+    check_unsealed_headers("android", &file, &sources, &manifest, &plan).unwrap();
+    // The manifest separately requires a root stream. Exercise header admission
+    // directly on the child resource that the plan actually contains.
+    let event = plan
+        .resources
+        .iter()
+        .find(|r| plan.str(r.source) == "profile")
+        .unwrap();
+    manifest.json["event_streams"] =
+        serde_json::json!({(plan.str(event.name)):{"on_event":"record"}});
+    let errors = check_unsealed_headers("android", &file, &sources, &manifest, &plan).unwrap_err();
+    assert_eq!(errors[0].id, "target-secret-header");
 }

@@ -3,6 +3,7 @@ package exact.android.account
 import exact.android.*
 import java.io.IOException
 import java.net.URI
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 
 private const val api = "https://example.org"
@@ -31,10 +32,20 @@ private fun Account.read(url: String, body: String?, bearer: String?): JSONObjec
     return JSONObject("sub" to provider.subject)
 }
 
+private class Preloads(rewrite: String) {
+    private val cache = ExactPreloadCache { rewrite.byteInputStream() }
+    fun rewriteOrigin(url: String) = cache.rewriteOrigin(url)
+    fun take(method: String, url: String, headers: List<Pair<String, String>>,
+        body: ByteArray): CompletableFuture<HttpReply>? {
+        check(headers.none { it.second.startsWith('\u0000') }) { "preload lookup" }
+        return cache.take(method, url, headers, body)
+    }
+}
+
 private class ExactActivity(val localCalls: Account, rewrite: String) : HttpBackend {
     val owner = Executor { it.run() }
     val sessionHandle = 1L
-    val preloadCache = ExactPreloadCache { rewrite.byteInputStream() }
+    val preloadCache = Preloads(rewrite)
     val httpCoordinator = OwnerHttpCoordinator(HttpTransport({ this }, false),
         { error(it) }, { _, _ -> error("unexpected reply") }, { _, _, _ -> error("unexpected failure") })
     val Native get() = this
@@ -77,6 +88,7 @@ suspend fun main() {
     request("unconfirmed token", false)
     provider.subject = "reader"
     check(signIn() == "signed_in")
+    request("literal placeholder", false, value = "Bearer {secret:$name}")
     request("substitution", true)
     request("stale seal", false, value = "Bearer \u0001old\u0001")
     request("wrong name", false, value = "\u0000other")

@@ -533,16 +533,20 @@ subject. For `userinfo_unavailable`, retry when the service recovers.
 To [send the token with a request](#send-the-token-with-a-request), set
 `auth.resource` to an HTTPS URL on your API. Use one `Authorization` header
 with `Bearer {secret:auth.access_token}`, where the name matches `auth.secret`.
-Only that API origin can receive the header. A different port or host
-and a redirect cannot use it. Give an event stream a separate source
-without a secret header, even when it reads the same URL.
+Use the same HTTPS origin in both URLs. Write international domain names
+in Punycode and IP addresses in canonical form, such as `[2001:db8::1]`.
+Android refuses redirects and checks the host and port after any development
+URL rewrite. A source with this header skips launch preloading. Give an
+event stream a separate source without a secret header, even when it reads
+the same URL.
 
 The activity keeps the token in memory after UserInfo confirms the subject.
 Start the resource when `account.state == "signed-in"`. Sign out before
 switching accounts. `exactSignOut()` clears the local identity and token.
-The browser may still have a provider session. Sign in again after activity
-recreation, token expiry or a 401. Android has no automatic refresh or
-account collections.
+A `send` already on the wire can still finish after sign-out. The browser
+may still have a provider session. After activity recreation, sign in again.
+On expiry or a 401, sign out and sign in again. Android has no automatic
+refresh or account collections.
 
 ```json app.json
 {

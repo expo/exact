@@ -11,12 +11,7 @@ pub(super) fn stage(
     let resource = if exact_core_plan::secret_header_names(plan).is_empty() {
         String::new()
     } else {
-        contract::Manifest::read(app)?
-            .json
-            .pointer("/auth/resource")
-            .and_then(|v| v.as_str())
-            .ok_or("Set auth.resource for Android bearer headers")?
-            .to_owned()
+        contract::Manifest::read(app)?.android_bearer_origin()?
     };
     let config = [
         auth.issuer,

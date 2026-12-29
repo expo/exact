@@ -107,6 +107,81 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
     }
 }
 
+#[test]
+fn overlapping_account_replies_each_renew_the_seal_before_their_actions() {
+    use exact_plan::Value;
+    let source = include_str!("../fixtures/account/app.contract")
+        .replace(
+            "ended as shape Outcome",
+            r#"ended as shape Outcome then fetchProfile
+  mutation prior as shape Profile
+  action read:
+    send prior = profile()"#,
+        )
+        .replace(
+            "    column:",
+            r#"    column:
+      button "Read" press=read testId="read""#,
+        );
+    let bytes = super::compile_module_app(include_str!("../fixtures/account/app.json"), &source);
+    let host = exact_android::window::AndroidApp::from_bytes(&bytes).unwrap();
+    for logout_first in [false, true] {
+        let mut app = AccountWindow::open(&host, None);
+        let ticket = |app: &mut AccountWindow, operation| {
+            super::wire::local_call(
+                &app.session.take_local_calls(),
+                "exact/account",
+                operation,
+                Value::list(vec![]),
+            )
+            .0
+        };
+        let signed_out = |app: &mut AccountWindow| {
+            let read = ticket(app, "exactAccount");
+            let state = Value::record(vec![Value::str(""), Value::str("signed-out")]);
+            assert!(app
+                .session
+                .complete_local_call(read, Some(state.to_bytes()), 12));
+            app.draw();
+        };
+        signed_out(&mut app);
+        app.press("login");
+        let login = ticket(&mut app, "exactSignIn");
+        app.press("logout");
+        let logout = ticket(&mut app, "exactSignOut");
+        let replies = if logout_first {
+            [(logout, "signed_out"), (login, "cancelled")]
+        } else {
+            [(login, "signed_in"), (logout, "signed_out")]
+        };
+        for (id, code) in replies {
+            // Leave a request under the previous seal waiting for dispatch.
+            app.press("read");
+            let result = Value::record(vec![Value::Bool(code != "cancelled"), Value::str(code)]);
+            assert!(app
+                .session
+                .complete_local_call(id, Some(result.to_bytes()), 12));
+            let requests = app.session.take_http_requests();
+            assert_eq!(requests.len(), 2, "{code}");
+            assert!(
+                requests[0].headers.iter().any(|(_, v)| v.contains('\u{1}')),
+                "earlier request still authorized after {code}"
+            );
+            assert!(
+                requests[1]
+                    .headers
+                    .iter()
+                    .any(|(_, v)| v == "\0auth.access_token"),
+                "action after {code}"
+            );
+            for request in requests {
+                assert!(app.session.fail_http(request.id, 12));
+            }
+            signed_out(&mut app);
+        }
+    }
+}
+
 /// A window of an app with an account, and what the activity saves for it.
 struct AccountWindow {
     session: Session,
