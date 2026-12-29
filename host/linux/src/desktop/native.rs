@@ -69,6 +69,10 @@ impl DialogSlot {
                 self.root.add_overlay(&card);
                 // Menus and notices can already be above the page.
                 card.insert_after(&self.root, Some(page));
+                let over = card.downgrade();
+                keep_unread(page.upcast_ref(), move || {
+                    over.upgrade().is_some_and(|card| card.get_visible())
+                });
                 DialogWidgets {
                     card,
                     content,
@@ -246,6 +250,8 @@ pub(super) struct Native {
     described: bool,
     /// What the player shows of its `visibility` hides it.
     pub unseen: bool,
+    /// Whether the app hides it from a screen reader, from the first time that it does.
+    unread: Option<Rc<Cell<bool>>>,
     widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
@@ -258,6 +264,28 @@ pub(super) fn spoken(widget: &Widget) -> Widget {
     let text = || Some(inline::label(widget)?.clone().upcast());
     let field = editor(widget).map(|field| field.upcast());
     field.or_else(text).unwrap_or_else(|| widget.clone())
+}
+
+/// GTK takes the hidden state away from a widget right after its `map` signal. Set it again before
+/// the frame is drawn.
+fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
+    let unread = Rc::new(unread);
+    widget.connect_map(move |widget| {
+        let (widget, unread) = (widget.downgrade(), unread.clone());
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            if let Some(widget) = widget.upgrade().filter(|_| unread()) {
+                spoken(&widget).update_state(&[State::Hidden(true)]);
+            }
+            glib::ControlFlow::Break
+        });
+    });
+}
+
+/// Whether the player hides this widget or a box around it now. It takes `can-focus` away for that
+/// time.
+pub(super) fn concealed(widget: &Widget) -> bool {
+    let mut around = std::iter::successors(Some(widget.clone()), |w| w.parent());
+    around.any(|w| !w.can_focus())
 }
 
 fn label(halign: gtk4::Align) -> Label {
@@ -899,6 +927,7 @@ impl Native {
             expanded_state: None,
             described: false,
             unseen: false,
+            unread: None,
             widget_facts: None,
             applying,
             edit,
@@ -1085,6 +1114,13 @@ impl Native {
         });
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
+        if let Some(unread) = &self.unread {
+            unread.set(c.hidden);
+        } else if c.hidden {
+            let unread = Rc::new(Cell::new(true));
+            self.unread = Some(unread.clone());
+            keep_unread(w, move || unread.get());
+        }
         let hidden = c.hidden || self.unseen;
         let spoken = &spoken(w);
         content::set_flags(spoken.upcast_ref(), hidden, c.state & state::BUSY != 0);

@@ -444,3 +444,43 @@ fn the_factor_of_an_item_over_its_basis_of_zero_does_not_count() {
         );
     }
 }
+
+/// The text shrinks from its basis to its lines, as the empty box beside it asks for the whole
+/// height of the inner column. That column is no lower than its content (CSS Flexbox 1 §4.5), where
+/// the text has its basis and the box, its basis then `content`, no height. The sizes are those of
+/// browsers.
+#[test]
+fn a_column_is_no_lower_than_content_that_shrinks_beside_a_percentage_basis() {
+    let column = |height| {
+        let mut s = style(Display::Flex);
+        (s.flex_direction, s.size[1]) = (FlexDirection::Column, height);
+        s
+    };
+    let filling = |mut s: BoxStyle| {
+        (s.flex_grow, s.flex_basis) = (1., LengthValue::Percent(1.));
+        s
+    };
+    let mut words = style(Display::Block);
+    (words.flex_basis, words.padding[0]) = (px(64.), px(40.));
+    let mut empty = filling(style(Display::Block));
+    empty.margin[0] = px(-20.);
+    for (given, height, text_height, end) in [
+        (64., 84., 72., 32.),
+        (84., 84., 72., 32.),
+        (100., 100., 72., 48.),
+    ] {
+        for depth in [1, 2] {
+            let mut root = column(px(given));
+            root.size[0] = px(160.);
+            let items = vec![text(words.clone()), node(empty.clone(), vec![])];
+            let page = (0..depth).fold(items, |items, _| {
+                vec![node(filling(column(LengthValue::Auto)), items)]
+            });
+            let mut expected = vec![[0., 0., 160., given]];
+            expected.extend(vec![[0., 0., 160., height]; depth]);
+            expected.push([0., 0., 160., text_height]);
+            expected.push([0., text_height - 20., 160., end]);
+            assert_boxes(node(root, page), &expected);
+        }
+    }
+}

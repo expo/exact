@@ -129,6 +129,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   private func releasePlayer() {
+    cancelVideoStart(player)
     currentItemObserver?.invalidate()
     currentItemObserver = nil
     statusObserver = nil
@@ -171,7 +172,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
       forgetPoster(self)
       self.source = source
       rebuildPlayer()
-    } else if previous.looping != playback.looping {
+    } else if previous.looping != playback.looping && !preparingVideo(player) {
       if playsPart(self), player?.currentItem != nil {
         looper?.disableLooping()
         looper = nil
@@ -295,8 +296,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
     placePicture()
     resolvedAssetURL = resolveURL()
     guard let url = resolvedAssetURL else { return watchVideo(self, nil, source, nil) }
-    let queuePlayer = AVQueuePlayer()
-    fillQueue(queuePlayer, url)
+    let pending = startVideo(self, url, playback.flags)
+    let queuePlayer = pending ?? AVQueuePlayer()
+    if pending == nil { fillQueue(queuePlayer, AVPlayerItem(url: url)) }
     player = queuePlayer
     enterPart(self, queuePlayer)
     if playsPart(self) { seek(to: .zero, on: queuePlayer.currentItem) }
@@ -359,10 +361,18 @@ final class SceneVideoView: NSView, MacBorderSurface {
       fit: playback.fit, picture: picture, inline: !fullScreen && !floating, looper: looper)
   }
 
-  private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
+  func resumeOrdinaryVideo() {
+    requeue()
+  }
+
+  func finishVideoStart(_ queue: AVQueuePlayer, _ item: AVPlayerItem) {
+    fillQueue(queue, item)
+    watchVideo(self, queue, source, looper)
+  }
+
+  private func fillQueue(_ queuePlayer: AVQueuePlayer, _ item: AVPlayerItem) {
     // Keep a finished item so that the transport can replay it.
     queuePlayer.actionAtItemEnd = playback.looping ? .advance : .pause
-    let item = AVPlayerItem(url: url)
     setResolution(item, picture: .zero)
     if playback.looping {
       resolution.template = item
@@ -383,7 +393,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     looper?.disableLooping()
     looper = nil
     player.removeAllItems()
-    fillQueue(player, url)
+    fillQueue(player, AVPlayerItem(url: url))
     watchVideo(self, player, source, looper)
   }
 
