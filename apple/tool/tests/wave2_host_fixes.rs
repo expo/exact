@@ -1150,6 +1150,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let root = repo_root();
     let source = root.join("apple/panes/ArrangementBar.swift");
     let host_source = root.join("apple/panes/ArrangementHost.swift");
+    let route = root.join("apple/panes/RouteBar.swift");
     let pane_source = root.join("apple/panes/ContentPane.swift");
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
@@ -1176,6 +1177,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             &source,
             &host_source,
             &pane_source,
+            &route,
             &join_path,
             &mount_path,
             &clock,
@@ -1240,6 +1242,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
                 &seed,
                 &host_source,
                 &pane_source,
+                &route,
                 &join_path,
                 &mount_path,
                 &clock,
@@ -1283,7 +1286,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
         fs::write(&host_seed, host_text.replace(from, to)).unwrap();
         let mutant = tmp.path().join("mutant_host");
         compile_swift(
-            &[&source, &host_seed, &pane_source, &join_path, &mount_path, &clock, &probe],
+            &[&source, &host_seed, &pane_source, &route, &join_path, &mount_path, &clock, &probe],
             &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );
