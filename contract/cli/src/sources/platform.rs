@@ -265,15 +265,13 @@ impl Loader<'_, '_> {
     ) -> Result<Resolved, Refusal> {
         let bounded = self.declaration_files.boundary.is_some();
         let key = (dir.to_path_buf(), spec.to_owned(), from.clone(), bounded);
-        if let Some((resolved, consulted)) = self.resolved_uses.get(&key) {
-            self.sources.consulted.extend(consulted.iter().cloned());
+        if let Some(resolved) = self.resolved_uses.get(&key) {
             return Ok(resolved.clone());
         }
         #[cfg(test)]
         {
-            self.resolve_misses += 1;
+            self.sources.resolve_misses += 1;
         }
-        let before = self.sources.consulted.len();
         let resolved = resolve_reading_in(
             ResolveInputs {
                 policy: self.cx.policy.as_mut(),
@@ -287,8 +285,7 @@ impl Loader<'_, '_> {
             bounded,
             unreadable,
         )?;
-        let added = self.sources.consulted[before..].to_vec();
-        self.resolved_uses.insert(key, (resolved.clone(), added));
+        self.resolved_uses.insert(key, resolved.clone());
         Ok(resolved)
     }
 
@@ -680,27 +677,26 @@ mod resolve_cache_tests {
     fn repeated_use_specifiers_in_same_directory_resolve_once() {
         let root = std::env::temp_dir().join(format!("exact-resolve-cache-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        fs::write(
-            root.join("shared.contract"),
-            "component Shared:\n  view:\n    text \"ok\"\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("a.contract"),
-            "use Shared from \"./shared.contract\"\ncomponent A:\n  view:\n    Shared()\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("b.contract"),
-            "use Shared from \"./shared.contract\"\ncomponent B:\n  view:\n    Shared()\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("app.contract"),
-            "use A from \"./a.contract\"\nuse B from \"./b.contract\"\nuse Shared from \"./shared.contract\"\ncomponent App:\n  view:\n    column:\n      A()\n      B()\n      Shared()\n",
-        )
-        .unwrap();
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let card = |title: &str| format!("component Card:\n  view:\n    text \"{title}\"\n");
+        write("node_modules/ui/package.json", r#"{"name":"ui"}"#);
+        write("node_modules/ui/index.contract", &card("outer"));
+        write("nested/node_modules/ui/package.json", r#"{"name":"ui"}"#);
+        write("nested/node_modules/ui/index.contract", &card("nested"));
+        for (path, name) in [("a", "A"), ("b", "B"), ("nested/c", "C")] {
+            write(
+                &format!("{path}.contract"),
+                &format!("use Card from \"ui\"\ncomponent {name}:\n  view:\n    Card()\n"),
+            );
+        }
+        write(
+            "app.contract",
+            "use A from \"./a.contract\"\nuse B from \"./b.contract\"\nuse C from \"./nested/c.contract\"\ncomponent App:\n  view:\n    column:\n      A()\n      B()\n      C()\n",
+        );
         let built = crate::compile_path_for_build(
             &root.join("app.contract"),
             contract_lower::Profile::Web,
@@ -709,8 +705,15 @@ mod resolve_cache_tests {
         .unwrap();
         let (_, map) = built.compiled.0.unwrap();
         let (_, sources) = map.as_ref().unwrap().parts();
-        // 5 `use` lines across app, a, and b, but only 3 distinct (dir, spec, origin, bounded) keys.
-        assert_eq!(sources.resolve_misses, 3);
+        // Six `use` lines: only `ui` from the app's directory repeats, and the
+        // same name leads to another install from `nested`.
+        assert_eq!(sources.resolve_misses, 5);
+        let root_key = root.canonicalize().unwrap();
+        for install in ["node_modules/ui", "nested/node_modules/ui"] {
+            let install = root_key.join(install);
+            assert!(sources.paths.contains(&install.join("index.contract")));
+            assert!(sources.consulted.contains(&install.join("package.json")));
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }
