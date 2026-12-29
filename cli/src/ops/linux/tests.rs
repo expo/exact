@@ -1160,12 +1160,14 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
                     if extra == "frame counts" {
-                        // The policy of a linked region admits one pinned document.
-                        let named = reason.contains("A Linux game cannot read `exactFrames()`");
-                        assert!(
-                            named || runner == "exact-linux-regions",
-                            "{runner}: {reason}"
-                        );
+                        // The policy of a linked region admits one pinned document, and a cache of
+                        // pictures one kind of window.
+                        let cause = match runner {
+                            "exact-linux-regions" => "",
+                            "exact-linux-picture-cache" => "host.linux.pictureCache",
+                            _ => "A Linux game cannot read `exactFrames()`",
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     if extra == "fade" {
                         let cause = if runner == "exact-linux-picture-cache" {

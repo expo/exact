@@ -340,7 +340,10 @@ impl Receipt {
         Ok((r, body))
     }
 
-    pub(super) fn parse(bytes: &[u8], presenter: Provider) -> Result<(Self, &[u8]), String> {
+    pub(super) fn parse(
+        bytes: &[u8],
+        #[cfg_attr(not(feature = "page-activities"), allow(unused_variables))] presenter: Provider,
+    ) -> Result<(Self, &[u8]), String> {
         let split = bytes
             .iter()
             .position(|&b| b == b'\n')

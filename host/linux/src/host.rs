@@ -1386,52 +1386,6 @@ impl<
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
     }
 
-    /// GTK keeps the live offset and reports only travel the engine observes.
-    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
-        self.engine.scroll_quiet_interval(node)
-    }
-
-    pub fn report_scroll(&mut self, node: u32, position: ScrollPosition) -> Result<(), String> {
-        if self.has_scroller(node) && self.post_scroll(node, position) {
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    fn has_scroller(&self, node: u32) -> bool {
-        self.presented
-            .as_ref()
-            .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
-    }
-
-    fn moves_observers(&self, _node: u32) -> bool {
-        #[cfg(feature = "desktop")]
-        return self.engine.scroll_moves_observers(_node);
-        #[cfg(not(feature = "desktop"))]
-        false
-    }
-
-    fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
-        // A queued offset can already be covered by the latest refill.
-        // A second, shorter step could otherwise retire visible rows.
-        if self
-            .scroll_quiet_interval(node)
-            .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
-        {
-            // The rows stay, and what reads the offset still follows it.
-            let moved = self.engine.move_quiet_window(node, position.offset);
-            if moved || !self.moves_observers(node) {
-                return false;
-            }
-        }
-        self.engine.post(Event::Scroll {
-            node,
-            motion: ScrollMotion::Offset(position.offset),
-            position: Some(position),
-        });
-        true
-    }
-
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the
     /// app has no step left to take.
     fn back(&mut self) -> Result<After, String> {

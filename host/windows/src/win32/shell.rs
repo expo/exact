@@ -205,7 +205,7 @@ impl Shell {
     }
 
     /// Put the window where the person left it, if a monitor still shows that.
-    unsafe fn restore(&self, hwnd: HWND) -> Option<()> {
+    unsafe fn restore(&self, hwnd: HWND) -> Option<bool> {
         let text = std::fs::read_to_string(self.place.as_ref()?).ok()?;
         let (bounds, maximized) = placement(&text)?;
         if MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL).is_null() {
@@ -215,28 +215,23 @@ impl Shell {
             length: size_of::<WINDOWPLACEMENT>() as u32,
             // The caller shows the window when it is ready.
             showCmd: SW_HIDE as u32,
-            flags: if maximized { WPF_RESTORETOMAXIMIZED } else { 0 },
             rcNormalPosition: bounds,
             ..Default::default()
         };
-        (SetWindowPlacement(hwnd, &place) != 0).then_some(())?;
-        if maximized {
-            ShowWindow(hwnd, SW_SHOWMAXIMIZED);
-        }
-        Some(())
+        (SetWindowPlacement(hwnd, &place) != 0).then_some(maximized)
     }
 
-    /// Apply the name and size while the window is still hidden.
-    pub(super) unsafe fn open(&self, hwnd: HWND) -> Result<(), String> {
+    /// Apply the name and size, and say whether to maximize the window when shown.
+    pub(super) unsafe fn open(&self, hwnd: HWND) -> Result<bool, String> {
         let title: Vec<u16> = self.title.encode_utf16().chain([0]).collect();
         if SetWindowTextW(hwnd, title.as_ptr()) == 0 {
             return Err(error("SetWindowTextW"));
         }
         let WindowKind::Framed { size, .. } = self.kind else {
-            return overlay::open(hwnd);
+            return overlay::open(hwnd).map(|()| false);
         };
-        if self.restore(hwnd).is_some() {
-            return Ok(());
+        if let Some(maximized) = self.restore(hwnd) {
+            return Ok(maximized);
         }
         let size = outer(hwnd, size).ok_or_else(|| error("window frame size"))?;
         let mut info = MONITORINFO {
@@ -261,7 +256,7 @@ impl Shell {
         {
             return Err(error("SetWindowPos"));
         }
-        Ok(())
+        Ok(false)
     }
 }
 

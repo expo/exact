@@ -2556,7 +2556,7 @@ hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
 flags = [
   { name = "release", help = "Release build." },
-  { name = "plan", help = "Offline blockers. Exits 0." },
+  { name = "plan", help = "Blockers and source errors." },
   { name = "unsigned", help = "Unsigned .app." },
   { name = "link-resources", help = "Relink Android pack resources on Windows." },
   { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
@@ -2892,7 +2892,7 @@ Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
-Windows global-shortcuts, screen-capture
+Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
 Mac desktop-accessibility, login-item, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, window-capture

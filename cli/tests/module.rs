@@ -5,6 +5,8 @@ use std::fs;
 mod collection;
 #[path = "module/compiler.rs"]
 mod compiler;
+#[path = "module/desktop.rs"]
+mod desktop;
 #[path = "module/groups.rs"]
 mod groups;
 #[path = "module/installed.rs"]

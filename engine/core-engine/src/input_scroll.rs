@@ -235,7 +235,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = self.session.as_mut() else {
             return false;
         };
-        let mounted = crate::host_commands::reveal(session, args).is_some();
+        // A keyed row names its list and the row around it, so the action's own row is not needed.
+        let mounted = crate::host_commands::reveal(session, args, &[]).is_some();
         if mounted {
             self.view.forget_frames();
             self.view.status.changed(false);
