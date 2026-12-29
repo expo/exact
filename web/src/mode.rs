@@ -463,8 +463,17 @@ pub(crate) fn leaf(
     census: &mut Census,
 ) -> Lowered<(Declaration, bool)> {
     let first_tuple = *tuples.first().expect("a style has a tuple");
-    let (style, names) = read(plan, b, value, first_tuple)?;
     let id = StyleId::from_bit(b.id as u32).expect("validated style");
+    if let Some(text) = styles::offset(id, value) {
+        let declaration = Declaration {
+            text: text?,
+            root_height: false,
+            opaque_background: false,
+            sides: Default::default(),
+        };
+        return Ok((declaration, false));
+    }
+    let (style, names) = read(plan, b, value, first_tuple)?;
     let follows = crate::dial::follows(plan, &names, tuples);
     let print = |tuple, names: &[Box<str>]| {
         crate::dial::print(plan, b, value, tuple, names, |style| {

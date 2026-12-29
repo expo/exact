@@ -80,6 +80,9 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) pointer: bool,
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(crate) concentric: core::cell::Cell<Option<Box<Concentric>>>,
+    /// The boxes whose `translate` calculates with the viewport or their own size.
+    #[cfg(exact_translate_math)]
+    pub(super) offsets: core::cell::Cell<offsets::Offsets>,
     /// The style whose changes alone publish only a transform: `translate`, where the plan
     /// computes one. Snap points read the boxes that it moves.
     #[cfg(exact_native)]
@@ -258,6 +261,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
             pointer: crate::carried::uses_pointer(_uses),
             concentric: Default::default(),
+            #[cfg(exact_translate_math)]
+            offsets: Default::default(),
             #[cfg(exact_accent_roles)]
             accents: accents::Accents::new(plan, links).map(Box::new),
             #[cfg(exact_native)]

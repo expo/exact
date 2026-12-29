@@ -573,6 +573,34 @@ fn io_error(action: &'static str, fix: &'static str) -> impl FnOnce(std::io::Err
     move |error| refusal(IO, format!("Cannot {action}: {error}"), fix)
 }
 
+/// Writes the plan to the file that `EXACT_EMIT_PLAN` names, before anything is published.
+pub(crate) fn emit_plan(out: &Path, plan: &[u8]) -> Result<(), Box<Diagnostic>> {
+    let Some(path) = std::env::var_os("EXACT_EMIT_PLAN").filter(|path| !path.is_empty()) else {
+        return Ok(());
+    };
+    let cannot = || {
+        io_error(
+            "write the plan to EXACT_EMIT_PLAN",
+            "Set EXACT_EMIT_PLAN to a writable file, or unset it",
+        )
+    };
+    let path = std::path::absolute(path).map_err(cannot())?;
+    // The next build would refuse to replace a directory that holds a file it did not publish.
+    if path.starts_with(std::path::absolute(out).map_err(cannot())?) {
+        return Err(refusal(
+            IO,
+            "EXACT_EMIT_PLAN names a file inside the output directory",
+            "Set EXACT_EMIT_PLAN to a file outside the output directory",
+        )
+        .into());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(cannot())?;
+    }
+    std::fs::write(&path, plan).map_err(cannot())?;
+    Ok(())
+}
+
 pub(crate) fn publish_recorded(
     out: &Path,
     files: BTreeMap<String, Vec<u8>>,

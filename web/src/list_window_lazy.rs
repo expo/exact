@@ -39,10 +39,16 @@ pub(super) fn classify(
 }
 
 pub(super) fn special(plan: &Plan, node: &NodesRow) -> bool {
-    !matches!(
-        NodeType::from_wire(node.node_type),
-        Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::Image)
-    ) || node.handlers.len > 1
+    let recyclable = match NodeType::from_wire(node.node_type) {
+        Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::Image) => true,
+        // A native button keeps no state of its own. Other controls hold a value or a selection.
+        Some(NodeType::Control) => {
+            crate::projection::nodes::plan_element(plan, node).is_ok_and(|(tag, _)| tag == "button")
+        }
+        _ => false,
+    };
+    !recyclable
+        || node.handlers.len > 1
         || plan.events(node).any(|event| event != EventKind::Press)
         || crate::active::events::form(plan, node)
         || plan.facts.drawings.admits(plan, node)
