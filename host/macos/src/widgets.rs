@@ -9,7 +9,7 @@ pub(super) fn embed(
     config: &MacosAppConfig,
     groups: &[&str],
     driver: &[String],
-    work: &Path,
+    (work, stage): (&Path, &Path),
     options: &MacosBuildOptions,
 ) -> Result<(), String> {
     let bundle = contents.join("PlugIns/ExactWidgets.appex");
@@ -64,10 +64,21 @@ pub(super) fn embed(
         "-module-name",
         "ExactWidgets",
     ]));
+    if options.release {
+        args.push("-g".into());
+    }
     args.extend(path_args(files.swift.clone()));
     args.extend(["-o".into(), bin.join("ExactWidgets").display().to_string()]);
     run_swift(&args, work).map_err(|e| e.to_string())?;
 
+    if options.release {
+        let symbols = stage.join("symbols");
+        fs::create_dir_all(&symbols).map_err(|e| e.to_string())?;
+        symbols::extract(
+            &bin.join("ExactWidgets"),
+            &symbols.join("ExactWidgets.dSYM"),
+        )?;
+    }
     let mut grants = local::Packages::default();
     grants.entitlements.insert("com.apple.security.app-sandbox");
     let plist = crate::plist::module_entitlements(&grants, &id, !options.release, groups);

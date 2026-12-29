@@ -232,4 +232,10 @@ fn mac_widgets_register_the_launch_scheme_and_require_sources() {
     let packages = resolve().unwrap();
     assert_eq!(packages.url_schemes(), ["exact3"]);
     assert!(packages.opens_window_routes());
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"name":"Shelf","id":"org.example.shelf"},"host":{"macos":{"widgetBundle":""}}}"#,
+    )
+    .unwrap();
+    assert!(resolve().unwrap_err().contains("/host/macos/widgetBundle"));
 }

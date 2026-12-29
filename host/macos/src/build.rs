@@ -546,8 +546,6 @@ fn build_compiled(
     )?;
     local::check_apple_client(plan, &manifest.json, &config.bundle_id)
         .map_err(BuildError::Admission)?;
-    reject_if!(use_pack && packages.mac_widgets.is_some() =>
-        BuildError::Admission("host.macos.widgetBundle needs a dedicated build. Omit the host pack options.".into()));
     let groups = plan::app_groups(&manifest);
     plan::check_groups(&groups, options, packages.needs_profile())?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
@@ -762,7 +760,7 @@ fn build_compiled(
             &config,
             &groups,
             &driver,
-            work_dir,
+            (work_dir, stage_root),
             options,
         )?;
     }

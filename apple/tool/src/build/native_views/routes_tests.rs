@@ -111,7 +111,7 @@ fn widget_links_keep_the_path_and_other_handlers_keep_their_template() {
     let (mapper, open) = swift.split_once(MAC).unwrap();
     let checks = r#"
 precondition(macOpenRoute(URL(string: "exact3:///books/a%20b?q=1#p")!) == "/books/a%20b?q=1#p")
-precondition(macOpenRoute(URL(string: "exact3:///streak")!) == "/streak")
+precondition(macOpenRoute(URL(string: "EXACT3:///streak")!) == "/streak")
 precondition(macOpenRoute(URL(string: "exact3://outside/books")!) == nil)
 precondition(macOpenRoute(URL(string: "sample://link")!) == "/p?url=sample%3A%2F%2Flink")
 "#;

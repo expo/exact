@@ -345,7 +345,16 @@ pub(crate) fn check_with_requests(
                 .collect());
         }
     }
-    resolve_packages(plan, app, target, result).map_err(|error| vec![error])
+    let result = resolve_packages(plan, app, target, result).map_err(|error| vec![error])?;
+    if result.mac_widgets.is_some()
+        && result
+            .callbacks
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case("exact3"))
+    {
+        return Err(general("host.macos.widgetBundle uses exact3. Choose another callback scheme in host.macos.urlSchemes.".into()));
+    }
+    Ok(result)
 }
 
 // Collection plans keep the public package ID because they have no Swift call provider.

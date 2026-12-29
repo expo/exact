@@ -137,8 +137,9 @@ const WIDGET_ROUTE: &str = r#"
 private func macOpenRoute(_ url: URL) -> String? {
   let raw = url.absoluteString
   guard url.scheme?.lowercased() == "exact3" else { return appProtocolRoute(raw) }
-  guard raw.hasPrefix("exact3:///"), !raw.hasPrefix("exact3:////") else { return nil }
-  return String(raw.dropFirst("exact3://".count))
+  let suffix = raw.dropFirst("exact3:".count)
+  guard suffix.hasPrefix("///"), !suffix.hasPrefix("////") else { return nil }
+  return String(suffix.dropFirst(2))
 }
 "#;
 
