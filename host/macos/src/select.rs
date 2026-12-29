@@ -326,7 +326,9 @@ selection_flags! {
         header_default: true [hint] from selection::header_default(plan),
         bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
-        bar_placement: false,
+        bar_groups: false,
+        bar_placement: true [hint] from plan.bindings.iter().any(|b|
+            b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
@@ -495,6 +497,7 @@ selection_flags! {
         radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
         tab_sidebar: true from exact_core_link::plan_uses_native_tab_bar(plan)
             && exact_core_link::plan_uses_sidebar_tabs(plan),
+        tab_presentation: true [hint] derived(base.tab_sidebar && plan.resources.iter().any(|r| exact_core_plan::geometry_tab_presentation(plan, r))),
         sidebar_menus: true derived(base.tab_sidebar
             && (selection::tab_menus(plan) || selection::tab_contexts(plan))),
         sidebar_drops: true derived(base.tab_sidebar && selection::tab_drops(plan)),
@@ -1147,6 +1150,7 @@ pub(crate) fn select_with_modules(
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
     s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
+    s.nav_chrome |= s.archive_plan.bar_placement;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action || controls.search || controls.segments;
@@ -1217,6 +1221,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.tab_presentation
         && !s.archive_plan.playback.audio_level
         && release
         && s.scroll
@@ -1292,7 +1297,7 @@ pub(crate) fn select_with_modules(
         arrow && modifiers.iter().any(|m| keys.contains(m))
     };
     s.menu_shortcuts = s.shortcuts
-        && ((s.nav_chrome && selection::header_shortcuts(plan))
+        && ((s.nav_chrome && (selection::header_shortcuts(plan) || s.archive_plan.bar_placement))
             || plan.bindings.iter().any(|b| {
                 b.is_prop(PropId::AccessibilityKeyShortcuts)
                     && b.direct_text(plan).is_none_or(command_arrow)

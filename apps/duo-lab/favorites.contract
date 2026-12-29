@@ -1,3 +1,4 @@
+type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
 type Deck = { id: string, name: string }
 
 routes nav:
@@ -7,6 +8,7 @@ routes nav:
   tab review "/review"
 
 component App:
+  resource bars = exactGeometry("library") as shape Bars
   state extra = false
   state renamed = false
   state actions = 0
@@ -34,6 +36,11 @@ component App:
             for e in t.stack key=e.id:
               column navigationKey=`${e.id}` position="absolute" inset=0:
                 text e.url
+                if e.name == "library":
+                  text (bars.tabBarPlacement ?? "none") id="library" testId="placement"
+                  if !(bars.isTabBarShowingSections ?? false):
+                    for deck in decks key=deck.id:
+                      link deck.name href=path("deck", deck.id) testId=`shortcut-${deck.id}`
                 if e.name == "create":
                   text `New Deck ${actions}` testId="count"
                   button "Cancel" press=cancel testId="cancel"

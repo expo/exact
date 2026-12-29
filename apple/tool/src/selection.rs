@@ -1350,6 +1350,12 @@ pub(crate) fn size_classes(plan: &Plan) -> bool {
         .any(|row| exact_core_plan::geometry_size_classes(plan, row))
 }
 
+pub(crate) fn tab_presentation(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| exact_core_plan::geometry_tab_presentation(plan, r))
+}
+
 pub(crate) fn accessory_environment(plan: &Plan) -> bool {
     plan.resources
         .iter()
@@ -1358,6 +1364,10 @@ pub(crate) fn accessory_environment(plan: &Plan) -> bool {
 
 pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, &'static str)> {
     [
+        tab_presentation(plan).then_some((
+            "resource.exactGeometry.tabBarPlacement",
+            "The iOS Canvas host cannot read `tabBarPlacement` or `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.",
+        )),
         accessory_environment(plan).then_some((
             "resource.exactGeometry.tabAccessoryEnvironment",
             "The iOS Canvas host cannot read `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.",

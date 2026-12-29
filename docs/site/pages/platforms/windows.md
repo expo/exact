@@ -718,6 +718,8 @@ The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and h
 
 `exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
 
+An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it.
+
 ### Open a dialog over the app's window
 
 A dialog of Windows needs the window that it belongs to. On Windows, `context.app_window()` gives the provider the `HWND` of the app's window, or `None` if the app has none. This provider asks a question with version 0.62 of the [`windows`](https://crates.io/crates/windows) crate and its feature `Win32_UI_WindowsAndMessaging`. The module declares `async ask() -> boolean`.

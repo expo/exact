@@ -343,6 +343,7 @@ it. A `let` or `with style` adds no box. Even a closed dialog counts as a
 child, so put dialogs above the toolbar. A row with `display="none"` or
 `appearance="none"` needs no warning.
 
+A measurement box with `visibility="hidden"` contributes no item.
 A plain empty view between or beside actions denotes flexible space. Use
 `view flex=1` to keep that spacing in the authored layout. Preserve
 the row when any visible child cannot project or there is neither an

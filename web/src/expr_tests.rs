@@ -220,6 +220,7 @@ component Lengths
     );
     assert!(js.contains("calc(10px + 1px + 2px + 3px)"), "{js}");
     assert!(js.contains("calc(10px + 0px + 0px + 0px)"), "{js}");
+    assert!(plan.facts.derive_functions.borrow().is_empty());
 }
 
 #[test]
@@ -264,6 +265,8 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
         clean_js.contains("d7(") || clean_js.contains("d6("),
         "expected cached derive call in condition JS: {clean_js}"
     );
+    let root = if clean_js.contains("d7(") { 7 } else { 6 };
+    assert!((0..=root).all(|id| plan.facts.derive_functions.borrow().contains_key(&id)));
     // W1 seed: restoring eager inlining blows past the 4,096 B cap.
     plan.facts.inline_finite_conditions_seed.set(true);
     let (seeded_js, _) = super::expr::finite(&plan, code, &scope, &mut |v| {
@@ -1198,21 +1201,46 @@ for (const s of ["峰&😀!", "'''", '&&<']) {
 }
 
 #[test]
+fn nested_arms_can_replace_an_outer_local_and_operand() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+
+    let mut plan = PlanBuilder::new(0, 0);
+    let mut b = Asm::new();
+    let (other, inner, end) = (b.label(), b.label(), b.label());
+    b.number(9.).bind_local();
+    b.number(1.).bind_local();
+    b.number(8.).number(7.);
+    b.bool(true).jump_if_false(other);
+    b.number(0.).jump(end).place(other);
+    b.bool(false).jump_if_false(inner);
+    b.op(Opcode::Pop, &[]).number(6.);
+    b.drop_local().number(2.).bind_local();
+    b.number(0.).jump(end).place(inner);
+    b.op(Opcode::Pop, &[]).number(5.);
+    b.drop_local().number(3.).bind_local().number(0.);
+    b.place(end).op(Opcode::Pop, &[]);
+    b.load_local(0).load_local(1).list(4);
+    let code = plan.code(b);
+    let js = crate::expr::expr(&crate::plan::Plan::new(plan.plan()), code).unwrap();
+    assert_eq!(js, "[8,(true?7:(false?6:5)),9,(true?1:(false?2:3))]");
+}
+
+#[test]
 fn short_circuit_reads_do_not_own_their_arguments_initializer() {
     let plan = contract::compile(
-        r#"fn visible(a: bool, b: bool) -> bool = a || !(a || b)
+        r#"fn visible(a: bool, b: bool) -> bool = (a || b) && (b || !(b || a))
 component App:
   state count = 1
   state blocked = false
-  derive shown = visible(count > 0, blocked)
+  derive shown = visible(blocked, count > 0)
   view:
     text (shown ? "Yes" : "No")
 "#,
     )
     .unwrap();
     let js = super::expr::expr(&crate::plan::Plan::new(&plan), plan.derives[0].body).unwrap();
-    assert_eq!(js.matches("l0)=>").count(), 1, "{js}");
-    assert!(!js.contains("const l0"), "{js}");
+    assert_eq!(js.matches("l1)=>").count(), 1, "{js}");
+    assert!(!js.contains("const l1"), "{js}");
 }
 
 #[test]

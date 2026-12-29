@@ -812,3 +812,87 @@ component App:
         }
     }
 }
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn hidden_window_commands_leave_the_native_toolbar() {
+    let mut host = presented(
+        r#"component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail" display=(step == 2 ? "none" : "flex") testId="bar":
+        button "Archive" id="archive" press=next
+        button "Share" id="share" press=next display=(step == 1 ? "none" : "flex")
+      button "Next" press=next testId="next"
+"#,
+    );
+    let bar = host.node("bar");
+    let mut states = Vec::new();
+    for step in 0..4 {
+        if step != 0 {
+            assert!(host.apply(&Op::Press("next")).contains("Accepted"));
+            host.apply(&Op::Present);
+        }
+        states.push((
+            host.scene.rows::<ChromeItem>().len(),
+            host.scene.row::<exact_scene::Covered>(bar).is_some(),
+        ));
+    }
+    assert_eq!(states, [(2, true), (1, true), (0, false), (2, true)]);
+}
+
+#[test]
+fn named_bar_actions_keep_their_group_and_disabled_state() {
+    use exact_scene::{state, Authored, Label};
+    for compact in [false, true] {
+        let source = r#"routes nav:
+  home "/"
+component App:
+  state size = 12
+  action reset:
+    size = 16
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Reader"
+            row role="group" aria-label="Text size" testId="group" PLACEMENT:
+              button "Smaller" testId="small" disabled=(size <= 12) press=reset
+              button "Reset" testId="reset" press=reset
+              button "Larger" testId="large" press=reset
+"#
+        .replace(
+            "PLACEMENT",
+            if compact {
+                r#"toolbarPlacement="menu""#
+            } else {
+                ""
+            },
+        );
+        let mut host = presented(&source);
+        let group = host.node("group");
+        let bits = host.scene.row::<Authored>(group).unwrap().0.state;
+        assert_ne!(bits & state::HORIZONTALGROUP, 0);
+        assert_eq!(bits & state::COMPACTGROUP != 0, compact);
+        assert_eq!(
+            host.scene.row::<Label>(group).unwrap().1.as_str(),
+            "Text size"
+        );
+        for id in ["small", "reset", "large"] {
+            let node = host.node(id);
+            assert_eq!(host.scene.parent(node), Some(group));
+            assert_eq!(
+                host.scene.row::<ChromeItem>(node).unwrap().0.flags & 2 != 0,
+                id == "small"
+            );
+        }
+        assert!(host.apply(&Op::Press("reset")).contains("Accepted"));
+        host.apply(&Op::Present);
+        let small = host.node("small");
+        assert_eq!(host.scene.row::<ChromeItem>(small).unwrap().0.flags & 2, 0);
+    }
+}

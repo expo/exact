@@ -479,7 +479,7 @@ fn a_pinch_is_refused_with_what_windows_has() {
 #[test]
 fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string?, isTabBarShowingSections: bool? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -491,6 +491,8 @@ component App
         "horizontalSizeClass",
         "verticalSizeClass",
         "tabAccessoryEnvironment",
+        "isTabBarShowingSections",
+        "page shortcuts",
         "both placements",
         "exactViewport()",
     ] {
@@ -1129,6 +1131,20 @@ fn a_canvas_needs_its_own_drawer() {
     let canvas = view(r#"canvas surface=meter() width=320 height=200 aria-label="Surface""#);
     assert_eq!(admit(&canvas, &app).unwrap(), Runner::Standard);
     assert!(refused(&canvas).contains("meter"));
+    let keyboard = |mode| {
+        let page = plan(&format!(
+            r#"component App:
+  state typing = false
+  view:
+    canvas surface=meter() inputmode=(typing ? "{mode}" : "none") aria-label="Meter"
+"#
+        ));
+        admit(&page, &app)
+    };
+    assert_eq!(keyboard("text").unwrap(), Runner::Standard);
+    let errors = keyboard("email").unwrap_err();
+    assert!(errors.iter().any(|r| r.message.contains("inputmode")));
+    assert!(refused(&view(r#"view inputmode="text""#)).contains("InputMode"));
     let canvas = plan(
         r#"component App:
   state failure = ""

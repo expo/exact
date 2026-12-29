@@ -19,7 +19,8 @@ private func withOptional<R>(
   return withUnsafePointer(to: insets, body)
 }
 
-@inline(__always) private func geometryPage<T: UIView>(_: T, _: UInt32) -> UIView? { nil }
+@inline(__always) private func tabPresentation<T: UIView>(_: T, _: UInt32) -> UInt16 { 0 }
+@inline(__always) func geometryPage<T: UIView>(_: T, _: UInt32) -> UIView? { nil }
 @inline(__always) private func accessoryEnvironment<T: UIView>(_: T, _: UInt32) -> UInt16 { 0 }
 @inline(__always) private func sizeClasses<T: UIView>(_: T, _: UInt32) -> UInt16 { 0 }
 @inline(__always) private func arrangementState<T: UIView>(_: T, _: UInt32) -> UInt8 { 0 }
@@ -43,7 +44,8 @@ private func withOptional<R>(
     let arrangement = fields & 64 == 0 ? 0 : UInt16(arrangementState(host, id.node))
     let classes = fields & 256 == 0 ? 0 : sizeClasses(host, id.node)
     let accessory = fields & 512 == 0 ? 0 : accessoryEnvironment(host, id.node)
-    let placement = arrangement | classes | accessory
+    let tabs = fields & 1024 == 0 ? 0 : tabPresentation(host, id.node)
+    let placement = arrangement | classes | accessory | tabs
     let page = fields & 128 == 0 ? nil : geometryPage(host, id.node)
     guard let view = host.views[id.node] ?? page, view.window != nil else {
       if exact_session_update_view_geometry(
