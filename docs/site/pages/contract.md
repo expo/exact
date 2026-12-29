@@ -1247,7 +1247,7 @@ component App:
 - A write does not restart a resource that is waiting after a failure or has stopped after a refusal, as described below, unless the mutation names it in `refreshes`.
 - A `send` to a module or to a function in `app.ts` does not make a live resource ask again. If the call changes the resource's answer, name the resource in the mutation's `refreshes`.
 - Two live resources that one change on the server alters get their new answers separately, in either order. Do not take the answer of one as a sign that the other is new. [Announce what other people change](accessibility.md#announce-what-other-people-change) shows what goes wrong and how to write it.
-- To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
+- To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above. For a value that a person switches, see [Show a change before the server has it](#show-a-change-before-the-server-has-it).
 - After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
 - Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns.
@@ -1545,7 +1545,7 @@ The clauses of a mutation go under it in this order: `queue` or `parallel`, `ref
 - A `parallel` mutation shows only the latest send that ended, so a reply that another overtakes never reaches `saved`. Its `then` action receives every reply instead: with `mutation saved as shape Reply parallel then landed`, `action landed(reply, id):` runs once for each reply, in the order they arrive, with the key of its send. Without `key=` on the sends, write `action landed(reply):`. An action without the reply parameter is refused (`type-parallel-then`).
 - The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers. For the items of a list, see [Send a write for each item of a list](#send-a-write-for-each-item-of-a-list).
 - Setting the mutation, as in `saved = none`, cancels its default send that is in flight. If that send’s reply still arrives, Exact drops it: `saved` stays `none`, and neither `then` nor `on failed` runs. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. With `queue` or `parallel`, `saved = none` only clears the value. The sends continue, and the next reply sets `saved` again. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
-- `added is Pending` is true while the request is in flight, which stops a second press from sending again.
+- `added is Pending` is true while the request is in flight, which stops a second press from sending again. For a switch, which should answer every press at once, see [Show a change before the server has it](#show-a-change-before-the-server-has-it).
 - Give a write's source a [`timeout`](#limit-how-long-a-request-may-take), or on the web a write that never gets an answer stays pending.
 
 After a `timeout` or a lost connection, you don't know whether the server made the write. It may have, or may still be working on it.
@@ -1557,6 +1557,52 @@ After a `timeout` or a lost connection, you don't know whether the server made t
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
+
+#### Show a change before the server has it
+
+A switch that shows the server's value answers a press only when the server does, and a second press before that sends the same value again. Keep each pressed row in a state, show it in place of the server's row, and drop it when the write and the read after it have ended:
+
+```contract
+type Track = { id: string, name: string, muted: bool }
+type Saved = { ok: bool }
+api studio:
+  url "https://api.example.com"
+  source tracks() -> Track[8]:
+    get "/tracks"
+    live
+  source mute(id: string, muted: bool) -> Saved:
+    post "/mute"
+    body json
+
+component App:
+  state pressed: Track[8] = []
+  state problem = ""
+  resource tracks = studio.tracks()
+  mutation saved as shape Saved queue
+    refreshes tracks
+    on failed(e):
+      problem = "Could not save. Try again."
+  derive shown = tracks.map(t => pressed.find(p => p.id == t.id) ?? t)
+  task settle when pressed.length > 0 && !pending(saved) && !pending(tracks):
+    after(1, drop)
+  action toggle(track: Track):
+    let next = track with { muted: !track.muted }
+    problem = ""
+    pressed = pressed.filter(p => p.id != next.id).concat([next])
+    send saved = studio.mute(next.id, next.muted)
+  action drop:
+    pressed = []
+  view:
+    column:
+      for track in shown key=track.id:
+        button `Mute ${track.name}` aria-pressed=track.muted press=toggle(track)
+      if problem != "":
+        text(problem)
+```
+
+- `queue` sends every press, in order. Without it, a press on one row cancels the write of another.
+- Write `refreshes tracks` for a `live` read too. It makes `pending(tracks)` true until an answer that is newer than the write arrives. The repeated asks of a live read do not set it.
+- After a failure the row shows the server's value again.
 
 #### Send a write for each item of a list
 
