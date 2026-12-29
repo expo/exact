@@ -831,7 +831,8 @@ impl Plan {
                 coordinates.push(coordinate);
             }
         }
-        if self.stacks.len() > u16::MAX as usize + 1 {
+        // The last three family ids select the system title, section header and section footer.
+        if self.stacks.len() > usize::from(u16::MAX) - 2 {
             return Err(PlanError::TooManyStacks(self.stacks.len()));
         }
         for (i, stack) in self.stacks.iter().enumerate() {

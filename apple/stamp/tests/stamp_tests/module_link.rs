@@ -61,6 +61,8 @@ component App:
                 let missing = missing.filter(|_| !module);
                 let result = classify_template(app.path(), sdk, &manifest);
                 assert!(!result.stampable);
+                assert_eq!(result.privacy_manifest.contains("35F9.1"), module);
+                assert_eq!(result.privacy_manifest.contains("C617.1"), module);
                 assert_eq!(
                     result.module_link,
                     missing.is_none(),
@@ -510,6 +512,20 @@ fn push_registration_needs_a_standalone_build() {
             plan.module_link,
             plan.native_reasons
         );
+    }
+}
+
+#[test]
+fn local_push_registration_needs_a_standalone_build() {
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/push-registration");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(!plan.stampable && !plan.module_link, "{sdk:?}");
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "push_unsupported" && r.detail.contains("notifications.push")));
     }
 }
 

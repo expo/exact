@@ -213,6 +213,35 @@ fn grapheme_boundary_needs_an_apple_text_limit() {
 }
 
 #[test]
+fn find_in_textarea_requires_a_macos_editor() {
+    for (field, valid) in [
+        ("textarea -exact-find=true", true),
+        ("textarea -exact-find=false", true),
+        ("input -exact-find=true", false),
+        ("textarea -exact-find=\"yes\"", false),
+    ] {
+        let source = format!("component App:\n  state note = \"\"\n  view:\n    {field} placeholder=\"Note\" aria-label=\"Note\" bind=note\n");
+        for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            );
+            if valid && host == "macos" {
+                assert!(out.findings.is_empty(), "{host} {field} {:?}", out.findings);
+            } else {
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|f| f.message.contains("-exact-find")),
+                    "{host} {field} {:?}",
+                    out.findings
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn block_handles_need_a_host_that_offers_the_moves() {
     let source = br#"component App:
   state body = "top"

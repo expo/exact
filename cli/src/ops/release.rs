@@ -676,7 +676,8 @@ fn build_admitted(request: &Request) -> Outcome {
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
         || host_str == "ios"
-            && (!release && exact_apple_tool::build::keeps_secrets(&request.cwd)
+            && (exact_apple_tool::build::app_code::file(&request.cwd).is_some()
+                || !release && exact_apple_tool::build::keeps_secrets(&request.cwd)
                 || manifest
                     .as_ref()
                     .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));

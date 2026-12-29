@@ -404,9 +404,9 @@ component App:
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-Use both attributes on the web and in the default renderer on iOS, macOS and Android. Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
+Use both attributes on the web and in the default renderer on iOS, macOS and Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
-If you set `"renderer": "uniform"` in `app.json`, run `exact check ios` or `exact check macos`. A check without a target can miss this conflict. Remove `renderer` to use the platform’s image view.
+If you set `"renderer": "uniform"` in `app.json`, `exact check ios`, `exact check macos` and the Android build refuse both attributes. `exact check android` does not report this, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes.
 
 ### Layer gradients behind a container
 
@@ -709,7 +709,9 @@ On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 - macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
 - On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
-- Linux and Windows draw the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur. In high contrast, both hosts keep their own dimming.
+- Windows blurs the page under the colour when desktop composition and Transparency effects are on. With battery saver on, either effect off or the uniform renderer selected, Windows draws the colour alone.
+- Linux draws the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur.
+- In high contrast, Windows and Linux keep their own dimming.
 - Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
 - For a native backdrop, use a named colour such as `red`, a hex, `rgb()`, `hsl()` or `hwb()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` accepts a theme token that holds an `oklch()` colour but refuses `oklch()` written directly in the block.
 
@@ -894,7 +896,7 @@ row align-items="baseline" gap=6:
     text "km" font="-exact-body"
 ```
 
-On the web, iOS, Android and macOS, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Linux and Windows, use `progress aria-label="Loading distance"` in the loading branch.
+On every host except Windows, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Windows, use `progress aria-label="Loading distance"` in the loading branch.
 
 ### Keep a button as wide as its longest title
 

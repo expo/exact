@@ -592,6 +592,28 @@ fn swipe_progress_and_a_new_knee_during_return() {
     );
 }
 
+#[test]
+#[ignore = "changes the knee and direction in a background AppKit window"]
+fn held_swipe_retunes_with_cues() {
+    exercise_list_fixture(
+        false,
+        "SwipeCues",
+        &include_str!("swipe-retune.contract").replace("knee=40)", "knee=40, haptic=both)"),
+        include_str!("SwipeRetune.swift"),
+    );
+}
+
+#[test]
+#[ignore = "changes the knee and direction without trackpad feedback"]
+fn held_swipe_retunes_without_cues() {
+    exercise_list_fixture(
+        false,
+        "SwipeRetune",
+        include_str!("swipe-retune.contract"),
+        include_str!("SwipeRetune.swift"),
+    );
+}
+
 fn exercise_swipes(worker: bool) {
     exercise_list_fixture(
         worker,
@@ -1318,6 +1340,34 @@ fn shared_label_on_appkit() {
             &format!("private let rtl = {rtl}\n{fixture}"),
         );
     }
+}
+
+#[test]
+#[ignore = "opens a photo, reverses and opens again in an AppKit window"]
+fn shared_picture_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "SharedPhoto",
+        r#"style Move:
+  -exact-layout-transition="1s linear"
+component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      view position="absolute" left=125 top=45 z-index=5 width=20 height=20 background-color="white" testId="shade"
+      if open:
+        button press=flip aria-label="Close" testId="toggle" padding=0 width=240 height=120 margin-left=120:
+          image "assets/photo.png" aria-label="Photo" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move testId="large"
+      else:
+        scroll width=80 height=80:
+          button press=flip aria-label="Open" testId="toggle" padding=0 width=80 height=80 opacity=0.5:
+            image "assets/photo.png" aria-label="Photo" width=80 height=80 object-fit="cover" border-radius=16 sharedElement="photo" class=Move testId="thumb"
+      image "" aria-label="Loading" width=20 height=20 object-fit="scale-down" sharedElement="pending" class=Move testId="pending"
+"#,
+        include_str!("SharedPhotoWindow.swift"),
+    );
 }
 
 #[test]

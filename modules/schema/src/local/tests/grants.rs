@@ -898,3 +898,28 @@ fn remote_notification_is_fixed_in_the_signed_app() {
     assert_ne!(plain.delivery_capabilities(), sync.delivery_capabilities());
     sync.check(&plain).unwrap();
 }
+
+#[test]
+fn push_registration_needs_an_ios_swift_provider_and_a_new_binary() {
+    let app = App::new();
+    let doc = serde_json::json!({"packages":["local/scanner"],"grants":[PUSH_REGISTRATION]});
+    let declaration = "module:\n  async start() -> bool\n";
+    app.file("app.json", &doc.to_string());
+    app.file("modules/scanner/module.contract", declaration);
+    let release = |host| release_for(&app.0, host, "map", &["local/scanner"]);
+    let plain = release(Target::Ios).unwrap();
+    app.file(
+        "modules/scanner/module.contract",
+        &declaration.replace("module:", &format!("module:\n  {PUSH_REQUIREMENT}")),
+    );
+    let requested = release(Target::Ios).unwrap();
+    assert!(plain.check(&requested).is_err());
+    for host in Target::ALL.into_iter().filter(|h| *h != Target::Ios) {
+        let error = release(host).unwrap_err();
+        assert!(error.contains(PUSH_REQUIREMENT), "{host:?}: {error}");
+    }
+    fs::rename(app.0.join("modules/scanner/ios"), app.0.join("unused")).unwrap();
+    app.file("modules/scanner/rust/lib.rs", "");
+    let error = release(Target::Ios).unwrap_err();
+    assert!(error.contains("Swift provider"), "{error}");
+}

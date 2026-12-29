@@ -1,22 +1,28 @@
 //! A page without what the renderer does not draw.
-use crate::{Page, Pictures, Scheme, Vectors, lower::lower_some};
-use exact_painted::{Clipper, Drawing, SHADOW, VIEWS};
+use crate::{Look, Page, Pictures, Scheme, Vectors, lower::lower_some};
+use exact_painted::{Clipper, Drawing};
+
+/// How a page is lowered, whatever is on it.
+#[derive(Clone, Copy)]
+pub struct Manner<'a> {
+    pub scheme: Scheme,
+    /// How many device pixels a point has.
+    pub scale: f32,
+    /// How far everything is shifted right and down, in points.
+    pub by: [f32; 2],
+    /// What states change, in the order of the nodes.
+    pub looks: &'a [Look],
+}
 
 /// Lowers a page as [`crate::lower`] does, without the drawings that it refuses, and gives why it
-/// refused them. It gives no reason for what the host's own views show: controls, a video and the like,
-/// and shadows.
+/// refused them. It gives no reason for what the host's own views show: controls, a video and the
+/// like, and shadows.
 pub fn lower_rest(
-    mut display: Vec<Drawing>,
+    display: &[Drawing],
     clippers: &[Clipper],
     pictures: &Pictures,
     vectors: &Vectors,
-    scheme: Scheme,
-    scale: f32,
+    manner: Manner,
 ) -> (Page, Vec<String>) {
-    display.retain_mut(|drawing| {
-        drawing.unread.take_if(|what| *what == SHADOW);
-        let own_view = drawing.unread.is_some_and(|what| VIEWS.contains(&what));
-        drawing.drawn_by_role.is_none() && !own_view
-    });
-    lower_some(&display, clippers, pictures, vectors, scheme, scale)
+    lower_some(display, clippers, pictures, vectors, manner, true)
 }

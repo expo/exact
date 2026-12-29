@@ -26,6 +26,18 @@ pub(super) fn check_image_roots(
     Ok(())
 }
 
+pub(in crate::build) fn app_code_build<'a>(
+    ctx: &'a SwiftLinkInputs<'_>,
+) -> Option<app_code::Build<'a>> {
+    (!ctx.shared_host && ctx.own.config.app_code).then(|| app_code::Build {
+        app: ctx.app_dir,
+        manifest: &ctx.manifest.json,
+        work: ctx.out.join("app-code"),
+        target: catalogue::target(ctx.options.simulator),
+        minimum: ctx.minimum_os,
+    })
+}
+
 pub(super) fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
     package_build: &native_views::local::Build<'_>,
@@ -149,6 +161,13 @@ pub(super) fn link_and_finalize(
         let frameworks = ["Metal", "MetalPerformanceShaders", "Accelerate"];
         args.extend(swift_args("-framework", frameworks));
     }
+    let linked_app_code = app_code_build(ctx);
+    if !ctx.hooks.app_code_loaded {
+        if let Some(code) = &linked_app_code {
+            let objects = code.objects(!development).map_err(Failure::check)?;
+            args.extend(objects.iter().map(|path| path.display().to_string()));
+        }
+    }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;
     args.push("-liconv".into());
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,
@@ -248,6 +267,8 @@ pub(super) fn link_and_finalize(
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_drops, "file drop targets", "FileDrop.swift" => ["FileDrop"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
+        hooks.file_folders, "folder inputs", "FileFolders.swift" => ["FolderOverflow"];
+        hooks.file_photos, "photo inputs", "FilePhotos.swift" => ["copyPickedPhotos"];
         hooks.paste, "`paste` handlers", "PasteReport.swift" => ["FieldPastes", "PasteOrder"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.multiple, "multiple dates", "MultipleDates.swift" => ["SceneMultipleDates"];
@@ -256,12 +277,14 @@ pub(super) fn link_and_finalize(
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift and VideoResolution.swift" => ["SceneVideoView", "VideoResolution", "videoResolution"];
         hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
         hooks.app_http && !hooks.background_tasks.is_empty(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
         hooks.app_socket, "a WebSocket in `dataActor`", "ActorSocket.swift" => ["ActorSocket", "exact_actor_socket_install"];
         hooks.reader.is_some(), "an iframe", "ExactWebView.swift and ReaderHost.swift" => ["ExactWebViewReader", "syncReaderFace"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
+        hooks.widget_back, "a native bar with navigationBack and widget history", "WidgetBack.swift" => ["WidgetBack"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
@@ -360,6 +383,9 @@ pub(super) fn link_and_finalize(
             (entitlements, ctx.manifest, reads)
         }),
         exported_hooks,
+        linked_app_code
+            .as_ref()
+            .filter(|_| ctx.hooks.app_code_loaded),
     )?;
     delivery::record_links(&product, ctx.delivery_json, delivery_links)?;
     Ok(Some(product))

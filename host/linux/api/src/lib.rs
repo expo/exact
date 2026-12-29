@@ -416,6 +416,7 @@ pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
         native: Some(&WINDOW),
         styles: Some(&motion::STYLES),
+        columns: Some(exact_core_link::VISIBILITY_COLUMNS),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
 }
@@ -432,7 +433,7 @@ pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     if status_item(plan) {
         const KEPT: &NativeTables = &WINDOW.with_kept_window();
         return exact_core_plan::Links {
-            columns: Some(exact_core_link::STATUS_COLUMNS),
+            columns: Some(const { &exact_core_link::VISIBILITY_COLUMNS.with_status_items() }),
             native: Some(KEPT),
             ..links
         };

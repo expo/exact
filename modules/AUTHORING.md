@@ -326,6 +326,92 @@ UTF-16 code units. The prefix ends where the selection starts and drops
 a split surrogate at either edge. Secure or unverifiable fields give no
 context. Avoid logging or saving the prefix.
 
+### Choose a menu command or dictate into another app
+
+On macOS, install and grant `desktop-accessibility` as above. Choose a
+different Control-Shift-function key for each stream. Keep the destination
+app in front. Opening a stream registers its key. Only a fresh press
+starts a read or authorizes a recording.
+
+This example proposes File → Export as PDF on Control-Shift-F9.
+Control-Shift-F10 replaces the selection with a sample transcript.
+Choose **Use shortcut** before returning to the editor to try
+Command+Shift+N instead.
+
+```contract
+use MenuReading, menuCommands, invokeMenuCommand from "local/desktop-accessibility"
+use DictationTarget, dictateHere, insertDictatedText, dispatchShortcut from "local/desktop-accessibility"
+
+component App:
+  resource menu = menuCommands(functionKey=9) as shape MenuReading else empty()
+  resource target = dictateHere(functionKey=10) as shape DictationTarget else empty()
+  state shortcut = false
+  mutation result as shape string
+  task offer when current(menu) && menu.commands.length > 0 key=(menu.commands.at(0)?.choice ?? ""):
+    change(exportPDF)
+  action exportPDF:
+    let matches = menu.commands.slice(0, 512).filter(item => item.path == "File → Export as PDF" && item.enabled)
+    if matches.length == 1:
+      send result = invokeMenuCommand(choice=(matches.at(0)?.choice ?? ""))
+  task complete when current(target) && target.recording != "" key=target.recording:
+    change(deliver)
+  action deliver:
+    if shortcut:
+      send result = dispatchShortcut(recording=target.recording, keys="Command+Shift+N")
+    else:
+      send result = insertDictatedText(recording=target.recording, text="Tea 🍵")
+  action toggle:
+    shortcut = !shortcut
+  view:
+    scroll width="100%" height="100%":
+      button (shortcut ? "Use text" : "Use shortcut") press=toggle
+      text target.reason
+      text menu.reason
+      text (result ?? "")
+      for command in menu.commands key=command.choice:
+        if command.enabled:
+          text command.path
+```
+
+**Menus.** Read `menu.commands` for the closed menu. Each row carries
+`path`, `enabled`, `shortcut` and a single-use `choice`. A shortcut can
+be empty or use a numeric glyph or virtual key when macOS supplies no
+character. Disabled ancestors disable their descendants. A partial read,
+more than eight path components or more than 512 accessibility nodes
+(including containers and separators) gives an empty list and a reason.
+
+The provider skips separators, empty menus and items with an empty title
+or a title containing the path separator ` → `. Read `menu.omitted` for
+the number skipped. A skipped submenu counts once, including its contents.
+
+Pass the matching choice to `invokeMenuCommand` while the same app is
+frontmost. Clicking a button in your own window can change the frontmost
+app. Use a voice selection or a task as above. The confirmation names
+the bundle and path. After **Allow Once**, the provider scans again and
+presses only a unique enabled match with the same shortcut. Every attempt
+consumes that reading, including cancellation. Escape, closing the panel
+or pressing the same hotkey again cancels either confirmation. If macOS
+cannot reserve Escape for the panel, the provider refuses the action.
+
+**Dictation.** Start recording when `dictateHere` supplies a nonempty
+`recording`. Keep that ID with the audio and pass it to
+`insertDictatedText` with the final transcript, even if recording took
+more than five seconds. The provider does not record audio. It sets the
+selected text directly and leaves the clipboard alone. The field must
+support selection replacement and focus notifications. Secure fields,
+leaving the editor even briefly, a new press on that key or stopping
+the stream invalidate the target. Start a new recording after a refusal.
+
+For a voice command, spend the same ID on `dispatchShortcut` instead.
+It requires its own confirmation of the bundle and keys. Use `Command+`
+or `Command+Shift+` followed by one uppercase A–Z letter. The current
+keyboard layout must map it to exactly one key. Success means the key
+events were posted to the editor. The editor decides how to handle them.
+
+All three actions return an empty string on success or a reason to show
+the user. A failed accessibility action can have an uncertain outcome.
+Check the destination before trying again.
+
 ### Record clicks in other apps
 
 On macOS, run `exact module install global-pointer` and add
@@ -3093,7 +3179,8 @@ An Android AAR can supply compiled classes, resources and native libraries.
 Approve the permissions it requests in `app.json` under `android.permissions`
 and [its native code](#approve-native-code-in-an-android-library) under
 `android.contributions`. The builder compiles resources with `aapt2`. Check
-resource names for conflicts across packages. Libraries can declare a
+resource names for conflicts across packages. Libraries can repeat a value, such
+as a string, if their declarations are the same. They can also declare a
 `declare-styleable` of the same name, and the app gets one with the attributes
 of all.
 Files in `res/raw` and its qualified variants can also have no extension or end in `.binarypb` or `.glsl`.
@@ -4557,7 +4644,7 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
-On iOS and macOS, a view can place Contract children. Declare one unnamed
+On iOS, macOS and Android, a view can place Contract children. Declare one unnamed
 `slot` in `modules/card/module.contract` and add `"local/card"` to `packages`
 in `app.json`.
 
@@ -4576,8 +4663,10 @@ glass-card title="Total" width="100%" height=220:
   button "Add one" press=add width="100%" height=44
 ```
 
-In the [card provider](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/apple/Card.swift),
-override `slotChange(_ assigned: [ExactSlotted])`. Exact calls it after the
+In the provider for [Apple](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/apple/Card.swift)
+or [Android](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/modules/card/android/Card.kt),
+override `slotChange(_ assigned: [ExactSlotted])` or
+`slotChange(assigned: List<ExactSlotted>)`. Exact calls it after the
 first props and when children enter, move or leave. Each keyed row keeps
 its `id` and its `view` across moves. Place each view once in the order
 received. Exact detaches a departing view even if the provider retains it.
@@ -4589,14 +4678,39 @@ add `child.view` as a subview. During layout, call
 `child.view.sizeThatFits(CGSize(width: available, height: 0))` and place
 the view at the returned size. The first fit uses the last known height.
 Exact lays out the child at the offered width and requests layout again
-if its size changes. Until the card places them, children stack at the
-card’s width, even while the provider is loading.
+if its size changes.
 
-The web, Android and Linux can use the same declaration with their own
-provider if the card has no children there. If it has children,
-`exact check` refuses it for those hosts. There, put the view and its
-children in a `column` instead. Windows refuses app-owned views with or
-without children.
+In [Compose](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/modules/card/android/SDK/src/main/kotlin/CardFace.kt),
+keep the assigned children in state and give each its own key:
+
+```kotlin
+for (child in children) key(child.id) {
+    AndroidView(factory = { child.view }, modifier = Modifier.fillMaxWidth())
+}
+```
+
+In a `ViewGroup`, add `child.view` with a width of `MATCH_PARENT` and a height
+of `WRAP_CONTENT`. Read `view` only where you add it, because a child whose view
+you never read stays in Exact’s column over the card. The first measure uses the
+last known height. Do not place the children in a container that recycles its
+rows, such as `LazyColumn`.
+
+Compose looks for a lifecycle owner in its window, and Exact’s activity has
+none. Install one as the card’s
+[`WindowOwner`](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/modules/card/android/SDK/src/main/kotlin/WindowOwner.kt)
+does before the view is attached. Compose code also needs its own compiler
+plugin, so keep it in the module’s [Gradle library](#lock-a-gradle-library).
+The app approves what the libraries of Compose declare, as this
+[manifest](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/android/AndroidManifest.xml) and
+[`app.json`](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/app.json) do.
+
+Until the card places them, children stack at the card’s width, even while the
+provider is loading.
+
+The web and Linux can use the same declaration with their own provider if the
+card has no children there. If it has children, `exact check` refuses it for
+those hosts. There, put the view and its children in a `column` instead.
+Windows refuses app-owned views with or without children.
 
 For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
@@ -5864,6 +5978,32 @@ If two views compete, use `navigationScroll` to name a Contract scroller.
 That choice takes precedence. See
 [Duo Lab’s hosted page](https://github.com/expo/exact/blob/main/apps/duo-lab/modules/guide-list/ios/GuideList.swift).
 
+To go back through links before leaving a pushed page, set
+`navigationBack="back"` on the navigation root. Put one `hosted-page`
+directly under the pushed route, beside its `header`. In the iOS provider,
+make the instance conform to `ExactNavigationHistory` and add this property.
+
+```swift
+var navigationBack: ExactNavigationBack {
+  .init(webView, canGoBack: \.canGoBack) { $0.goBack() }
+}
+```
+
+Keep the same web view mounted. Leave `allowsBackForwardNavigationGestures`
+off so only one recognizer handles the leading edge. While WebKit has a
+previous page, Back and a completed edge swipe each go back one page.
+The arrow follows the drag. To cancel, drag a short way, pause and lift.
+Both histories stay intact. A drag from inside the page stays in the page. When
+`canGoBack` becomes false, the button and swipe return to the route.
+
+This works in a standalone iOS app with a native bar. A route or inspector
+guard takes precedence. Only visible, interactive widgets with nonempty
+bounds count. If two such widgets offer history, Back belongs to the route
+even if only one has a previous page. For a custom view, change the observed
+flag on the main actor. This hook does not add WebKit’s page preview or
+forward gesture, and does not apply to an `iframe` or to other hosts.
+See the [working widget and stack](../apple/tool/tests/native_views/hosted/).
+
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
 [navigation delegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate)
@@ -6232,11 +6372,32 @@ Authorize the same capability in the app's `grants`. A declaration and a
 platform prompt serve different purposes. The person using the device
 can still deny access.
 
-On iOS, macOS and Android, check, module inspection and build preflight
-refuse `requires notifications.push` in a selected app-owned module.
-Registration events for these modules are deferred to 1.0. For one
-registration result on iOS or Android, remove the requirement, keep the app grant and call
-`subscribePush()` from [`@exact/notifications`](PACKAGES.md#exactnotifications).
+To hear when APNs replaces a token while the app is running, add
+`requires notifications.push` under `module:` and `"notifications.push"` to
+`grants` in `app.json`. Implement this method on the module’s `ExactModule`
+subclass in `ios/`.
+
+```swift
+func pushRegistration(_ result: Result<Data, Error>) {
+  switch result {
+  case .success(let token): updateRegistration(token)
+  case .failure(let error): registrationFailed(error)
+  }
+}
+```
+
+Supply the two handlers in your module. Check which account is signed in
+before sending the new token to your server. The host calls the method on
+the main actor in each live session, in the order UIKit reports results.
+An error leaves the module listening. There is no replay when a session opens.
+
+The requirement selects the callback and the APNs entitlement in a
+standalone iOS build from source. It does not prompt or start registration.
+After opt-in, call `UIApplication.shared.registerForRemoteNotifications()`
+or use [`subscribePush()`](PACKAGES.md#register-for-push) for one result per
+call. For live registration, enable push on the app identifier and sign
+with a matching profile. Prebuilt hosts, other platforms and Rust providers
+cannot use this callback. Remove the requirement there.
 
 Local reminders need no push grant. In a standalone iOS, macOS or Android app
 without collections, use `scheduleLocal` with `notifications.deliver` to show a

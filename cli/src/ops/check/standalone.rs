@@ -47,8 +47,18 @@ pub(super) fn check_standalone(
     }
     let root = map.compiled_app_root();
     use exact_apple_tool::build::app_code;
-    if host == "macos" && !standalone && app_code::file(root).is_some() {
-        return Err(app_code::STANDALONE.into());
+    if app_code::file(root).is_some() {
+        if host == "ios" {
+            if !source_ios {
+                return Err(app_code::IOS_STANDALONE.into());
+            }
+            if request.verb == "build" && !cfg!(windows) {
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
+            }
+        }
+        if host == "macos" && !standalone {
+            return Err(app_code::STANDALONE.into());
+        }
     }
     if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
         if let Some((manifest, _)) = map
@@ -156,11 +166,12 @@ pub(super) fn check_standalone(
         if !standalone || !direct {
             return Err("The iPhone app embeds its watch app only in a build from an Exact checkout. Run `exact build ios` there with the direct profile and no host pack, or remove `watch` from app.json.".into());
         }
+        manifest.admit_watch_sync(map.collection_source().is_some())?;
         if arg("sign-identity").is_some() {
             let id = exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
-            return Err(format!("The watch app `{id}.watchkitapp` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
+            let watch = manifest.watch_bundle_id(id);
+            return Err(format!("The watch app `{watch}` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
-        manifest.admit_watch_sync(map.collection_source().is_some())?;
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(host == "ios" && source_ios)?;

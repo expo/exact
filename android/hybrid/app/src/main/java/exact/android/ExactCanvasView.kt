@@ -234,7 +234,15 @@ class ExactCanvasView(
 
     internal fun exposedAccessibilityIds(): Set<Int> = ax.exposedVirtualIds()
 
+    private inline fun inSlots(act: (ExactCanvasView) -> Unit) = scene.eachSlot { if (it.within === this) act(it.canvas) }
+
+    /** Keeps the card and the page around a slotted child from taking a drag that starts in it. */
+    private fun keepDrag() {
+        if (scene.isSlotted(renderRootOverride)) parent?.requestDisallowInterceptTouchEvent(true)
+    }
+
     internal fun layoutFrame() {
+        if (NATIVE_SLOTS) inSlots { it.layoutFrame() }
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         gestures.onTransformUpdated?.invoke()
         invalidate()
@@ -242,6 +250,7 @@ class ExactCanvasView(
     }
 
     internal fun syncGesturesFromScene() {
+        if (NATIVE_SLOTS) inSlots { it.syncGesturesFromScene() }
         // A sheet can detach and settle a drag before onSceneUpdated runs. Authored writes win.
         reports.discardAuthored(renderRootOverride, capturedScroll)
         if (LAYOUT_PANS) gestures.refreshLayoutPans(downHit)
@@ -285,6 +294,7 @@ class ExactCanvasView(
         invalidate()
         ax.onSceneUpdated()
         reports.sendPending(renderRootOverride, capturedScroll, movingScroll)
+        if (NATIVE_SLOTS) inSlots { it.onSceneUpdated() }
     }
 
     internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
@@ -438,6 +448,7 @@ class ExactCanvasView(
         if (SWIPE_ROWS) swipes?.rowsWritten()
         reports.queueWrites(renderRootOverride)
         if (reports.owesEnd) post { if (!isScrolling) reports.end() }
+        if (NATIVE_SLOTS) inSlots { it.applyAuthoredScroll() }
     }
 
     /** Whether a person moves this scroller. Null while it rests. */
@@ -528,6 +539,10 @@ class ExactCanvasView(
     internal var swallowingTouchForPredictiveBack: Boolean = false
 
     var isDarkMode: Boolean = false
+        set(dark) {
+            field = dark
+            if (NATIVE_SLOTS) inSlots { it.isDarkMode = dark }
+        }
     var passThroughUnclaimedTouches: Boolean = false
     var renderRootOverride: Int = 0
     internal var pressViewport: View? = null
@@ -1081,6 +1096,7 @@ class ExactCanvasView(
                 if (starting && exceededTouchSlop(totalDx, totalDy, touchSlop.toFloat())) {
                     var lock = downHit?.choose(scene, x - downX, y - downY) ?: ScrollAxisLock(0, SCROLL_AXIS_NONE)
                     if (gestures.claimDrag(downHit, event, downX, downY, lock.nodeId != 0)) {
+                        if (NATIVE_SLOTS) keepDrag()
                         if (LAYOUT_PANS && gestures.hasActivePan) {
                             gestures.startPanVelocity(tracker, event, downHit)
                             downHit = null
@@ -1090,6 +1106,7 @@ class ExactCanvasView(
                     }
                     if (PULL_REFRESH) lock = scene.beginPull(downHit, lock, x - downX, y - downY, event.pointerCount)
                     if (lock.nodeId != 0) {
+                        if (NATIVE_SLOTS) keepDrag()
                         activeScrollId = lock.nodeId
                         activeScrollAxis = lock.axis
                         if (KEYBOARD_DISMISSAL) scene.nodes[lock.nodeId]?.let {
@@ -1265,7 +1282,10 @@ class ExactCanvasView(
 
     fun enableImmediateLiveAnnouncements() = ax.enableImmediateLiveAnnouncements()
 
-    fun syncAccessibilityTrackingBeforeDelta() = ax.syncTrackingBeforeDelta()
+    fun syncAccessibilityTrackingBeforeDelta() {
+        ax.syncTrackingBeforeDelta()
+        if (NATIVE_SLOTS) inSlots { it.syncAccessibilityTrackingBeforeDelta() }
+    }
 
     /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
@@ -1273,6 +1293,7 @@ class ExactCanvasView(
         if (!active) takeAwayPointers()
         if (INTEREST && !active) endHint()
         ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
+        if (NATIVE_SLOTS) inSlots { it.onSurfaceActivityChanged(active) }
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {

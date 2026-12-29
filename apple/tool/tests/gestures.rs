@@ -10,6 +10,12 @@ use std::{fs, time::Instant};
 mod ui;
 
 #[test]
+#[ignore = "opens a list menu on an owned iOS simulator"]
+fn list_menu_targets_the_held_row_or_its_selection() -> Result<()> {
+    drag_test("gestures/list-menu", "w2-list-actions-ios", "testListMenu")
+}
+
+#[test]
 #[ignore = "pinches a grid and scrolls it on an owned simulator"]
 fn pinch_grid() -> Result<()> {
     drag_test("gestures/d2-pinch-rest", "d2-pinch-rest", "testPinchGrid")

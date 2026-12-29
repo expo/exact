@@ -130,7 +130,8 @@ func measureStyledTextMac(
           as CFDictionary
       let content = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
       let label = strutted(
-        inLanguage(content, run, arena), font as CTFont, field: p.field != 0)
+        inLanguage(content, run, arena), font as CTFont, field: p.field == 1,
+        editorWidth: p.field >= 2 ? offer : nil)
       if let metrics = verticalMetrics(p, label, runFont(p.strut), lineHeight, offer) {
         out.pointee = metrics
         return
@@ -361,7 +362,7 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
 // An app with fonts of its own links the concrete overloads. The system fonts have no line gap.
 @inline(__always) func normalBox<T>(_: T) -> (above: CGFloat, below: CGFloat)? { nil }
 @inline(__always) func strutted<T>(
-  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false
+  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false, editorWidth: Float? = nil
 ) -> T { text }
 @inline(__always) func normalLine(_: some NSFont) -> (height: CGFloat, offset: CGFloat)? { nil }
 @inline(__always) func omitsLineGap(_: some NSTextView, _: Bool) {}

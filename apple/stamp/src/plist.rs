@@ -865,7 +865,7 @@ impl Entitlements {
     pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
         Self {
             keychain_access_groups: Vec::new(),
-            ..self.extension(manifest, "watchkitapp", Vec::new())
+            ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
         }
     }
 
@@ -1051,10 +1051,25 @@ pub fn render_privacy_manifest(
     grants: &[&str],
     host_required_apis: &[RequiredPrivacyApi],
 ) -> String {
+    render_host_privacy_manifest(grants, host_required_apis, false)
+}
+
+pub(crate) fn render_host_privacy_manifest(
+    grants: &[&str],
+    host_required_apis: &[RequiredPrivacyApi],
+    images: bool,
+) -> String {
     let mut merged: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    if grants
-        .iter()
-        .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
+    if images {
+        merged
+            .entry("NSPrivacyAccessedAPICategorySystemBootTime".into())
+            .or_default()
+            .insert("35F9.1".into());
+    }
+    if images
+        || grants
+            .iter()
+            .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
     {
         merged
             .entry("NSPrivacyAccessedAPICategoryFileTimestamp".into())

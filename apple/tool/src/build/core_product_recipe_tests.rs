@@ -601,12 +601,18 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
     for listener in [
         "",
         "cancel=reset",
+        "accept=kinds",
         "error=failed",
         "cancel=reset error=failed",
+        r#"accept="image/*""#,
+        r#"webkitdirectory=true accept=(count == 0 ? "video/*" : ".zip")"#,
+        r#"accept=(count == 0 ? "image/*" : ".zip")"#,
+        r#"accept=(count == 0 ? ".zip" : ".csv")"#,
     ] {
         let app = contract::compile(&format!(
             r#"component App:
   state count = 0
+  derive kinds = count == 0 ? "image/*" : ".zip"
   action reset:
     count = 0
   action failed(message: string):
@@ -622,13 +628,14 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
         .unwrap();
         for reload in [false, true] {
             let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+            let mut sources = Vec::new();
             let hooks = swift_link::select_opt_in_hosts(
                 &app,
                 dir.path(),
                 false,
                 reload,
                 false,
-                &mut Vec::new(),
+                &mut sources,
                 &own,
             )
             .unwrap();
@@ -638,6 +645,23 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
             own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            let photos = reload || listener.contains(r#"? "image/*""#);
+            let folders = reload || listener.contains("webkitdirectory");
+            for (flag, source, expected) in [
+                ("exact_file_photos", "FilePhotos.swift", photos),
+                ("exact_file_folders", "FileFolders.swift", folders),
+            ] {
+                assert_eq!(
+                    args.iter().any(|a| a.contains(flag)),
+                    expected,
+                    "{listener} {flag}"
+                );
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with(source)),
+                    expected,
+                    "{listener} {source}"
+                );
+            }
             for event in ["Cancel", "Error"] {
                 let name = event.to_lowercase();
                 let expected = reload || listener.contains(&name);
