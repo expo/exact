@@ -236,6 +236,13 @@ pub(crate) fn bridges(
         ),
         ("CanvasCaptureStubKt", false, &[]),
         ("MotionTransactionStubKt", false, &[]),
+        // Without a player there is only a layout or an exit to follow.
+        (
+            "MotionResultsNative",
+            exact_core_plan::uses_motion_results(plan) && crate::needs_gestures(plan),
+            &["tracks"],
+        ),
+        ("MotionResultsStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
         ("VideoPartStubKt", false, &[]),
