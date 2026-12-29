@@ -1,9 +1,8 @@
 //! `app.rs` beside `app.contract`, as one library (LLP 1279 D1, D2). A development build opens it
 //! as the app starts, so an edit compiles no host. A release links it.
 use super::*;
+pub use exact_library_build::{file, sources, FILE};
 use std::{process::Command, result::Result};
-
-const FILE: &str = "app.rs";
 /// Its place in a development app.
 pub const BUNDLED: &str = "Contents/Frameworks/AppCode.dylib";
 
@@ -38,24 +37,6 @@ func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
 
 pub const NONE: &str =
     "@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
-
-/// The file of the app's compiled code, if it has one.
-pub fn file(app: &Path) -> Option<PathBuf> {
-    let file = app.join(FILE);
-    file.is_file().then_some(file)
-}
-
-/// The sources that `exact_app::export!` in `app.rs` names. The others are `app.ts`'s.
-pub fn sources(app: &Path) -> Result<Vec<String>, String> {
-    let_or_return!(Some(file) = file(app) => Ok(Vec::new()));
-    let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let names = text
-        .split_once("\nexact_app::export!(")
-        .and_then(|(_, rest)| rest.split_once(':')?.1.split_once(");"))
-        .ok_or("app.rs names its sources in one line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
-    let names = names.0.split(',').map(str::trim);
-    Ok(names.filter(|n| !n.is_empty()).map(str::to_owned).collect())
-}
 
 /// Whether the code can send a request, so that the host links a sender.
 pub fn sends(manifest: &serde_json::Value) -> bool {
@@ -126,38 +107,16 @@ impl Build<'_> {
     }
 
     fn cargo(&self, release: bool) -> Result<PathBuf, String> {
-        let package = self.work.join("package");
-        fs::create_dir_all(&package).map_err(|e| e.to_string())?;
-        let path = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
-        let manifest = format!(
-            "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
-             [lib]\npath = {}\ncrate-type = [\"staticlib\"]\n\n\
-             [dependencies]\nexact-app = {{ path = {} }}\n\n\
-             [profile.dev]\ndebug = \"line-tables-only\"\n\n\
-             [profile.release]\nopt-level = 3\nlto = true\ncodegen-units = 1\n\n[workspace]\n",
-            path(&self.app.join(FILE))?,
-            path(&root().join("app-library/sdk"))?,
-        );
-        let file = package.join("Cargo.toml");
-        write_changed(&file, &manifest)?;
-        let target = self.work.join("cargo");
-        let mut cargo = Command::new("cargo");
-        // The checkout names the compiler.
-        cargo
-            .current_dir(root())
-            .args(["build", "--offline", "--quiet", "--target", self.target])
-            .args(release.then_some("--release"))
-            .arg("--manifest-path")
-            .arg(&file)
-            .arg("--target-dir")
-            .arg(&target)
-            .env("MACOSX_DEPLOYMENT_TARGET", self.minimum);
-        run(cargo, "compile app.rs")?;
-        let profile = if release { "release" } else { "debug" };
-        Ok(target
-            .join(self.target)
-            .join(profile)
-            .join("libexact_app_code.a"))
+        let root = root();
+        exact_library_build::Package {
+            app: self.app,
+            root: &root,
+            work: &self.work,
+            target: self.target,
+            crate_type: exact_library_build::CrateType::StaticLib,
+            env: &[("MACOSX_DEPLOYMENT_TARGET", self.minimum)],
+        }
+        .build(release)
     }
 
     /// Names the libraries of this app and its grants, which are fixed when the app is built.
@@ -175,16 +134,9 @@ impl Build<'_> {
             grants.len()
         );
         let file = self.work.join("entry.c");
-        write_changed(&file, &text)?;
+        exact_library_build::write_changed(&file, &text)?;
         Ok(file)
     }
-}
-
-fn write_changed(file: &Path, text: &str) -> Result<(), String> {
-    if fs::read(file).ok().as_deref() == Some(text.as_bytes()) {
-        return Ok(());
-    }
-    fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 fn run(mut command: Command, what: &str) -> Result<(), String> {

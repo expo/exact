@@ -1975,6 +1975,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-kernel-style",
+ "exact-library-build",
  "exact-loader",
  "exact-module-schema",
  "exact-native-cache",
@@ -3238,6 +3239,14 @@ dependencies = [
 [[package]]
 name = "exact-library-abi"
 version = "0.1.0"
+
+[[package]]
+name = "exact-library-build"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "toml",
+]
 
 [[package]]
 name = "exact-library-carrier"
