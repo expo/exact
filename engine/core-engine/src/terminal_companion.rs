@@ -468,16 +468,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         }
                         ("setWindowOpacity", args)
                     }
-                    Focus(field) => ("focus", text(&field.id)),
+                    Focus(id) => ("focus", text(&id.id)),
                     ReplaceText(..) | Format(..) => {
                         unreachable!("text edits are only drained on Apple hosts")
                     }
-                    SelectText(id) => ("selectText", text(&id)),
+                    SelectText(id) => ("selectText", text(&id.id)),
                     Blur => ("blur", Vec::new()),
                     #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                     BlurBeforeModal(_) => ("blur", Vec::new()),
                     #[cfg(exact_field_commands)]
-                    BlurField(id) => ("blur", text(&id)),
+                    BlurField(id) => ("blur", text(&id.id)),
                     #[cfg(any(not(exact_core_product), exact_url_results))]
                     UrlResult { .. } => continue,
                     #[cfg(any(not(exact_core_product), exact_restart_session))]
