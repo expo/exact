@@ -216,13 +216,14 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
         } else {
             "create_in_app"
         };
-        for name in "target_id set_modal_bounds update_owner update_owner_with_keyboard
+        for name in
+            "allows_handoff target_id set_modal_bounds update_owner update_owner_with_keyboard
         update_controller update_controller_regions update_controller_chain
         next_view_geometry update_view_geometry next_scroll_sample update_scroll_geometry
         scroll_terms scroll_padding scroll_clearance navigation_clearance take_window_intent
         sync_auth_fence restoration_ticket export_nav restore_nav"
-            .split_ascii_whitespace()
-            .chain([constructor])
+                .split_ascii_whitespace()
+                .chain([constructor])
         {
             alias(&bindings, name, &format!("exact_clock_shown_{name}"));
         }

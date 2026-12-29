@@ -202,16 +202,16 @@ pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
-    clock_minutes, cuts_middle, disclosures, enclosing_row, file_drop_filter, file_input,
-    file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton,
-    key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents, names_shortcut,
-    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_time_picker,
-    needs_toggle, node_bindings, own_spinbutton, permanent_title, pinches, plain_line,
-    pointer_events, pressed_look, pressed_row, pressed_rows, range_input, range_inputs,
-    reads_display_corner, reads_orientation, reads_pointers, relative_paths, scroll_drags,
-    selection_events, shrinking_titles, shrinks_one_line, sizing_titles, snap_changes,
-    takes_load_size, text_fields, unkept_date_step, uses_display_corner, vertical_input,
-    BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
+    file_input, file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton,
+    is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
+    names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
+    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, pinches,
+    plain_line, pointer_events, pressed_look, pressed_row, pressed_rows, range_input, range_inputs,
+    reads_orientation, reads_pointers, relative_paths, scroll_drags, selection_events,
+    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields,
+    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
+    DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -1436,6 +1436,9 @@ pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
     rows_beside, DeliveredRegion, DELIVERED,
 };
-pub use tabs::{tab_panels, tab_regions_with, tab_regions_without_windows, TAB_REGIONS};
+pub use tabs::{
+    compact_parent, compact_tabs, customizable_tabs, tab_panels, tab_regions_with,
+    tab_regions_without_windows, TAB_REGIONS,
+};
 #[cfg(test)]
 use tests::{admit, boot, DYNAMIC};

@@ -911,6 +911,7 @@ final class SessionView: UIView {
       disposeSplitHost()
       modals.dispose()
       routeDetents.removeAll()
+      disposeWindowHost()
       windowHost = nil
       navigation.values.forEach {
         $0.delegate = nil

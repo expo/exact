@@ -137,6 +137,12 @@ fn chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed() -> Result<()
         let refs: Vec<&Path> = host_files.iter().map(PathBuf::as_path).collect();
         for (name, anchor, replacement, expected) in [
             (
+                "skip-native-menu",
+                "prepareNativeNavigationItems(host, scene, route)",
+                "",
+                "native menu missed the push",
+            ),
+            (
                 "ignore-ordinary-scroll-delta",
                 "view is SceneNativeViewContainer || (view is UIScrollView && !(view is UITextView))",
                 "view is SceneNativeViewContainer",
@@ -264,6 +270,12 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
     compile_sim_swift(&sdk, &refs, &defines, &bin)?;
 
     let seeds = [
+        (
+            "late-module-menu",
+            "notifyNavigationObservers(destination, preparing: entry.node)",
+            "",
+            "the first push must keep Back ahead of the module menu",
+        ),
         (
             "no-first-bar",
             "if starts { prepareFirstBar(self) }",

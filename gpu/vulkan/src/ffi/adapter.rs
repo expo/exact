@@ -61,6 +61,14 @@ impl VulkanAdapter {
         self.adapter.visibility
     }
 
+    /// Request half arithmetic when the selected adapter supports it.
+    pub fn with_half_precision(mut self) -> Self {
+        if self.adapter.profile.shader_f16 {
+            self.requested = self.requested | Capabilities::SHADER_F16;
+        }
+        self
+    }
+
     /// The capabilities this selected physical device supports.
     pub fn supported_capabilities(&self) -> Capabilities {
         self.adapter.profile.supported_capabilities()
@@ -278,9 +286,8 @@ impl Adapter {
             if api >= vk::API_VERSION_1_2 || has(khr::shader_float16_int8::NAME) {
                 query = query.push_next(&mut features.float16_int8);
             }
-            if api >= vk::API_VERSION_1_2 || has(khr::_16bit_storage::NAME) {
-                query = query.push_next(&mut features.storage16);
-            }
+            // 16-bit storage is core in Vulkan 1.1, our minimum.
+            query = query.push_next(&mut features.storage16);
             if instance.maintenance && has(ext::swapchain_maintenance1::NAME) {
                 query = query.push_next(&mut maintenance1);
             }
@@ -622,7 +629,10 @@ impl Adapter {
             info = info.push_next(&mut robustness);
         }
         if enable_f16 {
-            info = info.push_next(&mut float16_int8).push_next(&mut storage16);
+            info = info.push_next(&mut float16_int8);
+            if p.half_buffers {
+                info = info.push_next(&mut storage16);
+            }
         }
         // SAFETY: All requested features, extensions and the queue were reported by this adapter.
         let made = unsafe {

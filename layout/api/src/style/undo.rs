@@ -221,6 +221,11 @@ fn self_only_style_change(
         if new_e[a] > dims[a] || old_e[a] >= dims[a] {
             return false;
         }
+        // A parent gives a positioned box at least its edges, and may keep layouts in which the box
+        // was smaller than it stands now.
+        if old_e[a] != new_e[a] && matches!(old_s.position, Position::Absolute | Position::Fixed) {
+            return false;
+        }
         // Edges count in the flex base size of an item, which growing or shrinking hides,
         // unless its basis or size holds them. They always count in how far it shrinks.
         if parent_s.display == Display::Flex

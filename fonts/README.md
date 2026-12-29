@@ -4,7 +4,7 @@ Typefaces drawn for Exact. An app that uses one copies its files, because the co
 
 | Family | For | Weights | Characters |
 |---|---|---|---|
-| Explain Sans | text | 400 to 700, upright and italic | Western, Central and Baltic European, Turkish |
+| Explain Sans | text | 400 to 700, upright and italic | Western, Central and Baltic European, Turkish, Greek, Cyrillic |
 | Exeter | news articles and other long reading, in a serif | 400 to 700, upright and italic | Western, Central and Baltic European, Turkish |
 | Extra | menus, titles, buttons and headings | 400 | Western, Central and Baltic European, Turkish, Greek, Cyrillic, arrows and key signs such as ⌘ |
 | Exchequer Mono | code | 400, 700 | Latin, line drawing and blocks |

@@ -617,9 +617,43 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
     }
 }
 
+#[test]
+fn compact_tabs_move_one_retained_stack() {
+    let probe = concat!(
+        include_str!("../../../tabs/TabPages.swift"),
+        include_str!("../../../tabs/CompactTabs.swift"),
+        include_str!("TabStackProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "COMPACT",
+        &[
+            (
+                "all",
+                "tabs.compactTabIdentifiers = filter",
+                "_ = filter",
+                "wrong compact set",
+            ),
+            (
+                "logical",
+                "destination = roots[parent]",
+                "destination = root",
+                "wrong highlight",
+            ),
+            (
+                "orphan",
+                "mountSlot(host.slotControllers[index], in: page)",
+                "_ = page",
+                "wrong History owner",
+            ),
+        ],
+    );
+}
+
 const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("../../../tabs/SidebarTabs.swift"),
     include_str!("../../../tabs/InertTabs.swift"),
+    include_str!("../../../tabs/TabPages.swift"),
     include_str!("../../../tabs/SidebarSections.swift"),
     include_str!("SidebarProbe.swift"),
 );
@@ -631,6 +665,10 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
     let tmp = tempfile::tempdir().unwrap();
     let compile = |tabs: &str, probe: &str, name: &str| {
         let mut defines = vec!["NAVIGATION", "NATIVE_HINTS"];
+        if word == "COMPACT" {
+            defines.push("COMPACT");
+            defines.push("TEST_IDENTIFIERS");
+        }
         if word == "SIDEBAR" {
             defines.push("TEST_IDENTIFIERS");
         }
@@ -744,7 +782,7 @@ fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
         ),
         (
             "old-index",
-            "currentItems.firstIndex { $0.node == nextItems[next].node }",
+            "currentItems.firstIndex { $0.sameDestination(as: nextItems[next]) }",
             "Optional(next)",
             "Stats took over the stack of another tab",
         ),
@@ -1073,4 +1111,80 @@ fn the_bar_fades_with_the_pages() {
             ),
         ],
     );
+}
+
+fn customization_probe(dir: &std::path::Path) -> std::path::PathBuf {
+    let probe = concat!(
+        include_str!("../../../tabs/SidebarTabs.swift"),
+        include_str!("../../../tabs/CustomizableTabs.swift"),
+        include_str!("CustomizationProbe.swift"),
+    );
+    compile_tab_bar_host(
+        dir,
+        &tab_bar_source(),
+        probe,
+        "custom",
+        &["NAVIGATION", "NATIVE_HINTS", "CUSTOMIZABLE_TABS"],
+    )
+}
+
+#[test]
+fn customization_uses_destination_keys_and_reserves_system_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = customization_probe(tmp.path());
+    let sim = super::own_simulator::create(std::path::Path::new("xcrun"), "iPad")
+        .expect("iPadOS 18 or later");
+    for version in ["v1", "v2"] {
+        let result = std::process::Command::new("xcrun")
+            .args(["simctl", "spawn", &sim.udid])
+            .arg(&bin)
+            .arg(version)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success()
+                && String::from_utf8_lossy(&result.stdout).contains("CUSTOMIZATION_PASSED"),
+            "{version}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[path = "../navigation_forms/observer.rs"]
+mod observer;
+
+#[test]
+#[ignore = "drags a tab in the system editor, relaunches and resets on an owned iPad"]
+fn customization_survives_an_update_and_resets_to_the_new_defaults() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = customization_probe(tmp.path());
+    let bundle = tmp.path().join("Editor.app");
+    fs::create_dir(&bundle).unwrap();
+    fs::copy(bin, bundle.join("custom")).unwrap();
+    fs::write(
+        bundle.join("Info.plist"),
+        r#"<plist version="1.0"><dict>
+      <key>CFBundleExecutable</key><string>custom</string>
+      <key>CFBundleIdentifier</key><string>org.exact.customizable</string>
+      <key>CFBundlePackageType</key><string>APPL</string>
+      <key>CFBundleVersion</key><string>1</string>
+      <key>UIDeviceFamily</key><array><integer>2</integer></array>
+      <key>UILaunchScreen</key><dict/>
+      <key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict/></dict>
+    </dict></plist>"#,
+    )
+    .unwrap();
+    let sim = super::own_simulator::create(std::path::Path::new("xcrun"), "iPad Pro 13-inch (M5)")
+        .unwrap();
+    observer::install(&sim.udid, &bundle).unwrap();
+    let log = observer::observe(
+        &sim.udid,
+        tmp.path(),
+        include_str!("CustomizationEditor.swift"),
+        "Test Case",
+    )
+    .unwrap();
+    assert!(log
+        .lines()
+        .any(|line| line.contains("testEdit") && line.contains("passed")));
 }
