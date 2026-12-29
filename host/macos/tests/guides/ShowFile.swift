@@ -25,23 +25,28 @@ private var logged: String { (try? String(contentsOfFile: log, encoding: .utf8))
 @MainActor private func show(
   _ preview: MacFilePreview, _ host: SessionView, _ path: String, _ title: String
 ) {
-  _ = preview.apply(host, 114, 0)
-  for scalar in path.unicodeScalars { _ = preview.apply(host, 115, scalar.value) }
-  for scalar in title.unicodeScalars { _ = preview.apply(host, 116, scalar.value) }
-  _ = preview.apply(host, 117, 0)
+  _ = preview.apply(host, 118, 0)
+  for scalar in path.unicodeScalars { _ = preview.apply(host, 119, scalar.value) }
+  for scalar in title.unicodeScalars { _ = preview.apply(host, 120, scalar.value) }
+  _ = preview.apply(host, 121, 0)
 }
 
-/// In an inactive app, AppKit soon undoes `makeKeyAndOrderFront`. Read the order inside the call.
-@MainActor private func afterOrderFront(_ body: @escaping @MainActor (NSWindow) -> Void) {
+@MainActor private func observeWindow(
+  _ name: Selector, _ body: @escaping @MainActor (NSWindow, Any?) -> Void
+) -> () -> Void {
   typealias Call = @convention(c) (NSWindow, Selector, Any?) -> Void
-  let name = #selector(NSWindow.makeKeyAndOrderFront(_:))
   let method = class_getInstanceMethod(NSWindow.self, name)!
   let original = unsafeBitCast(method_getImplementation(method), to: Call.self)
   let replacement: @convention(block) (NSWindow, Any?) -> Void = { window, sender in
     original(window, name, sender)
-    MainActor.assumeIsolated { body(window) }
+    MainActor.assumeIsolated { body(window, sender) }
   }
-  method_setImplementation(method, imp_implementationWithBlock(replacement))
+  let hook = imp_implementationWithBlock(replacement)
+  let previous = method_setImplementation(method, hook)
+  return {
+    method_setImplementation(method, previous)
+    imp_removeBlock(hook)
+  }
 }
 
 @MainActor private func check() async {
@@ -92,10 +97,17 @@ private var logged: String { (try? String(contentsOfFile: log, encoding: .utf8))
   }
   await until { selected("budget") }
   let owner = window!
+  let host = owner.sessionView!
+  require(macCoreOffMain)
+  func click(_ name: String) {
+    let id = host.testIds.first { $0.value == name }!
+    require(host.performAccessiblePress(id.key))
+  }
   let list = (view("plans") as! SceneScrollView).flippedDoc
   require(owner.makeFirstResponder(list))
   press(" ", 49, in: owner)
-  await until { panels.count == 1 }
+  await until { panels.count == 1 || owner.sessionView !== host }
+  require(owner.sessionView === host)
   let panel = panels[0]
   require(panel.title == "Current" && file(panel)?.lastPathComponent == "budget.txt")
   panel.setFrameOrigin(NSPoint(x: 50, y: 80))
@@ -139,11 +151,13 @@ private var logged: String { (try? String(contentsOfFile: log, encoding: .utf8))
   let other = (view("others") as! SceneScrollView).flippedDoc
   require(owner.makeFirstResponder(other))
   var cameForward = false
-  afterOrderFront { window in
+  // In an inactive app, AppKit soon undoes makeKeyAndOrderFront. Read the order inside the call.
+  let stopOrder = observeWindow(#selector(NSWindow.makeKeyAndOrderFront(_:))) { window, _ in
     if window === reused { cameForward = inFront(reused, of: owner) }
   }
   press(" ", 49, in: owner)
   await until { cameForward }
+  stopOrder()
   require(reused.title == "Other")
   press("\u{F701}", 125, in: reused)
   await until { selected("second") }
@@ -161,7 +175,6 @@ private var logged: String { (try? String(contentsOfFile: log, encoding: .utf8))
   require(owner.firstResponder === other)
   between.close()
 
-  let host = owner.sessionView!
   let preview = host.editorData.filePreview
   show(preview, host, "app:/data/plans/budget.txt", "Budget")
   await until { panels.first?.title == "Budget" }
@@ -190,5 +203,41 @@ private var logged: String { (try? String(contentsOfFile: log, encoding: .utf8))
   await until { panels.contains { $0.title == "Later" } }
   require(panels.count == 1)
   later.close()
+
+  // A sheet can take over the document's preview. Once dismissed it must not get keys or focus.
+  show(preview, host, "app:/data/plans/minutes.txt", "Document")
+  await until { panels.first?.title == "Document" }
+  let shared = panels[0]
+  click("open")
+  await until { owner.attachedSheet?.isVisible == true && selected("draft") }
+  let sheet = owner.attachedSheet!
+  let copies = (view("copies") as! SceneScrollView).flippedDoc
+  require(sheet.makeFirstResponder(copies))
+  press(" ", 49, in: sheet)
+  await until { shared.title == "Other" }
+  require(panels == [shared] && file(shared)?.lastPathComponent == "budget.txt")
+  // Dismissal detaches the list. Count the events at the window even after the list has gone.
+  var arrows = 0
+  let stopKeys = observeWindow(#selector(NSWindow.sendEvent(_:))) { window, value in
+    if window === sheet, let key = value as? NSEvent,
+      key.type == .keyDown || key.type == .keyUp, key.keyCode == 125
+    {
+      arrows += 1
+    }
+  }
+  press("\u{F701}", 125, in: shared)
+  require(arrows == 2)
+  await until { selected("final") }
+  click("done")
+  await until { owner.attachedSheet == nil && !sheet.isVisible }
+  arrows = 0
+  press("\u{F701}", 125, in: shared)
+  stopKeys()
+  require(arrows == 0)
+  press("\u{1B}", 53, in: shared)
+  require(panels.isEmpty && !sheet.isVisible)
+
+  click("restart")
+  await until { owner.sessionView !== host && owner.sessionView?.snapshot != nil }
   exit(0)
 }

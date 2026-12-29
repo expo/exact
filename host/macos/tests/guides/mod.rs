@@ -140,12 +140,17 @@ fn show_file_follows_the_list() {
     .unwrap();
     fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r#"routes nav:
+  home "/"
+component App:
+  action restart:
+    restartSession(path("home"))
   state files = ["budget", "minutes"]
   state selected: string? = some("budget")
   state hold = true
   state others = ["first", "second"]
   state another: string? = some("first")
+  state sheetSelection: string? = some("draft")
   action pressedOther(key: string):
     if key == " ":
       showFile("app:/data/plans/budget.txt", title="Other")
@@ -166,6 +171,13 @@ fn show_file_follows_the_list() {
       list virtualized=true bind=another keydown=pressedOther height=120 testId="others":
         for file in others key=file:
           button file height=48 testId=file
+      button "Restart" press=restart testId="restart"
+      button "Sheet" commandfor="sheet" command="show-modal" testId="open"
+      dialog id="sheet" aria-label="Plans" width=300 height=200:
+        list virtualized=true bind=sheetSelection keydown=pressedOther height=120 testId="copies":
+          for file in ["draft", "final"] key=file:
+            button file height=48 testId=file
+        button "Done" commandfor="sheet" command="close" testId="done"
 "#,
     )
     .unwrap();

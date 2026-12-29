@@ -530,10 +530,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         #[cfg(exact_show_file)]
         HostCommand::ShowFile(file) => {
             let (path, title) = *file;
-            parts.extend(path.chars().map(|c| (115, u32::from(c))));
-            parts.extend(title.chars().map(|c| (116, u32::from(c))));
-            parts.push((117, 0));
-            (114, 0)
+            parts.extend(path.chars().map(|c| (119, u32::from(c))));
+            parts.extend(title.chars().map(|c| (120, u32::from(c))));
+            parts.push((121, 0));
+            (118, 0)
         }
         #[cfg(exact_mac_text_export)]
         HostCommand::TextExport(token, request) => {

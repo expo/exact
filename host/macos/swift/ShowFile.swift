@@ -8,12 +8,12 @@ import QuickLookUI
 
   func apply(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool {
     switch kind {
-    case 114:
+    case 118:
       path = ""
       title = ""
-    case 115: path.unicodeScalars.append(Unicode.Scalar(arg)!)
-    case 116: title.unicodeScalars.append(Unicode.Scalar(arg)!)
-    case 117:
+    case 119: path.unicodeScalars.append(Unicode.Scalar(arg)!)
+    case 120: title.unicodeScalars.append(Unicode.Scalar(arg)!)
+    case 121:
       guard let owner = macInputWindow(host) else { return true }
       pending?.cancel()
       pending = Task { [weak self, weak owner, path, title] in
@@ -81,10 +81,10 @@ import QuickLookUI
   }
 
   override func sendEvent(_ event: NSEvent) {
-    guard event.type == .keyDown || event.type == .keyUp, let owner else {
+    guard event.type == .keyDown || event.type == .keyUp else {
       return super.sendEvent(event)
     }
-    func restore() {
+    func restore(_ owner: NSWindow) {
       if let focus, owner.firstResponder !== focus { owner.makeFirstResponder(focus) }
     }
     switch event.keyCode {
@@ -92,12 +92,13 @@ import QuickLookUI
       if event.type == .keyDown {
         close()
         // Ordering a closed sheet to the front would open it again.
-        if owner.isVisible { owner.makeKeyAndOrderFront(nil) }
-        restore()
+        guard let owner, owner.isVisible else { return }
+        owner.makeKeyAndOrderFront(nil)
+        restore(owner)
       }
     case 123...126:
       // An event from this panel still has the panel's window number.
-      guard
+      guard let owner, owner.isVisible,
         let key = NSEvent.keyEvent(
           with: event.type, location: .zero, modifierFlags: event.modifierFlags,
           timestamp: event.timestamp, windowNumber: owner.windowNumber, context: nil,
@@ -105,7 +106,7 @@ import QuickLookUI
           charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
           isARepeat: event.isARepeat, keyCode: event.keyCode)
       else { return }
-      restore()
+      restore(owner)
       owner.sendEvent(key)
     default: super.sendEvent(event)
     }

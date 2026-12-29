@@ -721,8 +721,9 @@ no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact c
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
 On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
-same window. The arrow keys go to the control that had focus when the preview opened. Space
-and Escape close the preview and return focus to that control.
+same window. The arrow keys go to the control that had focus when the preview opened. If you
+open a preview from a sheet, that sheet receives the arrows until you dismiss it. Space and
+Escape close the preview and return focus to the control if its window is still open.
 
 For example, to preview each new selection, put `bind=selected keydown=pressed` on a
 [list](../docs/site/pages/interactions.md#long-and-grouped-lists) whose row keys are filenames.
