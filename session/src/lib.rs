@@ -874,8 +874,9 @@ enum Msg {
     Close(Closing),
     #[cfg(unix)]
     Attach(usize, UnixStream),
+    /// A client has gone, and the owner of what it attached.
     #[cfg(unix)]
-    Detach(usize),
+    Detach(usize, Option<u32>),
     /// What the carrier of this generation said.
     Carried,
     /// The partition's writer queued an answer.

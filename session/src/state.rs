@@ -679,6 +679,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             | Op::Wait { .. }
             | Op::StartOpen { .. }
             | Op::StartLiveOpen { .. }
+            | Op::Attach(_)
             | Op::WaitHandle { .. }
             | Op::Handles
             | Op::VerifierExecutable { .. }

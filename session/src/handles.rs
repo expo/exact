@@ -52,7 +52,8 @@ impl Handles {
             | Op::UndoHost { host, .. }
             | Op::EditHostToken { host, .. }
             | Op::StartOpen { host, .. }
-            | Op::StartLiveOpen { host, .. } => host,
+            | Op::StartLiveOpen { host, .. }
+            | Op::Attach(crate::api::Attach { host, .. }) => host,
             Op::Wait {
                 host: Some(host), ..
             }
@@ -308,6 +309,9 @@ impl Handles {
                 tell,
             });
         }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.work.is_empty()
     }
     pub fn deadline(&self) -> Option<Instant> {
         self.waiting.iter().map(|w| w.by).min()

@@ -35,6 +35,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
+mod attached;
 pub(crate) mod journal;
 mod replay;
 mod running;
@@ -204,6 +205,8 @@ pub(crate) struct Held {
     edit_serial: Arc<AtomicU64>,
     edits: Vec<AcceptedEdit>,
     unrestored: Option<Refused>,
+    /// Set for an app that another process opened.
+    attached: Option<attached::Attached>,
 }
 
 impl Held {

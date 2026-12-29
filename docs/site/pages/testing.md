@@ -1118,6 +1118,34 @@ test "Two fingers enlarge the photo" on web:
 - **`into keyboard` needs the focus in a text field.** The finger can then end below the page. The test’s browser shows no keyboard, so the page keeps its size.
 - **Paths of files start at the test file’s directory** and can’t leave it.
 
+## Look inside the app you have open
+
+With `exact dev ios` running, open a second terminal in the same folder. These commands read the app in that Simulator, with your data and your sign-in:
+
+```sh
+exact show ios
+exact inspect ios count
+exact requests ios
+exact wait ios --state 'count == 2' --within 5000
+```
+
+`exact style ios` and `exact lookup ios` read it too. Each command answers from the screen as it is now, and again after a save. `exact requests ios` lists the HTTP requests still waiting for an answer. It leaves out calls to `app.ts`.
+
+To let a command or an agent act in the app, press `a` in the `exact dev` terminal. The terminal prints that agent input is on. Then these commands work, with your account and your data:
+
+```sh
+exact press ios increment
+exact type ios search --text "Milk"
+exact scroll ios list --to end
+exact back ios
+```
+
+Press `a` again to turn input off. Each `exact dev` starts with it off. Without a terminal to press keys in, run `exact dev ios --agent-input`.
+
+Commands that would replace what you have on screen are refused: `open`, `clock`, `reopen`, `answer`, `undo`, `set-style` and `set-token`. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
+
+This works for an app that runs in the development host of `exact dev ios`. If `exact dev ios` links the app with its own Swift code, the commands are refused and say that it has no listener. For a picture of the screen, run `xcrun simctl io booted screenshot screen.png`.
+
 ## Walk the app with exact verify
 
 `exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:

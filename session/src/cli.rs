@@ -622,6 +622,11 @@ fn start(app: &Path, how: &[&str]) -> Result<Client, Diagnostic> {
     Client::connect(&dir).map_err(|_| not_running())
 }
 
+/// The app's session, started if none runs. It opens no host.
+pub fn resident(app: &Path) -> Result<Client, String> {
+    start(app, &["ios"]).map_err(|refused| refused.message)
+}
+
 /// What a session prints once it answers, or why it does not start.
 #[cfg(unix)]
 pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {

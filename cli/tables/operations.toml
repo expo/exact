@@ -123,7 +123,8 @@ verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +135 names the platforms that `test --target` takes (LLP 1172.025 A4).
 # +250 covers `--target` on `open` and `verify` (LLP 1172.025 A4).
 # +236 covers the action that `press` runs by its spoken name (LLP 1114.008).
-help_bytes = 51886
+# +186 covers the commands that read and act in the app `dev ios` opened (LLP 1172.025 A2a).
+help_bytes = 52072
 
 [[flag]]
 name = "json"
@@ -2328,6 +2329,8 @@ summary = "Preview the app with live reload and platform shortcuts."
 description = """
 Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
 or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
+While ios runs, show, inspect, style, requests, lookup and wait read that app.
+Press a to let press, type, scroll and back act in it.
 On Mac, w starts the server. Linux and Windows restart on valid edits with
 separate development data."""
 handler = "crate::ops::dev::run"
@@ -2337,6 +2340,7 @@ flags = [
   { name = "pick", help = "Choose an iOS Simulator before launch." },
   { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
   { name = "once", help = "Build for the selected host (default web) and exit without launching." },
+  { name = "agent-input", help = "Start ios with agent input on, as key a does." },
   { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
 ]
 args = [

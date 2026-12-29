@@ -206,6 +206,8 @@ pub enum Op {
         host: String,
         url: String,
     },
+    /// Hold an app that another process opened, until that client's connection ends.
+    Attach(Attach),
     WaitHandle {
         handle: String,
         within_ms: u64,
@@ -320,6 +322,17 @@ pub enum Op {
         source_revision: String,
     },
 }
+/// A running app that a client offers to the session as a host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attach {
+    pub host: String,
+    /// Where the app listens. `None` for a build that has no listener.
+    pub socket: Option<std::path::PathBuf>,
+    /// The process that opened the app. It alone can change what it attached.
+    pub owner: u32,
+    /// Whether the person lets clients act in the app.
+    pub input: bool,
+}
 /// The longest bound a wait takes: a day.
 pub const LONGEST_WAIT_MS: u64 = 86_400_000;
 /// What a wait waits for.
@@ -430,6 +443,7 @@ pub enum Answer {
     TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
+    Attached,
     Handle(WorkHandle),
     Handles(Vec<WorkHandle>),
     OpenDone(OpenVerdict),
