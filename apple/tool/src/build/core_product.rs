@@ -491,9 +491,14 @@ impl Selected {
         development_app: Option<&Path>,
     ) -> (bool, Option<SessionArchive>) {
         let dedicated = self.is_some() || dedicated_base;
-        let archive = plan
-            .filter(|_| !dedicated)
-            .and_then(|plan| SessionArchive::for_plan(plan, ibex_carrier, development_app));
+        let archive = plan.filter(|_| !dedicated).and_then(|plan| {
+            SessionArchive::for_plan_with_code(
+                plan,
+                ibex_carrier,
+                self.config.app_code,
+                development_app,
+            )
+        });
         (dedicated, archive)
     }
 
