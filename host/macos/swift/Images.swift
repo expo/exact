@@ -760,7 +760,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   var nodeId: UInt32
   var incarnation: UInt64 = 1
-  private weak var loader: MacImageLoader?
+  private(set) weak var loader: MacImageLoader?
   private var interest: (URL, UUID)?
   private struct RasterTarget: Equatable { let pixels: CGSize, fit: UInt32 }
   private var rasterTarget: RasterTarget?
@@ -773,6 +773,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private(set) var natural = CGSize.zero
   var waitsForPicture: Bool { loadingRaster }
   var photoSource: String { source }
+  var loadedKind: UInt32 { kind }
   var photoSize: CGSize {
     guard natural.width > 0, natural.height > 0 else { return bounds.size }
     return fittedSize(natural, in: bounds.size, fit: fit)
@@ -798,7 +799,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var symbolDrawing: SymbolDrawing?
   private var lastSymbolBounds: CGSize { symbolDrawing?.size ?? .zero }
   var axHidden = false
-  private let imageLayer = CALayer()
+  let imageLayer = CALayer()
   var hasPicture: Bool { currentImage != nil || imageLayer.isHidden }
   var edgeBindings: [NSLayoutConstraint] = []
   private var backdrop: NSView?
@@ -884,6 +885,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
 
   func resetForRecycle(newId: UInt32, bundledSource: @autoclosure () -> String? = nil) {
+    clearArrival(self)
     clearReplacingSymbol()
     (imageEdges, nodeId) = (0, newId)
     // A finished bundled raster is immutable, unlike a file the app wrote. The new row still
@@ -968,6 +970,9 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let target =
       macosIsUniform
       ? RasterTarget(pixels: ImagePixels.whole, fit: 4) : RasterTarget(pixels: pixels, fit: fit)
+    defer {
+      if currentImage == nil { awaitPicture(self, target.pixels, target.fit, displayScale) }
+    }
     guard target != rasterTarget else { return }
     rasterTarget = target
     loadRaster()
@@ -996,6 +1001,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       updateBorrowedPicture(self)
       switch result {
       case .success(let loaded):
+        pictureArrived(self)
         self.vectorFit = loaded.vector ? target.fit : nil
         self.original = loaded.original
         self.currentImage = loaded.cgImage
@@ -1211,8 +1217,11 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     giveMacUniform(host, source, currentImage)
   }
 
-  private func applyImageLayer() {
+  func applyImageLayer() {
     if macosIsUniform { return givePicture() }
+    let preview = standIn(self)
+    let currentImage = self.currentImage ?? preview?.0
+    let natural = preview?.1 ?? self.natural
     if imageLayer.frame != bounds { imageLayer.frame = bounds }
     // The layer already holds the tinted pixels. Layout only changes how they fit.
     if let cg = currentImage, kind != 2, let tint = tintColor?.cgColor {
@@ -1271,3 +1280,8 @@ func macSymbol(_ name: String, _ value: UInt32, _ label: String?) -> NSImage? {
   _: T, _: NSButtonCell?, _: NSImage?, _: String?, _: UInt32, _: UInt32, _: NSColor?,
   value: UInt32 = 0
 ) -> Bool { false }
+
+@inline(__always) private func standIn<T>(_: T) -> (CGImage, CGSize)? { nil }
+@inline(__always) private func clearArrival<T>(_: T) {}
+@inline(__always) private func awaitPicture<T>(_: T, _: CGSize, _: UInt32, _: CGFloat) {}
+@inline(__always) private func pictureArrived<T>(_: T) {}

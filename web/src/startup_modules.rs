@@ -13,21 +13,24 @@ const BOOT: &str = "</script><script>{";
 /// The boot adds links at its end, because importing a module here would run it before the page's
 /// runtime. The publication server knows a boot by its first statement.
 const LINKS: &str = ";for(const href of[$hrefs])document.head.append(Object.assign(document.createElement('link'),{rel:'modulepreload',href}))";
+const FETCH_LINKS: &str = ";for(const href of[$hrefs])document.head.append(Object.assign(document.createElement('link'),{rel:'preload',as:'fetch',crossOrigin:'',href}))";
 
 /// One module as a script spells its import, and the addresses that the import fetches.
 struct Module {
     import: String,
     addresses: Vec<String>,
+    fetches: Vec<String>,
 }
 
 fn fixed(address: String) -> Module {
     Module {
         import: format!("import({})", quote(&address)),
         addresses: vec![address],
+        fetches: Vec::new(),
     }
 }
 
-/// `app.ts` with the files that it imports, unless the app's own module holds its sources.
+/// `app.ts` / `app.rs` with the files that it imports, unless the app's own module holds its sources.
 fn app_module(plan: &Plan, files: &Files) -> Option<Module> {
     let module = &plan.facts.app_module;
     if module.asset_path.is_empty() || module.has_owned_sources() {
@@ -40,6 +43,15 @@ fn app_module(plan: &Plan, files: &Files) -> Option<Module> {
         entry
             .addresses
             .extend(imported.map(|name| format!("/{name}")));
+    }
+    for name in &module.extra_modules {
+        let address = format!("/{name}");
+        if !entry.addresses.contains(&address) {
+            entry.addresses.push(address);
+        }
+    }
+    if let Some(wasm) = &module.wasm_path {
+        entry.fetches.push(format!("/{wasm}"));
     }
     Some(entry)
 }
@@ -63,7 +75,7 @@ fn asks_app(plan: &Plan, url: &str) -> bool {
         })
 }
 
-/// Adds the requests to each document whose script is a file.
+/// Adds the requests to each document whose script is a file, or whose inline script loads `app.rs`.
 pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut Files) {
     let mut starts: Vec<_> = crate::modules::host_address(plan)
         .map(fixed)
@@ -74,6 +86,7 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
         starts.extend(crate::motion::address(plan).map(|address| Module {
             import: format!("import('{address}')"),
             addresses: vec![address],
+            fetches: Vec::new(),
         }));
     }
     let app = app_module(plan, files);
@@ -93,15 +106,30 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             !html.contains(&module.import)
                 && scripts.iter().any(|script| script.contains(&module.import))
         };
-        let app =
-            (app.iter().filter(late)).filter(|_| match plan.facts.route_options.client_shell {
+        let mut addresses: Vec<&String> = starts
+            .iter()
+            .filter(late)
+            .flat_map(|module| &module.addresses)
+            .collect();
+        let mut fetches: Vec<&String> = Vec::new();
+        if let Some(app) = &app {
+            let asks = match plan.facts.route_options.client_shell {
                 // The one document opens at every address.
                 true => crate::routes::requests::samples(plan).all(|url| asks_app(plan, &url)),
                 false => asks_app(plan, url),
-            });
-        let wanted = starts.iter().filter(late).chain(app);
-        let addresses: Vec<_> = wanted.flat_map(|module| &module.addresses).collect();
-        if addresses.is_empty() {
+            };
+            if asks {
+                if late(&app) {
+                    addresses.extend(&app.addresses);
+                    fetches.extend(&app.fetches);
+                } else if !app.fetches.is_empty() && html.contains(&app.import) {
+                    // An inline script already names the entry module, not the carrier or `.wasm`.
+                    addresses.extend(app.addresses.iter().skip(1));
+                    fetches.extend(&app.fetches);
+                }
+            }
+        }
+        if addresses.is_empty() && fetches.is_empty() {
             continue;
         }
         let Some(head) = html.find("</head><body") else {
@@ -114,14 +142,31 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             let boot = html[map..].find(BOOT).map(|at| map + at);
             let end = boot.and_then(|at| Some(at + html[at..].find("}</script>")?));
             let Some(end) = end else { continue };
-            let addresses: Vec<_> = addresses.iter().map(|address| quote(address)).collect();
-            let requests = LINKS.replace("$hrefs", &addresses.join(","));
+            let mut requests = String::new();
+            if !addresses.is_empty() {
+                let list: Vec<_> = addresses.iter().map(|address| quote(address)).collect();
+                requests.push_str(&LINKS.replace("$hrefs", &list.join(",")));
+            }
+            if !fetches.is_empty() {
+                let list: Vec<_> = fetches.iter().map(|address| quote(address)).collect();
+                requests.push_str(&FETCH_LINKS.replace("$hrefs", &list.join(",")));
+            }
             (end, requests)
         } else {
-            let link = |address: &&String| {
-                format!(r#"<link rel="modulepreload" href="{}">"#, escape(address))
-            };
-            (head, addresses.iter().map(link).collect())
+            let mut requests = String::new();
+            for address in &addresses {
+                requests.push_str(&format!(
+                    r#"<link rel="modulepreload" href="{}">"#,
+                    escape(address)
+                ));
+            }
+            for address in &fetches {
+                requests.push_str(&format!(
+                    r#"<link rel="preload" as="fetch" href="{}" crossorigin>"#,
+                    escape(address)
+                ));
+            }
+            (head, requests)
         };
         let html = [&html[..at], &requests, &html[at..]].concat();
         changed.insert(file.clone(), html.into_bytes());

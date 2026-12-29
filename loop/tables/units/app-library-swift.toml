@@ -1,0 +1,7 @@
+check = "cargo test -p exact-library-swift-fixture"
+gate = false
+platform = "macos"
+package = "exact-library-swift-fixture"
+paths = ["app-library/abi", "app-library/carrier", "app-library/swift"]
+requires = ["xcrun --find swiftc"]
+reason = "The Swift package passes the tests of the Rust one, and its own: tasks and threads that end with their library, a stored continuation, and values nested too deep (LLP 1279, step 1)."

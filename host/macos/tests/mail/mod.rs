@@ -1467,3 +1467,14 @@ component App:
         include_str!("SharedPhotoWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "drives magnification phases in an AppKit window"]
+fn pinch_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "Pinch",
+        include_str!("pinch.contract"),
+        include_str!("PinchWindow.swift"),
+    );
+}

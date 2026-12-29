@@ -1,14 +1,14 @@
-//! Turns each scene of the engine into a page.
-use exact_painted::{APART, Part};
-use exact_scene::{Snapshot, exgl::ExglDocument};
-use exact_uniform::{
+//! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
+use crate::{
     Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Scheme, Vectors, lower_rest,
     mark_links,
 };
+use exact_painted::{APART, Part};
+use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
 use std::{collections::HashSet, ops::Range};
 
-/// What a letter of a font of the desktop draws. Positions are in CSS pixels, right and down from the
+/// What a letter of one of the system's fonts draws. Positions are in CSS pixels, right and down from the
 /// pen on the baseline.
 pub enum Drawn {
     Form(Vec<Seg>),
@@ -31,11 +31,12 @@ impl<P: Encoded> Encoded for Kept<P> {
     }
 }
 
-/// What a [`View`](crate::View) draws: a page, and what has changed of the pictures that it names.
+/// What a window draws: a page, and what has changed of the pictures that it names.
 pub struct Sheet<P> {
-    pub(crate) page: Page,
-    pub(crate) pictures: Vec<(u32, Kept<P>)>,
-    pub(crate) gone: Vec<u32>,
+    pub page: Page,
+    /// Those that are new, by their numbers.
+    pub pictures: Vec<(u32, Kept<P>)>,
+    pub gone: Vec<u32>,
 }
 
 /// What a host knows of a scene that the scene does not say.
@@ -44,6 +45,8 @@ pub struct Known<'a> {
     pub layers: &'a [u32],
     /// The texts with links, each with the bytes of those, and whether it is shown dark.
     pub links: &'a [(u32, Vec<Range<usize>>, bool)],
+    /// The translucent nodes in order, each with its opacity, where the scene does not say.
+    pub faded: &'a [(u32, f32)],
 }
 
 pub struct Reader<P> {
@@ -57,7 +60,7 @@ pub struct Reader<P> {
 }
 
 impl<P> Reader<P> {
-    /// `vectors` are the app's drawings, and `letter` draws a letter of a font of the desktop.
+    /// `vectors` are the app's drawings, and `letter` draws a letter of one of the system's fonts.
     pub fn new(vectors: Vectors, letter: fn(LetterKey) -> Option<Drawn>) -> Self {
         Self {
             pictures: Pictures::default(),
@@ -100,7 +103,8 @@ impl<P> Reader<P> {
     ) -> Option<Sheet<P>> {
         let others = known.layers.iter().copied();
         let apart = &others.filter(|node| Some(*node) != top).collect::<Vec<_>>();
-        let read = exact_painted::read_part(scene, Part { top, apart });
+        let faded = known.faded;
+        let read = exact_painted::read_part(scene, Part { top, apart, faded });
         let mut read = read.map_err(|why| self.say(why)).ok()?;
         read.display.retain(|drawing| drawing.unread != Some(APART));
         for (node, links, dark) in known.links {

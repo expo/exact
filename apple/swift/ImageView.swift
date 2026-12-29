@@ -46,7 +46,7 @@ final class SceneImageView: UIImageView {
   #endif
   private func refreshBitmap() {
     lastBlurBounds = bounds.size
-    var image = displayedImage
+    var image = displayedImage ?? standIn(self)?.0
     if let blur = imageBlur, let original = image, !bounds.isEmpty {
       image = blur.render(original, bounds.size, contentMode) ?? original
     }
@@ -84,7 +84,7 @@ final class SceneImageView: UIImageView {
         scale: max(1, traitCollection.displayScale))
     }
   #endif
-  private weak var loader: ImageLoader? {
+  private(set) weak var loader: ImageLoader? {
     didSet {
       guard waits, loader !== oldValue else { return }
       oldValue?.waiting.remove(self)
@@ -125,7 +125,7 @@ final class SceneImageView: UIImageView {
     #endif
     return (url, pixels, fit, window?.screen.scale ?? UIScreen.main.scale)
   }
-  private var loadPriority: ImagePriority = .visible
+  private(set) var loadPriority: ImagePriority = .visible
   var renewed = false
   #if ACCEPTANCE
     weak var mountProbe: AnyObject?
@@ -224,6 +224,10 @@ final class SceneImageView: UIImageView {
     updateMode()
   }
   func cancelImage() {
+    clearArrival(self)
+    clearPicture()
+  }
+  private func clearPicture() {
     cancelImageRequest()
     deferredLazySize = nil
     symbolFont = nil
@@ -231,6 +235,7 @@ final class SceneImageView: UIImageView {
   }
   func retireImage(keepingDisplay: Bool) {
     guard keepingDisplay else { return cancelImage() }
+    clearArrival(self)
     cancelImageRequest()
     loader = nil
     onNatural = nil
@@ -283,11 +288,11 @@ final class SceneImageView: UIImageView {
       let previousSize = natural
       let retain =
         !wasRenewed && !source.isEmpty && self.kind != 2 && kind != 2 && !cacheOnlyImage(kind)
-      cancelImage()
+      clearPicture()
       self.source = source
       self.kind = kind
       self.loader = loader
-      if retain {
+      if retain && !wantsStandIn(self) {
         displayedImage = previous
         natural = previousSize
       }
@@ -347,6 +352,10 @@ final class SceneImageView: UIImageView {
     updateMode()
     updateBorrowedPicture(self)
   }
+  func refreshStandIn() {
+    updateMode()
+    refreshBitmap()
+  }
   private func updateMode() {
     let mode: UIView.ContentMode
     switch fit {
@@ -356,6 +365,7 @@ final class SceneImageView: UIImageView {
     case 3: mode = .scaleAspectFill
     case 4: mode = .center
     case 5:
+      let natural = standIn(self)?.1 ?? self.natural
       mode =
         natural.width <= bounds.width && natural.height <= bounds.height ? .center : .scaleAspectFit
     default: mode = displayedImage?.isSymbolImage == true ? .scaleAspectFit : .scaleToFill
@@ -380,6 +390,8 @@ final class SceneImageView: UIImageView {
         width: max(1, ceil((points.width > 0 ? points.width : 512) * scale)),
         height: max(1, ceil((points.height > 0 ? points.height : 512) * scale)))
     #endif
+    // A fade without a placeholder still times the request while the previous image shows.
+    defer { awaitPicture(self, size, fit, scale) }
     guard changed || size != pixels else { return }
     if kind == 0 {
       notifyImageMountRequested(from: pixels, to: size, replacing: interest != nil)
@@ -393,6 +405,7 @@ final class SceneImageView: UIImageView {
       }
       self.interest = nil
       self.assetInterest = nil
+      if case .success = result { pictureArrived(self) }
       switch result {
       case .success(let loaded):
         self.displayedImage = loaded.image
@@ -473,5 +486,13 @@ final class SceneImageView: UIImageView {
 func mountImageEdges<T: UIView>(_: T, _: UInt32) -> (UIView, UIImageView)? { nil }
 
 @MainActor func resolvedSceneImage(_ view: UIImageView) -> UIImage? {
-  (view as? SceneImageView)?.displayedImage ?? view.image
+  if let scene = view as? SceneImageView { return scene.displayedImage }
+  return view.image
 }
+
+@inline(__always) private func standIn<T>(_: T) -> (UIImage, CGSize)? { nil }
+@inline(__always) private func clearArrival<T>(_: T) {}
+@inline(__always) private func awaitPicture<T>(_: T, _: CGSize, _: UInt32, _: CGFloat) {}
+@inline(__always) private func pictureArrived<T>(_: T) {}
+
+@inline(__always) private func wantsStandIn<T>(_: T) -> Bool { false }

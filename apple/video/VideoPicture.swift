@@ -62,6 +62,7 @@ import AVKit
   /// The view goes on with another node.
   static func detach(_ view: SceneVideoView) {
     of(view)?.close()
+    if view.floating { view.floating = false }
     objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
@@ -173,6 +174,7 @@ import AVKit
     replaced = Self.current(host)
     shown = (view, host.snapshot.flatMap(page))
     hold(self)
+    view.floating = true
     view.pictureOpened()
   }
 
@@ -205,6 +207,7 @@ import AVKit
     guard let view, Self.of(view) === self else { return }
     controls?.allowsPictureInPicturePlayback = !isOff
     if let resumes, resumes === view.player, !retired { resumes.play() }
+    view.floating = false
     view.pictureClosed(retired: retired)
   }
 

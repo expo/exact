@@ -692,3 +692,32 @@ fn the_submit_ratchet_uses_only_a_line_field() {
     let plan = contract::compile(include_str!("fields/field_submit.contract")).unwrap();
     assert!(!exact_apple_tool::selection::textarea(&plan));
 }
+
+#[test]
+#[ignore = "edits italic comments on the iOS simulator"]
+fn comment_fonts_on_uikit() -> Result<()> {
+    // The shared decoration checks also exercise a navigation search field.
+    let source = include_str!("fields/comment.contract");
+    let source = format!("routes nav:\n  home \"/\"\n{source}").replace(
+        "    textarea",
+        r#"    main navigationKey=`${top(nav).id}`:
+      header:
+        input type="search" value=draft input=edit aria-label="Find"
+      textarea"#,
+    );
+    let assets = [
+        (
+            "Exeter-Regular.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Regular.ttf").as_slice(),
+        ),
+        (
+            "Exeter-Italic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Italic.ttf").as_slice(),
+        ),
+        (
+            "Exeter-BoldItalic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-BoldItalic.ttf").as_slice(),
+        ),
+    ];
+    run_checks("field-decorations", "decorations", &source, &assets).map(drop)
+}

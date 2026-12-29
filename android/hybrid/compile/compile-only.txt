@@ -75,6 +75,7 @@ LayoutPanStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
+ListStripStubKt.class
 LiveUpdateStubKt.class
 MarkdownFieldStubKt.class
 MaterialBackdropStubKt.class

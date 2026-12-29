@@ -39,6 +39,10 @@ mod hover_look {
 mod scroll_zoom {
     include!(concat!(env!("OUT_DIR"), "/scroll_zoom.rs"));
 }
+#[cfg(exact_image_fade)]
+mod image_fade {
+    include!(concat!(env!("OUT_DIR"), "/image_fade.rs"));
+}
 #[cfg(exact_box_edges)]
 mod box_edges {
     include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));
@@ -70,6 +74,10 @@ mod motion_transaction {
 #[cfg(all(exact_native, exact_suggestions))]
 mod suggestions {
     include!(concat!(env!("OUT_DIR"), "/suggestions.rs"));
+}
+#[cfg(exact_text_line_ink)]
+mod line_ink {
+    include!(concat!(env!("OUT_DIR"), "/line_ink.rs"));
 }
 #[cfg(exact_text_size_limit)]
 mod text_sizes {

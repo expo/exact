@@ -71,15 +71,14 @@ impl Host {
             // A side row no shown part carries: the revision is nothing to acceptance.
             rows.labels.insert(2, (Default::default(), "a name".into()));
         }
-        let change = Change {
-            items: items.iter().collect(),
-            rows,
-            removals: gone
-                .iter()
-                .map(|&(k, t)| Removal::new(k, t as u32))
-                .collect(),
-        };
-        self.0.change(&[1], change).unwrap().expect("a revision");
+        let removals = gone
+            .iter()
+            .map(|&(k, t)| Removal::new(k, t as u32))
+            .collect();
+        self.0
+            .change(&[1], items.iter().collect(), &rows, removals)
+            .unwrap()
+            .expect("a revision");
         self.acknowledge();
     }
     /// The nodes and entries the shown snapshot holds, read once.
@@ -172,14 +171,7 @@ fn shown_part_compacts_utf8_to_entry_strings_and_each_reclaims_burst_capacity() 
         );
         rows.entries.extend([entry(100 + step)]);
         let rev = p
-            .change(
-                &[1],
-                Change {
-                    items: Vec::new(),
-                    rows,
-                    removals: Vec::new(),
-                },
-            )
+            .change(&[1], Vec::new(), &rows, Vec::new())
             .unwrap()
             .expect("delta revision");
         let num = rev.header.revision;

@@ -337,8 +337,11 @@ impl Host for Launched {
     }
 }
 
+/// Reach an app that another process opened, at its listener if it has one.
+pub type Connect = Arc<dyn Fn(Option<&Path>) -> Copy + Send + Sync>;
+
 #[derive(Clone, Default)]
-pub struct Hosts(BTreeMap<String, Carrier>);
+pub struct Hosts(BTreeMap<String, Carrier>, BTreeMap<String, Connect>);
 impl Hosts {
     pub fn carrier(mut self, name: &str, launch: Launch) -> Self {
         self.0.insert(name.into(), Carrier::Plain(launch));
@@ -360,6 +363,13 @@ impl Hosts {
         let launch = Arc::new(move |app: &Path, dir: &Path| launch(app, dir).map(Into::into));
         self.0.insert(name.into(), Carrier::Staged(launch));
         self
+    }
+    pub fn attaching(mut self, name: &str, connect: Connect) -> Self {
+        self.1.insert(name.into(), connect);
+        self
+    }
+    pub fn connect(&self, name: &str, socket: Option<&Path>) -> Option<Copy> {
+        self.1.get(name).map(|connect| connect(socket))
     }
     /// A carrier already bound to its app, for callers holding one session's files.
     pub fn with(self, name: &str, launch: BoundLaunch) -> Self {
