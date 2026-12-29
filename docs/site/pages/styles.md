@@ -770,6 +770,8 @@ component Terms:
 
 The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web and Android draw the offset. `exact check` refuses it on iOS, macOS, Linux and Windows. Omit it there, and the line stays where the font puts it.
 
+On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
+
 ### Put a symbol in front of a word
 
 On the web, iOS, macOS and Linux, an `image` with a `symbol:` source can stand inside a `text`, or inside one of its inner `text`s:

@@ -612,8 +612,14 @@ pub(super) fn style_entries<const EMIT: bool>(
                     for &(name, _) in palette.iter() {
                         let value = Value::str(name);
                         let declaration = parse_fn(p, &b, &value);
-                        // A placeholder takes no system colour, so a token with one has no arm.
-                        if declaration.is_none() && id == StyleId::PlaceholderColor {
+                        // A placeholder takes no system colour, and a line takes none from a
+                        // token that follows a mode. Such a token has no arm.
+                        if declaration.is_none()
+                            && matches!(
+                                id,
+                                StyleId::PlaceholderColor | StyleId::TextDecorationColor
+                            )
+                        {
                             continue;
                         }
                         arm(&value, declaration?)?;
@@ -710,7 +716,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                             b.id, b.written
                         ));
                     }
-                    if id == StyleId::LetterSpacing
+                    if matches!(id, StyleId::LetterSpacing | StyleId::TextUnderlineOffset)
                         && exact_core_plan::may_return_unit(p, &b, "rem")
                     {
                         body = true;
