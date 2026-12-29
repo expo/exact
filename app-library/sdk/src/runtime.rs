@@ -547,6 +547,7 @@ impl<A: App> Open<A> {
             views: Vec::new(),
         };
         Value::List(Vec::new()).encode(&mut out.records);
+        let head = out.records.len();
         let mut count = 0;
         // Another turn, or a new library, is always the last record.
         let room = abi::limit::RECORDS - 1;
@@ -575,9 +576,9 @@ impl<A: App> Open<A> {
             let fields = Value::List(work.fields);
             fields.encode(&mut out.records);
             let body = work.body.as_ref().map_or(0, Vec::len);
-            // What the head and the last record need.
+            // What the last record needs.
             let spare = 64;
-            if out.records.len() - start + body + spare > abi::limit::BYTES {
+            if head + out.records.len() - start + body + spare > abi::limit::BYTES {
                 out.records.truncate(start);
                 runtime.refuse(work.call, work.request);
                 continue;

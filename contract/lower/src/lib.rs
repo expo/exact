@@ -180,7 +180,7 @@ pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
     Backdrop, ButtonSite, CaptureSites, Declared, DragPath, EventFields, Expansions, NodeSite,
-    Origin, Presentation, Sites, Written,
+    Origin, Presentation, SiteDesign, Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::{local_effect, merge_updates, EFFECTS};

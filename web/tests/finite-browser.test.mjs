@@ -1,3 +1,4 @@
+// The tests that open a `cdpBrowser` run in Chromium only.
 import {test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -340,7 +341,8 @@ test('an action that joins lists refuses work past the step limit', async () => 
   for (const [source, flags] of [component, routes + component].flatMap(s => [[s, []], [s, ['--dev']]])) {
     await exerciseSource(source, [flags], async (page, {click}) => {
       const errors = [];
-      page.on('console', message => errors.push(message.text()));
+      // Firefox leaves the message of an error out of the text of its console entry.
+      page.on('console', message => errors.push(Promise.all(message.args().map(value => value.evaluate(v => String(v))))));
       await page.goto('https://app.test/');
       const counts = [];
       for (let i = 0; i < 5; i++) {
@@ -350,7 +352,7 @@ test('an action that joins lists refuses work past the step limit', async () => 
       // A press costs 10,000 steps for each call besides concat, which costs both its lengths.
       expect(counts).toEqual(['10000', '20000', '30000', '30000', '30000']);
       // Only a development page reports a refused turn.
-      const refusals = errors.filter(text => text.includes('IterationLimit'));
+      const refusals = (await Promise.all(errors)).filter(values => values.join().includes('IterationLimit'));
       expect(refusals.length).toBe(flags.length ? 2 : 0);
     });
   }

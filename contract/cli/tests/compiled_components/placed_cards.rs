@@ -466,3 +466,91 @@ component Card(label: string):
         same(&mut a, &mut b, &format!("at {width}")).unwrap();
     }
 }
+
+const CONTAINERS: &str = r#"component App:
+  state log = ""
+  state ids = ["g", "h"]
+  action pick(id: string):
+    log = `${log}${id}`
+  action turn:
+    ids = ["h", "g", "i"]
+  view:
+    column:
+      text log
+      button "Turn" press=turn testId="turn"
+      ul:
+        Card(title="a", pick=pick)
+        li:
+          Card(title="b", pick=pick)
+      ol:
+        Card(title="c", pick=pick)
+        li:
+          column:
+            Card(title="d", pick=pick)
+      table:
+        tr:
+          th:
+            Card(title="e", pick=pick)
+          td:
+            Card(title="f", pick=pick)
+      list listStyle="none":
+        for id in ids key=id:
+          Card(title=id, pick=pick)
+component Card(title: string, pick: action(string)):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+    pick(title)
+  view:
+    column:
+      button press=tap testId=title appearance="none":
+        text `${title}${taps}`
+test "each place":
+  tap "a"
+  tap "b"
+  tap "c"
+  tap "d"
+  tap "e"
+  tap "f"
+  tap "g"
+  tap "turn"
+  tap "g"
+  tap "i"
+"#;
+
+#[test]
+fn cards_in_lists_and_table_cells_share_one_body() {
+    shares_alike("containers", CONTAINERS, &[("Card", 7)]);
+}
+
+/// The list reads its rows' height, margins and flow from the row's own element.
+#[test]
+fn a_list_that_reads_its_rows_keeps_them_inline() {
+    let page = |list: &str, style: &str| {
+        format!(
+            r#"component App:
+  state ids = ["a", "b"]
+  action move(id: string, before: option<string>):
+    ids = ["b", "a"]
+  view:
+    column:
+      list id="rows" listStyle="none" {list}:
+        for id in ids key=id:
+          Row(name=id)
+      column:
+        Row(name="c")
+        Row(name="d")
+{style}component Row(name: string):
+  view:
+    column width=80 height=60 margin-top=4:
+      text name
+"#
+        )
+    };
+    for list in [
+        "virtualized=true height=300",
+        "display=\"flex\" flex-wrap=\"wrap\" reorderdrop=move",
+    ] {
+        shares_alike(list, &page(list, ""), &[("Row", 2)]);
+    }
+}

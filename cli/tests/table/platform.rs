@@ -1385,6 +1385,37 @@ component Notes:
 }
 
 #[test]
+fn hides_navigation_bar_is_a_boolean_on_a_header_search_on_every_host() {
+    let view = r#"component App:
+  state hide = false
+  view:
+    column:
+      header:
+        input type="search" aria-label="Find" hidesNavigationBar=hide
+"#;
+    for invalid in [
+        view.replace("header:", "row:"),
+        view.replace("        input", "        row:\n          input"),
+        view.replace("\"search\"", "\"text\""),
+        view.replace("=hide", "=1"),
+    ] {
+        let out = run_app("exact check ios", &invalid);
+        assert_ne!(out.exit_code, 0);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("hidesNavigationBar")),
+            "{:?}",
+            out.findings
+        );
+    }
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let out = run_app(&format!("exact check {host}"), view);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn only_ios_reports_reduced_resource_usage() {
     let source = r#"type Media = { prefersReducedResourceUsage: bool }
 component App:

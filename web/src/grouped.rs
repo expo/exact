@@ -166,7 +166,7 @@ pub(crate) fn excluded(row: SsrNode) -> bool {
         || matches!(visibility, RowValue::Enum("hidden" | "collapse"))
 }
 
-fn live_exclusion(plan: &Plan) -> String {
+pub(crate) fn live_exclusion(plan: &Plan) -> String {
     const PREFIX: &str = "(hostStyles?.[a['data-site']]??'')+";
     let fixed = crate::control_emission::pick(plan.facts.development, PREFIX);
     format!("a=>a['aria-hidden']||a.hidden!=null||a.inert!=null||/(^|;)(display:none|visibility:(hidden|collapse));/.test({fixed}a.style)")

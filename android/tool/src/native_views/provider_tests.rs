@@ -327,6 +327,7 @@ fn an_app_links_only_the_part_of_the_device_that_it_reads() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("exits");
     // The app explains no permission, which the calls of the network need.
+    assert!(!crate::command::shares_streams(&android_plan(&exits)));
     stage_package(&exits, &out);
     assert!(out.join("ExitReasons.kt").exists());
     for unused in ["ExactDevice.kt", "DeviceProvider.kt", "ModuleRuntime.kt"] {
@@ -335,6 +336,7 @@ fn an_app_links_only_the_part_of_the_device_that_it_reads() {
 
     let network = exits.with_file_name("reconnect");
     let out = dir.path().join("network");
+    assert!(crate::command::shares_streams(&android_plan(&network)));
     stage_package(&network, &out);
     assert!(!out.join("ExitReasons.kt").exists());
 
@@ -353,6 +355,7 @@ component App:
     )
     .unwrap();
     let out = dir.path().join("both");
+    assert!(crate::command::shares_streams(&android_plan(&both)));
     stage_package(&both, &out);
     let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
     assert!(calls

@@ -222,13 +222,16 @@ fn publish(
         Ok(mut prepared) => {
             #[cfg(test)]
             crate::unbound_tests::check(&prepared.files);
-            match output::publish_recorded(
-                &options.out,
-                prepared.files,
-                prepared.receipt,
-                &mut prepared.assets,
-                measure,
-            ) {
+            let published = output::emit_plan(&options.out, &prepared.plan).and_then(|()| {
+                output::publish_recorded(
+                    &options.out,
+                    prepared.files,
+                    prepared.receipt,
+                    &mut prepared.assets,
+                    measure,
+                )
+            });
+            match published {
                 Ok(mut outcome) => {
                     if census.asset_cache.is_some() || census.paint.is_some() {
                         census.asset_cache = Some(std::sync::Arc::new(prepared.assets));

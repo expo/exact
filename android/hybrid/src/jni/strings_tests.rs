@@ -1,9 +1,9 @@
 use super::*;
 
-#[test]
-fn java_strings_use_utf16_string_operations() {
-    extern "C" fn string_length(_: JNIEnv, _: JString) -> JSize {
-        3
+// Each JString points to a Vec<u16>, which can hold either half of a surrogate pair.
+fn string_table() -> [*const c_void; 229] {
+    extern "C" fn string_length(_: JNIEnv, text: JString) -> JSize {
+        unsafe { (*text.cast::<Vec<u16>>()).len() as JSize }
     }
     extern "C" fn wrong_object_kind(_: JNIEnv, _: JArray) -> JSize {
         -1
@@ -13,7 +13,8 @@ fn java_strings_use_utf16_string_operations() {
     }
     extern "C" fn region(_: JNIEnv, text: JString, start: JSize, len: JSize, out: *mut u16) {
         unsafe {
-            ptr::copy_nonoverlapping(text.cast::<u16>().add(start as usize), out, len as usize)
+            let units = &*text.cast::<Vec<u16>>();
+            ptr::copy_nonoverlapping(units.as_ptr().add(start as usize), out, len as usize);
         }
     }
 
@@ -22,10 +23,76 @@ fn java_strings_use_utf16_string_operations() {
     table[171] = wrong_object_kind as *const c_void;
     table[220] = region as *const c_void;
     table[228] = pending as *const c_void;
-    let units = [0x0000u16, 0xd83d, 0xde80];
+    table
+}
+
+#[test]
+fn java_strings_use_utf16_string_operations() {
+    let table = string_table();
+    let mut units = vec![0x0000u16, 0xd83d, 0xde80];
     let actual =
-        unsafe { try_read_jstring_utf16(&table.as_ptr(), units.as_ptr().cast_mut().cast()) };
+        unsafe { try_read_jstring_utf16(&table.as_ptr(), ptr::addr_of_mut!(units).cast()) };
     assert_eq!(actual.as_deref(), Some("\0🚀"));
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_composition))]
+#[test]
+fn a_range_that_splits_a_surrogate_pair_keeps_the_whole_field() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action begin(value: string, e: CompositionEvent):
+    log = `${log}start ${value}|${e.data};`
+  action finish(value: string, e: CompositionEvent):
+    log = `${log}end ${value}|${e.data};`
+  view:
+    textarea value=log compositionstart=begin compositionend=finish aria-label="Word"
+"#,
+    )
+    .unwrap();
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        exact_engine_api::DEFAULT_VIEWPORT,
+        Default::default(),
+        crate::FixedMeasure,
+    )
+    .unwrap();
+    let table = string_table();
+    let mut report = |start: bool, value: &[u16], data: Option<&[u16]>| {
+        while session.take_and_acknowledge_delta().is_some() {}
+        let scene = session.snapshot();
+        let revision = scene.header.revision;
+        let field = scene.item(scene.roots()[0]).unwrap().node;
+        let mut value = value.to_vec();
+        let mut data = data.map(Vec::from);
+        let segment = data.as_mut().map_or(ptr::null_mut(), ptr::from_mut);
+        unsafe {
+            Java_exact_android_CompositionNative_report(
+                &table.as_ptr(),
+                ptr::null_mut(),
+                ptr::addr_of_mut!(session) as JLong,
+                revision as JLong,
+                field.node as JInt,
+                field.generation as JInt,
+                u8::from(start),
+                ptr::addr_of_mut!(value).cast(),
+                segment.cast(),
+                0,
+                1,
+            ) != 0
+        }
+    };
+    let word: Vec<_> = "🌱".encode_utf16().collect();
+    assert!(report(true, &word, Some(&word[1..])));
+    assert!(report(false, &word, Some(&word[..1])));
+    assert!(report(true, &word, Some(&[])));
+    assert!(report(false, &word, Some(&word)));
+    assert!(!report(false, &word[..1], Some(&[])));
+    assert!(!report(false, &word, None));
+    let scene = session.snapshot();
+    let (_, text) = scene.row::<exact_scene::Text>(scene.roots()[0]).unwrap();
+    assert_eq!(text, "start 🌱|;end 🌱|;start 🌱|;end 🌱|🌱;");
 }
 
 #[test]
@@ -90,22 +157,7 @@ mod quiet_push {
     }
 
     fn on_canvas(session: &Session, revision: u64, root: u32, path: &str) -> bool {
-        extern "C" fn length(_: JNIEnv, s: JString) -> JSize {
-            unsafe { (*s.cast::<Vec<u16>>()).len() as JSize }
-        }
-        extern "C" fn pending(_: JNIEnv) -> JBoolean {
-            0
-        }
-        extern "C" fn region(_: JNIEnv, s: JString, start: JSize, len: JSize, out: *mut u16) {
-            unsafe {
-                let units = &*s.cast::<Vec<u16>>();
-                ptr::copy_nonoverlapping(units.as_ptr().add(start as usize), out, len as usize);
-            }
-        }
-        let mut table = [ptr::null::<c_void>(); 229];
-        table[164] = length as *const c_void;
-        table[220] = region as *const c_void;
-        table[228] = pending as *const c_void;
+        let table = string_table();
         let mut units: Vec<_> = path.encode_utf16().collect();
         unsafe {
             window::Java_exact_android_QuietPush_matches(

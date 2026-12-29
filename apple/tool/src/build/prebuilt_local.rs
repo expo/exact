@@ -10,6 +10,8 @@ impl Recipe {
             .ordinary_swift_flags()
             .chain(strings(SWIFT_OBSERVATION))
             .chain(frameworks(!self.kind.draws(), true))
+            // A development app can call `showFile`.
+            .chain(swift_args("-framework", ["QuickLook"]))
             .collect();
         swift_flag_selection(&flags)
     }

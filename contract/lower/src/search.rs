@@ -28,22 +28,33 @@ pub(crate) fn is_search(tag: &str, attrs: &[Attr]) -> bool {
     tag == "input" && attrs.iter().any(kind)
 }
 
-pub(crate) fn check_results(
+pub(crate) fn check_header(
     tag: &str,
     parent: Option<&str>,
     attrs: &[Attr],
 ) -> Result<(), LowerError> {
+    let Some(option) = attrs.iter().find(|a| {
+        matches!(
+            a.name.as_str(),
+            "searchResultsPlacement" | "hidesNavigationBar"
+        )
+    }) else {
+        return Ok(());
+    };
+    if parent != Some("header") || !is_search(tag, attrs) {
+        return err(
+            "lower-attr-tag",
+            format!(
+                "put {} on an input type=\"search\" directly inside a header",
+                option.name
+            ),
+            option.span,
+        );
+    }
     let Some(request) = attrs.iter().find(|a| a.name == "searchResultsPlacement") else {
         return Ok(());
     };
     let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
-    if parent != Some("header") || !is_search(tag, attrs) {
-        return err(
-            "lower-attr-tag",
-            "use searchResultsPlacement on a header’s input type=\"search\"",
-            request.span,
-        );
-    }
     if !value("aria-controls").is_some_and(|v| !matches!(v, Expr::Str(s, _) if s.trim().is_empty()))
     {
         return err(
