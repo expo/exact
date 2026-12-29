@@ -482,7 +482,8 @@ pub(crate) fn scroll_session(
     use crate::projection::nodes::{disposition, Disposition::Element, SVG};
     use crate::routes::select_template;
     const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*/routeOwner(node)/*}else{*/null/*}frame-record*/}";
-    let split = crate::routes::split::selected(plan);
+    // A fragment ships no split code, so its scrollers ask for no panes.
+    let split = plan.facts.split_navigation;
     let columns = !plan.route_splits.is_empty();
     const SAVE: &str = "/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/";
     let svg = plan.nodes.iter().enumerate().any(|(site, node)| {
