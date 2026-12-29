@@ -156,7 +156,9 @@ test('new text that extends the character before the caret leaves the caret afte
     ['👍😀', [0, 2], '👍🏻s😀', 5],
     // The text after the edit joins the new text.
     ['a👧', [0, 1], '👩\u200d👧', 5],
-    ['😀 go', [0, 2], '🩀 go', 2],
+    ['cafe👧', [4, 4], 'cafe\u0301👩\u200d👧', 10],
+    // The two emoji share the second half of their surrogate pairs.
+    ['cafe😀', [4, 4], 'cafe\u0301🨀', 7],
     // An edit further on leaves the caret alone.
     ['e\u0301 one', [1, 1], 'e\u0301 two', 2],
   ]) {
