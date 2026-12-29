@@ -33,6 +33,7 @@ pub(super) struct Configuration {
     pub(super) app_secrets: bool,
     pub(super) button_subtitles: bool,
     pub(super) button_hints: bool,
+    pub(super) pointer_titles: bool,
     pub(super) access_options: bool,
     pub(super) list_rotors: bool,
     pub(super) route_motion: bool,
@@ -187,6 +188,7 @@ impl Configuration {
             live_queries: false,
             button_subtitles: resident || exact_core_plan::button_subtitles(plan),
             button_hints: crate::selection::control_hints(plan),
+            pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
@@ -226,6 +228,7 @@ impl Configuration {
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
+            self.pointer_titles = true;
             self.access_options = true;
             self.list_rotors = true;
             self.route_motion = true;

@@ -59,6 +59,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "sheet-stops",
     "spotlight",
     "title",
+    "tooltips",
     "url-result",
 ];
 

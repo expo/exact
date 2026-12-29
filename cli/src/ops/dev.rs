@@ -1,7 +1,6 @@
 //! `exact dev`: local web development server with live reload and interactive
 //! platform shortcuts, including human iOS Simulator targets (LLP 1199).
 
-mod android;
 #[cfg(test)]
 mod interactive_tests;
 mod ios;
@@ -78,14 +77,11 @@ pub fn run(request: &Request) -> Outcome {
         && !request.flag("json")
         && terminal::interactive_tty();
 
-    if pick && (!can_tty || matches!(host, Some("web" | "macos" | "android"))) {
+    if pick && (!can_tty || matches!(host, Some("web" | "macos"))) {
         let reason = match host {
             Some("web") => "`--pick` selects an iOS Simulator and cannot be combined with host `web`",
             Some("macos") => {
                 "`--pick` selects an iOS Simulator and cannot be combined with host `macos`"
-            }
-            Some("android") => {
-                "`--pick` selects an iOS Simulator and cannot be combined with host `android`"
             }
             _ => "`--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)",
         };
@@ -125,12 +121,9 @@ pub fn run(request: &Request) -> Outcome {
     let mut inputs = InputWatch::new(&app);
     inputs.opens(host);
     // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
-    let native = matches!(host, Some("ios" | "macos" | "android"));
+    let native = matches!(host, Some("ios" | "macos"));
     let mut last_poll = Instant::now();
-    let mut interval = poll_interval(
-        matches!(host, Some("macos" | "ios" | "android")),
-        Duration::ZERO,
-    );
+    let mut interval = poll_interval(matches!(host, Some("macos" | "ios")), Duration::ZERO);
 
     let mut server: Option<DevServer> = if native {
         None
@@ -156,7 +149,6 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut macos = MacosRunner::new(app.clone());
-    let mut android = android::AndroidRunner::new(app.clone());
     macos.sharing = Some(mac_share);
     ios.sharing = Some(ios_share);
     let mut last_mac = host == Some("macos");
@@ -175,7 +167,6 @@ pub fn run(request: &Request) -> Outcome {
         Some("macos") => macos
             .launch(&mut inputs)
             .map_err(|err| macos_refusals(request, err)),
-        Some("android") => android.launch(&mut inputs),
         _ => Ok(()),
     };
     if let Err(refusals) = launch {
@@ -286,14 +277,10 @@ pub fn run(request: &Request) -> Outcome {
                 if let Err(err) = macos.reload(inputs) {
                     report_macos_error(request, err);
                 }
-                for refusal in android.reload(inputs).err().into_iter().flatten() {
-                    eprint!("{}", exact_diag::render(&refusal));
-                }
                 scan = Instant::now();
             });
             interval = poll_interval(
                 macos.active
-                    || android.active
                     || ios.active_sim.is_some()
                     || (server.is_some() && app_code::file(&app).is_some()),
                 scan.elapsed(),
@@ -305,10 +292,9 @@ pub fn run(request: &Request) -> Outcome {
     macos.stop();
     drop(term);
     let url = server.as_ref().map(|s| s.url().to_owned());
-    let rebuilds = server.as_ref().map_or(
-        macos.generation + ios.generation + android.generation,
-        DevServer::rebuilds,
-    );
+    let rebuilds = server
+        .as_ref()
+        .map_or(macos.generation + ios.generation, DevServer::rebuilds);
     drop(server);
     let url_note = url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default();
     let text = format!("exact dev: stopped after {rebuilds} build(s){url_note}\n");
@@ -428,19 +414,6 @@ fn run_once(request: &Request) -> Outcome {
             };
         remove_older_hosts(&cache, &product);
         let text = format!("exact dev --once: macOS dev host build passed. To open the app, leave out --once.\nApp: {}\n", product.display());
-        return dev_result(host, None, 1, None, false, text);
-    }
-
-    if host == Some("android") {
-        let runner = android::AndroidRunner::new(app.to_owned());
-        let apk = match runner.build_once() {
-            Ok(apk) => apk,
-            Err(refusals) => return Outcome::refused(refusals),
-        };
-        let text = format!(
-            "exact dev --once: Android dev APK build passed. To install and open the app, leave out --once.\nApp: {}\n",
-            apk.display()
-        );
         return dev_result(host, None, 1, None, false, text);
     }
 

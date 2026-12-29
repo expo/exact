@@ -80,7 +80,6 @@ pub(super) fn check_stage(
             uniform::LIB,
             sounds::LIB,
             widgets::LIB,
-            crate::app_code::LIB,
         ]
         .contains(&path.as_str());
         if !own && !library::is_library(&path) {

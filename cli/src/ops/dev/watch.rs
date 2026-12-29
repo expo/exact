@@ -35,7 +35,6 @@ pub enum SourceTarget {
     Web = 1,
     Macos = 2,
     Ios = 4,
-    Android = 8,
 }
 
 pub struct InputWatch {
@@ -233,7 +232,7 @@ impl InputWatch {
 
     /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
     pub fn opens(&mut self, host: Option<&str>) {
-        if matches!(host, Some("macos" | "ios" | "android")) {
+        if matches!(host, Some("macos" | "ios")) {
             self.watch_typescript();
             self.remember();
         }
