@@ -120,6 +120,10 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if negated == Some(no) {
         return format!("({no}||{yes})");
     }
+    // The test can refuse even when both arms print the same value.
+    if yes == no {
+        return format!("({condition},{yes})");
+    }
     // $num returns a number or null. Its fallback must stay lazy even for zero.
     if yes.starts_with("$num(") && condition == format!("({yes}!==null)") {
         return format!("({yes}??{no})");
