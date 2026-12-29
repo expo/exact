@@ -7,6 +7,7 @@ use exact_android_tool::windows_host as android;
 mod build_log;
 mod expressions;
 mod installed;
+mod mac_push;
 mod macos;
 mod push;
 #[path = "sets.rs"]
