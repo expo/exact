@@ -328,10 +328,15 @@ class ScreenController: WindowScreen {
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
     for i in indices {
-      let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
-      let session = SessionView(
-        frame: frame(i), identity: sessionId, openAtCreation: false,
-        exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
+      let session: SessionView
+      if let pending = adoptPendingSession(appDelegate, frame(i)) {
+        session = pending
+      } else {
+        let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
+        session = SessionView(
+          frame: frame(i), identity: sessionId, openAtCreation: false,
+          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
+      }
       recordSession(&sessions, i, session)
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
@@ -423,6 +428,7 @@ class ScreenController: WindowScreen {
     return CGRect(x: area.minX, y: area.minY + h * CGFloat(index), width: area.width, height: h)
   }
   func open(_ location: String) {
+    if deferIntentURL(self, location) { return }
     sessions.forEach { $0.open(location) }
     handled(location)
   }
@@ -585,6 +591,14 @@ class ScreenController: WindowScreen {
     #endif
   }
 #endif
+
+@inline(__always)
+private func deferIntentURL<T: UIViewController>(_: T, _: String) -> Bool { false }
+
+@inline(__always)
+private func adoptPendingSession<T: UIResponder>(_: T?, _: @autoclosure () -> CGRect)
+  -> SessionView?
+{ nil }
 
 @inline(__always)
 private func recordSession<T>(_ sessions: inout [T], _: Int, _ session: T) {

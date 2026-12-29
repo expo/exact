@@ -412,7 +412,8 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
-    swift_sources!(swift; selected.selection_actions || selected.archive_plan.text_ranges => [
+    let selection_actions = selected.selection_actions || selected.archive_plan.reader_selection;
+    swift_sources!(swift; selection_actions || selected.archive_plan.text_ranges => [
         include_str!("../../../apple/scene/ActionButtons.swift")
     ]);
     swift_sources!(swift; selected.selection_actions => [include_str!("../swift/SelectionActions.swift")]);
@@ -432,7 +433,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 "#,
         );
     } else {
-        hooks! { swift, selected.selection_actions;
+        hooks! { swift, selection_actions;
             "macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool" => "snapshot.isMenuOnly(id)", "false";
         }
     }

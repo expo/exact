@@ -799,6 +799,8 @@ impl CoreLayoutDriver {
 
     pub(crate) fn set_inline_env_revision(&mut self, rev: u64) {
         if let Some(inline) = self.inline.as_mut() {
+            // Boxes can keep sizes of earlier environments, which an edit does not correct.
+            debug_assert!(rev >= inline.env_revision, "an environment comes back");
             inline.env_revision = rev;
         }
     }
