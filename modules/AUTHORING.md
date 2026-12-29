@@ -5978,6 +5978,32 @@ If two views compete, use `navigationScroll` to name a Contract scroller.
 That choice takes precedence. See
 [Duo Lab’s hosted page](https://github.com/expo/exact/blob/main/apps/duo-lab/modules/guide-list/ios/GuideList.swift).
 
+To go back through links before leaving a pushed page, set
+`navigationBack="back"` on the navigation root. Put one `hosted-page`
+directly under the pushed route, beside its `header`. In the iOS provider,
+make the instance conform to `ExactNavigationHistory` and add this property.
+
+```swift
+var navigationBack: ExactNavigationBack {
+  .init(webView, canGoBack: \.canGoBack) { $0.goBack() }
+}
+```
+
+Keep the same web view mounted. Leave `allowsBackForwardNavigationGestures`
+off so only one recognizer handles the leading edge. While WebKit has a
+previous page, Back and a completed edge swipe each go back one page.
+The arrow follows the drag. To cancel, drag a short way, pause and lift.
+Both histories stay intact. A drag from inside the page stays in the page. When
+`canGoBack` becomes false, the button and swipe return to the route.
+
+This works in a standalone iOS app with a native bar. A route or inspector
+guard takes precedence. Only visible, interactive widgets with nonempty
+bounds count. If two such widgets offer history, Back belongs to the route
+even if only one has a previous page. For a custom view, change the observed
+flag on the main actor. This hook does not add WebKit’s page preview or
+forward gesture, and does not apply to an `iframe` or to other hosts.
+See the [working widget and stack](../apple/tool/tests/native_views/hosted/).
+
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
 [navigation delegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate)

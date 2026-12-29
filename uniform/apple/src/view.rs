@@ -198,8 +198,9 @@ impl View {
     }
 
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
-    /// of the part around it. Without a layer, ends that.
-    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>) {
+    /// of the part around it. `moves` says whether the platform turns or scales that layer. Without a
+    /// layer, ends that.
+    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>, moves: bool) {
         if let Some(mut closed) = self.surfaces.remove(&top) {
             closed.layers.clear();
             self.closing.push((closed.layers, closed.tiles));
@@ -208,7 +209,7 @@ impl View {
         if let Some(root) = root {
             let tiles = self.spare.pop().unwrap_or_else(|| self.gpu.tiles());
             let mut surface = Surface::open(tiles, root);
-            surface.layers.moves = self.moving().contains(&top);
+            surface.layers.moves = moves;
             self.surfaces.insert(top, surface);
         }
         for surface in self.surfaces.values_mut() {
