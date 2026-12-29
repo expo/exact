@@ -1179,6 +1179,9 @@ pub(super) fn compile_and_link(
         }
         args.extend(["-I".into(), ctx.out.display().to_string()]);
     }
+    if ctx.own.config.uikit.update_refusals && ctx.delivery_json.is_some() {
+        args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
+    }
     if ctx.flags.field_change && per_app {
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
@@ -1343,7 +1346,7 @@ mod progressive_blur_tests;
 #[path = "swift_link_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "release_flags_tests.rs"]
 mod release_flags_tests;
 
