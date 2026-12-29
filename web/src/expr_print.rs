@@ -798,8 +798,7 @@ pub(super) fn call(
                 e.scalar = true;
                 Ok(e)
             } else {
-                let mut args = args.into_iter().map(|a| a.js).collect();
-                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+                Ok(entry(crate::routes::call(plan, f, &args)?, false))
             }
         }
         _ => Err(format!("resource standard function:{f:?}")),

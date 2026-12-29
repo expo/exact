@@ -157,12 +157,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let parsed = commands.into_iter().filter_map(|(name, args)| {
             #[cfg(any(not(exact_core_product), exact_popover_rect))]
             let (args, source_rect) = match args.as_slice() {
+                [start, end, _, _] if name == "showPopover" => (
+                    &args[2..],
+                    Some(PopoverTarget::selection(
+                        start.as_number()?,
+                        end.as_number()?,
+                    )),
+                ),
                 [exact_plan::Value::Record(rect), _, _]
                     if matches!(name.as_str(), "showPopover" | "togglePopover") =>
                 {
                     let mut bits = [0; 4];
                     for (i, side) in bits.iter_mut().enumerate() {
                         *side = rect.get(i)?.as_number()?.to_bits();
+                    }
+                    // Reserve the range tag even for a computed, invalid DOMRect.
+                    if bits[2] == f64::NEG_INFINITY.to_bits() {
+                        bits = [0; 4];
                     }
                     (&args[1..], Some(bits))
                 }

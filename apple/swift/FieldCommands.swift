@@ -31,6 +31,8 @@ extension SessionView {
   func applyFocusCommand(_ kind: UInt32, _ argument: UInt32) {
     applyEditorCommand(kind, argument)
     applySurfaceCommand(self, kind, argument)
+    // An explicit blur ends the visit even if another command immediately takes focus.
+    if kind == 3 { settleFocusLoss(self) }
   }
 
   @discardableResult
@@ -100,6 +102,8 @@ extension SessionView {
 }
 
 @inline(__always) private func unsettledFields(_: some UIView) -> Set<UInt32> { [] }
+
+@inline(__always) private func settleFocusLoss<T>(_: T) {}
 
 @inline(__always) private func applySurfaceCommand(_: some UIView, _: UInt32, _: UInt32) {}
 

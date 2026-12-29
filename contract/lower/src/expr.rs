@@ -100,6 +100,9 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
         if let Some(rect) = named("sourceRect") {
             out.insert(0, Some(rect));
         }
+        if let Some(start) = named("selectionStart") {
+            out.splice(..0, [Some(start), named("selectionEnd")]);
+        }
         return out;
     }
     // `saveFile(id, text=, suggestedName=)` lowers as `(id, none,

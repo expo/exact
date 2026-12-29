@@ -147,6 +147,56 @@ fn without_a_target_every_machine_loads_the_shared_file_and_answers_as_the_web()
 }
 
 #[test]
+fn seeded_a_windows_reload_counts_the_binary_setting_and_its_record_shape() {
+    let source = r#"type Label = { name: string }
+component App:
+  state title = "" persist
+  state label: Label = Label(name="") persist
+  derive count = title.length
+  derive size = label.name.length
+  action edit(value: string):
+    title = value
+    label = Label(name=value)
+  view:
+    input value=title input=edit aria-label="Name" testId="name"
+"#;
+    let dir = app("", &[("app.contract", source)]);
+    // A string costs five bytes plus its UTF-8. A Label adds five for the
+    // record and ten for "{name:s,}\n". JSON doubles every quote.
+    let over_record = "ø".repeat(131_063);
+    let over_string = "ø".repeat(131_070);
+    let quotes = "\\\"".repeat(131_072);
+    for (platform, record, title, last, last_record) in [
+        ("windows", 3, 131_063, 131_072, 131_072),
+        ("linux", 131_063, 131_070, 131_070, 131_063),
+    ] {
+        let tests = format!(
+            r#"test "Last value that fits":
+  stored label ["old"]
+  stored title "{over_string}"
+  expect state count == 131070
+  type "name" "{over_record}"
+  reload
+  expect state size == {record}
+  expect state count == 131063
+  type "name" "{over_string}"
+  expect state count == 131070
+  reload
+  expect state count == {title}
+  type "name" "{quotes}"
+  reload
+  expect state count == {last}
+  expect state size == {last_record}
+"#
+        );
+        std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
+        let out = on(&dir, None, &[platform]);
+        assert_eq!(failed(&out), [""; 0]);
+        assert_eq!(out.text, format!("{platform}: 1 tests, 0 failed"));
+    }
+}
+
+#[test]
 fn a_session_without_a_host_answers_as_the_web() {
     let dir = web_file(WEB);
     for mode in [CompileMode::Development, CompileMode::Verification] {

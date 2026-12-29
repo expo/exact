@@ -65,6 +65,7 @@ impl swift_hooks::SwiftHooks {
             sources.swift(self.alerts, "swift/PopoverSide");
             sources.swift(self.alerts && self.popover_anchor, "controls/PopoverAnchor");
             sources.swift(self.alerts && self.popover_rect, "controls/PopoverRect");
+            sources.swift(self.alerts && self.popover_range, "controls/PopoverRange");
         }
     }
 
@@ -470,6 +471,7 @@ pub(super) fn select_opt_in_hosts(
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
+        popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,

@@ -89,7 +89,12 @@ pub(super) fn declares_call(declaration: &Value, call: &CompiledCall<'_>) -> boo
 
 /// Whether a declaration's own entry compiles to this event row.
 pub(super) fn declares_event(declaration: &Value, event: &CompiledEvent<'_>) -> bool {
-    declaration["names"]
+    let group = if declaration["kind"] == "module-schema" {
+        "events"
+    } else {
+        "names"
+    };
+    declaration[group]
         .as_array()
         .into_iter()
         .flatten()
