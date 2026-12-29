@@ -342,6 +342,30 @@ for (const mode of ['release', 'development']) {
   }, 120000);
 }
 
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`a key goes after new text that extends the letter before it (${engine})`, 'extended-letter', `component App:
+  state draft = "cafe menu"
+  action edit(value: string):
+    draft = value
+  action rewrite:
+    draft = "cafe\u0301s menu"
+  view:
+    column:
+      input value=draft input=edit aria-label="Line"
+      textarea value=draft input=edit aria-label="Text"
+      button "Rewrite" press=rewrite
+`, '/', async page => {
+    for (const name of ['Line', 'Text']) {
+      const field = page.getByLabel(name);
+      await field.fill('cafe menu');
+      await field.evaluate(node => node.setSelectionRange(3, 4));
+      await page.getByRole('button', {name: 'Rewrite'}).evaluate(node => node.click());
+      await page.keyboard.type('x');
+      expect(await field.inputValue(), name).toBe('cafe\u0301sx menu');
+    }
+  }, [], {}, engine);
+}
+
 for (const [kind, field, target] of [
   ['input', 'input aria-label=name', 'input'],
   ['Markdown link', 'text "[Guide](https://example.com/)" markup="markdown"', 'a'],
