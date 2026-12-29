@@ -2,10 +2,12 @@ import AppIntents
 import UIKit
 
 private enum ToolFailure: LocalizedError {
-  case unavailable, failed
+  case unavailable, invalid, missingEntity, failed
   var errorDescription: String? {
     switch self {
     case .unavailable: "Open the app in one window and try the shortcut again."
+    case .invalid: "Check the shortcut’s input values and try again."
+    case .missingEntity: "This item is no longer available. Choose another item."
     case .failed: "The action failed."
     }
   }
@@ -82,12 +84,16 @@ extension ForegroundContinuableIntent {
         }
         var value = 0.0
         var failed = false
-        let accepted = input.bytes.withUnsafeBytes {
+        let status = input.bytes.withUnsafeBytes {
           exact_session_tool(
             session, action, result, fails, $0.bindMemory(to: UInt8.self).baseAddress, $0.count,
             &value, &failed)
         }
-        guard accepted else { return reply.resume(throwing: ToolFailure.unavailable) }
+        switch status {
+        case 1: break
+        case 2: return reply.resume(throwing: ToolFailure.missingEntity)
+        default: return reply.resume(throwing: ToolFailure.invalid)
+        }
         host.take()
         reply.resume(returning: (value, failed))
       }

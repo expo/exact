@@ -90,9 +90,9 @@ A `tool` describes one of the root component's actions to an agent. A site built
 
 `exact check web` checks the declarations. For a standalone iOS app, set `"minimumOS": "17.0"` or later in `host.ios`, set `doors` to `["apple"]` and add `"apple": {"phrases": ["Add a note in ${applicationName}"]}` to the tool in `intents.tools`. The native build generates an App Intent for each tool and an App Shortcut for each one with phrases. Without an open window, the intent asks iOS to open the app. It runs the action once in the window and returns a number if you specify `returns`.
 
-Use one window and a local action with one or more required arguments. The intent asks for strings, finite numbers, safe integers or widget entities in action parameter order. For an entity, the app checks the ID against the current widget rows before running the action.
+Use one window and a local action with one or more required arguments. The intent asks for unrestricted strings, finite numbers, safe integers or widget entities in action parameter order. Use `string` for free text. String enums are unsupported. For an entity, build the app with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` so it saves widget rows. The app checks the ID against the current widget rows before running the action.
 
-The action cannot navigate, send a mutation, refresh a resource or run an external command. Leave out recording controls, custom widget bundles, signed plan updates and the `destroys` and `available` clauses. Run `exact check ios` before building.
+The action cannot navigate, show or hide a pane, send a mutation, refresh a resource or run an external command. Leave out recording controls, custom widget bundles, signed plan updates and the `destroys` and `available` clauses. Run `exact check ios` before building.
 
 `exact check` refuses tools for macOS, Android, Linux and Windows (`table.tools`). In an app for those hosts, leave out the `tool` lines with their clauses and the `intents` entry in `app.json`.
 

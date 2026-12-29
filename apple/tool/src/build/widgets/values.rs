@@ -40,6 +40,11 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) -> Result<()> {
+        if !self.config.uikit.widget_values {
+            if let Some(kind) = self.tools.as_ref().and_then(|tools| tools.entities.first()) {
+                return Err(Failure::check(format!("App Intent entity `{kind}` needs a bundle that saves widget rows. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`.")));
+            }
+        }
         self.link_watch_state(registry, sources);
         let needs = (!self.config.uikit.widget_values
             || self.own.is_none()

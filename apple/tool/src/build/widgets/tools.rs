@@ -26,7 +26,7 @@ fn literal(text: &str) -> String {
 pub struct Tools {
     pub(super) swift: String,
     pub(super) names: Vec<String>,
-    entities: BTreeSet<String>,
+    pub(in crate::build) entities: BTreeSet<String>,
 }
 
 impl Tools {
@@ -57,8 +57,7 @@ pub fn lower(
     let mut shortcuts = String::new();
     let mut names = Vec::new();
     let mut entities = BTreeSet::new();
-    let rows = contract::snapshot::row_lists(manifest, plan)
-        .map_err(|errors| (0, contract::format_compile_errors(&errors)))?;
+    let rows = std::cell::LazyCell::new(|| contract::snapshot::row_lists(manifest, plan));
     for (index, row) in plan.tools.iter().enumerate() {
         let name = plan.str(row.name);
         let face = &manifest.json["intents"]["tools"][name];
@@ -88,14 +87,15 @@ pub fn lower(
         }
         let params = &d["parameters"];
         let action = plan.action(row.action);
-        let writes_route = action
-            .writes
-            .iter()
-            .any(|id| Some(plan.write(id).slot) == plan.router);
+        let writes_route = action.writes.iter().any(|id| {
+            let slot = plan.write(id).slot;
+            Some(slot) == plan.router || plan.pane_slots().any(|(_, pane)| pane == slot)
+        });
         let local = exact_plan::bytecode::instructions(plan.read_code(plan.code(action.body)).0)
             .all(|op| {
                 op.is_ok_and(|op| match op.op {
                     Opcode::Send
+                    | Opcode::SendKey
                     | Opcode::Refresh
                     | Opcode::MoreResource
                     | Opcode::RetryResource
@@ -120,6 +120,11 @@ pub fn lower(
         for id in action.params.iter() {
             let key = plan.str(plan.param(id).name);
             let parameter = &params["properties"][key];
+            if parameter.get("enum").is_some() {
+                return Err(need(&format!(
+                    "an unrestricted string for parameter `{key}` instead of an enum"
+                )));
+            }
             let field = if action.params.len == 1 {
                 "input".into()
             } else {
@@ -131,6 +136,9 @@ pub fn lower(
                 d["parameterEntities"][key].as_str(),
             ) {
                 (Some("string"), Some(kind)) => {
+                    let rows = rows
+                        .as_ref()
+                        .map_err(|errors| (index, contract::format_compile_errors(errors)))?;
                     let list = rows.iter().find(|r| r.kind == kind).ok_or_else(|| {
                         need("an entity offered by a declared widget with a live rows value")
                     })?;
@@ -241,11 +249,11 @@ struct {intent}: ForegroundContinuableIntent {{
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            shortcuts += &format!("    AppShortcut(intent: {intent}(), phrases: [{phrases}], shortTitle: {}, systemImageName: {image})\n", literal(title));
+            shortcuts += &format!("      AppShortcut(intent: {intent}(), phrases: [{phrases}], shortTitle: {}, systemImageName: {image}),\n", literal(title));
         }
     }
     if !shortcuts.is_empty() {
-        swift += &format!("struct ToolShortcuts: AppShortcutsProvider {{\n  static nonisolated var appShortcuts: [AppShortcut] {{\n{shortcuts}  }}\n}}\n");
+        swift += &format!("struct ToolShortcuts: AppShortcutsProvider {{\n  static nonisolated var appShortcuts: [AppShortcut] {{\n    return [\n{shortcuts}    ]\n  }}\n}}\n");
     }
     Ok(Some(Tools {
         swift,
@@ -263,6 +271,7 @@ component Shelf:
   state currentPage = 120 persist
   derive bookRows = [Row(id="seed-2", title="Piranesi")]
   tool logPages writes idempotent closed "Set the page you're on in a book." = logPages
+  tool markPage writes idempotent closed "Mark a page." = logPages
   action logPages(id: string, page: number):
     if id == "seed-2":
       currentPage = page
@@ -274,7 +283,7 @@ component Shelf:
         "app":{"id":"org.example.shelf","name":"Shelf"},
         "host":{"ios":{"minimumOS":"17.0"}},
         "intents":{"entities":{"book":{"title":"Book","rows":"bookRows"}},
-          "tools":{"logPages":{"title":"Log Pages","apple":{"phrases":["Log pages in ${applicationName}"]},"parameters":{
+          "tools":{"markPage":{"title":"Mark Page","apple":{"phrases":["Mark page in ${applicationName}"]}},"logPages":{"title":"Log Pages","apple":{"phrases":["Log pages in ${applicationName}"]},"parameters":{
             "id":{"title":"Book","entity":"book"},"page":{"title":"Page","type":"integer"}
           }}}},
         "widgets":[{"kind":"library","component":"Card","props":"Props","refresh":"timeline",
@@ -287,8 +296,28 @@ component Shelf:
         let plan = contract::compile_path(&source).unwrap();
         lower(&manifest, &plan, true, app.path())
     };
-    let mut tools = compile(&json).unwrap().unwrap();
+    let mut plain = json.clone();
+    plain["intents"]["tools"]["logPages"]["parameters"]["id"] = json!({"title":"Book"});
+    plain["intents"]["entities"]["book"]["rows"] = json!("unknown");
+    assert!(compile(&plain).unwrap().is_some());
+    let tools = compile(&json).unwrap().unwrap();
     let manifest = contract::Manifest::read(app.path()).unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let mut selected = core_product::Selected::of(&BuildAction::Compile);
+    selected
+        .select_companions(&BuildAction::Compile, &manifest)
+        .unwrap();
+    selected.set_tools(Some(tools));
+    let linked = selected.link_companions(
+        app.path(),
+        &manifest,
+        &plan,
+        &mut String::new(),
+        &mut Vec::new(),
+    );
+    let refusal = linked.unwrap_err();
+    assert!(refusal.to_string().contains("exact build ios"), "{refusal}");
+    let mut tools = selected.tools.unwrap();
     let kinds = manifest.entity_kinds(&manifest.widgets().unwrap()).unwrap();
     assert!(tools.link_entity(&kinds[0]));
     assert!(tools.swift.contains("struct Rows_book: EntityStringQuery"));
@@ -301,6 +330,7 @@ component Shelf:
     assert!(!swift.contains("ReturnsValue<Double>"));
     assert!(swift.contains("static nonisolated var appShortcuts"));
     assert!(swift.contains(r#"phrases: ["Log pages in \(.applicationName)"]"#));
+    assert_eq!(swift.matches("AppShortcut(intent:").count(), 2);
     json["intents"]["tools"]["logPages"]["parameters"]["page"] = json!({"title":"Page"});
     assert!(compile(&json)
         .unwrap()
@@ -448,4 +478,76 @@ fn rebuild_drops_previous_intents() {
     fs::write(metadata.join("extract.actionsdata"), "stale").unwrap();
     publication::prepare_bundle(&bundle).unwrap();
     assert!(!metadata.exists());
+}
+
+#[test]
+fn tool_checks_the_selected_action() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        json!({
+            "app":{"id":"org.example.notes","name":"Notes"},
+            "host":{"ios":{"minimumOS":"17.0"}},
+            "intents":{"tools":{"edit":{"title":"Edit","apple":{},"doors":["apple"]}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"type Reply = { ok: bool }
+routes nav:
+  library "/" split width=320 minWidth=600:
+    article "/article"
+component App:
+  state last = ""
+  mutation saved as shape Reply
+  mutation archived as shape Reply parallel
+  resource notes = notes() as shape Reply[]
+  tool edit writes additive "Edit a note." = edit
+  action edit(title: string):
+    last = title
+  action route(title: string):
+    nav = push(nav, "/article")
+  action pane(title: string):
+    hidePane("library")
+  action submit(title: string):
+    send saved = save(title)
+  action keyed(title: string):
+    send archived = archive(title) key=title
+  action reload(title: string):
+    refresh notes
+  action choose(title: enum<"a", "b">):
+    last = "chosen"
+  view:
+    text last
+"#,
+    )
+    .unwrap();
+    let mut plan = contract::compile_path(&source).unwrap();
+    assert!(lower(&manifest, &plan, true, app.path()).unwrap().is_some());
+    // Bind each action after Contract checks so the pane write reaches iOS admission.
+    let mut accepted = Vec::new();
+    for name in ["route", "pane", "submit", "keyed", "reload", "choose"] {
+        let index = plan
+            .actions
+            .iter()
+            .position(|a| plan.str(a.name) == name)
+            .unwrap();
+        plan.tools[0].action = exact_plan::ActionsId(index as u32);
+        match lower(&manifest, &plan, true, app.path()) {
+            Ok(_) => accepted.push(name),
+            Err((_, why)) => assert!(
+                why.contains(if name == "choose" {
+                    "title"
+                } else {
+                    "local action"
+                }),
+                "{why}"
+            ),
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
 }

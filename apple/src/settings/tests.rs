@@ -4,6 +4,7 @@ struct Cleanup(CFString);
 
 #[test]
 fn app_intent_logs_pages_only_for_a_current_book_and_survives_relaunch() {
+    use crate::core_product::ToolStatus;
     use exact_engine_api::Engine as _;
     let mut plan = contract::compile(
         r#"type Row = { id: string, title: string }
@@ -79,8 +80,11 @@ component Shelf:
     let entity = &good[..good.len() - 9];
     let mut malformed = good.clone();
     malformed[entity.len() - 1] = 0xff;
+    assert_eq!(
+        invoke(&mut session, &input("removed", 140)),
+        ToolStatus::MissingEntity
+    );
     for invalid in [
-        input("removed", 140),
         input("seed-2", i64::MAX),
         malformed,
         [entity, b"n", &f64::NAN.to_le_bytes()].concat(),
@@ -90,11 +94,16 @@ component Shelf:
         good[..good.len() - 1].to_vec(),
         [good.clone(), good.clone()].concat(),
     ] {
-        assert!(!invoke(&mut session, &invalid));
+        assert_eq!(invoke(&mut session, &invalid), ToolStatus::Invalid);
     }
     assert!(session.take().is_none());
     assert_eq!(read(&mut launch()), "0 120");
-    assert!(invoke(&mut session, &good), "{}", session.error);
+    assert_eq!(
+        invoke(&mut session, &good),
+        ToolStatus::Accepted,
+        "{}",
+        session.error
+    );
     assert_eq!(read(&mut session), "0 130");
     drop(session);
     let mut reopened = launch();
@@ -107,7 +116,7 @@ component Shelf:
         .unwrap()
         .node;
     assert!(reopened.post(crate::Event::Press { node }));
-    assert!(!invoke(&mut reopened, &good));
+    assert_eq!(invoke(&mut reopened, &good), ToolStatus::MissingEntity);
 }
 
 impl Drop for Cleanup {

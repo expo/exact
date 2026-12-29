@@ -560,6 +560,15 @@ mod bundle_version_tests;
 #[path = "tool_arguments.rs"]
 mod tool_arguments;
 
+#[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
+#[derive(Debug, PartialEq)]
+#[repr(u8)]
+pub enum ToolStatus {
+    Invalid = 0,
+    Accepted = 1,
+    MissingEntity = 2,
+}
+
 /// # Safety
 /// The session owner lends the session exclusively, a readable argument buffer and writable result and failure outputs.
 #[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
@@ -573,7 +582,8 @@ pub unsafe extern "C" fn exact_session_tool(
     len: usize,
     answer: *mut f64,
     failed: *mut bool,
-) -> bool {
+) -> ToolStatus {
+    let mut missing = false;
     let session = &mut *raw;
     let mut call = || {
         if bytes.is_null() || len == 0 {
@@ -586,7 +596,7 @@ pub unsafe extern "C" fn exact_session_tool(
             action,
             (result != u32::MAX).then_some(result),
             (fails != u32::MAX).then_some(fails),
-            |engine| tool_arguments::read(engine, input),
+            |engine| tool_arguments::read(engine, input, &mut missing),
         );
         settle(loaded);
         (*answer, *failed) =
@@ -594,5 +604,11 @@ pub unsafe extern "C" fn exact_session_tool(
         Ok(())
     };
     let result = call();
-    session.record(result)
+    if session.record(result) {
+        ToolStatus::Accepted
+    } else if missing {
+        ToolStatus::MissingEntity
+    } else {
+        ToolStatus::Invalid
+    }
 }

@@ -29,7 +29,7 @@ fn contains(engine: &Interim, names: &str, id: &str) -> Option<()> {
         .then_some(())
 }
 
-pub(super) fn read(_engine: &Interim, mut bytes: &[u8]) -> Option<Vec<Value>> {
+pub(super) fn read(_engine: &Interim, mut bytes: &[u8], _missing: &mut bool) -> Option<Vec<Value>> {
     let mut args = Vec::new();
     while let Some(tag) = bytes.split_off_first() {
         args.push(match tag {
@@ -49,7 +49,10 @@ pub(super) fn read(_engine: &Interim, mut bytes: &[u8]) -> Option<Vec<Value>> {
             b'e' => {
                 let names = text(&mut bytes)?;
                 let id = text(&mut bytes)?;
-                contains(_engine, names, id)?;
+                if contains(_engine, names, id).is_none() {
+                    *_missing = true;
+                    return None;
+                }
                 Value::str(id)
             }
             _ => return None,
