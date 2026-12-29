@@ -131,6 +131,7 @@ fn check_sources(
         return out;
     }
     let scrolled = all_names(plan, StyleId::ScrollTimelineName);
+    let viewed = all_names(plan, StyleId::ViewTimelineName);
     for (i, node) in plan.nodes.iter().enumerate() {
         let mut refuse = |key, message, hint| {
             let node = NodesId(i as u32);
@@ -149,11 +150,11 @@ fn check_sources(
                 hint,
             );
         }
-        if !drag.is_disjoint(&scrolled) {
+        if !drag.is_disjoint(&scrolled) || !drag.is_disjoint(&viewed) {
             refuse(
                 "drag-timeline-name",
-                "A drag timeline and a scroll timeline have the same name",
-                "Give the drag and the scroller two names, and use the matching one in each `animation-timeline`.",
+                "A drag timeline has the same name as a scroll or view timeline",
+                "Give the timelines distinct names and use the matching one in each `animation-timeline`.",
             );
         }
         let follows = names(plan, &node, StyleId::AnimationTimeline);
@@ -164,7 +165,11 @@ fn check_sources(
                 "Move the animation to an element inside the one that is dragged.",
             );
         }
-        if !follows.is_disjoint(&dragged) && !ranges_over_lengths(plan, &node) {
+        if follows
+            .difference(&viewed)
+            .any(|name| dragged.contains(name))
+            && !ranges_over_lengths(plan, &node)
+        {
             refuse(
                 "drag-timeline-range",
                 "An animation on a drag timeline needs an `animation-range` of two lengths",

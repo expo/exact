@@ -104,7 +104,11 @@ fn markdown_menu_links_only_for_source_editors() {
                 format!("typealias MarkdownTextAreaBase = {base}\n@MainActor func installEditor");
             assert_eq!(hooks.contains(&alias), expected);
         }
-        for file in ["MarkdownMenu.swift", "MarkdownEdit.swift"] {
+        for file in [
+            "MarkdownMenu.swift",
+            "MarkdownEdit.swift",
+            "MarkdownStyle.swift",
+        ] {
             assert_eq!(
                 sources.iter().any(|p| p.ends_with(file)),
                 expected,

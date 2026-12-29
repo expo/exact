@@ -20,7 +20,7 @@ final class ShareCopies {
     directory = root
   }
 
-  func capture(_ path: String) throws -> URL {
+  func capture(_ path: String, named: (URL) -> String = { $0.lastPathComponent }) throws -> URL {
     // Use the literal UTF-8 components that GrantSet compared at compile time.
     guard let directory, count < 20,
       reads.contains(where: {
@@ -37,7 +37,7 @@ final class ShareCopies {
     var copied = false
     defer { if !copied { try? FileManager.default.removeItem(at: folder) } }
     let url = folder.appendingPathComponent(
-      URL(fileURLWithPath: source, isDirectory: false).lastPathComponent)
+      named(URL(fileURLWithPath: source, isDirectory: false)))
 
     // APFS clones the open descriptor atomically even if the author replaces its path.
     var copy = stat()

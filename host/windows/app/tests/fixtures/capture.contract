@@ -22,7 +22,7 @@ component App:
     picked = "Press a pixel"
     focus()
   action pick(left: number, top: number, size: number, e: MouseEvent):
-    picked = `Pixel ${left + floor(e.offsetX * size)}, ${top + floor(e.offsetY * size)}`
+    picked = `Pixel ${left + floor(e.offsetX * size + 0.5)}, ${top + floor(e.offsetY * size + 0.5)}`
   action leave:
     hideWindow()
   view:

@@ -110,7 +110,7 @@ macro_rules! core_entries {
             /// # Safety
             /// The session is live and exclusive.
             #[cfg(not(exact_apple_canvas))]
-            exact_session_delivery_checked(raw: *mut $crate::Session, status: u8, seq: u64, staged: bool)
+            exact_session_delivery_checked(raw: *mut $crate::Session, status: $crate::DeliveryStatus, seq: u64, staged: bool)
                 -> bool => "delivery_checked";
             // Canvas drains haptics from its drawing session through the unprefixed entry.
             #[cfg(not(exact_apple_canvas))]

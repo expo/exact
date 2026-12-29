@@ -524,20 +524,15 @@ impl Device {
         sent.retain(|call| !cancelled.contains(&Collecting::info(&call.capability).ticket));
         calls.retire(|capability| cancelled.contains(&Collecting::info(capability).ticket));
         let kind = |capability: &_| Some(Collecting::info(capability).kind);
-        #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
-        for (earlier, text) in engine.take_ordered_clipboard_writes(&mut sent) {
-            calls.dispatch(earlier, press, kind);
-            if press {
-                calls.write_text(&text);
-            }
+        #[cfg(feature = "providers")]
+        {
+            // Only a press copies a text.
+            let copied = script::copied(engine);
+            let copied = if press { copied } else { Vec::new() };
+            calls.send(copied, sent, |_| press, kind);
         }
-        #[cfg(all(feature = "clipboard", not(feature = "clipboard-read")))]
-        engine.take_clipboard_writes(|text| {
-            if press {
-                calls.write_text(text);
-            }
-        });
-        calls.dispatch(sent, press, kind);
+        #[cfg(not(feature = "providers"))]
+        calls.dispatch(sent, |_| press, kind);
     }
 }
 

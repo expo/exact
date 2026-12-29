@@ -580,11 +580,13 @@ fn build_compiled(
     app_dir: &Path,
     mut config: MacosAppConfig,
     options: &MacosBuildOptions,
-    mut compiled: PresentedApp,
+    compiled: PresentedApp,
     release: &ReleaseOptions<'_>,
     product: Product,
     mut decision: Option<(&Path, serde_json::Value)>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
+    #[cfg(target_os = "macos")]
+    let mut compiled = compiled;
     let plan = &compiled.plan;
     let declared_helper = compiled.resources.helper();
     let origin = compiled.origin_envelope.as_deref();
@@ -708,11 +710,18 @@ fn build_compiled(
         let given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
         let world = apple_tool!("build macOS Metal world archive" =>
             build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
-        world.map(|(archive, rows)| {
+        if let Some((archive, rows)) = world {
+            if let Some(folders) =
+                exact_apple_tool::build::capture_folders(plan, &manifest.json, &rows)?
+            {
+                selected.world_selector += &exact_apple_tool::build::capture_links(&folders, true);
+            }
             selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
             selected.world_selector += &exact_apple_tool::build::drawn_selector(&rows);
-            archive
-        })
+            Some(archive)
+        } else {
+            None
+        }
     };
     finish_session(
         &mut selected,

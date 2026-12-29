@@ -24,7 +24,7 @@ fn a_prop_with_a_default_always_has_a_value_in_swift() {
     .unwrap();
     let schema = exact_module_schema::local::interface(temp.path(), "local/editor").unwrap();
     let mut source = String::new();
-    super::emit(&schema, "LocalEditor", "EditorModule", &mut source);
+    super::emit(&schema, "LocalEditor", "EditorModule", false, &mut source);
     let props = "    let paused: Bool\n    let note: String?\n";
     assert!(source.contains(props), "{source}");
 }
@@ -54,7 +54,7 @@ fn check_widget_failures(uikit: bool) {
         exact_module_schema::codegen::generate_swift6_package(&schema, &["core"], "Foundation")
             .unwrap();
     source.push_str(&bindings[0].content);
-    super::emit(&schema, "LocalEditor", "EditorModule", &mut source);
+    super::emit(&schema, "LocalEditor", "EditorModule", false, &mut source);
     source.push_str(
         r##"
 typealias SceneNativeEvent = ExactNativeAction
@@ -298,7 +298,7 @@ fn answer_field_follows_appkit_geometry() -> crate::Result<()> {
             .clone();
     let module = "LocalAnswerField";
     super::super::calls::adapter(&schema, module, "AnswerFieldModule", &mut source);
-    super::emit(&schema, module, "AnswerFieldModule", &mut source);
+    super::emit(&schema, module, "AnswerFieldModule", false, &mut source);
     let provider = fixture.join("modules/answer-field");
     for file in ["apple/Edits.swift", "macos/AnswerField.swift"] {
         source.push_str(

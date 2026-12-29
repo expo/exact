@@ -91,9 +91,10 @@ impl Condition {
     }
 
     pub(super) fn branch(&self, yes: &str, no: &str) -> String {
-        let body = format!("if({}){{{yes}}}else{{{no}}}", self.js);
+        let between = if no.is_empty() { "" } else { "}else{" };
+        let body = ["if(", &self.js, "){", yes, between, no, "}"].concat();
         match &self.subject {
-            Some(s) => format!("{{const {}={};{body}}}", s.name, s.argument),
+            Some(s) => ["{const ", &s.name, "=", &s.argument, ";", &body, "}"].concat(),
             None => body,
         }
     }
@@ -103,14 +104,18 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     let negated = condition
         .strip_prefix("(!")
         .and_then(|test| test.strip_suffix(')'));
-    // A known right side that decides nothing leaves the left side.
+    // The short arm supplies a literal. Older plans repeat the left operand.
+    if yes == "true" && no == "false" {
+        return condition.into();
+    }
     if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
         return no.into();
     }
-    // A short-circuit branch keeps its left operand on the stack.
-    // Read it once even when the first test decides the result.
-    if condition == no {
-        return format!("({no}&&{yes})");
+    if no == "false" || condition == no {
+        return format!("({condition}&&{yes})");
+    }
+    if yes == "true" {
+        return format!("({condition}||{no})");
     }
     if negated == Some(no) {
         return format!("({no}||{yes})");

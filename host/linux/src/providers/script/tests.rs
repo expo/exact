@@ -28,6 +28,9 @@ function invoke(op, name) {
 }
 export async function label(word) {
     if (word === "plain") return "no module";
+    if (word === "both") {
+        await Promise.all([invoke("local/meter#read", "first"), invoke("local/meter#read", "second")]);
+    }
     if (word === "erase") await invoke("local/meter#erase", word);
     try {
         const first = await invoke("local/meter#read", word);
@@ -203,6 +206,28 @@ fn seeded_a_waiting_call_holds_no_other_and_ends_with_its_cancellation() {
     d.release.send(()).unwrap();
     assert_eq!(d.entered.recv_timeout(LIMIT).unwrap(), "ended true");
     assert!(d.mail.take(true).is_empty());
+}
+
+#[test]
+fn a_cancelled_call_that_still_runs_asks_nothing_more() {
+    let mut d = Driver::new();
+    let gate = d.services.gate.clone();
+    // The thread of app.ts stops between its two requests.
+    let workers = gate.workers.lock().unwrap();
+    d.call(1, "both", true);
+    let pending = || gate.shared.lock().unwrap().door.pending_call_count();
+    let start = std::time::Instant::now();
+    while pending() == 0 {
+        assert!(start.elapsed() < LIMIT, "app.ts asked nothing");
+        thread::yield_now();
+    }
+    d.services.cancel(1);
+    assert_eq!(pending(), 0, "the first request outlived its call");
+    drop(workers);
+    d.call(2, "echo", false);
+    assert_eq!(d.reply(), (2, Ok("echo 3".into())));
+    let entered: Vec<_> = d.entered.try_iter().collect();
+    assert_eq!(entered, ["echo"]);
 }
 
 #[test]

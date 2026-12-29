@@ -96,6 +96,8 @@ pub(super) fn build(
     let actor = map
         .admitted_manifest()
         .is_some_and(|(m, _)| !m.data_actor().is_empty());
+    let actor_native =
+        actor && matches!(options.target, Some("ios" | "macos")) && options.map.is_none();
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
         && options.map.is_none()
         && !actor;
@@ -115,6 +117,7 @@ pub(super) fn build(
     let request = json!({
         "stateless_native": stateless_native,
         "actor": actor,
+        "actor_native": actor_native,
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
@@ -181,9 +184,13 @@ pub(super) fn build(
             let bytes = decode_hex(&hex).map_err(io_error)?;
             // Null means bytecode only. An empty string is a valid ESM module. A module that
             // keeps secrets is confined even beside its ESM.
-            let profiled = bytes.starts_with(CompiledModule::STATELESS_PROFILE);
-            let ibc = if bundle.is_none() || profiled {
-                if !stateless_native || !profiled {
+            let ibc = if bundle.is_none() || CompiledModule::has_profile(&bytes) {
+                if bytes.starts_with(CompiledModule::ACTOR_PROFILE) {
+                    if !actor_native || bundle.is_some() {
+                        return Err(io_error("A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.".into()));
+                    }
+                } else if !stateless_native || !bytes.starts_with(CompiledModule::STATELESS_PROFILE)
+                {
                     return Err(io_error(
                         "expected a stateless native bytecode profile".into(),
                     ));

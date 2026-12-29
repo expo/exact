@@ -303,6 +303,7 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
+        include_str!("../swift/ScreenOrientation.swift"),
         include_str!("SystemScheme.swift"),
     ]);
 }
@@ -685,6 +686,12 @@ private let macSendSplitWidth = ";
     if selected.archive_plan.images || selected.video || selected.audio {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
     }
+    if selected.video_poster {
+        compile.arg(ws.join("apple/video/VideoPoster.swift"));
+        if selected.video_controls {
+            compile.arg(ws.join("apple/video/VideoPosterControls.swift"));
+        }
+    }
     if selected.video_part {
         compile.arg(ws.join("apple/video/VideoPart.swift"));
     }
@@ -731,7 +738,10 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
-    if matches!(name, "Library" | "Forms" | "Meter" | "Goal") {
+    if matches!(name, "Library" | "Forms" | "Meter" | "Goal" | "Slots") {
+        if name == "Slots" {
+            compile.arg(ws.join("apple/native-views/NativeSlots.swift"));
+        }
         if name == "Library" {
             compile.arg(ws.join("apple/native-views/NativeCalls.swift"));
         }
@@ -746,6 +756,7 @@ private let macSendSplitWidth = ";
                 "Forms" => &["-lLocalDeckPopup", "-lLocalImportBar"][..],
                 "Meter" => &["-lLocalDesktopWindow"],
                 "Goal" => &["-lLocalGoalGauge"],
+                "Slots" => &["-lLocalCard"],
                 _ => &["-lLocalLibrary", "-lLocalProbe"],
             })
             .args(["-lExactAppModules", "-lExactModules"]);

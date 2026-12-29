@@ -6,6 +6,7 @@ use exact_core::layout_seam::{driver::PaddingPath, OwnerBlock};
 pub(super) struct PaneQuery {
     pub size: [Option<i32>; 2],
     pub minimum_margins: Option<[i32; 3]>,
+    pub grouped_margin: u8,
     pub bar: [i32; 2],
     /// What the readable guide of the list takes from the left and right of its rows.
     pub readable: [i32; 2],
@@ -31,6 +32,8 @@ pub(super) struct Depths {
 
 #[derive(Clone, Default)]
 pub(super) struct Observations {
+    #[cfg(exact_native_slots)]
+    pub(super) slot_heights: BTreeMap<SlotId, LayoutUnit>,
     expansions: BTreeMap<SlotId, Expansion>,
     // The horizontal distance each list has already cleared, capped at the usable margin.
     card_ports: BTreeMap<SlotId, [i32; 2]>,
@@ -305,6 +308,11 @@ impl CoreLayoutDriver {
                 lists.insert(list, taken);
                 query.readable = taken;
             }
+            if query.minimum_margins.is_none()
+                && node.is_some_and(|n| n.style.reads_controller_margins())
+            {
+                query.grouped_margin = self.env.as_ref().map_or(0, |env| env.grouped_margin);
+            }
             if query != old {
                 changed.push((slot, query));
             }
@@ -496,6 +504,10 @@ impl CoreLayoutDriver {
         let Some(state) = self.observations.as_mut() else {
             return;
         };
+        #[cfg(exact_native_slots)]
+        if state.slot_heights.contains_key(&slot) {
+            Rc::make_mut(state).slot_heights.remove(&slot);
+        }
         if !(state.affects(slot)
             || state.containers.contains_key(&slot)
             || state.owners.contains_key(&slot)

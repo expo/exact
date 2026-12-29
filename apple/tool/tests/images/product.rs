@@ -238,6 +238,60 @@ fn image_product_compares_bundled_svg_pixels() -> Result<()> {
     Ok(())
 }
 
+/// The right half of every frame in `clip.mp4`.
+const FILM: [u8; 3] = [239, 149, 7];
+
+#[test]
+#[ignore = "plays a video behind a bundled and a remote poster in a release app"]
+fn image_product_shows_a_video_poster_until_the_film_plays() -> Result<()> {
+    let server = network::Server::start();
+    let source = tempfile::tempdir().unwrap();
+    let dir = source.path();
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/cover.png"), network::png(40, 20)).unwrap();
+    fs::write(
+        dir.join("assets/clip.mp4"),
+        include_bytes!("../../../../host/macos/tests/mail/clip.mp4"),
+    )
+    .unwrap();
+    copy_fixture(dir, "app.json");
+    let app = include_str!("poster.contract").replace("http://127.0.0.1:1", &server.base);
+    fs::write(dir.join("app.contract"), app).unwrap();
+    let product =
+        build::build_app_core_from(simulator(false), "video-poster", &dir.join("app.contract"))?;
+    let mut device = Simulator::named(&format!("fu-ios-poster-rest-{}", std::process::id()))?;
+    device.install(&product)?;
+    fs::create_dir_all(root().join("target/skelios/evidence")).unwrap();
+    let pid = device.start(&product, &[])?;
+    let wait = |name: &str, covered: bool| -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(20);
+        let (mut rows, mut film) = (0, 0);
+        while Instant::now() < until {
+            let screen = device.screenshot(name)?;
+            rows = presented_image_scanlines(&screen)?;
+            film = matching_scanlines(&screen, |line| {
+                line.filter(|p| FILM.iter().zip(*p).all(|(a, b)| a.abs_diff(*b) < 24))
+                    .count()
+                    >= 200
+            })?;
+            // Two boxes of 100 points at 3x. The film's rows blend at the edges of a box.
+            if (rows, film) == (600, 0) && covered || rows == 0 && film > 560 && !covered {
+                return Ok(());
+            }
+        }
+        Err(format!("{name}: {rows} rows show a poster and {film} the film").into())
+    };
+    wait("video-poster.png", true)?;
+    server
+        .counts
+        .lock()
+        .unwrap()
+        .insert("/held/release".into(), 1);
+    wait("video-film.png", false)?;
+    device.stop(pid)?;
+    device.delete()
+}
+
 #[test]
 #[ignore = "builds and presents the image product on a dedicated simulator"]
 fn image_product_compares_uikit_data_replacement_retirement_and_cached_revision() -> Result<()> {
