@@ -423,3 +423,85 @@ fn one_binding_can_read_a_large_computed_prop_directly_and_through_a_derive() {
         assert_eq!(node.props.str(PropId::Text), Some(expected), "{label}");
     }
 }
+
+/// An app whose child has a derive that fails until `arm`. `label` is the text of the child's
+/// three lines, and `members` are more of its members.
+fn armed_total(label: &str, members: &str) -> String {
+    let lines = format!("      text {label}\n").repeat(3);
+    format!(
+        "component App:
+  state on = false
+  state n = -1
+  action arm:
+    n = 3
+    on = true
+  view:
+    column:
+      button \"Arm\" press=arm
+      Total(on=on, n=n)
+
+component Total(on: bool, n: number):
+  state ticks = 0
+  derive sum = range(n).map(i => i * 3 + 1).filter(i => i > 2 && i != 7).length
+  action tick:
+    ticks = ticks + 1
+{members}  view:
+    column:
+{lines}"
+    )
+}
+
+const GUARDED: &str = "(on ? `${sum}` : \"off\")";
+
+#[test]
+fn a_build_admits_a_derive_whose_guard_keeps_it_from_failing() {
+    for members in [
+        "",
+        "  task poll when on && sum > 0:\n    every(1000, tick)\n",
+    ] {
+        let source = armed_total(GUARDED, members);
+        let plan = contract::compile(&source).unwrap();
+        assert!(plan.derives.iter().any(|d| d.unsettled));
+        let mut engine = from_plan_viewport(plan.clone(), 1, DEFAULT_VIEWPORT).unwrap();
+        engine.open("/").unwrap();
+        contract::check(&plan).unwrap();
+        contract::bake(plan, Empty).unwrap();
+    }
+}
+
+#[test]
+fn a_preview_admits_a_derive_whose_guard_keeps_it_from_failing() {
+    let source = armed_total(GUARDED, "") + "preview \"Off\":\n  App()\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("app.contract");
+    let report = contract::verify_previews_path_json(&path, None, Some(&source)).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+}
+
+#[test]
+fn a_scenario_admits_a_derive_whose_guard_keeps_it_from_failing() {
+    let scenario = "assert App():\n  expect on == false\n  do arm()\n  expect n == 3\n";
+    contract::compile(&(armed_total(GUARDED, "") + scenario)).unwrap();
+}
+
+#[test]
+fn a_build_refuses_a_failing_derive_that_is_read_at_the_start() {
+    let canvas = format!("{GUARDED}\n      canvas surface=chart(count=sum) width=10 height=10");
+    for (label, members) in [
+        (canvas.as_str(), ""),
+        ("`${sum}`", ""),
+        ("(on ? \"on\" : `${sum}`)", ""),
+        (
+            GUARDED,
+            "  task poll when sum > 0:\n    every(1000, tick)\n",
+        ),
+    ] {
+        let plan = contract::compile(&armed_total(label, members)).unwrap();
+        assert!(plan.derives.iter().any(|d| d.unsettled));
+        let checked = contract::check(&plan).expect_err(label);
+        let baked = contract::bake(plan, Empty).expect_err(label);
+        for error in [checked, baked] {
+            let error = error.to_string();
+            assert!(error.starts_with("Trap(RangeCount"), "{label}: {error}");
+        }
+    }
+}

@@ -1303,14 +1303,14 @@ exact module: Manage modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
-`install NAME` providers
+`install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Apple/Android/web audio, microphone, speech-synthesis
@@ -1323,7 +1323,7 @@ Target: <action>, required. Use new, install or inspect.
 Arguments:
   <name>  required. Name or host (ios, android, macos, web).
   --receipt <string>  optional. New file for inspect's push candidate.
-  --app <string>  optional. The app directory.
+  --app <string>  optional. App directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: instant.

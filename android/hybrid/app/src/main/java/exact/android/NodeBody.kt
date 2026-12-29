@@ -127,7 +127,7 @@ internal fun ExactCanvasView.drawNodeBody(
         val more = edges.draw(canvas, if (still) 0 else node.id, wPx, hPx, pastX, pastY) { target ->
             val scSave = target.save()
             target.clipRect(-pastX, -pastY, wPx + pastX, hPx + pastY)
-            val scrollX = node.scrollX
+            val scrollX = if (LIST_STRIP) scene.shownScrollX(node) else node.scrollX
             val scrollY = scene.shownScrollY(node)
             target.translate(-(scrollX * density).roundToInt().toFloat(), -(scrollY * density).roundToInt().toFloat())
             val margin = if (BOX_SHADOWS) maxOf(64f, scene.shadowOutset) else 64f

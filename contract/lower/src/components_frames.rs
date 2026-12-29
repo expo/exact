@@ -228,6 +228,10 @@ pub(crate) fn framed_candidate<'a>(
                 if attrs.iter().any(merges) && holds() {
                     return Err("merged-children");
                 }
+                // Only the caller can tell whether they are runs.
+                if tag == "text" && holds() {
+                    return Err("paragraph-children");
+                }
                 // A `scroll` among the children needs the values that the caller gives the box.
                 if strict && crate::scroll_bounds::sized_by_call(c, attrs) && holds() {
                     return Err("sized-children");

@@ -1179,11 +1179,11 @@ grants without asking the person. `exitReasons` works on Android, iOS and macOS.
 |---|---|---|---|
 | `getInfo` | none | `DeviceInfo` | none |
 | `getNetwork` | none | `NetworkState` | none |
-| `exitReasons` | none | `ExitReason[]` | none |
 | `requestPinWidget` | `kind`, optional `configuration` | `bool` | none |
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
-`NetworkState`. It needs no grant.
+`NetworkState`, and the [`exitReasons` stream](#read-how-the-app-ended-before)
+gives `ExitReason[]`. Neither needs a grant.
 
 `DeviceInfo` is `{ os: string, arch: string, logicalCpus: number }`. On
 the web, `os` is `"web"`. `NetworkState` has these fields:
