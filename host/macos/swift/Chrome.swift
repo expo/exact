@@ -185,6 +185,13 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       item.view = macToolbarScopes(host, spec.nodeId, spec.enabled)
       return item
     }
+    if let popup = toolbarSelect(self, spec.nodeId) {
+      item.view = popup
+      item.label = popup.accessibilityLabel() ?? spec.title
+      item.toolTip = spec.toolTip ?? item.label
+      popup.isEnabled = spec.enabled
+      return item
+    }
     configureAction(item, spec)
     return item
   }
@@ -192,13 +199,6 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   @MainActor func configureAction(_ item: NSToolbarItem, _ spec: ItemSpec, spoken: String? = nil) {
     let icon = spec.symbolName.flatMap {
       macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
-    }
-    if let popup = toolbarSelect(self, spec.nodeId) {
-      item.view = popup
-      item.label = popup.accessibilityLabel() ?? spec.title
-      item.toolTip = spec.toolTip ?? item.label
-      popup.isEnabled = spec.enabled
-      return item
     }
     let press = #selector(handleItem(_:))
     let menuButton = spec.hasMenu ? toolbarMenuButton(spec.title, self, press) : nil
