@@ -147,6 +147,8 @@ pub(crate) fn wire(
         .skip(root)
         .any(|t| reads(plan, plan.action(t.action).body));
     let frames = plan.timers.iter().any(|t| t.frame);
+    let mut gate_scope = Scope::default();
+    gate_scope.timer_gate = true;
     for t in plan.timers.iter().take(root) {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
@@ -172,11 +174,13 @@ pub(crate) fn wire(
             action_sample(plan, timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
         ));
-        let gate = resource::expr(plan, t.gate)?;
-        keys.push(if t.keyed {
-            format!("({gate})?({}):null", resource::expr(plan, t.key)?)
-        } else {
-            format!("({gate})||null")
+        let gate = crate::expr::lower(plan, t.gate, &gate_scope)?;
+        keys.push(match (gate.as_str(), t.keyed) {
+            ("false", _) => "null".into(),
+            ("true", true) => resource::expr(plan, t.key)?,
+            ("true", false) => gate,
+            (_, true) => format!("({gate})?({}):null", resource::expr(plan, t.key)?),
+            (_, false) => format!("({gate})||null"),
         });
     }
     let runtime = if writes {

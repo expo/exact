@@ -2085,7 +2085,7 @@ component App
 names: show-file, open-file, openFile, preview-file, previewFile, view-file, open-pdf, pdf, pdf-viewer, quicklook, quick-look, QLPreviewController, ACTION_VIEW, file-viewer
 
 `showFile("app:/data/plan.pdf", title="Plan.pdf")` shows one file of the app over the page,
-on macOS, Android and the web. The viewer gets a copy, and the app hears nothing when it closes.
+on iOS, macOS, Android, Windows and the web. The viewer gets a copy, and the app hears nothing when it closes.
 `title=` is optional.
 
 ```contract
@@ -2105,7 +2105,11 @@ XML and other types are saved as a download.
 
 On macOS, add the same grant. Quick Look passes arrows to the focused control. Call `showFile`
 again with the new selection to update the same window. Space and Escape close it.
-On iOS, a module of the app can open Quick Look.
+
+On iOS, the same grant lets Quick Look show a private copy over the page or sheet.
+Use a standalone Apple app without a Rust world or surface. Windows needs a press
+and a granted file under `app:/data/`. It can open PDF, plain text, raster pictures,
+audio and video. The limit on iOS and Windows is 16 MiB.
 
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png

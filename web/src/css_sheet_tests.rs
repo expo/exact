@@ -198,3 +198,28 @@ fn inline_styles_share_the_static_prefix_and_keep_the_live_width() {
     assert!(js.contains("width:220px;"));
     assert!(!js.contains('\0'));
 }
+
+#[test]
+fn style_expression_folds_only_json_strings() {
+    for part in [
+        r#""""#,
+        r#""color:red;""#,
+        " \t\"blue\"\r\n",
+        r#""café\u003c""#,
+        r#""a"+value+"b""#,
+        "\"raw\tcontrol\"",
+        "value",
+    ] {
+        let decoded = serde_json::from_str::<String>(part).ok();
+        assert_eq!(literal_css(&[part.into()]), decoded, "{part:?}");
+        let expected = match decoded {
+            Some(css) => crate::resource::quote(&format!("a{css}b")),
+            None => format!(r#""a"+{part}+"b""#),
+        };
+        assert_eq!(
+            style_expression(vec![part.into(), r#""b""#.into()], Some("a".into())),
+            expected,
+            "{part:?}"
+        );
+    }
+}

@@ -562,9 +562,20 @@ impl ClockState {
     }
 }
 
+/// Where a host shows an open dialog, popover or menu.
+#[cfg(any(exact_point_reads, not(exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShownLayer {
+    pub node: u32,
+    pub generation: u32,
+    /// Its top left corner in the window.
+    pub at: [f32; 2],
+}
+
 /// What a host reports for actions to measure, made by its first report.
 #[cfg(any(
     exact_scroll_metrics,
+    exact_point_reads,
     not(exact_core_product),
     all(exact_range_frames, not(exact_core_no_std))
 ))]
@@ -581,6 +592,9 @@ pub(super) struct Measured {
     /// How far the window has scrolled the page, on a host that scrolls it outside the scene.
     #[cfg(not(exact_core_product))]
     pub(super) page: [f32; 2],
+    /// The dialogs, popovers and menus that the host shows, from the back.
+    #[cfg(any(exact_point_reads, not(exact_core_product)))]
+    pub(super) layers: Vec<ShownLayer>,
     /// The last element that heard a press, and what was under it, for an app that reads the target.
     #[cfg(feature = "contact-input")]
     pub(super) pressed: Option<(u32, Option<SlotId>)>,
@@ -607,6 +621,7 @@ pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) frame_epoch: Option<u64>,
     #[cfg(any(
         exact_scroll_metrics,
+        exact_point_reads,
         not(exact_core_product),
         all(exact_range_frames, not(exact_core_no_std))
     ))]
@@ -676,6 +691,7 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             frame_epoch: None,
             #[cfg(any(
                 exact_scroll_metrics,
+                exact_point_reads,
                 not(exact_core_product),
                 all(exact_range_frames, not(exact_core_no_std))
             ))]

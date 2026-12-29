@@ -334,6 +334,10 @@ impl Session {
         if self.still {
             return false;
         }
+        #[cfg(exact_motion_results)]
+        if !self.awaited.is_empty() {
+            return false;
+        }
         #[cfg(all(exact_native, exact_android_placement))]
         if !self.snapshot.rows::<exact_scene::ScrollExtent>().is_empty() {
             return false;

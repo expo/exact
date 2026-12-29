@@ -231,6 +231,9 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// The path of each showFile call, with its value when literal.
+    pub shown_files:
+        std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Option<String>)>,
     /// A grip that offers both copy and move.
     pub reorder_copy: Option<Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.

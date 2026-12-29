@@ -4,17 +4,21 @@ use exact_js_api::{CompiledModule, EngineConfig, RuntimeFault, StatelessGrants};
 use ibex_bc::verify_module_header;
 
 pub(super) fn requires_profile(bytes: &[u8]) -> bool {
-    !cfg!(exact_ibex_raw_only) && bytes.starts_with(CompiledModule::STATELESS_PROFILE)
+    !cfg!(exact_ibex_raw_only) && CompiledModule::has_profile(bytes)
 }
 
 pub(super) fn check_profile(
     bytes: &[u8],
-    stateless: Option<&EngineConfig>,
+    config: Option<&EngineConfig>,
 ) -> Result<(), RuntimeFault> {
-    if requires_profile(bytes) && !stateless.is_some_and(|c| c.disable_eval && c.freeze_intrinsics)
-    {
+    if requires_profile(bytes) && !config.is_some_and(|c| c.disable_eval && c.freeze_intrinsics) {
+        let mode = if bytes.starts_with(CompiledModule::ACTOR_PROFILE) {
+            "actor-capable"
+        } else {
+            "stateless"
+        };
         return Err(RuntimeFault::InvalidBytecode {
-            detail: "This module requires stateless Ibex with disable_eval and freeze_intrinsics. Rebuild for this host.".into(),
+            detail: format!("This module requires {mode} Ibex with disable_eval and freeze_intrinsics. Rebuild for this host."),
         });
     }
     Ok(())

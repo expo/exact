@@ -21,7 +21,7 @@ nothing.
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| [`showFile`](#show-a-file) | With an app module | No | Standalone only | Standalone only | No | No |
+| [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -722,7 +722,7 @@ component App:
     button "Open the plan" press=open
 ```
 
-On macOS and Android, add a read grant to `app.json` for the folder of the file.
+On iOS, macOS, Android and Windows, add a read grant to `app.json` for the folder of the file.
 
 ```json
 {
@@ -731,9 +731,13 @@ On macOS and Android, add a read grant to `app.json` for the folder of the file.
 }
 ```
 
-Use a standalone app. `exact check macos` and `exact check android` refuse a literal path that
+On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
+
+On iOS and macOS, use a standalone app without a Rust world or surface. Quick Look
+reads a private copy and Exact removes it on close. The file can be under `app:/data/`,
+`app:/cache/` or `app:/tmp/`. On iOS the preview opens over the page or sheet.
 
 On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
 same window. The arrow keys go to the control that had focus when the preview opened. If you
@@ -772,8 +776,12 @@ not report when the other app is done with it.
 On the web, [your `app.ts` answers with the file](../web/DATA.md#show-a-file). A PDF, a plain
 text, a picture, audio or video opens in a new tab. Other types are saved as a download.
 
-`exact check` refuses `showFile` on iOS, Linux and Windows. On iOS, a module of your app can
-[open Quick Look](../docs/site/pages/platforms/ios.md#preview-a-document).
+On Windows, call `showFile` from a press for a PDF, plain text, raster picture,
+audio or video under `app:/data/`. Windows keeps the copy until the app window closes.
+On iOS and Windows the limit is 16 MiB. If the title cannot name a file, Exact tries
+the original filename.
+
+Linux and the terminal refuse `showFile`.
 
 ## Copy text
 
@@ -793,12 +801,12 @@ iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
-`local/*` modules and `app.ts`. With `app.ts` it can have no HTTP requests or
-remote images. It can also have a device-local `collection`, but then no HTTP
-requests, remote images or `local/*` modules. `exact check linux` refuses
-`copyText` beside an account collection, Rust queries, reminders, motion,
-`openWindow`, `exactPage()`, live activities, signed updates and games.
-Without a collection it also refuses controls such as `select` or a checkbox.
+`local/*` modules, reminders and `app.ts`. With `app.ts` it can have no HTTP
+requests or remote images. It can also have a `collection`, but then no HTTP
+requests of its own, remote images or `local/*` modules. `exact check linux`
+refuses `copyText` beside Rust queries, motion, `openWindow`, live activities,
+signed updates and games. Beside reminders it also refuses controls such as
+`select` or a checkbox, and beside reminders or a collection `exactPage()`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -822,7 +830,7 @@ component App:
 
 ## Copy a picture
 
-To copy an image file on Android, Linux or the web, use
+To copy an image file on Android, Linux, Windows or the web, use
 [`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
 
 On iOS and macOS, `copyImage("#chart")` copies the same picture as

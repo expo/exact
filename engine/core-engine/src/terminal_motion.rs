@@ -187,3 +187,44 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     };
     (style.plays() || style.timeline.is_some()).then(|| Box::new(style))
 }
+
+/// The transform that the styles of a box give it, as an affine in the axes of its parent.
+#[cfg(not(any(exact_native, exact_core_product)))]
+pub(super) fn pose<const DATA: bool, const SELECT: u32>(
+    session: &Session<DATA, SELECT>,
+    view: &crate::state::PublicationState<SELECT>,
+    node: &exact_scene::Node,
+    row: &exact_core::scene_delta::TextNode,
+) -> Option<[f64; 6]> {
+    if !view.moves {
+        return None;
+    }
+    let (_, site) = view.sites.site(session.core(), row.id)?;
+    let size = [node.width, node.height];
+    let reader = session.style_reader();
+    let paint = reader.paint(site.declaration, row, size)?;
+    let part = |pixels: f32, percent: f32, side: f32| f64::from(pixels + percent / 100. * side);
+    let [x, y] = paint.translate.unwrap_or_default();
+    let [across, down] = paint.translate_percent.unwrap_or_default();
+    let turn = paint.rotation.map(|r| r.transform());
+    let turn = turn.and_then(presentation::planar_degrees).unwrap_or(0.);
+    let [wide, high] = paint.scale.unwrap_or([1.; 2]).map(f64::from);
+    let origin = paint.scale_origin.unwrap_or_default();
+    let [ox, oy] = [0, 1].map(|i| part(origin.length[i], 50. + origin.percent[i], size[i]));
+    let list = paint.transform_list.and_then(presentation::list_matrix);
+    let [a, b, c, d, e, f] = list.unwrap_or([1., 0., 0., 1., 0., 0.]).map(f64::from);
+    let (sin, cos) = f64::from(turn).to_radians().sin_cos();
+    // `translate`, `rotate`, `scale` and then the list, about the origin.
+    let along = |x: f64, y: f64| {
+        let (x, y) = (wide * x, high * y);
+        [cos * x - sin * y, sin * x + cos * y]
+    };
+    let ([a, b], [c, d]) = (along(a, b), along(c, d));
+    let [e, f] = along(e, f);
+    let corner = [
+        part(x, across, size[0]) + ox + e - a * ox - c * oy,
+        part(y, down, size[1]) + oy + f - b * ox - d * oy,
+    ];
+    let pose = [a, b, c, d, corner[0], corner[1]];
+    (pose != [1., 0., 0., 1., 0., 0.] && pose.iter().all(|n| n.is_finite())).then_some(pose)
+}
