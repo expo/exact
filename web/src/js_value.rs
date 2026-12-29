@@ -16,6 +16,15 @@ pub(crate) fn comma(items: impl IntoIterator<Item = impl std::fmt::Display>) -> 
 }
 
 pub(crate) fn quote(s: &str) -> String {
+    if s.bytes().all(|b| {
+        (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'\\' | b'<' | b'>' | b'&')
+    }) {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('"');
+        out.push_str(s);
+        out.push('"');
+        return out;
+    }
     crate::sanitize::escape_inline_script(&serde_json::to_string(s).unwrap())
 }
 

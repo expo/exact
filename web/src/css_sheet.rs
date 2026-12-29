@@ -110,8 +110,21 @@ fn literal_css(parts: &[String]) -> Option<String> {
 fn style_expression(parts: Vec<String>, mut pending: Option<String>) -> String {
     let mut terms = Vec::new();
     for part in parts {
-        if let Ok(lit) = serde_json::from_str::<String>(&part) {
-            pending.get_or_insert_default().push_str(&lit);
+        let bytes = part.as_bytes();
+        let fast_lit = (bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"')
+            .then(|| &part[1..part.len() - 1])
+            .filter(|inner| !inner.as_bytes().iter().any(|&b| b == b'\\' || b == b'"'));
+        if let Some(lit) = fast_lit {
+            pending.get_or_insert_default().push_str(lit);
+        } else if bytes.first() == Some(&b'"') && bytes.last() == Some(&b'"') {
+            if let Ok(lit) = serde_json::from_str::<String>(&part) {
+                pending.get_or_insert_default().push_str(&lit);
+            } else {
+                if let Some(css) = pending.take() {
+                    terms.push(crate::resource::quote(&css));
+                }
+                terms.push(part);
+            }
         } else {
             if let Some(css) = pending.take() {
                 terms.push(crate::resource::quote(&css));
