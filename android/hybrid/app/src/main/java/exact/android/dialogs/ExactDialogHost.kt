@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
@@ -69,8 +70,8 @@ internal class ExactDialogHost(
     private val images: ImageStore,
     private val vectors: ExactVectorRenderer,
     private val themeState: ExactThemeState,
-    private val owner: OwnerGate,
-    private val handleProvider: () -> Long,
+    internal val owner: OwnerGate,
+    internal val handleProvider: () -> Long,
     private val nowMsProvider: () -> Long,
     private val onDrainOwner: () -> Unit,
     private val onPress: (Long, Int, Int) -> Unit,
@@ -203,6 +204,8 @@ internal class ExactDialogHost(
     private val specs = HashMap<Int, DialogSpec>(4)
     private val openOrder = ArrayList<Int>(4)
     internal val presented = LinkedHashMap<Int, PresentedDialog>(4)
+    /** What [tellPlaces] told last. */
+    internal var places: ByteArray? = null
     private var lastDarkMode: Boolean = false
     internal var activityActive: Boolean = false
     // Holds the target topmost dialog during `sync()` so lower dialogs re-presented in a stack
@@ -231,6 +234,10 @@ internal class ExactDialogHost(
     fun hasOpenDialog(): Boolean = presented.isNotEmpty() || hasDesiredOpenDialog()
 
     fun hasDesiredOpenDialog(): Boolean = openOrder.any(::isDialogOpen)
+
+    /** The windows that a screen reader reaches, from the front dialog to the [page]. */
+    fun exposedWindows(page: View): List<View> = (openOrder.asReversed() + 0).filter(::isExposed)
+        .mapNotNull { if (it == 0) page else presented[it]?.dialog?.window?.decorView }
 
     fun topFields(): ExactFieldHost? = presented[topmostPresentedId()]?.sheetFieldHost
     fun topWindow(): Window? = presented[topmostPresentedId()]?.dialog?.window
@@ -299,6 +306,7 @@ internal class ExactDialogHost(
 
     internal fun notifyAllSurfaceActivity() {
         notifySheetSurfaceActivity()
+        if (LAYER_PLACES) tellPlaces()
         onSurfaceActivityChanged()
     }
 
@@ -1138,6 +1146,7 @@ internal class ExactDialogHost(
                 detentState.restore(preserved!!.ownSelectedDetent)
             }
             presented[spec.node] = record
+            if (LAYER_PLACES) followPlace(sheetCanvas)
             sheetCanvas.applyAuthoredScroll()
             updateSheet(record, spec, darkMode, density)
             dialog.show()

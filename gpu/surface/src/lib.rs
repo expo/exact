@@ -29,6 +29,8 @@ pub use input::{Edit, Input, Key, Modifiers, Phase, Pinch, Pointer, Wheel};
 #[cfg(feature = "capture")]
 #[doc(hidden)]
 pub use link::Capture;
+#[doc(hidden)]
+pub use link::Typed;
 pub use link::{Full, Link, MAX_MESSAGE_BYTES, MAX_MESSAGES};
 pub use pipeline::{Blend, Bundle, Pipeline, Shader};
 pub use rows::Rows;

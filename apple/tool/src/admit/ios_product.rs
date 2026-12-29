@@ -112,6 +112,9 @@ pub fn check_ios_product(
             refusals.push(app_error(Some(key.into()), message.into(), None));
         }
     };
+    if has_world && exact_core_plan::show_file_required(plan) {
+        check(Some(build::sharing::SHOW_FILE));
+    }
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if selection::tab_targets(plan).any(|id| {
         last_prop(plan, &plan.node(id), PropId::DropAccept)
@@ -375,7 +378,9 @@ pub fn check_ios_product(
                 refusals.extend(errors.map(IosAdmissionRefusal::from));
             }
         }
-    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
+    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new())
+        .and_then(|()| modules::ios_remote_notification(&manifest.json, plan))
+    {
         if is_new(&message) {
             refusals.push(app_error(None, message, None));
         }

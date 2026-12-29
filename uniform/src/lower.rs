@@ -315,7 +315,7 @@ impl Shape {
 }
 
 /// The bits of a run's decorations for a line under it and one through it.
-const UNDERLINE: u8 = 1;
+pub(crate) const UNDERLINE: u8 = 1;
 const LINE_THROUGH: u8 = 2;
 
 /// The lines that go under a run's letters and over them, in whole device pixels down. CSS leaves

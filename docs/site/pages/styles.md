@@ -547,7 +547,7 @@ On Android and Linux, `:hover` shows while a pointer is over the element or anyt
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
 
-On iOS and macOS the look changes at once. For a hover background on both, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. On macOS, a colour role that your design doesn't set, such as the system `AccentColor` (or `AccentColor` in an app that sets `accent-color`), leaves the resting background in place. On iOS, colour roles draw unless the app sets `accent-color`, which leaves the resting background in place for `AccentColor` and for roles that follow it (such as `Highlight` and `LinkText`) unless your design sets them.
+On iOS and macOS the look changes at once. For a hover background on both, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. macOS draws only colour roles that your design sets. iOS also draws system roles. If the app sets `accent-color`, both hosts leave the resting background in place for `AccentColor`, even if your design sets it. On iOS this also applies to roles that follow the accent, such as `Highlight` and `LinkText`, unless your design sets those roles.
 
 On the web, Android and Linux it changes at once unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. On these three hosts a `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
 
@@ -612,7 +612,7 @@ component App:
 
 Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
 
-A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled`, `:destructive` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own block. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled`, `:destructive` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own block. A native control's states restyle no child, a list's row restyles a child in `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
 
 A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
 
@@ -1213,6 +1213,11 @@ Declare the hatch and the data key in `app.json`:
 - `css` keeps the app's own layout.
 
 To adapt the transcript to its position, read `exactGeometry("transcript")`. When UIKit arranges the panes, `arrangement.inFront` tells you whether the transcript overlaps the player from above. In a split, `arrangement.axis` is `"horizontal"` or `"vertical"`. In an overlay the axis is `none`. Without a mounted arrangement, `arrangement` is `none`.
+
+To follow a pane's size class on iOS, add `horizontalSizeClass: string?` or `verticalSizeClass: string?` to the shape of its `exactGeometry` reading. Each is `"compact"` or `"regular"`, and is absent before the pane is mounted or when UIKit leaves it unspecified. For example, after `resource pane = exactGeometry("transcript") as shape Pane`, show action labels when `(pane.horizontalSizeClass ?? "compact") == "regular"`.
+
+- An iOS app with a `canvas` that its `data/` crate draws refuses both fields.
+- The web, Android, macOS and Linux refuse both fields, and Windows refuses `exactGeometry`. To support these hosts, put the labels in a component and [give iOS its own file](#give-a-platform-its-own-styles) with the reading. In the shared file, branch on the window's `width` from `exactViewport()`.
 
 Read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` gives UIKit’s [preferred edge](https://developer.apple.com/documentation/uikit/uitraitcollection/verticalbaredge), even when the bar is hidden. Resolve it in the controller view’s effective layout direction.
 

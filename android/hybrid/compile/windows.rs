@@ -13,6 +13,8 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 
 #[derive(Default)]
 pub(crate) struct Features {
+    // A staged host already contains its selected Kotlin sources.
+    development: bool,
     localized: bool,
     stub_inputs: bool,
     field_length: bool,
@@ -150,6 +152,10 @@ impl Features {
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
+        flags.extend(
+            exact_core_plan::calls_command(plan, exact_plan::FORGET)
+                .then_some("--cfg=exact_forget"),
+        );
         let restores = plan.has_restoration_state();
         flags.extend(restores.then_some("--cfg=exact_restoration_state"));
         let localized = plan.locale.is_some();
@@ -212,6 +218,7 @@ impl Features {
         let vertical_input = link::plan_uses_vertical_input(plan);
         flags.extend(vertical_input.then_some("--cfg=exact_vertical_input"));
         Self {
+            development: true,
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
@@ -419,6 +426,7 @@ impl Features {
             sources.push(src.join("clock/ChosenHoursStub.kt"));
         }
         for (selected, directory, name) in [
+            (self.development, "dump", "ScreenDump"),
             (self.clock, "clock", "DeadlineWake"),
             (self.localized, "clock", "ExactWallClock"),
             (self.overflow, "scroll", "WheelScroll"),

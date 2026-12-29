@@ -332,6 +332,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PinchTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/InterruptedScrollTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/RevealResultsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/MotionResultsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/TileReorderTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
@@ -363,6 +364,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/PointersNative.java"),
     );
     gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/LayerPlacesTest.java"));
+    gestures
+        .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/LayerNative.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -556,7 +560,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                     n.ends_with("Stub.kt")
                         && !matches!(
                             n,
-                            "ExactVideoControlsStub.kt"
+                            "MotionTracksStub.kt"
+                                | "ExactVideoControlsStub.kt"
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
                                 | "SurfaceKeyboardStub.kt"
@@ -603,9 +608,14 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let controller =
         fs::read(controller_classes.join("exact/android/GestureController.class")).unwrap();
+    assert!(!controller
+        .windows(b"motionTracks".len())
+        .any(|w| w == b"motionTracks"));
     // The length before the name tells a class reference from the source map of an inlined call.
     let stub = b"\0\x1fexact/android/TileReorderStubKt";
     assert!(!controller.windows(stub.len()).any(|w| w == stub));
+    // D8 keeps an unused private method, so the pinch in a sheet has none.
+    assert!(!controller.windows(7).any(|w| w == b"\0\x05pinch"));
 
     // Compile behavioral plain-app tests against `stub_classes` (`EXACT_NATIVE_VIEWS_ENABLED = false`),
     // then delete the inline-only stub facade class (mirroring `build.sh`) BEFORE executing on `java`
@@ -883,11 +893,13 @@ object PlainStubParityTest {
         "KeyframesStubKt.class",
         "LaunchQueueStubKt.class",
         "LaunchingApplicationStubKt.class",
+        "LayerPlacesStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
         "LiveUpdateStubKt.class",
         "MarkdownFieldStubKt.class",
         "MaterialBackdropStubKt.class",
+        "MotionResultsStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
         "PageKeyframesStubKt.class",
@@ -944,6 +956,7 @@ object PlainStubParityTest {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("MotionResults.class").exists());
     assert!(!android.join("TextureHolder.class").exists());
     assert!(!android.join("TextureHolderKt.class").exists());
     assert!(!android.join("CompositionNative.class").exists());
@@ -959,6 +972,7 @@ object PlainStubParityTest {
                 keyboard_callers.push(file.clone());
             }
             for name in [
+                "motionTracks",
                 "readSceneCommands",
                 "applyFieldCommand",
                 "focusCommand",
@@ -1023,6 +1037,7 @@ object PlainStubParityTest {
                 "KeyframesStubKt",
                 "HoverLookStubKt",
                 "\0\u{22}exact/android/DialogBackdropStubKt",
+                "LayerPlacesStubKt",
                 "ScrollDragsStubKt",
                 "SwipeRowsStubKt",
                 "SnapChangesStubKt",

@@ -61,6 +61,22 @@ Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as
 }
 ```
 
+### Ignore the click that activates the window
+
+By default, a click on an enabled button in an inactive window activates the window and presses the button. To only activate the window, set `-exact-accepts-first-click=false` on the button. A click in the active window still presses it.
+
+```contract
+component App:
+  state count = 0
+  action grade:
+    count = count + 1
+  view:
+    button "Good" press=grade -exact-accepts-first-click=false
+```
+
+- Put the button in the window's content. Native toolbar and alert buttons refuse the attribute.
+- `exact check` refuses the attribute for any other host, whether you name it (as in `exact check ios`) or configure it under `host` in `app.json`. In an app that also ships there, put the Mac button under `if page.platform == "macos":`, with `page` from `exactPage()`, or in a [component file for macOS](../contract.md#use-another-file-on-one-platform).
+
 ### What a relaunch opens
 
 A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
@@ -1646,6 +1662,6 @@ Opening a package from Finder is not supported.
 
 - Only Macs with Apple silicon. There is no Intel build.
 - Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
-- A `:hover` look draws `opacity`, `scale` and a `background-color` that is a literal colour, a `light-dark()` pair or a colour role that your design sets. A colour role that your design doesn't set, such as the system `AccentColor` (or `AccentColor` in an app that sets `accent-color`), passes `exact check macos` but leaves the resting background in place. So do the look's other rows, such as `color`, `border-color`, `box-shadow`, `outline` and the rows of a `#name:` child: they pass the check and change nothing. [Styles](../styles.md#states) has an example and a table of hosts.
+- A `:hover` look draws `opacity`, `scale` and a `background-color` that is a literal colour, a `light-dark()` pair or a colour role that your design sets. Other roles pass `exact check macos` but leave the resting background in place. If the app sets `accent-color`, even a design override of `AccentColor` leaves the resting background in place. So do the look's other rows, such as `color`, `border-color`, `box-shadow`, `outline` and the rows of a `#name:` child: they pass the check and change nothing. [Styles](../styles.md#states) has an example and a table of hosts.
 - A `:focus-visible` look passes `exact check macos`, but the Mac shows the resting style.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

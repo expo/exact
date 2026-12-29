@@ -57,12 +57,17 @@ import UIKit
     targets.removeAll(keepingCapacity: true)
     withoutMotionActions {
       for (id, row) in rows where row.timeline.consumer != 0 {
-        let view = ViewTimeline(row.timeline.consumer, id, session, snapshot)
-        guard let source = view?.source ?? resolve(id, row.timeline.consumer) else {
+        let name = row.timeline.consumer
+        let resolved = resolve(id, name)
+        let subject = resolved ?? id
+        let timeline = rows[subject]?.timeline
+        let named = timeline?.view?.name == name && timeline?.source != name
+        let view = ViewTimeline(name, subject, named ? timeline?.view : nil, session, snapshot)
+        guard let source = view?.source ?? (named ? nil : resolved) else {
           host.seek(id, specs: row.specs, progress: nil, on: session)
           continue
         }
-        if rows[source]?.timeline.drag == true {
+        if view == nil && rows[source]?.timeline.drag == true {
           targets[source, default: []].append((id, view))
           continue
         }
@@ -80,7 +85,8 @@ import UIKit
       for id in targets.keys {
         if rows[id]?.timeline.drag == true {
           follow(id, gestureDragOffset(session, id), host, session)
-        } else if let scroll = session.views[id] as? UIScrollView {
+        }
+        if let scroll = session.views[id] as? UIScrollView {
           seek(id, scroll, host, session)
         }
       }
@@ -91,7 +97,7 @@ import UIKit
   func follow(_ id: UInt32, _ offset: CGPoint, _ host: MotionHost, _ session: SessionView) {
     guard let source = rows[id]?.timeline, source.drag, let consumers = targets[id] else { return }
     let at = Double(source.horizontal ? offset.x : offset.y)
-    for (node, _) in consumers {
+    for (node, view) in consumers where view == nil {
       guard let row = rows[node] else { continue }
       host.seek(
         node, specs: row.specs, progress: row.timeline.dragProgress(at), byFinger: true,
@@ -114,9 +120,14 @@ import UIKit
     }
     let named = (min(max(0, Double(offset)), Double(extent)), Double(extent))
     for (node, view) in consumers {
-      let (at, extent) = view?.travel(visible, content) ?? named
       guard let row = rows[node] else { continue }
       let t = row.timeline
+      if let view {
+        host.seek(node, specs: row.specs, progress: view.progress(visible, content, t), on: session)
+        continue
+      }
+      guard rows[id]?.timeline.drag != true else { continue }
+      let (at, extent) = named
       let a = Double(t.start) * (t.percentMask & 1 == 0 ? 1 : extent / 100)
       let b = Double(t.end) * (t.percentMask & 2 == 0 ? 1 : extent / 100)
       let progress = b > a ? (at - a) / (b - a) : (at < a ? -1.0 : 1.0)

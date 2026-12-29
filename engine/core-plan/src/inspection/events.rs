@@ -34,7 +34,11 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     if let Some(router) = p.router {
         record("routes.unlinked", usize::from(links.routes.is_none()));
-        let writes = p.writes.iter().filter(|r| r.slot == router).count();
+        // Actions with equal writes share the rows.
+        let writes = (p.actions.iter())
+            .flat_map(|action| action.writes.iter())
+            .filter(|&id| p.write(id).slot == router)
+            .count();
         record("routes.navigation-effect", writes);
     }
     for r in &p.routes {

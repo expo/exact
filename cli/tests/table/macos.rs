@@ -660,32 +660,24 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
 }
 
 #[test]
-fn an_image_load_event_requires_a_host_that_tells_the_size() {
-    let source = r#"component App
-  state width = 0
-  action loaded(e: ImageLoadEvent)
-    width = e.naturalWidth
-  view
-    column
-      image "https://example.com/dot.png" alt="Dot" load=loaded
-      text `${width}`
+fn an_image_load_action_can_read_the_size_on_every_host() {
+    let source = r#"component App:
+  state size = ""
+  action loaded(e: ImageLoadEvent):
+    size = `${e.naturalWidth} × ${e.naturalHeight}`
+  view:
+    column:
+      image "https://example.com/dot.png" alt="Dot" width=100 height=100 load=loaded
+      text size
 "#;
-    for host in ["web", "android", "linux"] {
-        let out = check_focus(host, source);
-        assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
-    }
     let plain = source
         .replace("(e: ImageLoadEvent)", "")
-        .replace("e.naturalWidth", "1");
-    for host in ["macos", "ios", "windows"] {
-        let out = check_focus(host, source);
-        let error = finding(&out, "[image-load-target]").unwrap();
-        assert!(error.range.is_some(), "{host} {error:?}");
-        assert!(error
-            .message
-            .contains("Omit the `ImageLoadEvent` parameter"));
-        let out = check_focus(host, &plain);
-        assert!(finding(&out, "[image-load-target]").is_none());
+        .replace("`${e.naturalWidth} × ${e.naturalHeight}`", r#""loaded""#);
+    for host in ["web", "android", "linux", "macos", "ios", "windows"] {
+        for app in [source, &plain] {
+            let out = check_focus(host, app);
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+        }
     }
     let page = source.replace(
         "image \"https://example.com/dot.png\" alt=",

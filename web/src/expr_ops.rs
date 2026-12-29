@@ -189,18 +189,25 @@ pub(super) fn lower_ops(
         next.set(id + 1);
         format!("{prefix}{id}")
     };
-    let is_temporary = |name: &str| {
-        name.strip_prefix('l')
-            .is_some_and(|id| id.parse::<usize>().is_ok())
-    };
+    let temporary_id = |name: &str| name.strip_prefix('l')?.parse::<usize>().ok();
     let assign = |name: &str, value: &Entry, out: &mut String| {
         use std::fmt::Write;
-        write!(out, "var {name}={};", value.js).unwrap();
+        if name != value.js {
+            write!(out, "var {name}={};", value.js).unwrap();
+        }
     };
     let save = |value: &mut Entry, out: &mut String| {
         let name = temporary();
         assign(&name, value, out);
         value.js = name;
+    };
+    let store_input = |stack: &mut Slots, out: &mut String| -> Checked<Entry> {
+        let mut value = pop(stack)?;
+        // An ordered temporary already holds the value until the writes run.
+        if defer_writes && (!ordered || temporary_id(&value.js).is_none()) {
+            save(&mut value, out);
+        }
+        Ok(value)
     };
     let checked = |value: &mut Entry, out: &mut String| {
         let start = out.len();
@@ -223,7 +230,8 @@ pub(super) fn lower_ops(
                     .is_some_and(|j| j.end == i.pc && j.callbacks == callbacks.len())
                 {
                     let join = joins.pop().unwrap();
-                    next.set(next.get().max(join.used));
+                    let no_used = next.get();
+                    next.set(no_used.max(join.used));
                     let base = join.base;
                     let test = join.test;
                     let condition = test.condition();
@@ -264,12 +272,11 @@ pub(super) fn lower_ops(
                             scope.spend(arms + yes.js.len() + no.js.len())?;
                             let js = if staged
                                 && yes.js == no.js
-                                && is_temporary(&yes.js)
+                                && temporary_id(&yes.js).is_some()
                                 && (join.check.is_empty() || no_check.is_empty())
                             {
                                 yes.js.clone()
                             } else if staged {
-                                let name = temporary();
                                 let mut names = String::new();
                                 if condition.subject.is_none() {
                                     for (out, result, tail) in [
@@ -279,6 +286,16 @@ pub(super) fn lower_ops(
                                         checked_arm(out, result, join.prefix, tail, &mut names);
                                     }
                                 }
+                                // A name beyond the shorter arm's range is free in that
+                                // arm. Let it write directly to the longer arm's result.
+                                let result = if join.used > no_used { &yes } else { &no };
+                                let name = if temporary_id(&result.js)
+                                    .is_some_and(|id| id >= join.used.min(no_used))
+                                {
+                                    result.js.clone()
+                                } else {
+                                    temporary()
+                                };
                                 if yes_statements.is_empty() && no_statements.is_empty() {
                                     let value = condition.select(&yes.js, &no.js);
                                     statements.push_str(&format!("var {names}{name}={value};"));
@@ -1167,7 +1184,7 @@ pub(super) fn lower_ops(
                     None
                 }
                 Opcode::StoreSlot if plan.router.is_some_and(|r| r.0 == id) => {
-                    let mut value = pop(&mut stack)?;
+                    let value = store_input(&mut stack, &mut statements)?;
                     if let Some(nav) = navigation.as_mut() {
                         nav.forwards = Some(
                             nav.forwards.is_none()
@@ -1177,25 +1194,23 @@ pub(super) fn lower_ops(
                                 && joins.is_empty(),
                         );
                     }
-                    if defer_writes {
-                        save(&mut value, &mut statements);
-                        let store = format!("nav={};", value.js);
-                        if straight_stores {
-                            deferred_stores.push(store);
-                        } else {
-                            statements.push_str(&format!("$stores.push(()=>nav={});", value.js));
-                        }
+                    let store = if crate::routes::declared(plan).capture_on_write {
+                        format!("nav=routeStore({})", value.js)
                     } else {
-                        statements.push_str(&format!("nav={};", value.js));
+                        format!("nav={}", value.js)
+                    };
+                    if straight_stores {
+                        deferred_stores.push(format!("{store};"));
+                    } else if defer_writes {
+                        statements.push_str(&format!("$stores.push(()=>{store});"));
+                    } else {
+                        statements.push_str(&format!("{store};"));
                     }
                     None
                 }
                 Opcode::StoreSlot => {
                     let slot = &plan.slots[id as usize];
-                    let mut value = pop(&mut stack)?;
-                    if defer_writes {
-                        save(&mut value, &mut statements);
-                    }
+                    let value = store_input(&mut stack, &mut statements)?;
                     let value =
                         crate::list_maximum::write(plan, slot.ty, value.js, plan.str(slot.name));
                     let site = finite_writes::Site::Store(code, i.pc);
