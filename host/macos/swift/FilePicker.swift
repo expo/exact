@@ -8,9 +8,6 @@ final class MacFilePicker: NSButton {
   private(set) var nodeId: UInt32 = 0
   private var generation: UInt32 = 0
   private weak var host: SessionView?
-  private var types: [UTType] = []
-  /// AppKit keeps the panel's folder and view under this name, also after a relaunch.
-  private var purpose: NSUserInterfaceItemIdentifier?
   private var flags: UInt32 = 0
   /// The open panel, or the last one while its files are copied.
   private(set) var sheet: NSWindow?
@@ -56,10 +53,6 @@ final class MacFilePicker: NSButton {
     cell?.setAccessibilityIdentifier(testId ?? "")
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     flags = row?.flags ?? 0
-    let text = snapshot.text(id).split(
-      separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
-    types = PickedFiles.types(String(text[0]), owner: view)
-    purpose = text.count > 1 ? NSUserInterfaceItemIdentifier(String(text[1])) : nil
   }
 
   private func close() {
@@ -71,22 +64,41 @@ final class MacFilePicker: NSButton {
   @objc private func choose() { open(MacPickerFocus()) }
 
   func open(_ focus: MacPickerFocus) {
-    guard sheet == nil, let window, window.attachedSheet == nil, owner != nil else { return }
-    if let photos = photoPanel(self, types, flags) {
+    guard sheet == nil, let window, window.attachedSheet == nil, let (view, _, snapshot) = owner
+    else { return }
+    let text = snapshot.text(nodeId).split(
+      separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
+    let accept = String(text[0])
+    let folder = FileFolder(flags, accept, owner: view)
+    let types = folder.active ? [] : PickedFiles.types(accept, owner: view)
+    if !folder.active, let photos = photoPanel(self, types, flags) {
       sheet = photos
       window.beginSheet(photos) { [weak self] _ in focus.restore(self?.host) }
       return
     }
     let panel = NSOpenPanel()
-    panel.identifier = purpose
-    panel.allowedContentTypes = types
-    panel.allowsMultipleSelection = flags & 32 != 0
+    // AppKit remembers the folder and view under the input's id.
+    if text.count > 1 { panel.identifier = NSUserInterfaceItemIdentifier(String(text[1])) }
+    if folder.active {
+      panel.canChooseDirectories = true
+      panel.canChooseFiles = false
+    } else {
+      panel.allowedContentTypes = types
+      panel.allowsMultipleSelection = flags & 32 != 0
+    }
     self.sheet = panel
     panel.beginSheetModal(for: window) { [weak self] response in
       guard let self, self.sheet === panel else { return }
       focus.restore(host)
       let urls = response == .OK ? panel.urls : []
-      finish(panel, cancelled: urls.isEmpty) { try await $0.copy(urls) }
+      finish(panel, cancelled: urls.isEmpty) { imports in
+        guard folder.active else { return try await imports.copy(urls) }
+        return try await imports.copy { directory in
+          try await Task.detached(priority: .userInitiated) {
+            try folder.copy(urls, to: directory)
+          }.value
+        }
+      }
     }
   }
 
@@ -118,7 +130,7 @@ final class MacFilePicker: NSButton {
         guard let input = self?.take(back: panel), input.owner != nil, let window = input.window
         else { return }
         if input.flags & 256 != 0 {
-          input.post([.fileerror], "")
+          input.post([.fileerror], FileFolder.failure(error))
         } else {
           await NSAlert(error: error).beginSheetModal(for: window)
         }

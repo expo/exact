@@ -88,6 +88,7 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
         let plan = app(&format!("{picker} accept={accept}"));
         let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
         assert_eq!(swift.contains("PHPickerViewController"), photos, "{accept}");
+        assert!(!swift.contains("too-many-files"));
     }
     let cancel = format!("{picker} cancel=cancelled");
     let failure = format!("{picker} error=failed");

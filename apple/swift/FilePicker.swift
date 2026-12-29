@@ -4,10 +4,12 @@ import UniformTypeIdentifiers
 final class DocumentRequest {
   private(set) weak var picker: UIViewController?
   let input: NativeTarget
+  let folder: FileFolder
   private var importing = false
   var active: Bool { picker != nil || importing }
 
-  init(_ picker: UIViewController, _ input: NativeTarget) {
+  init(_ picker: UIViewController, _ input: NativeTarget, _ folder: FileFolder) {
+    self.folder = folder
     self.picker = picker
     self.input = input
   }
@@ -22,7 +24,6 @@ final class DocumentRequest {
 
 final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
   private(set) var request: DocumentRequest?
-  private var types: [UTType] = []
   private var flags: UInt32 = 0
 
   func apply(_ host: SessionView, _ id: UInt32) {
@@ -42,7 +43,6 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     accessibilityLabel = currentTitle
     isEnabled = node.flags & SceneFlag.disabled == 0
     flags = (snapshot.row(id, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0
-    types = PickedFiles.types(snapshot.text(id), owner: host)
   }
 
   override var tag: Int {
@@ -83,15 +83,19 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
 
   @objc private func choose() {
     guard request?.active != true, let (owner, target) = presentation() else { return }
-    if let picker = photoPicker(self, types, flags) {
-      request = DocumentRequest(picker, target)
+    guard let text = host?.snapshot?.text(target.target.node) else { return }
+    let folder = FileFolder(flags, text, owner: host)
+    let types = folder.active ? [.folder] : PickedFiles.types(text, owner: host)
+    if !folder.active, let picker = photoPicker(self, types, flags) {
+      request = DocumentRequest(picker, target, folder)
       present(picker, from: owner)
       return
     }
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-    picker.allowsMultipleSelection = flags & 32 != 0
+    let picker = UIDocumentPickerViewController(
+      forOpeningContentTypes: types, asCopy: !folder.active)
+    picker.allowsMultipleSelection = !folder.active && flags & 32 != 0
     picker.delegate = self
-    request = DocumentRequest(picker, target)
+    request = DocumentRequest(picker, target, folder)
     present(picker, from: owner)
   }
 
@@ -124,9 +128,11 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
       return
     }
     let complete = completion(request)
+    let folder = request.folder
     Task {
       let result = await Task.detached(priority: .userInitiated) {
-        try PickedFiles.copy(urls, under: FileManager.default.temporaryDirectory)
+        try folder.copy(
+          urls, to: PickedFiles.directory(under: FileManager.default.temporaryDirectory))
       }.result
       complete(result)
     }
@@ -136,10 +142,10 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     { [weak self] result in
       let input = self?.finish(request)
       switch result {
-      case .failure:
+      case .failure(let error):
         guard let input, let self else { return }
         if linksFileError() && self.flags & 256 != 0 {
-          self.deliver(input, "", events: [.fileerror])
+          self.deliver(input, FileFolder.failure(error), events: [.fileerror])
         } else if self.recipient(input) != nil {
           // A fresh error has no provider name, URL or underlying error.
           UIAccessibility.post(

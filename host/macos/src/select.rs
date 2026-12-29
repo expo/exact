@@ -347,6 +347,7 @@ selection_flags! {
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         show_picker: true from exact_core_plan::any_command(plan, |name, _| name == "showPicker"),
         file_picker: true from selection::native(plan, "File"),
+        file_folders: true from exact_core_plan::folder_input(plan),
         file_photos: true from exact_core_plan::photo_inputs(plan),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),

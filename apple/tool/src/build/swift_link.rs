@@ -560,6 +560,12 @@ pub(super) fn select_opt_in_hosts(
                     .any(|id| handles(plan, &plan.node(id), event)))
     };
     hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_folders = hooks.file_picker && (reloadable || exact_core_plan::folder_input(plan));
+    sources.swift(hooks.file_folders, "scene/FileFolders");
+    sources.swift(
+        hooks.file_picker && !hooks.file_folders,
+        "scene/FileFoldersStub",
+    );
     hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
     sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);

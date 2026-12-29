@@ -21,7 +21,6 @@ const NATIVE: Hosts = (
     &["ios", "macos", "android", "linux", "windows"],
     "an iOS, macOS, Android, Linux or Windows",
 );
-const WEB_AND_LINUX: Hosts = (&["web", "linux"], "a web or Linux");
 
 /// What the UIKit and AppKit hosts do, some of it also in a browser or on Android.
 pub(crate) struct AppleOnly {
@@ -61,10 +60,10 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
     },
     AppleOnly {
-        hosts: WEB_AND_LINUX,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
-        message: "cannot choose a folder in a file input. On Android, iOS and macOS, replace `webkitdirectory` with `multiple` so that a person can choose the files",
+        message: "cannot choose a folder in a file input. On Android, replace `webkitdirectory` with `multiple` so that a person can choose the files",
     },
     AppleOnly {
         hosts: APPLE_WEB_LINUX,

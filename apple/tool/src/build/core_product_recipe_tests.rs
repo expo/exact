@@ -604,6 +604,7 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
         "error=failed",
         "cancel=reset error=failed",
         r#"accept="image/*""#,
+        r#"webkitdirectory=true accept=(count == 0 ? "video/*" : ".zip")"#,
         r#"accept=(count == 0 ? "image/*" : ".zip")"#,
         r#"accept=(count == 0 ? ".zip" : ".csv")"#,
     ] {
@@ -643,6 +644,10 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
             let photos = reload || listener.contains(r#"? "image/*""#);
             assert_eq!(args.iter().any(|a| a.contains("exact_file_photos")), photos);
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_file_folders")),
+                reload || listener.contains("webkitdirectory")
+            );
             for event in ["Cancel", "Error"] {
                 let name = event.to_lowercase();
                 let expected = reload || listener.contains(&name);

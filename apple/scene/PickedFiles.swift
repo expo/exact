@@ -12,7 +12,9 @@ struct PickedFiles: Sendable {
     @MainActor private static let warnings = NSObject()
   #endif
 
-  @MainActor static func types(_ accept: String, owner: AnyObject? = nil) -> [UTType] {
+  @MainActor static func types(
+    _ accept: String, owner: AnyObject? = nil, fallback: [UTType] = [.data]
+  ) -> [UTType] {
     let types: [UTType] = accept.split(separator: ",").flatMap { part -> [UTType] in
       let token = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       switch token {
@@ -45,7 +47,7 @@ struct PickedFiles: Sendable {
       }
     }
     var seen = Set<UTType>()
-    return types.isEmpty ? [.data] : types.filter { seen.insert($0).inserted }
+    return types.isEmpty ? fallback : types.filter { seen.insert($0).inserted }
   }
 
   /// A new place for the copies of one selection.
@@ -83,7 +85,7 @@ struct PickedFiles: Sendable {
       return size
     }
 
-    init(_ url: URL, at index: Int, in directory: URL) throws {
+    init(_ url: URL, at index: Int, in directory: URL, relativePath: String? = nil) throws {
       let manager = FileManager.default
       let name = url.lastPathComponent
       let attributes = try url.resourceValues(forKeys: [
@@ -102,13 +104,20 @@ struct PickedFiles: Sendable {
       let mime = attributes.contentType?.preferredMIMEType ?? "application/octet-stream"
       path = "app:/tmp/picked/\(directory.lastPathComponent)/\(index)"
       suffix = url.pathExtension
-      fields = [path, name, mime, String(size)]
+      fields = [path, relativePath ?? name, mime, String(size)]
     }
   }
 
   init(directory: URL, parts: [Part]) {
     self.directory = directory
     paths = parts.map { ($0.path, $0.suffix) }
-    payload = parts.flatMap(\.fields).joined(separator: "\0")
+    var wire = ""
+    for part in parts {
+      for field in part.fields {
+        if !wire.isEmpty { wire.append("\0") }
+        wire.append(field)
+      }
+    }
+    payload = wire.isEmpty ? "\0" : wire
   }
 }

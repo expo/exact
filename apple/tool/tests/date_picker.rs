@@ -69,13 +69,26 @@ fn date_picker_release_links_only_for_date_inputs() {
             &entry,
         )
         .unwrap();
+        // The single-date button links its metrics in a per-app core.
+        let calendar = ["date-control", "date-history"].as_slice();
+        let engine = if calendar.contains(&name) {
+            "-core"
+        } else {
+            ""
+        };
         let obj = build::product_directory("compile-only")
-            .join(format!("device-{name}-release/ExactHello.o"));
+            .join(format!("device-{name}{engine}-release/ExactHello.o"));
         let nm = Command::new("xcrun").arg("nm").arg(&obj).output().unwrap();
-        assert!(nm.status.success());
+        assert!(
+            nm.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&nm.stderr)
+        );
         let symbols = String::from_utf8(nm.stdout).unwrap();
         for unused in [
             "PickerFocus",
+            "PHPickerViewController",
+            "NSFileCoordinator",
             "ExactPickedFiles",
             "ExactAppFiles",
             "registerPickedFiles",
@@ -96,7 +109,6 @@ fn date_picker_release_links_only_for_date_inputs() {
             "{name}"
         );
         let wheel = ["time-control", "moment-control"].as_slice();
-        let calendar = ["date-control", "date-history"].as_slice();
         for (symbol, products) in [
             (
                 "UICalendarView",
@@ -166,7 +178,10 @@ fn file_picker_copies_all_files_or_none() {
         &source,
         request.replace(
             "import UIKit",
-            include_str!("../../scene/PickedFiles.swift"),
+            concat!(
+                include_str!("../../scene/PickedFiles.swift"),
+                include_str!("../../scene/FileFolders.swift")
+            ),
         ) + include_str!("FilePickerHarness.swift"),
     )
     .unwrap();
@@ -321,6 +336,7 @@ fn empty_day_is_unselected_until_chosen() {
             .arg(dir.path().join("PickerValue.swift"))
             .arg(apple.join("scene/PickedFiles.swift"))
             .arg(apple.join("scene/FilePhotos.swift"))
+            .arg(apple.join("scene/FileFolders.swift"))
             .arg(apple.join("scene/Suggestions.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
             .args(sources.map(|(name, ..)| dir.path().join(name)))

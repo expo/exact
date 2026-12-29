@@ -85,14 +85,12 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         ("webkitdirectory=true", "cannot choose a folder"),
         ("accept=kinds", "cannot read a computed `accept`"),
     ] {
-        let out = check("linux", attribute);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-        for host in ["ios", "macos", "android", "windows"] {
+        for host in ["linux", "ios", "macos"] {
             let out = check(host, attribute);
-            if attribute == "accept=kinds" && matches!(host, "ios" | "macos") {
-                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-                continue;
-            }
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
+        for host in ["android", "windows"] {
+            let out = check(host, attribute);
             // Windows has no file input to fall back to.
             let message = format!("{message} in a file input. On Android");
             assert!(

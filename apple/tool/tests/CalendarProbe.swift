@@ -770,6 +770,29 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     zip.dismiss(animated: false)
     await wait { sheet.presentedViewController == nil }
     precondition(host.events == ["filecancel"])
+    host.events.removeAll()
+    scene.day = "image/*"
+    scene.limits = .init(flags: 1024 | 512 | 32, min: 0, max: 0)
+    let folder = await openFile(from: sheet)
+    precondition(!folder.allowsMultipleSelection)
+    let albumURL = root.appendingPathComponent("album")
+    let nested = albumURL.appendingPathComponent("2026")
+    try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+    try bytes.write(to: nested.appendingPathComponent("a.jpg"))
+    try bytes.write(to: albumURL.appendingPathComponent("b.txt"))
+    scene.day = ".txt"
+    scene.limits = nil
+    file.apply(host, 8)
+    file.documentPicker(folder, didPickDocumentsAt: [albumURL])
+    folder.dismiss(animated: false)
+    scene.authority = NSObject()
+    await wait { self.host.fileAuthority == nil }
+    precondition(host.events.count == 2)
+    for event in host.events {
+      let parts = event.components(separatedBy: "\0")
+      precondition(parts.count == 4 && parts[1] == "album/2026/a.jpg")
+    }
+    await wait { sheet.presentedViewController == nil }
     sheet.dismiss(animated: false)
   }
   func run() async {

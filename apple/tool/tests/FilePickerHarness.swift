@@ -61,15 +61,39 @@ struct NativeTarget {}
 
 // The presenter can dismiss and release a picker without a delegate callback.
 var dismissed: UIDocumentPickerViewController? = UIDocumentPickerViewController()
-let abandoned = DocumentRequest(dismissed!, NativeTarget())
+let abandoned = DocumentRequest(dismissed!, NativeTarget(), FileFolder(0, ""))
 precondition(abandoned.active)
 dismissed = nil
 precondition(!abandoned.active)
 
 var picked: UIDocumentPickerViewController? = UIDocumentPickerViewController()
-let selectionRequest = DocumentRequest(picked!, NativeTarget())
+let selectionRequest = DocumentRequest(picked!, NativeTarget(), FileFolder(0, ""))
 precondition(!selectionRequest.beginImport(UIDocumentPickerViewController()))
 precondition(selectionRequest.beginImport(picked!))
 precondition(!selectionRequest.beginImport(picked!))
 picked = nil
 precondition(selectionRequest.active)
+
+let album = root.appendingPathComponent("photos")
+let nested = album.appendingPathComponent("2026")
+try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+let names = (0..<30).map { index in
+  (index.isMultiple(of: 2) ? "2026/" : "") + "\(index)." + (index.isMultiple(of: 3) ? "jpg" : "txt")
+}.sorted()
+for name in names.reversed() { try data.write(to: album.appendingPathComponent(name)) }
+try manager.createSymbolicLink(at: album.appendingPathComponent("loop"), withDestinationURL: root)
+for accept in ["", "image/*", ".TXT", ".zip", ".jpeg"] {
+  let filter = FileFolder(512, accept)
+  let copy = try filter.copy([album], to: PickedFiles.directory(under: root))
+  let expected = names.filter { name in
+    accept.isEmpty || name.hasSuffix(accept == "image/*" ? ".jpg" : accept.lowercased())
+  }
+  let parts = copy.payload.components(separatedBy: "\0")
+  precondition(copy.paths.count == expected.count)
+  if expected.isEmpty { precondition(copy.payload == "\0") }
+  for (index, name) in expected.enumerated() {
+    precondition(parts[4 * index + 1] == "photos/" + name)
+    let saved = try Data(contentsOf: copy.directory.appendingPathComponent(String(index)))
+    precondition(saved == data)
+  }
+}
