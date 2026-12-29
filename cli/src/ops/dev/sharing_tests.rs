@@ -440,7 +440,7 @@ fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     let pid = ios.launched_pid.unwrap();
     let edited = format!("\n{}", APP.replace("More", "Add one"));
     std::fs::write(folder.dir.path().join("app.contract"), edited).unwrap();
-    ios.reload().unwrap();
+    ios.reload(None).unwrap();
     assert_eq!(folder.passes("show ios more")["texts"], json!(["Add one"]));
     folder.shows(1);
     check_source(8);
@@ -488,13 +488,13 @@ fn mac_commands_share_the_running_app() {
 
 #[test]
 fn the_m_key_shares_the_same_running_generation_without_a_build() {
-    use super::super::{listener_dir, listener_socket, InputWatch, MacosRunner};
+    use super::super::{listener_socket, make_listener, InputWatch, MacosRunner};
     use std::process::{Command, Stdio};
 
     let folder = Folder::new();
     let mut runner = MacosRunner::new(folder.dir.path().to_owned());
     runner.sharing = Some(Sharing::pair(&folder.parse("dev").1).unwrap().1);
-    runner.listener = Some(listener_dir().unwrap());
+    runner.listener = make_listener(true).unwrap();
     let socket = listener_socket(&runner.listener).unwrap();
     listen(&socket, &app(9));
     runner.child = Some(Command::new("cat").stdin(Stdio::piped()).spawn().unwrap());

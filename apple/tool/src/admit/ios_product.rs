@@ -77,6 +77,9 @@ pub fn check_ios_product(
     }
     let has_world = build::draws_with_gpu(&manifest, plan);
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
+    if let Err(message) = build::app_code::check_ios(app_dir, &manifest, is_origin, canvas) {
+        refusals.push(app_error(Some("app.rs".into()), message, None));
+    }
     let standalone = !is_origin && !canvas && !has_world;
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {
         refusals.push(app_error(Some("controls".into()), message, None));
