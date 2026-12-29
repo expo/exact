@@ -1225,6 +1225,13 @@ fn classify_plan(
             None,
         );
     }
+    if exact_core_plan::needs_popup(plan) || exact_core_plan::needs_checkbox(plan) {
+        contract_reason(
+            reasons,
+            "form_metrics_required",
+            "Build from source to measure a select or checkbox before layout.",
+        );
+    }
     if crate::kinds::date_button(plan) {
         contract_reason(
             reasons,

@@ -516,8 +516,8 @@ Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `querySelectorAll` and `sharedFiles` are not yet wired into the core evaluator.
-  `elementFromPoint` and `elementsFromPoint` answer on Android and Linux. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS, macOS, Android and Linux.
-  `frame`, `measure` and `langOf` answer on the web, iOS, macOS, Android, Linux and
+  `elementFromPoint` and `elementsFromPoint` answer on Android and Linux. `rangeFrame` answers on iOS, macOS and Linux.
+  `frame`, `measure`, `scrollMetrics` and `langOf` answer on the web, iOS, macOS, Android, Linux and
   Windows. There, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text).
   `contract build --target tvos` refuses `lang`. Omit it in a

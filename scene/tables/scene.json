@@ -220,7 +220,7 @@
         "ios17_traits": [
           "toggleButton"
         ],
-        "source": "A custom checkbox exposes a toggle button with .selected while aria-checked is true. The input control has separate admission."
+        "source": "A checkbox exposes a toggle button with .selected while checked."
       },
       "appkit": "button",
       "name_from": "content",
@@ -1093,6 +1093,13 @@
       "name": "compactGroup",
       "uikit": "",
       "source": "A named group with toolbarPlacement=menu always presents its actions in a menu."
+    },
+    {
+      "name": "pageNext",
+      "prop": "accessibilityAction",
+      "word": "page-next",
+      "uikit": "",
+      "source": "The button that turns the page for accessibilityScroll(.next) on iOS."
     }
   ],
   "relations": [
@@ -1383,13 +1390,10 @@
         "android": "Nothing"
       },
       "presented": [
-        "appkit"
+        "appkit",
+        "uikit"
       ],
-      "uikit_refusal": {
-        "key": "host.ios.unpresented-control.checkbox",
-        "description": "Checkbox (`input type=\"checkbox\"`)",
-        "guidance": "Use a `button` with `aria-pressed` or add UIKit Checkbox presentation."
-      }
+      "uikit_catalogue": "native"
     },
     {
       "name": "Switch",
@@ -3781,7 +3785,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01 and uses bit 5 to limit selection to listed days or bit 6 for multiple selection with comma-separated ISO days in node text. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes, bits 8 and 5 together for removable search tokens, bit 9 for a page of the navigation stack and bit 10 for an inline wheel. Color uses the bit in color_flags for a value with opacity. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01 and uses bit 5 to limit selection to listed days or bit 6 for multiple selection with comma-separated ISO days in node text. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch and Checkbox use bit 7 for a press handler. Select uses bit 8 for search scopes, bits 8 and 5 together for removable search tokens, bit 9 for a page of the navigation stack and bit 10 for an inline wheel. Color uses the bit in color_flags for a value with opacity. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {

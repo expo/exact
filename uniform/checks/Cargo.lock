@@ -225,6 +225,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-flex",
  "exact-layout-grid",
+ "exact-library-build",
  "exact-module-schema",
  "exact-motion",
  "exact-num",
@@ -831,6 +832,15 @@ name = "exact-layout-unit"
 version = "0.1.0"
 dependencies = [
  "libm",
+]
+
+[[package]]
+name = "exact-library-build"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

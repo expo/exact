@@ -16,7 +16,7 @@ Build admission names a registered Canvas node whose `color-space` is
 computed or names another colour space.
 
 A standalone app can also use `surface=shader(src="assets/fog.wgsl", renderScale=0.5)`
-for a still picture (LLP 1181). The build bakes the shader for Metal and links the
+for a still or moving picture (LLP 1181). The build bakes the shader for Metal and links the
 surface host only when selected. The frame thread draws at half the display scale
 in this example. The layer stretches the picture to the full box.
 

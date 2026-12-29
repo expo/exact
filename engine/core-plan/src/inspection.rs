@@ -779,7 +779,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 a.count_str("layout.overflow-axis", 1, true);
             }
         }
-        // The core sizes controls from schema metrics (LLP 1069.001).
+        // Hosts can replace schema sizes with platform measurements (LLP 1258.004).
         let (measured, button_box) = match name {
             Some("Control") => {
                 let button = sites::button(p, &n);
@@ -791,6 +791,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 let fitted = uikit
                     && match form {
                         Some(LayoutKind::Switch) => true,
+                        Some(LayoutKind::Checkbox) => sites::checkbox_button(p, &n),
+                        Some(LayoutKind::Select) => sites::popup_button(p, &n),
                         Some(LayoutKind::Date) => {
                             !node_bindings(p, &n).any(|b| b.is_prop(PropId::Multiple))
                         }
