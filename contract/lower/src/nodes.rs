@@ -359,13 +359,8 @@ impl Lowerer<'_> {
         let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let mut class_len = class_len;
-        let control_size = crate::attrs::sizing::apply(
-            tag,
-            native_button,
-            &mut expanded,
-            &mut class_len,
-            &self.inherited_styles,
-        )?;
+        let control_size =
+            self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {

@@ -402,3 +402,84 @@ component Actions:
         assert!(error.to_string().contains("-exact-control-size"), "{error}");
     }
 }
+
+#[test]
+fn control_size_missing_arm_inherits() {
+    let r = boot(
+        r#"style Compact:
+  -exact-control-size="mini"
+component App:
+  state compact = false
+  view:
+    column -exact-control-size="large":
+      button "A" testId="a" class=(compact ? Compact : none)
+      row class=(compact ? Compact : none):
+        button "B" testId="b"
+"#,
+    );
+    for id in ["a", "b"] {
+        assert_eq!(
+            style_of(&r, id).control_size,
+            exact_kernel_style::ControlSize::Large
+        );
+    }
+}
+
+#[test]
+fn control_size_checks_unused_enum_arms() {
+    let error = contract::compile(
+        r#"enum Mode = Edit | View
+component App:
+  state mode: Mode = Mode.Edit
+  view:
+    row -exact-control-size=(match mode { case Edit => "bogus", case View => "mini" }):
+      text "Title"
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(error.id, "lower-attr-value", "{error}");
+}
+
+#[test]
+fn control_size_from_a_keyed_caller_needs_its_state() {
+    let error = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Card() key=1
+component Card:
+  state compact = true
+  view:
+    row -exact-control-size=(compact ? "mini" : "large"):
+      with style(color="red"):
+        Edit() key=2
+component Edit:
+  view:
+    button "Edit"
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(error.id, "lower-component-style", "{error}");
+}
+
+#[test]
+fn control_size_keyed_call_uses_the_resolved_override() {
+    let r = boot(
+        r#"style Compact:
+  -exact-control-size="mini"
+component App:
+  state wide = false
+  view:
+    row class=Compact -exact-control-size=(wide ? some("large") : none):
+      with style(color="red"):
+        Edit() key=1
+component Edit:
+  view:
+    button "Edit" testId="edit"
+"#,
+    );
+    assert_eq!(
+        style_of(&r, "edit").control_size,
+        exact_kernel_style::ControlSize::Mini
+    );
+}
