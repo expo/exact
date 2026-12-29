@@ -222,25 +222,11 @@ impl Graph {
                 self.edge(value, self.derives + prop.0 as usize);
             }
         }
-        // Count uses per component def: a shared def with >1 uses merges all callers'
-        // action_props into one vertex (context-insensitive), which would falsely propagate
-        // taint from one caller's credential input to unrelated callers' actions.
-        let mut def_use_counts = vec![0usize; plan.component_defs.len()];
-        for u in &plan.component_uses {
-            if let Some(c) = def_use_counts.get_mut(u.def.0 as usize) {
-                *c += 1;
-            }
-        }
         for frame in &plan.component_use_frames {
             let site = plan.component_use(frame.use_id);
             let Some(def) = plan.def_frame(site.def) else {
                 continue;
             };
-            let shared_def = def_use_counts
-                .get(site.def.0 as usize)
-                .copied()
-                .unwrap_or(0)
-                > 1;
             let scope = self.scope(plan.caller_arm(site));
             for (id, prop) in frame.action_args.iter().zip(def.action_props.iter()) {
                 let binding = plan.component_use_action(id);
@@ -250,15 +236,12 @@ impl Graph {
                     let value = self.code(plan, code, 0, scope, None)?;
                     self.argument(plan, (binding.target, i), Site::Argument(code), value);
                 }
-                if !shared_def {
-                    let first = self.actions[prop.0 as usize].params;
-                    let passed = binding.curried.len as usize..total;
-                    for (value, i) in
-                        (first..).zip(passed.take(plan.action(prop).params.len as usize))
-                    {
-                        let site = Site::Passed(id.0, i);
-                        self.argument(plan, (binding.target, i), site, value);
-                    }
+                let first = self.actions[prop.0 as usize].params;
+                let passed = binding.curried.len as usize..total;
+                for (value, i) in (first..).zip(passed.take(plan.action(prop).params.len as usize))
+                {
+                    let site = Site::Passed(id.0, i);
+                    self.argument(plan, (binding.target, i), site, value);
                 }
             }
         }
