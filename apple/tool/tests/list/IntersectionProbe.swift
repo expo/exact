@@ -96,6 +96,23 @@ final class SessionView: UIView {
   }
 }
 
+final class PlainTypographyLabel: UILabel {
+  var textContentBounds: CGRect { bounds.insetBy(dx: 6, dy: 0) }
+}
+
+final class PlainLabel: UILabel {
+  override var attributedText: NSAttributedString? {
+    get { nil }
+    set { super.attributedText = newValue }
+  }
+}
+
+final class TextControl: UIControl {
+  let label = UILabel()
+}
+
+@MainActor func controlLabel(_ view: UIView) -> UILabel? { (view as? TextControl)?.label }
+
 @main struct Check {
   @MainActor static func main() {
     let observer = SessionView(frame: .zero)
@@ -119,6 +136,31 @@ final class SessionView: UIView {
     label.allowsDefaultTighteningForTruncation = false
     observer.apply()
     observer.expect(["1:"])
+
+    let press = TextControl()
+    let link = TextControl()
+    let selectable = UITextView()
+    selectable.textContainerInset = .zero
+    selectable.textContainer.lineFragmentPadding = 0
+    selectable.textContainer.maximumNumberOfLines = 1
+    selectable.textContainer.lineBreakMode = .byTruncatingTail
+    let style = NSMutableParagraphStyle()
+    style.allowsDefaultTighteningForTruncation = true
+    selectable.attributedText = NSAttributedString(
+      string: "Wednesday", attributes: [.font: label.font as Any, .paragraphStyle: style])
+    let padded = PlainTypographyLabel()
+    for view in [padded, press, link, selectable, PlainLabel()] as [UIView] {
+      observer.views[2] = view
+      let shown = controlLabel(view) ?? view as? UILabel
+      shown?.text = "Wednesday"
+      shown?.font = label.font
+      shown?.allowsDefaultTighteningForTruncation = true
+      for (room, expected) in [(88, ["1:0"]), (87, ["1:"])] {
+        view.frame = CGRect(x: 0, y: 0, width: room + (view === padded ? 12 : 0), height: 30)
+        observer.apply(true)
+        observer.expect(expected)
+      }
+    }
 
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
     host.addSubview(host.port)

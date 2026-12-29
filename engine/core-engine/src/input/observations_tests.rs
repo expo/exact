@@ -314,6 +314,8 @@ fn tightening_can_clear_only_a_reported_cut() {
     let kind = EventKind::Truncationchange;
     assert_eq!(arguments(kind, site, "0"), None);
     site.truncation = 1;
+    assert_eq!(arguments(kind, site, "0"), None);
+    site.truncation = 2;
     assert_eq!(arguments(kind, site, "1"), None);
     let mut h = mounted(
         r#"component App:

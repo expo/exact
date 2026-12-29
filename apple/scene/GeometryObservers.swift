@@ -2,6 +2,8 @@
   import AppKit
 #else
   import UIKit
+
+  @MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
 #endif
 
 @MainActor final class GeometryObservers {
@@ -221,25 +223,52 @@
   }
 
   private func fitsAfterTightening(_ host: SessionView, _ id: UInt32) -> Bool {
+    guard let view = host.views[id] else { return false }
+    let text: NSAttributedString
+    let width: CGFloat
+    let mode: NSLineBreakMode
+    let usesParagraph: Bool
+    // A control fills its bounds with the label on the next layout pass.
     #if os(macOS)
-      guard let view = host.views[id] as? SceneTextView, let label = view.label,
-        label.clamp == 1, label.ellipsis, label.tightens
+      guard let shown = (view as? SceneLinkTextView)?.textView ?? view as? SceneTextView,
+        let label = shown.label, label.clamp == 1, label.ellipsis, label.tightens
       else { return false }
-      let width = label.contentRect(view.bounds).width
-      let text = view.readerText(label)
-      let mode: NSLineBreakMode = label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail
+      width = label.contentRect(view.bounds).width
+      text = shown.readerText(label)
+      mode = label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail
+      usesParagraph = true
     #else
-      guard let label = host.views[id] as? UILabel, label.numberOfLines == 1,
-        label.allowsDefaultTighteningForTruncation,
-        label.lineBreakMode == .byTruncatingTail || label.lineBreakMode == .byTruncatingMiddle,
-        let text = label.attributedText
-      else { return false }
-      let width = label.bounds.width
-      let mode = label.lineBreakMode
+      if let label = view as? UILabel ?? controlLabel(view) {
+        guard label.numberOfLines == 1, label.allowsDefaultTighteningForTruncation
+        else { return false }
+        mode = label.lineBreakMode
+        #if TYPOGRAPHY
+          let content = (label as? PlainTypographyLabel)?.textContentBounds ?? label.bounds
+          width = view.bounds.width - (label.bounds.width - content.size.width)
+        #else
+          width = view.bounds.width
+        #endif
+        text =
+          label.attributedText
+          ?? NSAttributedString(
+            string: label.text ?? "", attributes: [.font: label.font as Any])
+        usesParagraph = false
+      } else if let paragraph = view as? UITextView,
+        paragraph.textContainer.maximumNumberOfLines == 1
+      {
+        mode = paragraph.textContainer.lineBreakMode
+        width = paragraph.bounds.inset(by: paragraph.textContainerInset).width
+        text = paragraph.textStorage
+        usesParagraph = true
+      } else {
+        return false
+      }
     #endif
-    guard width > 0, text.length > 0 else { return false }
-    let storage = NSTextStorage(attributedString: text)
+    guard width > 0, text.length > 0, mode == .byTruncatingTail || mode == .byTruncatingMiddle
+    else { return false }
     let style = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    if usesParagraph && style?.allowsDefaultTighteningForTruncation != true { return false }
+    let storage = NSTextStorage(attributedString: text)
     let paragraph = style?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
     paragraph.lineBreakMode = mode
     paragraph.allowsDefaultTighteningForTruncation = true

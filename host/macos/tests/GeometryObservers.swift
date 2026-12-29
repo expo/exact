@@ -301,14 +301,23 @@ final class SessionView: SessionViewBase {
   precondition(host.scene.header.revision == 1)
 }
 
+final class SceneLinkTextView: NSView {
+  let textView = SceneTextView(frame: .zero)
+}
+
 final class SceneTextView: NSView {
   struct Label {
     let clamp = 1, ellipsis = true, cutsMiddle = false, tightens = true
     func contentRect(_ bounds: CGRect) -> CGRect { bounds }
   }
   let label: Label? = Label()
-  let word = NSAttributedString(
-    string: "Wednesday", attributes: [.font: NSFont.systemFont(ofSize: 17)])
+  let word: NSMutableAttributedString = {
+    let style = NSMutableParagraphStyle()
+    style.allowsDefaultTighteningForTruncation = true
+    return NSMutableAttributedString(
+      string: "Wednesday",
+      attributes: [.font: NSFont.systemFont(ofSize: 17), .paragraphStyle: style])
+  }()
   func readerText(_ label: Label) -> NSAttributedString { word }
 }
 
@@ -331,6 +340,30 @@ final class SceneTextView: NSView {
   let width = ceil(text.word.size().width)
   for (delta, expected) in [(1, ["truncation0"]), (1, []), (8, ["truncation"])] {
     text.frame.size = CGSize(width: width - CGFloat(delta), height: 30)
+    host.apply(true)
+    host.expect(expected)
+  }
+  let press = SceneLinkTextView()
+  let link = SceneLinkTextView()
+  let selectable = SceneTextView()
+  selectable.addSubview(NSTextView())
+  for view in [press, link, selectable] as [NSView] {
+    host.views[2] = view
+    for (delta, expected) in [(1, ["truncation0"]), (8, ["truncation"])] {
+      view.frame.size = CGSize(width: width - CGFloat(delta), height: 30)
+      host.apply(true)
+      host.expect(expected)
+    }
+  }
+  host.views[2] = text
+  text.word.addAttribute(.kern, value: 1.0, range: NSRange(location: 3, length: 6))
+  let style = NSMutableParagraphStyle()
+  style.allowsDefaultTighteningForTruncation = false
+  text.word.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: 9))
+  let natural = ceil(text.word.size().width)
+  for (delta, expected) in [(0, ["truncation"]), (1, ["truncation"])] {
+    scene.site.truncation = delta == 0 ? 1 : 2
+    text.frame.size.width = natural - CGFloat(delta)
     host.apply(true)
     host.expect(expected)
   }
