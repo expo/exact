@@ -400,8 +400,10 @@ fn only_the_standalone_build_consumes_the_apple_door() {
             assert!(output
                 .swift
                 .contains("requestConfirmation(dialog: \"Add Note\")"));
-            assert!(!output.swift.contains("continueInForeground("));
-            assert!(!output.swift.contains("requestToContinueInForeground("));
+            assert!(output
+                .swift
+                .contains("if toolHost(start: true)?.session == nil"));
+            assert!(output.swift.contains("requestToContinueInForeground("));
             assert!(!output.swift.contains("AppShortcutsProvider"));
             assert!(!output.swift.contains("requestValueDialog"));
             assert!(!output.swift.contains("needsToContinueInForegroundError"));

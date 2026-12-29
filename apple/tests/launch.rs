@@ -389,51 +389,29 @@ fn a_health_module_observes_in_each_launch_and_answers_every_delivery() {
 
 #[test]
 fn the_first_window_adopts_the_windowless_session_once() {
-    let hook =
-        include_str!("../intents/Windowless.swift").replace("import UIKit", "import Foundation");
-    let stub = r#"
-import Foundation
-import CoreGraphics
-
-class UIResponder: NSObject {}
-final class AppDelegate: UIResponder {
-  var count = 0
-  func allocateSessionId() -> Int { count += 1; return count }
-  func sharedExactApp() -> Int { 1 }
-}
-enum UIScreen {
-  static let main = UIScreenSize()
-  struct UIScreenSize { let bounds = CGRect(x: 0, y: 0, width: 320, height: 480) }
-}
-final class SessionView {
-  var frame: CGRect
-  let session: Int?
-  init(frame: CGRect, identity: Int, openAtCreation: Bool, exactApp: Int) {
-    self.frame = frame
-    session = identity
-  }
-  func dispose() {}
-  func setNeedsLayout() {}
-}
-func exact_session_open(_ id: Int, _ url: UnsafePointer<UInt8>, _ count: Int) -> Bool {
-  id == 1 && count == 1 && url.pointee == 47
-}
-@main struct Check {
-  @MainActor static func main() {
-    let app = AppDelegate()
-    let first = app.windowlessSession()!
-    let frame = CGRect(x: 0, y: 0, width: 480, height: 320)
-    guard app.windowlessSession() === first, app.count == 1,
-      adoptPendingSession(AppDelegate(), frame) == nil,
-      adoptPendingSession(app, frame) === first, first.frame == frame,
-      adoptPendingSession(app, frame) == nil else { exit(1) }
-  }
-}
-"#;
+    let transport = include_str!("../transport/TransportHost.swift");
+    let open = &transport[transport.find("func openAppSession(").unwrap()
+        ..transport.find("func pumpAppTransport(").unwrap()];
+    let widgets = include_str!("../widgets/Values.swift");
+    let save = &widgets[widgets
+        .find("@MainActor private final class WidgetValues")
+        .unwrap()..];
+    let source = format!(
+        "{}\n{}\n{}\n{open}\n{save}",
+        include_str!("screen/Intent.swift"),
+        include_str!("../intents/Windowless.swift"),
+        include_str!("../intents/Tool.swift"),
+    )
+    .replace("import UIKit", "")
+    .replace("import AppIntents", "");
     let output = compile_and_run(
         "intent-launch",
-        &[("Windowless.swift", &hook), ("Check.swift", stub)],
+        &[("Check.swift", &source)],
         &["-parse-as-library"],
     );
-    assert!(output.status.success());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
