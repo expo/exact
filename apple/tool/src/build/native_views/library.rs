@@ -319,8 +319,8 @@ impl Library {
     }
 }
 
-/// The app and each library have their own Rust standard library. Take the members that the exported
-/// calls need or that Rust marks, and hide every other name.
+/// The app and each library have their own runtime. Take the members that the exported calls need
+/// or that the compiler marks, and hide every other name.
 #[cfg(target_os = "macos")]
 pub(in crate::build) fn isolate(
     archive: &Path,
@@ -329,8 +329,23 @@ pub(in crate::build) fn isolate(
     calls: &[String],
     object: &Path,
 ) -> Result<(), String> {
+    isolate_library(archive, target, minimum, calls, true, object)
+}
+
+#[cfg(target_os = "macos")]
+pub(in crate::build) fn isolate_library(
+    archive: &Path,
+    target: &str,
+    minimum: &str,
+    calls: &[String],
+    rust_unwinder: bool,
+    object: &Path,
+) -> Result<(), String> {
     // The linker would otherwise add the absolute archive path to its debug map.
-    let mut select = vec!["-S", "-exported_symbol", UNWINDER];
+    let mut select = vec!["-S"];
+    if rust_unwinder {
+        select.extend(["-exported_symbol", UNWINDER]);
+    }
     for call in calls {
         select.extend(["-u", call, "-exported_symbol", call]);
     }
@@ -342,9 +357,12 @@ pub(in crate::build) fn isolate(
         select.extend(["-u", line.rsplit(' ').next().unwrap_or_default()]);
     }
     world::prelink(archive, target, Some(minimum), &select, object).map_err(|e| e.to_string())?;
-    let mut bytes = fs::read(object).map_err(|e| format!("{}: {e}", object.display()))?;
-    yield_unwinder(&mut bytes).ok_or_else(|| format!("{}: no {UNWINDER}", object.display()))?;
-    fs::write(object, bytes).map_err(|e| format!("{}: {e}", object.display()))
+    if rust_unwinder {
+        let mut bytes = fs::read(object).map_err(|e| format!("{}: {e}", object.display()))?;
+        yield_unwinder(&mut bytes).ok_or_else(|| format!("{}: no {UNWINDER}", object.display()))?;
+        fs::write(object, bytes).map_err(|e| format!("{}: {e}", object.display()))?;
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -383,13 +401,25 @@ fn yield_unwinder(object: &mut [u8]) -> Option<()> {
 #[cfg(not(target_os = "macos"))]
 pub(in crate::build) fn isolate(
     archive: &Path,
+    target: &str,
+    minimum: &str,
+    calls: &[String],
+    object: &Path,
+) -> Result<(), String> {
+    isolate_library(archive, target, minimum, calls, true, object)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(in crate::build) fn isolate_library(
+    archive: &Path,
     _: &str,
     _: &str,
     _: &[String],
+    _: bool,
     _: &Path,
 ) -> Result<(), String> {
     Err(format!(
-        "{} is written in Rust. Build the app on a Mac",
+        "{} needs Apple's linker. Build the app on a Mac",
         archive.display()
     ))
 }

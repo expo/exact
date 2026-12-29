@@ -49,6 +49,7 @@ pub(super) fn check_standalone(
     use exact_apple_tool::build::app_code;
     if app_code::file(root).is_some() {
         if host == "ios" {
+            app_code::detect_for(root, app_code::Host::Ios)?;
             if !source_ios {
                 return Err(app_code::IOS_STANDALONE.into());
             }
@@ -56,8 +57,11 @@ pub(super) fn check_standalone(
                 exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
             }
         }
-        if host == "macos" && !standalone {
-            return Err(app_code::STANDALONE.into());
+        if host == "macos" {
+            app_code::detect_for(root, app_code::Host::Macos)?;
+            if !standalone {
+                return Err(app_code::STANDALONE.into());
+            }
         }
     }
     if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {

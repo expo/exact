@@ -1,7 +1,8 @@
-//! `app.rs` beside `app.contract`, as one library (LLP 1279 D1, D2). A development build opens it
-//! as the app starts, so an edit compiles no host. A release links it.
+//! Compiled app code (`app.rs`, `app.c`, `app.swift`) beside `app.contract`, as one library
+//! (LLP 1279 D1, D2). A development build opens it as the app starts, so an edit compiles no host.
+//! A release links it.
 use super::*;
-pub use exact_library_build::{file, sends, sources};
+pub use exact_library_build::{detect, detect_for, file, sends, sources, Host, Language};
 use exact_library_build::{grants, run, write_entry, Built, CrateType, Package};
 use std::{process::Command, result::Result};
 
@@ -50,14 +51,15 @@ func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
 
 pub const NONE: &str = "let hasAppCode = false\n@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
 
-/// Refuses iOS combinations that `app.rs` cannot run yet, and returns its exported source names.
+/// Refuses iOS combinations that compiled app code cannot run yet, and returns its exported source
+/// names.
 pub fn check_ios(
     app: &Path,
     manifest: &contract::Manifest,
     origin: bool,
     canvas: bool,
 ) -> Result<Vec<String>, String> {
-    if file(app).is_none() {
+    if detect_for(app, Host::Ios)?.is_none() {
         return Ok(Vec::new());
     }
     reject_if!(origin => NO_COLLECTIONS.into());
@@ -117,7 +119,8 @@ impl<'a> Build<'a> {
 
     /// The library of a development app. The linker signs it.
     pub fn compile_bundle(&self) -> Result<Built, String> {
-        let built = self.cargo(false)?;
+        let lang = self.language()?;
+        let built = self.compile(false)?;
         let library = self.work.join("AppCode.dylib");
         let mut link = self.clang()?;
         link.args(["-dynamiclib", "-O1"])
@@ -130,7 +133,7 @@ impl<'a> Build<'a> {
             ])
             .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
             .arg(&library);
-        run(link, "link app.rs")?;
+        run(link, &format!("link {}", lang.file_name()))?;
         Ok(Built { library, ..built })
     }
 
@@ -142,20 +145,42 @@ impl<'a> Build<'a> {
         Ok(())
     }
 
-    /// The objects for a link into the app. The one from Rust hides every name except its entry.
+    /// The objects for a link into the app. The compiled library hides every name except its entry.
     pub fn objects(&self, release: bool) -> Result<[PathBuf; 2], String> {
-        let archive = self.cargo(release)?.library;
+        let lang = self.language()?;
+        let archive = self.compile(release)?.library;
         let entry = self.work.join("entry.o");
         let mut compile = self.clang()?;
         compile
             .args(["-c", if release { "-Os" } else { "-O1" }])
             .arg(write_entry(&self.work, self.manifest)?);
         compile.arg("-o").arg(&entry);
-        run(compile, "compile the entry of app.rs")?;
+        run(
+            compile,
+            &format!("compile the entry of {}", lang.file_name()),
+        )?;
         let object = self.work.join("AppCode.o");
         let calls = ["_exact_library_app".to_owned()];
-        native_views::library::isolate(&archive, self.target, self.minimum, &calls, &object)?;
+        native_views::library::isolate_library(
+            &archive,
+            self.target,
+            self.minimum,
+            &calls,
+            lang == Language::Rust,
+            &object,
+        )?;
         Ok([entry, object])
+    }
+
+    fn language(&self) -> Result<Language, String> {
+        let host = if self.target.ends_with("-darwin") {
+            Host::Macos
+        } else {
+            Host::Ios
+        };
+        detect_for(self.app, host)?
+            .map(|(lang, _)| lang)
+            .ok_or_else(|| format!("no compiled app code file in {}", self.app.display()))
     }
 
     fn platform(&self) -> Result<Platform, String> {
@@ -200,8 +225,13 @@ impl<'a> Build<'a> {
         Ok(clang)
     }
 
-    fn cargo(&self, release: bool) -> Result<Built, String> {
+    fn compile(&self, release: bool) -> Result<Built, String> {
         self.package(|package| package.build(release))
+    }
+
+    #[cfg(test)]
+    fn cargo(&self, release: bool) -> Result<Built, String> {
+        self.compile(release)
     }
 
     /// The files that the last development library was compiled from.

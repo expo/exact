@@ -88,3 +88,41 @@ fn only_an_app_with_app_rs_links_a_library() {
     assert!(!selected && !swift.contains("exact_app_libraries"));
     assert!(!swift.contains("dlopen"));
 }
+
+#[test]
+fn app_c_coexists_with_app_ts_and_app_kt_or_two_compiled_files_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+    write(
+        "app.contract",
+        "component App:\n  resource fast = quick(2) as shape string\n  resource slow = script(3) as shape string\n  view:\n    column:\n      text fast\n      text slow\n",
+    );
+    write(
+        "app.c",
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"quick\");\n",
+    );
+    write(
+        "app.ts",
+        "export function script(n: number): string { return `${n}`; }\n",
+    );
+    let plan = crate::build::compile_app_plan(dir.path()).unwrap().0;
+    let config = MacosAppConfig::load(dir.path()).unwrap();
+    assert!(config.app_code);
+    assert!(compile(&plan, dir.path(), &config, false, false)
+        .unwrap()
+        .is_some());
+
+    // Two compiled files beside each other are refused.
+    write("app.rs", "exact_app::export!(A: quick);\n");
+    let dup = compile(&plan, dir.path(), &config, false, false).unwrap_err();
+    assert!(dup.contains("app.rs") && dup.contains("app.c"), "{dup}");
+    fs::remove_file(dir.path().join("app.rs")).unwrap();
+
+    // Kotlin is refused on macOS with an actionable sentence.
+    fs::remove_file(dir.path().join("app.c")).unwrap();
+    write("app.kt", "val exactApp = exactExport(::Notes, \"quick\")\n");
+    let config = MacosAppConfig::load(dir.path()).unwrap();
+    assert!(config.app_code);
+    let kt = compile(&plan, dir.path(), &config, false, false).unwrap_err();
+    assert!(kt.contains("app.kt") && kt.contains("macOS"), "{kt}");
+}

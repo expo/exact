@@ -247,3 +247,78 @@ fn a_development_library_is_signed_and_names_what_it_was_compiled_from() {
     let library = bundle.join(BUNDLED).display().to_string();
     crate::run("codesign", &strings(&["--verify", "--strict", &library])).unwrap();
 }
+
+const APP_C: &str = r#"#include "exact_app.h"
+
+static void *app_open(const exact_host *host) { (void)host; return (void *)1; }
+static int32_t app_turn(void *app, const exact_batch *events, exact_batch *work) {
+    (void)app; (void)events;
+    work->records.data = NULL;
+    work->records.length = 0;
+    work->views = NULL;
+    work->view_count = 0;
+    return 0;
+}
+static void app_release(void *app) { (void)app; }
+static void app_close(void *app) { (void)app; }
+
+EXACT_EXPORT(app_open, app_turn, app_release, app_close, "notes", "addNote");
+"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_c_release_links_with_grants_and_hides_other_names_and_dev_dylib_is_signed() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.c"), APP_C).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
+    let build = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().to_owned(),
+        target,
+        minimum: "14.0",
+    };
+
+    let [entry, object] = build.objects(true).unwrap();
+    let host = work.path().join("host.c");
+    let text = r#"#include <stdio.h>
+#include <stdint.h>
+struct libraries { const uint32_t *(*const *entries)(const void *); size_t count; const char *grants; size_t length; };
+const struct libraries *exact_app_libraries(void);
+int main(void) {
+  const struct libraries *app = exact_app_libraries();
+  printf("%zu %u %.*s", app->count, *app->entries[0](&(void *[2]){0}), (int)app->length, app->grants);
+}
+"#;
+    fs::write(&host, text).unwrap();
+    let mut link = build.clang().unwrap();
+    link.args([&host, &entry, &object])
+        .arg("-o")
+        .arg(work.path().join("host"));
+    run(link, "link").unwrap();
+    assert_eq!(
+        crate::run(&work.path().join("host").display().to_string(), &[]).unwrap(),
+        "1 1 net.fetch http://127.0.0.1:4799"
+    );
+    let names = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &object.display().to_string()]),
+    )
+    .unwrap();
+    assert_eq!(names.lines().collect::<Vec<_>>(), ["_exact_library_app"]);
+
+    let bundle = work.path().join("C.app");
+    let files = build.bundle(&bundle).unwrap();
+    let app_c = dir.path().canonicalize().unwrap().join("app.c");
+    assert!(
+        files
+            .iter()
+            .filter_map(|p| p.canonicalize().ok())
+            .any(|p| p == app_c),
+        "{files:?}"
+    );
+    let library = bundle.join(BUNDLED).display().to_string();
+    crate::run("codesign", &strings(&["--verify", "--strict", &library])).unwrap();
+}

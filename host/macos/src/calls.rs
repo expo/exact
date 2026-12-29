@@ -94,10 +94,13 @@ pub(crate) fn compile_mapped(
     let mut sources = exact_core_plan::app_sources(plan);
     let mut elsewhere = config.store_sources.clone();
     if config.app_code {
+        let (lang, _) = app_code::detect_for(dir, app_code::Host::Macos)?
+            .ok_or_else(|| "missing compiled app code file".to_owned())?;
+        let file = lang.file_name();
         reject_if!(origin || config.store =>
-            "Use app.rs in a standalone app without collections and without host.macos.store.");
+            format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
         reject_if!(dir.join("delivery.json").exists() =>
-            "An app with app.rs takes no signed updates yet. Remove delivery.json.");
+            format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
         let own = app_code::sources(dir)?;
         if has_ts {
             let text =
@@ -107,7 +110,7 @@ pub(crate) fn compile_mapped(
                 .find(|name| exact_js_ts_build::check::export_offset(&text, name).is_some());
             if let Some(name) = twice {
                 return Err(format!(
-                    "app.rs and app.ts both answer `{name}`. Remove it from one of them."
+                    "{file} and app.ts both answer `{name}`. Remove it from one of them."
                 )
                 .into());
             }
