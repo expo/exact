@@ -81,21 +81,61 @@ impl Inputs {
 
     pub(super) fn values_counted(&self, visits: &mut Visits) -> Vec<Input> {
         let mut pending = vec![self.root];
-        let mut visited = HashSet::new();
-        let mut seen = HashSet::new();
+        // Graph::leaf interns each input, so visiting its source once lists it once.
+        let mut few = HashSet::with_hasher(super::FnvBuildHasher);
+        let mut bits = Vec::new();
         let mut values = Vec::new();
         while let Some(source) = pending.pop() {
             visits.count(1);
-            if !visited.insert(source) {
-                continue;
+            // Each pair is appended after its children. A bit per source through the
+            // root is enough. Keep a small traversal sparse even in a very large plan.
+            if bits.is_empty() && few.len() < self.root / 4096 {
+                if !few.insert(source) {
+                    continue;
+                }
+            } else {
+                if bits.is_empty() {
+                    bits.resize(self.root / 64 + 1, 0u64);
+                    for id in few.drain() {
+                        bits[id / 64] |= 1 << (id % 64);
+                    }
+                }
+                let word = &mut bits[source / 64];
+                let mask = 1 << (source % 64);
+                if *word & mask != 0 {
+                    continue;
+                }
+                *word |= mask;
             }
             match self.causes[source] {
-                Cause::Input(input) if seen.insert(input) => values.push(input),
-                Cause::Input(_) => {}
+                Cause::Input(input) => values.push(input),
                 Cause::Both(a, b) => pending.extend([b, a]),
             }
         }
         values
+    }
+}
+
+#[test]
+fn shared_inputs_keep_their_first_position() {
+    // Exercise a small graph, a transition after the first input, and a sparse walk.
+    for padding in [0, 12_288, 24_576] {
+        let mut graph = Graph::new();
+        for slot in 0..padding {
+            graph.leaf(Input::Slot(exact_plan::SlotsId(slot)));
+        }
+        let clock = graph.leaf(Input::Clock);
+        let route = graph.leaf(Input::Route);
+        let shared = graph.both(clock, route);
+        let again = graph.leaf(Input::Clock);
+        assert_eq!(clock, again);
+        let other = graph.both(route, again);
+        let root = graph.both(shared, other);
+        let inputs = Inputs {
+            causes: graph.causes.into(),
+            root,
+        };
+        assert_eq!(inputs.values(), [Input::Clock, Input::Route]);
     }
 }
 
