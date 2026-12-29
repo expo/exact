@@ -14,7 +14,9 @@ import UIKit
       if #available(iOS 17.4, *) { return isScrollAnimating }
       return false
     }
-    fileprivate var canRestoreReader: Bool { !isTracking && !readerIsMoving }
+    fileprivate var canRestoreReader: Bool {
+      !isTracking && !readerIsMoving && !isZooming && refreshControl?.isRefreshing != true
+    }
   }
 
   class ViewportScroll: ViewportScrollBase {
@@ -1080,9 +1082,7 @@ import UIKit
       return previous
     }
     func restoreBarReader(_ scroll: UIScrollView, _ prior: ViewportScrollInsets.Position) {
-      guard prior.size.height == scroll.contentSize.height,
-        scroll.refreshControl?.isRefreshing != true, !scroll.isZooming
-      else { return }
+      guard prior.size.height == scroll.contentSize.height else { return }
       let live = ViewportScrollInsets.Position(scroll)
       let lost = prior.offset.y + prior.leading.y - live.offset.y - live.leading.y
       // A resting row follows the new top edge. A reader farther down

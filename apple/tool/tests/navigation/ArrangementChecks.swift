@@ -199,6 +199,13 @@ struct ArrangementChecks {
       secondary: secondary)
     precondition(
       item.navigationBarMinimization.safeAreaAdjustment == .enabled, "lost route adjustment")
+    change("inline", "automatic", "automatic", "automatic")
+    precondition(
+      item.navigationBarMinimization.minimizationBehavior == .automatic,
+      "explicit automatic minimization")
+    precondition(
+      item.navigationBarMinimization.safeAreaAdjustment == .automatic,
+      "explicit automatic adjustment")
     bar.release(page)
     precondition(item.navigationBarMinimization == inherited)
     var custom = initial
@@ -325,7 +332,9 @@ struct ArrangementChecks {
     publish()
     precondition(owner.contentScrollView(for: .top) === host.views[21], "missing children returned")
     precondition(route.largeTitleDisplayMode == .always)
-    precondition(route.navigationBarMinimization.minimizationBehavior == .never)
+    precondition(
+      route.navigationBarMinimization.minimizationBehavior == .never,
+      "route defaults lost during release")
     precondition(route.navigationBarMinimization.safeAreaAdjustment == .enabled)
     scene.order.reverse()
     publish()

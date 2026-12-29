@@ -349,7 +349,7 @@ extension SessionView {
           guard ((old?.bar ?? 2) == 2) != (row.bar == 2) else { return nil }
           if row.bar != 2, row.scroll != 0,
             scrollInsets.routes[row.scroll] == .some(row.node),
-            let list = views[row.scroll] as? UIScrollView, list.refreshControl?.isRefreshing != true
+            let list = views[row.scroll] as? UIScrollView
           {
             let position = ViewportScrollInsets.Position(list)
             if !position.top || scrollInsets.cover {
