@@ -259,6 +259,7 @@ struct Local {
 /// A local as the body binds it. One that nothing reads is left out.
 struct Bound {
     outer: Option<usize>,
+    /// Its place among the locals in force where it is read.
     index: usize,
     loads: usize,
     /// The items of its value, when reading that cannot refuse.
