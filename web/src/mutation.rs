@@ -1183,7 +1183,7 @@ pub(crate) fn script(
         let bytes = &census.publication_work.activation_bytes;
         bytes.set(bytes.get() + activation.len());
     }
-    page.activation = activation;
+    page.activation = activation.into();
     page.control_hooks = Some(controls);
     if !detached && !data_module {
         page.shape_data = shapes.data();

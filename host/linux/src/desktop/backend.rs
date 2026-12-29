@@ -83,6 +83,9 @@ pub(super) trait Backend {
     fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())
     }
+    /// Tell the app where its window shows its open dialog and menus. A game and a drawing cannot
+    /// read it.
+    fn show_layers(&mut self, _layers: Vec<exact_core_engine::ShownLayer>) {}
     /// What actions asked of the page in an `iframe`, by its node.
     #[cfg(feature = "reader")]
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
@@ -232,6 +235,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
         self.follow_window(facts)
+    }
+    fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {
+        self.engine.show_layers(layers);
     }
     #[cfg(feature = "reader")]
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {

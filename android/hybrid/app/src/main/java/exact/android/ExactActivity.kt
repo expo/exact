@@ -54,7 +54,7 @@ open class ExactActivity : SourcePictureActivity() {
         results.post(action)
     }
 
-    internal val owner = OwnerGate("ExactOwner")
+    internal val owner = PressOwner("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(
         this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
@@ -722,7 +722,7 @@ open class ExactActivity : SourcePictureActivity() {
         super.dump(prefix, fd, writer, args)
         writer.print(prefix)
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
-        dumpScreen(writer)
+        dumpScreen(writer, args)
     }
 
     private fun updateRefreshRate(displayChanged: Boolean = false) {
@@ -992,6 +992,7 @@ open class ExactActivity : SourcePictureActivity() {
         val err = Native.lastError(h)
         if (err.isNotEmpty()) {
             android.util.Log.w("Exact", "session error: $err")
+            owner.noteRefusal(err)
         }
         val aborted = try {
             Native.takeAbortedHttp(h)

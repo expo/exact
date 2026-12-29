@@ -202,6 +202,8 @@ pub(in crate::desktop) enum Action {
     Size(i32, i32),
     /// How far the window has scrolled its page to the right and down.
     Page([f32; 2]),
+    /// Where the window shows what is over its page, from the back.
+    Layers(Vec<exact_core_engine::ShownLayer>),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     CanvasSize(canvas::WindowSample),
     Back(u64),

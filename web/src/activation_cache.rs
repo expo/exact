@@ -41,7 +41,7 @@ pub(crate) struct ActivationInput {
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
 struct ActivationOutput {
-    activation: String,
+    activation: Arc<String>,
     activation_view: Option<Range<usize>>,
     activation_module: bool,
     region_edits: Vec<crate::regions::Edit>,
@@ -170,6 +170,12 @@ impl SharedActivationCache {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Release cached activation payloads once all route projections have completed,
+    /// before `cache_session` / `tx_lazy` / `region_tx` allocate their own copies.
+    pub(crate) fn clear_entries(&self) {
+        self.lock().entries.clear();
+    }
+
     /// The output for `key`, or the right to compute it.
     fn output(&self, key: ActivationInput) -> Result<Arc<ActivationOutput>, Claim<'_>> {
         let mut cache = self.lock();
@@ -280,7 +286,7 @@ impl ActivationCache {
         crate::resource::script(plan, page, census)?;
         if census.refusals.is_empty() {
             claim.output = Some(ActivationOutput {
-                activation: page.activation.clone(),
+                activation: Arc::clone(&page.activation),
                 activation_view: page.activation_view.clone(),
                 activation_module: page.activation_module,
                 region_edits: page.region_edits.clone(),
@@ -322,7 +328,7 @@ impl ActivationCache {
 }
 
 fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &ActivationOutput) {
-    page.activation.clone_from(&out.activation);
+    page.activation = Arc::clone(&out.activation);
     census.css_sheet.replay_uses(&out.css_uses_delta);
     page.activation_view.clone_from(&out.activation_view);
     page.activation_module = out.activation_module;
