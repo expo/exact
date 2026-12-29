@@ -498,8 +498,9 @@ pub(super) fn publish_redirects(source: &str, redirect: &str) {
         publish(&format!("blur-change-{layout}-release"), &suspended, false);
         let focus = replace_fixture(
             first,
-            "focus=receive autofocus",
-            "focus=pushDetail autofocus",
+            "        input focus=receive autofocus",
+            r#"        text "Caption" role="heading" aria-level=2 testId="caption"
+        input focus=pushDetail autofocus"#,
         );
         publish(&format!("blur-focus-{layout}-release"), &focus, false);
         let replace = replace_fixture(&focus, "focus=pushDetail", "focus=replaceDetail");
