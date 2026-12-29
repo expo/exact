@@ -55,11 +55,14 @@ const FORBIDDEN_GLOBALS: &[&str] = &[
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,
-    /// Local names backed by app.ts or a typed package operation.
+    /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
-    assets: BTreeMap<String, Vec<u8>>,
+    pub(super) assets: BTreeMap<String, Vec<u8>>,
     pub(crate) local_imports: bool,
     pub(crate) client: Option<Client>,
+    pub(crate) wasm_path: Option<String>,
+    pub(crate) extra_modules: Vec<String>,
+    pub(crate) fetch_origins: Vec<String>,
 }
 
 const APP_SOURCES: &str = "exact-app-modules/index.mjs";
@@ -72,6 +75,10 @@ impl AppModule {
             client,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.wasm_path.is_some()
     }
 
     pub(crate) fn has_owned_sources(&self) -> bool {
@@ -374,6 +381,7 @@ pub(crate) fn prepare(
                 .enumerate()
                 .map(|(i, (js, _))| (path(i), js.into_bytes()))
                 .collect(),
+            ..AppModule::default()
         },
     ))
 }

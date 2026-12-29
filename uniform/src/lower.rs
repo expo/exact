@@ -474,11 +474,16 @@ pub fn lower(
     scheme: Scheme,
     scale: f32,
 ) -> Result<Page, String> {
-    let (page, refused) = lower_some(list, clippers, pictures, vectors, scheme, scale);
+    let (page, refused) = lower_some(
+        list, clippers, pictures, vectors, scheme, scale, [0.; 2], false,
+    );
     refused.into_iter().next().map_or(Ok(page), Err)
 }
 
-/// As [`lower`], but without the drawings that it refuses, and with why it refused each of them.
+/// As [`lower`], shifted by `by` points, without the drawings that it refuses, and with why it
+/// refused each of them. When `skip_host` is set, controls, host views and unsupported shadows
+/// are left out silently.
+#[expect(clippy::too_many_arguments, reason = "each is one fact of the page")]
 pub(crate) fn lower_some(
     list: &[Drawing],
     clippers: &[Clipper],
@@ -486,6 +491,8 @@ pub(crate) fn lower_some(
     vectors: &Vectors,
     scheme: Scheme,
     scale: f32,
+    by: [f32; 2],
+    skip_host: bool,
 ) -> (Page, Vec<String>) {
     let mut groups = vec![Group {
         node: 0,
@@ -496,8 +503,11 @@ pub(crate) fn lower_some(
     }];
     // The scene gives a clip's edges. Its corners are those inside the box's border.
     let corners = |drawing: &Drawing| {
+        if skip_host && host_drawn(drawing) {
+            return None;
+        }
         let paint = drawing.paint.as_ref()?;
-        let corners = padding_box(drawing.rectangle, paint, scale).corners;
+        let corners = padding_box(shifted(drawing.rectangle, by), paint, scale).corners;
         (corners != Corners::default()).then_some((drawing.node, corners))
     };
     let corners: QuickMap<u32, Corners> = match clippers {
@@ -537,6 +547,9 @@ pub(crate) fn lower_some(
     // The translucent nodes around what is drawn now, the outermost first, each with its fade.
     let mut open: Vec<(u32, usize)> = vec![];
     for drawing in list {
+        if skip_host && host_drawn(drawing) {
+            continue;
+        }
         let mut around: Vec<_> =
             std::iter::successors(drawing.faded.as_deref(), |faded| faded.around.as_deref())
                 .collect();
@@ -572,7 +585,7 @@ pub(crate) fn lower_some(
             continue;
         }
         let before = (out.len(), lacks.len());
-        let look = (pictures, vectors, scheme, scale);
+        let look = (pictures, vectors, scheme, scale, by, skip_host);
         if let Err(what) = draw(drawing, look, group as u32, &mut out, &mut lacks) {
             out.truncate(before.0);
             lacks.truncate(before.1);
@@ -597,10 +610,28 @@ pub(crate) fn lower_some(
     (page, refused)
 }
 
+fn shifted((x, y, w, h): exact_painted::Frame, by: [f32; 2]) -> exact_painted::Frame {
+    (x + by[0], y + by[1], w, h)
+}
+
+fn host_drawn(drawing: &Drawing) -> bool {
+    let own_view = drawing
+        .unread
+        .is_some_and(|what| exact_painted::VIEWS.contains(&what));
+    drawing.drawn_by_role.is_some() || own_view
+}
+
 /// Adds what one node draws in a group, or says what of it this renderer does not draw.
 fn draw(
     drawing: &Drawing,
-    (pictures, vectors, scheme, scale): (&Pictures, &Vectors, Scheme, f32),
+    (pictures, vectors, scheme, scale, by, skip_host): (
+        &Pictures,
+        &Vectors,
+        Scheme,
+        f32,
+        [f32; 2],
+        bool,
+    ),
     group: u32,
     out: &mut Vec<Item>,
     lacks: &mut Vec<Lack>,
@@ -624,10 +655,13 @@ fn draw(
         within: _,
         faded: _,
     } = drawing;
+    let rectangle = shifted(*rectangle, by);
     if let Some(control) = drawn_by_role {
         return Err(format!("a control ({:?})", control.role));
     }
-    if let Some(what) = unread {
+    if let Some(what) = unread
+        && !(skip_host && *what == exact_painted::SHADOW)
+    {
         return Err((*what).into());
     }
     if *clip == Clip::Unspecified {
@@ -637,11 +671,11 @@ fn draw(
         let paint = &paint.unwrap_or_default();
         let decor = decor.as_deref();
         fills(
-            *rectangle, paint, *patterns, decor, scheme, scale, group, out,
+            rectangle, paint, *patterns, decor, scheme, scale, group, out,
         )?;
     }
     if let Some(figure) = figure {
-        let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
+        let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
         match &**figure {
             Figure::Picture(picture) => {
                 if pictures.find(&picture.source).is_none() {

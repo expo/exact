@@ -5,6 +5,7 @@
 mod interactive_tests;
 mod ios;
 mod server;
+mod sharing;
 mod terminal;
 pub(super) mod watch;
 
@@ -28,6 +29,7 @@ use std::{
 };
 
 use server::DevServer;
+use sharing::Sharing;
 use terminal::TerminalGuard;
 use watch::{InputWatch, SourceTarget};
 
@@ -46,6 +48,10 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let host = request.host;
+    let sharing = match Sharing::new(request) {
+        Ok(sharing) => sharing,
+        Err(why) => return Outcome::refused(vec![refused(why, None)]),
+    };
     let preview = request.string("preview");
     if preview.is_some() && host != Some("macos") {
         return Outcome::refused(vec![refused(
@@ -85,6 +91,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let mut ios = IosRunner::new(app.clone());
+    ios.sharing = Some(sharing);
     let mut ios_host = None;
     if host == Some("ios") {
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
@@ -204,6 +211,12 @@ pub fn run(request: &Request) -> Outcome {
                             report_ios_error(request, err);
                         }
                     }
+                    b'a' => {
+                        let sharing = ios.sharing.as_mut().expect("set above");
+                        if let Err(err) = sharing.toggle_input() {
+                            eprintln!("exact dev (agent input): {err}");
+                        }
+                    }
                     b'l' => {
                         if let Err(err) = ios.toggle_logs() {
                             eprintln!("exact dev (logs): {err}");
@@ -216,7 +229,10 @@ pub fn run(request: &Request) -> Outcome {
                 Err(_) => break,
             }
         } else {
-            thread::sleep(interval.min(Duration::from_millis(200)));
+            let wait = interval.saturating_sub(last_poll.elapsed());
+            if !wait.is_zero() {
+                thread::sleep(wait.min(Duration::from_millis(200)));
+            }
         }
 
         if manual || last_poll.elapsed() >= interval {
@@ -245,7 +261,10 @@ pub fn run(request: &Request) -> Outcome {
                 }
                 scan = Instant::now();
             });
-            interval = poll_interval(macos.active, scan.elapsed());
+            interval = poll_interval(
+                macos.active || (server.is_some() && app_code::file(&app).is_some()),
+                scan.elapsed(),
+            );
         }
     }
 
@@ -464,12 +483,21 @@ fn resolve_simulator(
     Ok(chosen.map(|sim| (sim, true)))
 }
 
+fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
+    dir.as_ref().map(|dir| dir.path().join("edit"))
+}
+
 struct IosRunner {
     app: PathBuf,
     run_root: PathBuf,
     generation: u64,
     current: Option<Publication>,
-    edits: Option<tempfile::TempDir>,
+    /// Where the running app listens, for a host with a listener.
+    listener: Option<tempfile::TempDir>,
+    /// Whether that app takes a save in place.
+    accepts_edits: bool,
+    /// How the app's session reaches the running app.
+    sharing: Option<Sharing>,
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
@@ -492,7 +520,9 @@ impl IosRunner {
             run_root,
             generation: 0,
             current: None,
-            edits: None,
+            listener: None,
+            accepts_edits: false,
+            sharing: None,
             modules: ios::Modules::default(),
             watch: interactive::WatchApp::default(),
             current_dir: None,
@@ -610,12 +640,16 @@ impl IosRunner {
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
+            // `exact close ios` can have let the app go.
+            if let Some(sharing) = self.sharing.as_mut().filter(|_| !saving) {
+                sharing.opened(listener_socket(&self.listener));
+            }
             return Ok(());
         }
-        if let Some(pid) = open.filter(|_| saving) {
-            if let (Some(edits), Some(current)) = (&self.edits, &self.current) {
+        if let Some(pid) = open.filter(|_| saving && self.accepts_edits) {
+            if let (Some(listener), Some(current)) = (&self.listener, &self.current) {
                 let result = ios::publish(
-                    edits.path(),
+                    listener.path(),
                     ios::bundle(current),
                     publication.as_ref().and_then(ios::bundle),
                     &mut self.running,
@@ -636,7 +670,7 @@ impl IosRunner {
             }
         }
         let (url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-        let edits = (cfg!(unix) && publication.is_some() && accepts_edits)
+        let listener = (cfg!(unix) && publication.is_some())
             .then(|| {
                 let mut builder = tempfile::Builder::new();
                 #[cfg(unix)]
@@ -647,11 +681,12 @@ impl IosRunner {
                 builder.prefix("exact-edit-").tempdir_in("/tmp")
             })
             .transpose()?;
-        let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
+        let socket = listener_socket(&listener);
         interactive::boot_and_raise(&sim)?;
         let pid =
             interactive::launch_with_edits(&sim, &bundle, &identifier, &url, socket.as_deref())?;
-        self.edits = edits;
+        self.listener = listener;
+        self.accepts_edits = accepts_edits;
 
         // Swap the live publication only after stamp, install, and launch succeed so the
         // previous generation stays locked until replaced and no directory deadlock occurs.
@@ -666,6 +701,9 @@ impl IosRunner {
             self.restart_logs()?;
         }
         eprintln!("{}", running_ios(&identifier, &sim, pid));
+        if let Some(sharing) = &mut self.sharing {
+            sharing.opened(socket);
+        }
         self.follow_watch(&sim, &bundle);
         Ok(())
     }
@@ -1272,7 +1310,7 @@ fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
 }
 
 fn print_keybar() {
-    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · l logs · ? keys · q quit");
+    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input · l logs · ? keys · q quit");
 }
 
 fn simulator_json(sim: &HumanSimulator) -> Value {

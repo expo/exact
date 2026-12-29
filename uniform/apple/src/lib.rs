@@ -10,6 +10,7 @@ pub mod layers;
 mod view;
 
 use encoded::Encoded;
+pub use encoded::Lease;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
 use exact_uniform::Scheme;
@@ -148,9 +149,7 @@ pub unsafe extern "C" fn exact_uniform_carry(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_part(view: *mut c_void, top: u32, layer: *mut c_void) {
-    if let Err(why) = unsafe { held(view).part(top, given(layer)) } {
-        eprintln!("The uniform renderer cannot draw here: {why}");
-    }
+    unsafe { held(view).part(top, given(layer)) };
 }
 
 #[unsafe(no_mangle)]

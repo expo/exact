@@ -1,0 +1,7 @@
+check = "cargo test -p exact-library-build"
+builds = "A test compiles an app.rs for WebAssembly in a folder of its own."
+exclusive = ["build-directory"]
+gate = false
+package = "exact-library-build"
+paths = ["app-library/abi", "app-library/sdk"]
+reason = "The build finds the sources that app.rs names, and compiles it for a host with the compiler's own errors (LLP 1279 D2, D5)."

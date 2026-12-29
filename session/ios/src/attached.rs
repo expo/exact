@@ -1,0 +1,96 @@
+//! An app that `exact dev ios` opened, read at its development listener.
+use super::{read_answer, send_line};
+use exact_diag::{ids, Applicability, Fix};
+use exact_session_host::{About, Answer, Answered, Diagnostic, Host, Record, Revisions};
+use std::{
+    io::{BufReader, ErrorKind},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const BOUND: Duration = Duration::from_secs(10);
+
+pub struct Attached {
+    about: About,
+    socket: Option<PathBuf>,
+    at: Revisions,
+}
+
+fn refused(message: &str) -> Box<Diagnostic> {
+    let fix = Fix::command(
+        "Read about the app that exact dev opened",
+        Applicability::None,
+        ["exact", "help", "dev"],
+    );
+    let d = Diagnostic::new(ids::SESSION_REFUSED, message);
+    Box::new(d.fix(fix))
+}
+
+impl Attached {
+    pub fn new(socket: Option<&Path>) -> Self {
+        Self {
+            about: About {
+                host: "ios".into(),
+                design: String::new(),
+                platform: Some("ios".into()),
+                refuses: vec![],
+            },
+            socket: socket.map(Path::to_path_buf),
+            at: Revisions::default(),
+        }
+    }
+
+    /// The listener opens its socket after the first screen, so a missing one can still come.
+    fn connect(&self) -> Result<UnixStream, Box<Diagnostic>> {
+        let socket = self.socket.as_deref().ok_or_else(|| {
+            refused("`exact dev ios` opened a build of this app that has no listener, so no command can read it.")
+        })?;
+        let until = Instant::now() + BOUND;
+        loop {
+            match UnixStream::connect(socket) {
+                Ok(stream) => return Ok(stream),
+                Err(e) if e.kind() == ErrorKind::NotFound && Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => {
+                    return Err(refused(
+                        "The app that `exact dev ios` opened is not running. Press i in that terminal to open it again.",
+                    ))
+                }
+            }
+        }
+    }
+
+    /// A record takes a connection of its own, so that a save can reach the app between two.
+    fn exchange(&mut self, record: &Record) -> Result<Answered, Box<Diagnostic>> {
+        let wire = serde_json::to_value(record).map_err(|e| refused(&e.to_string()))?;
+        let stream = self.connect()?;
+        let line = (stream.set_read_timeout(Some(BOUND)))
+            .and_then(|()| stream.set_write_timeout(Some(BOUND)))
+            .and_then(|()| send_line(&mut BufReader::new(stream), &wire));
+        let line = line.map_err(|_| {
+            refused("The app that `exact dev ios` opened did not answer. Bring it to the front of the Simulator. Read the screen before you repeat an input.")
+        })?;
+        let value = serde_json::from_slice(&line).map_err(|e| refused(&e.to_string()))?;
+        read_answer(&mut self.at, &wire, value)
+    }
+}
+
+impl Host for Attached {
+    fn about(&self) -> &About {
+        &self.about
+    }
+
+    fn send(&mut self, record: Record) -> Answer {
+        // The app belongs to the person, so closing this host leaves it open.
+        let result = match record {
+            Record::Close => Ok(Answered::Closed),
+            record => self.exchange(&record),
+        };
+        Answer {
+            at: self.at,
+            result,
+        }
+    }
+}
