@@ -8,7 +8,8 @@ use std::process::Command;
 
 const ADAPTER: &str = concat!(
     include_str!("../swift/NotificationPath.swift"),
-    include_str!("../swift/ExactNotifications.swift")
+    include_str!("../swift/ExactNotifications.swift"),
+    include_str!("../swift/NotificationActions.swift")
 );
 
 const PROBE: &str = r#"
@@ -21,7 +22,12 @@ final class Center: ExactNotificationCenter, NotificationCategories, @unchecked 
   var category = ""
   var categories = Set<UNNotificationCategory>()
   var writes = 0
-  func notificationCategories() async -> Set<UNNotificationCategory> { categories }
+  let lock = NSLock()
+  var reading: (@Sendable () async -> Void)?
+  func notificationCategories() async -> Set<UNNotificationCategory> {
+    await reading?()
+    return categories
+  }
   func setNotificationCategories(_ value: Set<UNNotificationCategory>) {
     writes += 1
     categories = value
@@ -38,9 +44,11 @@ final class Center: ExactNotificationCenter, NotificationCategories, @unchecked 
     return permitted
   }
   func add(_ request: UNNotificationRequest) async throws {
-    destination = request.content.userInfo["exact.tapUrl"] as? String
-    category = request.content.categoryIdentifier
-    bodies.append(request.content.body)
+    lock.withLock {
+      destination = request.content.userInfo["exact.tapUrl"] as? String
+      category = request.content.categoryIdentifier
+      bodies.append(request.content.body)
+    }
   }
   func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
   func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {}
@@ -113,7 +121,7 @@ struct Probe {
     } catch { fatalError("unexpected refusal") }
 
     let approve = NotificationAction(action: "approve", title: "Approve", foreground: false)
-    func answer(_ title: String, submit: String = "Send") -> NotificationAction {
+    func answer(_ title: String, submit: String? = "Send") -> NotificationAction {
       NotificationAction(
         action: "reply", title: title, destructive: true, authenticationRequired: true,
         placeholder: "Where did you find it?", textInputButtonTitle: submit)
@@ -122,24 +130,37 @@ struct Probe {
       let reminder = ExactLocalReminder(id: "visitor", title: "Visitor", body: "")
       try await session.scheduleLocal(reminder, actions: actions, context: call)
     }
-    do {
-      let later = ExactLocalReminder(id: "waiting", title: "Later", body: "", time: .daily(hour: 8, minute: 0))
-      try await session.scheduleLocal(later, actions: [approve], context: call)
-      fatalError("a scheduled action could outlive its handler")
-    } catch ModuleCallError.invalidArgument {
-      precondition(center.writes == 0)
-    } catch { fatalError("unexpected refusal") }
+    let plain = ExactNotificationsSession(
+      sessionId: 8, generation: 1, allowedSchemes: [], allowedHosts: [], center: center)
+    let second = CallContext(
+      sessionId: 8, generation: 1, owner: 0, requestId: 2, origin: .userGesture,
+      userActivation: true, foreground: true)
+    for time: ExactReminderTime? in [nil, .at(Date().addingTimeInterval(60)), .daily(hour: 8, minute: 0)] {
+      let reminder = ExactLocalReminder(id: "waiting", title: "Later", body: "", time: time)
+      let (owner, context) = time == nil ? (plain, second) : (session, call)
+      do {
+        try await owner.scheduleLocal(reminder, actions: [approve], context: context)
+        fatalError("action without a lasting handler")
+      } catch ModuleCallError.invalidArgument {
+        precondition(center.writes == 0)
+      } catch { fatalError("unexpected refusal") }
+    }
+    await plain.destroy().value
     let other = UNNotificationCategory(
       identifier: "other", actions: [], intentIdentifiers: [], options: [])
     center.categories.insert(other)
     for invalid in [
       [NotificationAction(action: "no", title: "No", textInputButtonTitle: "Send")],
       [approve, approve],
+      [answer("Reply", submit: "")],
+      [answer(" ")],
     ] {
+      let before = router.claims
       do {
         try await post(invalid)
         fatalError("accepted invalid actions")
       } catch ModuleCallError.invalidArgument {
+        precondition(router.claims == before, "invalid actions claimed an identifier")
         precondition(center.categories == [other] && center.bodies == ["Chapter 3"])
       } catch { fatalError("unexpected refusal") }
     }
@@ -162,6 +183,50 @@ struct Probe {
     precondition(router.deliverTap(identifier: key, actionId: "reply", userInfo: [:], reply: "Gate"))
     let pair = taps.lock.withLock { taps.taps.suffix(2) }
     precondition(pair.map(\.actionId) == ["approve", "reply"] && pair.last?.reply == "Gate")
+
+    try! await post([answer("Reply", submit: nil)])
+    let fallback = center.category
+    let button = center.categories.first { $0.identifier == fallback }!.actions[0]
+    precondition(
+      (button as! UNTextInputNotificationAction).textInputButtonTitle == "Reply",
+      "missing submit fallback")
+    try! await post([answer("Reply", submit: nil)])
+    precondition(center.category == fallback && center.writes == 4)
+    try! await post([answer("Answer", submit: nil)])
+    precondition(center.category != fallback && center.writes == 5)
+
+    let peer = ExactNotificationsSession(
+      sessionId: 8, generation: 1, allowedSchemes: [], allowedHosts: [], center: center,
+      onTap: { _ in })
+    let started = AsyncStream<Void>.makeStream()
+    let resume = AsyncStream<Void>.makeStream()
+    center.reading = {
+      guard case .enqueued = started.continuation.yield() else {
+        fatalError("overlapping category reads")
+      }
+      started.continuation.finish()
+      for await _ in resume.stream { break }
+    }
+    let firstPost = Task { try await post([approve]) }
+    for await _ in started.stream {}
+    let reminder = ExactLocalReminder(id: "peer", title: "Peer", body: "", time: .daily(hour: 8, minute: 0))
+    try! await peer.scheduleLocal(reminder, actions: [], context: second)
+    precondition(center.category.isEmpty && center.writes == 5)
+    let peerPost = Task {
+      try await peer.scheduleLocal(
+        ExactLocalReminder(id: "peer", title: "Peer", body: ""), actions: [answer("Peer")], context: second)
+    }
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !router.hasWaitingPost(for: session.categoryLock) {
+      precondition(ContinuousClock.now < deadline, "category update never queued")
+      try! await Task.sleep(for: .milliseconds(10))
+    }
+    center.reading = nil
+    resume.continuation.finish()
+    try! await firstPost.value
+    try! await peerPost.value
+    precondition(center.categories.count == 8 && center.writes == 7)
+    await peer.destroy().value
 
     // The last session out restores the prior delegate; its taps stop.
     await session.destroy().value
@@ -194,7 +259,10 @@ fn run(dir: &Path, args: &[&str]) -> Result<(), String> {
 /// Compiles `adapter` with the generated interface and the runtime, runs the probe, and
 /// returns its failure report.
 fn run_probe(adapter: &str, tag: &str) -> Result<(), String> {
-    run_slice_probe("local", adapter, PROBE, tag)
+    let probe_adapter = format!(
+        "{adapter}\nextension ExactNotificationsCenterRouter {{\n  var claims: UInt64 {{ lock.withLock {{ nextCall }} }}\n}}"
+    );
+    run_slice_probe("local", &probe_adapter, PROBE, tag)
 }
 
 pub(super) fn local_adapter(source: &str) -> String {
@@ -273,6 +341,30 @@ fn run_slice_probe(slice: &str, adapter: &str, probe: &str, tag: &str) -> Result
 #[ignore = "hourly: compiles ExactNotifications.swift with swiftc"]
 fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
     assert_eq!(run_probe(ADAPTER, "real"), Ok(()));
+
+    for (tag, original, replacement, expected) in [
+        (
+            "fallback",
+            "textInputButtonTitle ?? title",
+            r#"textInputButtonTitle ?? "Send""#,
+            "missing submit fallback",
+        ),
+        (
+            "concurrent",
+            "try await acquire(categoryLock, request: request, call: call, context: context)",
+            "",
+            "overlapping category reads",
+        ),
+        (
+            "unhandled",
+            "guard reminder.time == nil, hasTapHandler else",
+            "guard reminder.time == nil else",
+            "action without a lasting handler",
+        ),
+    ] {
+        let error = run_probe(&ADAPTER.replace(original, replacement), tag).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
 
     let coupled = ADAPTER.replace(
         "textInputButtonTitle: textInputButtonTitle ?? title",
