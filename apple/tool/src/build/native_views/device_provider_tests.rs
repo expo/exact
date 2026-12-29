@@ -1445,3 +1445,34 @@ fn documents_open_text_in_place_on_both_apple_hosts() {
         &provider,
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_icon_reports_a_fixed_icon_on_macos() {
+    let app = root().join("modules/packages/app-icon/tests/settings");
+    let pkg = packages_for(&app, "macos");
+    compile("macos", &pkg);
+    let source = fs::read_to_string(&pkg.providers[0].sources[0])
+        .unwrap()
+        .replace("import ExactAppModules", "")
+        .replace("import ExactModules", "");
+    let (types, _) = include_str!("../../../tests/AppIconTest.swift")
+        .split_once("@MainActor final class Bundle")
+        .unwrap();
+    let test = r#"
+@main struct Test {
+  @MainActor static func main() async throws {
+    let module = ExactAppIconModule()
+    let state = try await module.appIcon(context: CallContext(), args: .init())
+    precondition(!state.available && state.icon == nil && state.icons.isEmpty)
+    do {
+      _ = try await module.setAppIcon(context: CallContext(), args: .init(icon: "paper"))
+      fatalError("Changed a fixed icon")
+    } catch ModuleCallError.declaredRefusal(let reason) {
+      precondition(!reason.isEmpty)
+    }
+  }
+}
+"#;
+    run_provider(&format!("{types}{test}"), &source);
+}

@@ -39,6 +39,10 @@ impl Sources {
             _ => None,
         })?;
         for schema in standard {
+            if schema.package_id == local::app_icon::PACKAGE_ID {
+                out.stage.app_icon(&schema, "exact_linux::providers")?;
+                continue;
+            }
             use local::clipboard::{WRITE_HTML, WRITE_IMAGE, WRITE_URL};
             let calls = |name| schema.operations.iter().any(|op| op.name == name);
             out.image |= calls(WRITE_IMAGE);
@@ -149,6 +153,7 @@ impl Sources {
         let mut views = String::new();
         let reminders = self.stage.files.contains_key(REMINDERS);
         // The release lists its packages by name, and `@exact/` comes before `local/`.
+        self.stage.link_icon(&mut main, &mut packages);
         if self.stage.files.contains_key(READER) {
             packages.push_str(
                 "exact_linux::providers::Package::clipboard_reader(include_bytes!(\"clipboard.json\"))?,\n",
@@ -811,4 +816,14 @@ pub(super) fn link(
         }
     })?;
     fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))
+}
+
+#[test]
+fn app_icon_uses_the_desktop_provider() {
+    let root = contract::root::sdk_root().join("modules/packages/app-icon/tests/settings");
+    let (app, plan, _) = super::compile(&root, false, None).unwrap();
+    let (mut sources, _) = Sources::verified(&root, &plan, &app).unwrap();
+    sources.main(b"");
+    let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+    assert!(main.contains("fixed_icon::package("));
 }

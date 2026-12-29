@@ -452,12 +452,12 @@ fn the_package_of_another_arm_is_still_listed() {
 fn a_check_without_a_host_blames_only_the_hosts_that_run_the_call() {
     let ios = "    if page.platform == \"ios\":\n      setAppBadge(count=left)";
     let app = counted(ios, "");
-    // The web refuses these icons for a reason of their own.
+    // tvOS refuses these icons for a reason of their own.
     rewrite(&app, |manifest| {
         manifest["alternate_icons"] =
             json!([{"name": "Night", "icons": [{"src": "assets/night.png"}]}]);
     });
-    assert!(!refusals(&app, Some("web")).is_empty());
+    assert!(!refusals(&app, Some("tvos")).is_empty());
     assert_eq!(refusals(&app, None), []);
 
     let body = "    if page.platform == \"ios\" || page.platform == \"windows\":\n      setAppBadge(count=left)";

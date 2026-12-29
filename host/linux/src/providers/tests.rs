@@ -1153,3 +1153,63 @@ fn a_windows_image_copy_reaches_the_package_worker() {
     );
     assert_eq!(received.recv_timeout(LIMIT).unwrap(), path);
 }
+
+#[test]
+fn app_icon_answers_on_both_desktops_and_refuses_a_change() {
+    mod fixed {
+        use crate::providers as host;
+        include!("../../../../modules/packages/app-icon/src/desktop.rs");
+    }
+    let root = contract::root::checkout().join("modules/packages/app-icon/tests/settings");
+    for target in [Target::Linux, Target::Windows] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&root.join("app.contract"), target.as_str())
+                .unwrap()
+        else {
+            panic!()
+        };
+        let id = local::provider_ids(&plan).next().unwrap();
+        let schema = local::app_icon::desktop_provider(&plan, id).unwrap();
+        let package = fixed::package(&serde_json::to_vec(&schema).unwrap()).unwrap();
+        let mut calls =
+            Services::start(&plan, vec![package], Default::default(), None, target).unwrap();
+        calls.foreground.set(true);
+        let mail = Arc::new(Mailbox::default());
+        let (tx, rx) = mpsc::channel();
+        mail.wake_with(Box::new(move || {
+            let _ = tx.send(());
+        }));
+        let mut call = |key, operation, args: &[Value]| {
+            let mut answer = Answer::to(key, mail.clone());
+            answer.activated = key == 2;
+            let source = calls
+                .gate
+                .exports
+                .iter()
+                .find(|(_, e)| e.operation == operation)
+                .unwrap()
+                .0
+                .clone();
+            calls.call(&source, args, answer);
+            rx.recv_timeout(LIMIT).unwrap();
+            let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+                panic!()
+            };
+            result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+        };
+        let read = call(1, "appIcon", &[]).unwrap();
+        assert_eq!(
+            read,
+            Value::record(vec![
+                Value::Bool(false),
+                Value::Option(None),
+                Value::list(vec![])
+            ])
+        );
+        let change = Value::record(vec![Value::Option(None)]);
+        assert!(call(2, "setAppIcon", &[change])
+            .unwrap_err()
+            .message
+            .contains("unavailable"));
+    }
+}

@@ -258,3 +258,15 @@ fn passkeys_link_only_the_requested_operations() {
         );
     }
 }
+
+#[test]
+fn app_icon_publishes_both_calls() {
+    let root = contract::root::sdk_root().join("modules/packages/app-icon/tests/settings");
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("out");
+    let html = crate::tests::publish(&root, &out);
+    assert!(addressed(&out, "exact-pkg/app-icon/*/app-icon.mjs").is_some());
+    for name in ["appIcon", "setAppIcon"] {
+        assert!(html.contains(name), "{name}");
+    }
+}

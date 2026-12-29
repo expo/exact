@@ -64,8 +64,8 @@ a host that cannot link these providers.
   can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
   [`@exact/dictionary`](#exactdictionary).
-- Standalone Android apps without collections can use
-  [`@exact/app-icon`](#exactapp-icon).
+- Standalone iOS and Android apps without collections can change their icon
+  with [`@exact/app-icon`](#exactapp-icon).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`, and read `pushEvents`.
@@ -84,7 +84,7 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, Contract cannot call any standard package.
+On **Windows**, `appIcon()` reports that the app keeps its original icon.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -103,7 +103,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
-| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
@@ -336,8 +336,11 @@ Each row includes the grants of the part of the package it belongs to.
 ### `@exact/app-icon`
 
 Let a person choose the app's icon on iOS or Android. Use a standalone app
-without collections. Build iOS alternate icons with Xcode. `exact check`
-refuses the package on every other host.
+without collections. Build iOS alternate icons with Xcode. On macOS,
+Linux, Windows and the web, `appIcon()` returns `available = false`, `icon = none`
+and an empty `icons` list. Hide the choices with `if now.available` as below.
+On these hosts `setAppIcon` fails because the icon is fixed. tvOS refuses
+the package.
 
 List the icons in `app.json`. Each needs a PNG:
 
@@ -375,7 +378,7 @@ component Settings:
 ```
 
 `AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
-`none` for the app's own icon, and `icons` has the names from `app.json`.
+`none` for the app's own icon, and on iOS and Android `icons` has the names from `app.json`.
 Without `alternate_icons`, `available` is `false` unless iOS still has a retired
 icon selected. In that case the person can restore the original.
 

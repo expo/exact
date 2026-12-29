@@ -132,3 +132,14 @@ fn an_alternate_icon_for_android_needs_a_name_of_its_own_and_a_png() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn one_icon_setting_checks_on_mobile_desktop_and_web() {
+    let dir = app("portable");
+    for host in ["macos", "linux", "windows", "web", "ios", "android"] {
+        if let Err(errors) = contract::preflight(&dir, Some(host)) {
+            panic!("{host}: {errors:?}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
