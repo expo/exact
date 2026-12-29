@@ -398,7 +398,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "tray")]
     let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
     #[cfg(feature = "resident")]
-    let hidden = resident::starts_hidden(&app);
+    let launcher_hidden = resident::starts_hidden(&app);
+    #[cfg(feature = "resident")]
+    let hidden = launcher_hidden;
+    #[cfg(feature = "login-item")]
+    let hidden = hidden || (app.program.tray.is_some() && crate::launched_at_login());
     #[cfg(not(feature = "resident"))]
     let hidden = false;
     #[cfg(feature = "shell")]
@@ -524,8 +528,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     });
     #[cfg(feature = "resident")]
     if hidden {
-        // Consume the launcher's show command before a second start can reach the port.
-        ShowWindow(hwnd, SW_HIDE);
+        // Consume SW_HIDE before a second start can reach the port. At login a
+        // different startup command could make the first ShowWindow show the window.
+        if launcher_hidden {
+            ShowWindow(hwnd, SW_HIDE);
+        }
         port.targets.look.kept.hide(maximized);
     }
     SetLastError(0);

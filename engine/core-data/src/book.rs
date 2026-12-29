@@ -481,11 +481,16 @@ book! {
     }
 
     #[cfg(not(exact_core_no_std))]
-    fn enable_accounts(&mut self) -> String {
-        let acc = self
-            .account
-            .get_or_insert_with(|| Box::new(AccountState::fresh()));
-        acc.seal.clone()
+    fn enable_accounts(&mut self, activity: bool) -> String {
+        // A partition owns its cache. An activity reopens on every login change.
+        if let Some(acc) = self.account.as_deref_mut() {
+            if acc.activity {
+                *acc = AccountState::fresh(true);
+            }
+            return acc.seal.clone();
+        }
+        let account = self.account.insert(Box::new(AccountState::fresh(activity)));
+        account.seal.clone()
     }
 
     #[cfg(not(exact_core_no_std))]
@@ -496,10 +501,8 @@ book! {
     #[cfg(not(exact_core_no_std))]
     fn note_account_answer(&mut self, resource: usize, value: &Value) {
         if let Some(acc) = self.account.as_deref_mut() {
-            if self
-                .resources
-                .get(resource)
-                .is_some_and(|r| r.sample.get() == SampleKind::Account)
+            if !acc.activity
+                && self.resources.get(resource).is_some_and(|r| r.sample.get() == SampleKind::Account)
             {
                 acc.cached = Some(value.clone());
             }

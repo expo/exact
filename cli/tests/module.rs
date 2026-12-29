@@ -1082,7 +1082,10 @@ component App:
   action readValue:
     send answer = read()
   view:
-    button "Read" press=readValue
+    column:
+      button "Read" press=readValue
+      if failed(answer):
+        text "Could not read" testId="failure"
 "#,
     )
     .unwrap();

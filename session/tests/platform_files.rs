@@ -27,7 +27,7 @@ struct Page {
 }
 
 impl Page {
-    fn site(&self, id: &str) -> (String, Site) {
+    fn plan(&self) -> (exact_plan::Plan, contract::SourceMap) {
         let entry = self.app.join("app.contract");
         let compiled = contract::CompileSession::new()
             .compile_path_ported_for_target(&entry, self.target)
@@ -35,6 +35,11 @@ impl Page {
         let contract::PortCompiled::Ordinary(plan, map) = compiled else {
             panic!("expected an ordinary plan");
         };
+        (plan, map)
+    }
+
+    fn site(&self, id: &str) -> (String, Site) {
+        let (plan, map) = self.plan();
         let bytes = plan.encode();
         let table = map.development_table(&bytes, &self.app).unwrap();
         let table = contract::SourceMap::read_development_table(&table, &bytes).unwrap();
@@ -99,6 +104,11 @@ impl Host for Page {
                 Answered::Mounted(vec![])
             }
             Record::SetToken { .. } => Answered::TokenSet(Applied::Kept),
+            Record::State(read) => {
+                let schema = exact_plan_observe::state_schema(&self.plan().0).unwrap();
+                let values = read.paths.iter().map(|_| "true".into()).collect();
+                Answered::State(read.check_schema(&schema).map(|()| values))
+            }
             other => panic!("the test asks nothing else: {other:?}"),
         };
         Answer {
@@ -274,6 +284,40 @@ fn a_host_inspects_and_edits_the_file_its_target_selects() {
     exact(app, &["close"]);
 }
 
+/// A page refuses a wait compiled with another state schema, and a platform's file can declare
+/// state of its own.
+#[test]
+fn a_state_wait_reads_the_files_of_its_host() {
+    let scratch = Scratch::new("platform-state-wait");
+    let app = &scratch.0;
+    let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
+    let own = |name: &str| {
+        SHARED.replace(
+            "  view\n",
+            &format!("  state {name} = 1\n  view\n    text `${{{name}}}`\n"),
+        )
+    };
+    write(
+        "app.contract",
+        &APP.replace("  view\n", "  state ready = true\n  view\n"),
+    );
+    write("sections.contract", SHARED);
+    write("sections.ios.contract", &own("taps"));
+    write("sections.web.contract", &own("clicks"));
+    let dir = exact_session::default_dir(app).unwrap();
+    let source = app.clone();
+    let started =
+        exact_session::start_with(&dir, move || exact_session::core_engine(&source), hosts());
+    assert!(matches!(started, Ok(exact_session::Started::New(_))));
+    for host in ["ios", "web"] {
+        exact(app, &["open", host, "/"]);
+        let words = ["wait", host, "--state", "ready", "--within", "0"];
+        let held = exact(app, &words)["result"]["held"].clone();
+        assert_eq!(held, "`ready` = true", "{host}");
+    }
+    exact(app, &["close"]);
+}
+
 /// The plan of a session without a host names the web, but reads the shared files.
 #[test]
 fn a_session_without_a_host_keeps_the_shared_file_through_edits() {
@@ -311,5 +355,73 @@ fn a_session_without_a_host_keeps_the_shared_file_through_edits() {
     token("#445566");
     let place = exact(app, &["inspect", "picker"])["result"]["place"]["file"].clone();
     assert_eq!(place, "sections.contract");
+    exact(app, &["close"]);
+}
+
+/// An edit and a replay keep the text of each file that the session wrote.
+#[test]
+fn a_session_without_a_host_edits_and_replays_every_file() {
+    let scratch = Scratch::new("hostless-files");
+    let app = &scratch.0;
+    let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
+    let read = |name: &str| std::fs::read_to_string(app.join(name)).unwrap();
+    let entry = APP.replace(
+        "      Sections()\n",
+        "      text \"Top\" testId=\"top\" padding=1\n      Sections()\n",
+    );
+    write("app.contract", &entry);
+    write("sections.contract", SHARED);
+    write("sections.web.contract", IOS);
+    let dir = exact_session::default_dir(app).unwrap();
+    let carrying = exact_session::built_carrier();
+    let started = exact_session::start_app(&dir, app, Hosts::default(), carrying);
+    assert!(matches!(started, Ok(exact_session::Started::New(_))));
+    exact(app, &["open", "/"]);
+    let pad = |words: &[&str], value| {
+        let edit = ["--property", "padding", "--value", value];
+        exact(app, &[&["set-style"], words, &edit].concat())
+    };
+    let files = |top: &str, picker: &str| {
+        let padding = |value: &str| format!("padding={value}");
+        assert_eq!(
+            read("app.contract"),
+            entry.replace("padding=1", &padding(top))
+        );
+        assert_eq!(
+            read("sections.contract"),
+            SHARED.replace("padding=4", &padding(picker))
+        );
+    };
+    pad(&["top"], "2");
+    let edited = pad(&["picker"], "16");
+    assert_eq!(
+        edited["result"]["place"]["file"], "sections.contract",
+        "{edited}"
+    );
+    files("2", "16");
+    let kept = edited["result"]["checkpoint"].as_str().unwrap();
+    // The selection follows its declaration through an edit of the same file.
+    exact(app, &["select", "picker"]);
+    pad(&[], "7");
+    pad(&[], "128");
+    pad(&["top"], "3");
+    files("3", "128");
+    exact(app, &["reopen", kept]);
+    files("2", "16");
+    // A replay leaves every file alone when one has changed outside the session.
+    pad(&["picker"], "9");
+    let outside = format!("# kept\n{}", read("sections.contract"));
+    write("sections.contract", &outside);
+    let refused = support::exact(app, &["reopen", kept]).unwrap();
+    let message = refused["findings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("sections.contract changed outside"),
+        "{refused}"
+    );
+    assert_eq!(read("sections.contract"), outside);
+    assert_eq!(
+        read("app.contract"),
+        entry.replace("padding=1", "padding=2")
+    );
     exact(app, &["close"]);
 }

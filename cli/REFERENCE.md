@@ -1315,8 +1315,8 @@ Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, global-pointer, window-capture
+Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, login-item, window-capture
 Apple/Android storage
 Apple/Android/web audio, kv-storage, microphone, speech-synthesis
 iOS/Android/web midi
