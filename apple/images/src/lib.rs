@@ -110,6 +110,11 @@ impl Pending {
         input
     }
 
+    fn event(&self) -> &Event {
+        let (Self::Engine(input) | Self::Shown(_, _, input)) = self;
+        input.event()
+    }
+
     /// The field, with its generation, that a shown input edits.
     fn edited(&self) -> Option<(Node, u32)> {
         let (event, generation) = match self {
@@ -187,6 +192,9 @@ impl ImageSession {
         secure: bool,
         queued: &mut bool,
     ) -> bool {
+        if self.images.inner_revision(target.revision).is_some() {
+            retire_waiting_edit(&mut self.pending, &event, Pending::event);
+        }
         let input = self.images.shown_input(target, event, secure);
         let_or_return!(Some((revision, input)) = input => true);
         let result = self.enqueue_pending(
@@ -221,6 +229,7 @@ impl ImageSession {
     }
 
     fn post_pending(&mut self, event: Event, pending: impl FnOnce(ParkedInput) -> Pending) -> bool {
+        retire_waiting_edit(&mut self.pending, &event, Pending::event);
         let result = self.enqueue_pending(|engine| engine.post(event), pending);
         self.base.record(result)
     }

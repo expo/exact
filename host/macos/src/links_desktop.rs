@@ -636,7 +636,7 @@ struct MacShare {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);
-    swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.fades || selected.press_look => [if selected.archive_plan.box_transforms { exact_scene::LIST_MOTION_SWIFT } else { exact_scene::MOTION_SWIFT }]);
     swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
@@ -677,6 +677,10 @@ struct MacFades {
   @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32]) {}
 }
 "#);
+    swift_sources!(swift; selected.archive_plan.box_transforms => [
+        include_str!("../../../apple/transform/BoxList.swift"),
+        include_str!("../swift/BoxList.swift")
+    ]);
     swift_sources!(swift; selected.transform => [include_str!("../swift/Transform.swift")]
         else r#"
 extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }
@@ -849,7 +853,8 @@ struct MacVideoSeek {{
   vid.axHidden = snapshot.isAccessibilityHidden(id)
 "#, ready, report, r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
-    volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
+    volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1,
+    viewport: (snapshot.node(id)?.frame.size ?? .zero, SceneVideoView.displayScale(host.window)))
 "#, optional(selected.video_poster, r#"  let poster: ExactSceneImageSource? = snapshot.row(id, .imagesource)
   vid.showPoster(poster == nil ? "" : snapshot.sideText(id, .imagesource), kind: poster?.kind ?? 0,
     fit: row?.fit ?? 0, loader: macWindowImages(host).loader,
