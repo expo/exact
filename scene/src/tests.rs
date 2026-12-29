@@ -685,6 +685,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     scroll.easing = WireEasing::PiecewiseLinear(vec![(0., 0.), (0.5, 0.8), (1., 1.)]);
     let entries = vec![scroll; crate::motion::MAX_ANIMS];
     let mut binding = crate::motion::WireTimeline {
+        view: None,
         source: 3,
         consumer: 4,
         horizontal: true,
@@ -703,11 +704,21 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         let wire = crate::motion::encode_motion(&[], &[], Some(&moved)).unwrap();
         assert_eq!(decode_wire(&wire).unwrap().timeline, Some(moved));
     }
-    for (index, invalid) in [(15, 4), (16, 4), (27, 0)] {
+    for (index, invalid) in [(15, 8), (16, 255), (27, 0)] {
         let mut broken = encoded.clone();
         broken[index] = invalid;
         assert!(decode_wire(&broken).is_err(), "accepted byte {index}");
     }
+    binding.view = Some(crate::motion::WireViewSource {
+        name: 7,
+        horizontal: false,
+        percent_mask: 1,
+        inset: [10., -5.],
+    });
+    binding.percent_mask = 107;
+    let wire = crate::motion::encode_motion(&[], &[], Some(&binding)).unwrap();
+    assert_eq!(decode_wire(&wire).unwrap().timeline.as_ref(), Some(&binding));
+    assert!(decode_wire(&wire[..wire.len() - 1]).is_err());
     binding.range[1] = f32::NAN;
     assert!(crate::motion::encode_motion(&entries, &[], Some(&binding)).is_err());
     // Unknown entry flags (bit 2 = 0x04):

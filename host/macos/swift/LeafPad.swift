@@ -1,3 +1,5 @@
+private func hasHoverLook<T>(_: T, _: ExactSceneNode) -> Bool { false }
+
 func macSwipes(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   macosHasSwipes
     && exact_snapshot_row(snapshot.raw, SceneTable.gesture.rawValue, UInt64(id)) != nil
@@ -18,7 +20,7 @@ func macSwipes(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   _ view: NSView, _ snapshot: Snapshot, _ id: UInt32, _ node: ExactSceneNode
 ) {
   guard let leaf = view as? SceneIdentifiedView, !(leaf is SceneBoxView) else { return }
-  let hovers = node.flags & SceneFlag.nativeHover != 0
+  let hovers = node.flags & SceneFlag.nativeHover != 0 || hasHoverLook(snapshot, node)
   let pointer: ExactScenePointerTarget? = snapshot.row(id, .pointertarget)
   let transform: ExactSceneTransform? = snapshot.row(id, .transform)
   let listens = pointer.map { !leavesClicks(leaf, $0, snapshot.sideText(id, .pointertarget)) }

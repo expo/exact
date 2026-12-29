@@ -7,7 +7,7 @@ use exact_plan::bytecode::{
     instructions, page_derive, page_projection, stdlib_checks_string_extent, Instruction,
     PageProjection,
 };
-use exact_plan::{Code, Opcode, Stdlib};
+use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) type Pending = std::rc::Rc<std::cell::RefCell<VecDeque<u32>>>;
@@ -156,6 +156,20 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
 }
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
+    Ok(binding_inputs(plan, code, scope)?.values)
+}
+
+#[derive(PartialEq)]
+pub(crate) struct BindingInputs {
+    pub values: Vec<String>,
+    pub forwarded: bool,
+}
+
+pub(crate) fn binding_inputs(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
     let conditional = instructions(plan.code(code))
         .any(|i| i.is_ok_and(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone)));
@@ -163,6 +177,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
+    let mut forwarded = false;
     let mut pending = vec![(code, 0)];
     let mut seen = BTreeSet::new();
     while let Some((code, offset)) = pending.pop() {
@@ -225,6 +240,8 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                         pending.push((body, offset));
                         continue;
                     }
+                    forwarded |=
+                        plan.derives[id as usize].owner.is_some() && needs_frames(plan, body);
                     call(plan, id, scope)?
                 }
                 op => match request_input(plan, op, id) {
@@ -232,7 +249,11 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     None => continue,
                 },
             };
-            let collection = direct && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive);
+            let collection = direct
+                && matches!(
+                    i.op,
+                    Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadItem | Opcode::LoadBound
+                );
             inputs.insert(projected(&ops[at + 1..], value, collection));
         }
     }
@@ -240,7 +261,15 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
     }
-    Ok(inputs.into_iter().collect())
+    Ok(BindingInputs {
+        values: inputs.into_iter().collect(),
+        forwarded: forwarded
+            && !lexical
+            && scope.flat
+            && !scope.root_text
+            && scope.uses_route_frames(plan)
+            && !plan.facts.development,
+    })
 }
 
 // A refusing input stays at the body read. Its declared dependencies still
@@ -410,7 +439,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else if crate::routes::joined(plan) {
         let offset = owner.frame_offset(plan, 0);
         if owner.shift() != 0 && plan.facts.flat_view.get() {
-            owner.record_inherited_rows(plan);
+            owner.record_inherited_rows(plan, d.body);
         }
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         format!("items{slice}")
@@ -449,20 +478,22 @@ pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(),
     Ok(())
 }
 
-// A short predicate can cost less than comparing its enclosing list.
+// A short scalar expression can cost less than comparing its enclosing list.
 // An ordering can read two long strings unless one operand is numeric.
-fn row_predicate(body: &[u8]) -> bool {
+fn row_scalar(plan: &Plan, body: &[u8]) -> bool {
     use Opcode::*;
     let mut numeric = false;
-    instructions(body).enumerate().all(|(at, op)| {
-        let op = op.unwrap().op;
-        let cheap = match op {
-            LoadItem | LoadIndex | Field | Bool | Number | Not | BindLocal | LoadLocal
+    instructions(body).enumerate().all(|(at, i)| {
+        let i = i.unwrap();
+        let cheap = match i.op {
+            // A root slot has no instance to register or retire.
+            LoadSlot => plan.slots[i.args[0] as usize].owner.is_none(),
+            LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal | LoadLocal
             | DropLocal | Jump | JumpIfFalse | Return => true,
             Lt | Gt | Le | Ge => numeric,
             _ => false,
         };
-        numeric = matches!(op, Number | LoadIndex);
+        numeric = matches!(i.op, Number | LoadIndex);
         at < 64 && cheap
     })
 }
@@ -509,15 +540,18 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
         definition.push_if(joined && frames, "const v=items[0];");
-        let predicate = joined
-            && frames
+        let scalar = joined
+            && !thunk
             && !trivial_tx
             && !plan.facts.development
             && !plan.facts.test_hooks
-            && plan.type_(d.ty).kind == exact_plan::TypeKind::Bool
-            && row_predicate(plan.code(d.body));
-        if trivial_tx || predicate {
-            if predicate {
+            && matches!(
+                plan.type_(d.ty).kind,
+                TypeKind::Bool | TypeKind::String | TypeKind::Number
+            )
+            && row_scalar(plan, plan.code(d.body));
+        if trivial_tx || scalar {
+            if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);
             }
             definition.push_str(&format!("return {body};"));

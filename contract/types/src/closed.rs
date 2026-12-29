@@ -112,7 +112,18 @@ fn direct_use_targets(c: &Component) -> Vec<&str> {
 
 /// Check whether `c` is a strictly closed-interface component that can be checked once
 /// without syntactic expansion during `contract_types::check_with_sites`.
-fn is_closed_candidate(file: &File, c: &Component, ct: &ComponentTypes) -> bool {
+fn is_closed_candidate(
+    file: &File,
+    c: &Component,
+    ct: &ComponentTypes,
+    inline: impl Fn(&str) -> bool,
+) -> bool {
+    // A shared body can include a copy of a stateless leaf. A slot needs its
+    // caller's fill, and state and actions need their own frame.
+    let copy = inline(&c.name);
+    if copy && (c.slot || !c.states.is_empty() || !c.actions.is_empty()) {
+        return false;
+    }
     // Must not be a route component or have any ambient/host-lifted declarations.
     let own = c.resources.is_empty()
         && c.mutations.is_empty()
@@ -184,7 +195,9 @@ fn is_closed_candidate(file: &File, c: &Component, ct: &ComponentTypes) -> bool 
                 && CLOSED_BODY_TAGS.contains(&tag.as_str())
                 && attrs.iter().all(closed_attr_ok)
         }
-        Node::Use { .. } | Node::Children { .. } => true,
+        // Lowering preserves the yields of a body with a slot by keeping its calls.
+        Node::Use { name, .. } => !copy && !(c.slot && inline(name)),
+        Node::Children { .. } => !copy,
         Node::WithStyle { .. }
         | Node::MatchArms { .. }
         | Node::Empty(_)
@@ -365,20 +378,17 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
         return BTreeSet::new();
     }
 
+    let inline = |name: &str| !has_multi_slot && counts.get(name) == Some(&1);
     let page_roots = page_roots(file, types);
     let mut closed = BTreeSet::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        if page_roots.contains(c.name.as_str()) {
-            continue;
-        }
-        let use_count = counts.get(c.name.as_str()).copied().unwrap_or(0);
-        if use_count < 2 && !(has_multi_slot && use_count >= 1) {
+        if page_roots.contains(c.name.as_str()) || !counts.contains_key(c.name.as_str()) {
             continue;
         }
         let Some(ct) = types.components.get(ci) else {
             continue;
         };
-        if is_closed_candidate(file, c, ct) {
+        if is_closed_candidate(file, c, ct, inline) {
             closed.insert(c.name.clone());
         }
     }
@@ -397,9 +407,10 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
         closed.remove(&name);
     }
 
-    // Prune to a valid acyclic DAG of depth <= 16 where every nested `Node::Use` inside a
-    // closed component targets another closed component.
+    // Check each single-use leaf with its parent, then leave it inline. Otherwise
+    // one such call in a variant would force every call to expand every arm.
     prune_closed_dag(file, &mut closed);
+    closed.retain(|name| !inline(name));
     closed
 }
 

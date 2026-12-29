@@ -6,9 +6,10 @@
 //! targets and actions (`commandfor` as well as `popovertarget`); a confirmation is the
 //! platform's own.
 
+use crate::labelled_by::untyped;
 use crate::LowerError;
 use contract_syntax::inline::settled;
-use contract_syntax::{Attr, Expr, Node, Span, UnOp};
+use contract_syntax::{Attr, Expanded, Expr, Node, Owner, Span, Stmt, UnOp};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn has(attrs: &[Attr], name: &str) -> bool {
@@ -118,19 +119,26 @@ fn popovers<'a>(nodes: &'a [Node], out: &mut BTreeMap<&'a str, Kind>) {
 /// `commandfor` with a showing `command` before `popovertarget` without
 /// `hide`; none for a hide, a value the source doesn't settle, or neither.
 fn opens(attrs: &[Attr]) -> Option<&str> {
+    let word = |name: &str| {
+        let value = &attrs.iter().rfind(|a| a.name == name)?.value;
+        match untyped(value) {
+            Expr::Str(s, _) => Some(s.as_str()),
+            _ => None,
+        }
+    };
     // An empty `commandfor` names nothing, and HTML falls back to `popovertarget`.
-    if has(attrs, "commandfor") && literal(attrs, "commandfor") != Some("") {
-        let command = literal(attrs, "command")?.to_ascii_lowercase();
+    if has(attrs, "commandfor") && word("commandfor") != Some("") {
+        let command = word("command")?.to_ascii_lowercase();
         return matches!(command.as_str(), "show-popover" | "toggle-popover")
-            .then(|| literal(attrs, "commandfor"))
+            .then(|| word("commandfor"))
             .flatten();
     }
     if has(attrs, "popovertargetaction")
-        && literal(attrs, "popovertargetaction")?.eq_ignore_ascii_case("hide")
+        && word("popovertargetaction")?.eq_ignore_ascii_case("hide")
     {
         return None;
     }
-    literal(attrs, "popovertarget")
+    word("popovertarget")
 }
 
 /// The notes for `nodes`, the root's view.
@@ -232,7 +240,7 @@ impl HintIds {
         arm: Option<exact_plan::ArmsId>,
     ) -> Option<Attr> {
         let names = self.local.get(&attr.span)?;
-        let Expr::Str(value, span) = &attr.value else {
+        let Expr::Str(value, span) = untyped(&attr.value) else {
             return None;
         };
         let mut words = Vec::new();
@@ -254,25 +262,171 @@ impl HintIds {
     }
 }
 
+pub(crate) fn hint(attrs: &[Attr]) -> bool {
+    match literal(attrs, "popover") {
+        Some("hint") => true,
+        Some("manual") => literal(attrs, "role") == Some("tooltip"),
+        _ => false,
+    }
+}
+
+/// UIKit has no hover panel. Only an explicit opener needs the popover in the scene.
+#[derive(Default)]
+pub(crate) struct IosHints {
+    panels: BTreeMap<Span, BTreeSet<u32>>,
+}
+
+impl IosHints {
+    pub(crate) fn apply(&self, view: &mut std::borrow::Cow<'_, [Node]>) {
+        if !self.panels.is_empty() {
+            self.filter(view.to_mut());
+        }
+    }
+
+    fn filter(&self, nodes: &mut Vec<Node>) {
+        nodes.retain_mut(|node| {
+            if let Node::Element {
+                attrs,
+                span,
+                instance,
+                ..
+            } = node
+            {
+                attrs.retain(|a| a.name != "interestfor");
+                if let Some(copies) = self.panels.get(span) {
+                    if !copies.contains(instance) {
+                        return false;
+                    }
+                    if literal(attrs, "role") == Some("tooltip") {
+                        attrs.retain(|a| a.name != "role");
+                    }
+                    // An explicit tap opens an ordinary panel with the authored dismissal rule.
+                    if let Some(mode) = attrs.iter_mut().rfind(|a| a.name == "popover") {
+                        if matches!(&mode.value, Expr::Str(s, _) if s == "hint") {
+                            mode.value = Expr::Str("auto".into(), mode.value.span());
+                        }
+                    }
+                }
+            }
+            for (body, _) in node.scoped_child_lists_mut() {
+                self.filter(body);
+            }
+            true
+        });
+    }
+}
+
+#[derive(Default)]
+struct Openers {
+    targets: usize,
+    buttons: Vec<Span>,
+    show: bool,
+    hide: bool,
+}
+
+// Unique ids are page-wide. An action or button naming a repeated id
+// can only open the panel in its own component instance.
+fn openers<'a>(ex: &'a Expanded, ids: &HintIds) -> BTreeMap<(u32, &'a str), Openers> {
+    let mut opened = BTreeMap::<_, Openers>::new();
+    let owner = |instance, id| if ids.repeated(id) { instance } else { 0 };
+    for node in Node::walk(&ex.root.view) {
+        let Node::Element {
+            attrs, instance, ..
+        } = node
+        else {
+            continue;
+        };
+        if let Some(id) = literal(attrs, "id") {
+            opened
+                .entry((owner(*instance, id), id))
+                .or_default()
+                .targets += 1;
+        }
+        if let Some(id) = opens(attrs) {
+            let entry = opened.entry((owner(*instance, id), id)).or_default();
+            entry.buttons.extend(
+                attrs
+                    .iter()
+                    .filter(|a| matches!(a.name.as_str(), "commandfor" | "popovertarget"))
+                    .map(|a| a.span),
+            );
+        }
+    }
+    for (action, &instance) in ex.root.actions.iter().zip(&ex.action_instances) {
+        let mut pending = vec![action.body.as_slice()];
+        while let Some(body) = pending.pop() {
+            for stmt in body {
+                pending.extend(stmt.blocks());
+                let Stmt::Command { name, args, .. } = stmt else {
+                    continue;
+                };
+                let Some(Expr::Str(id, _)) = args.first().map(untyped) else {
+                    continue;
+                };
+                let entry = opened
+                    .entry((owner(instance, id), id.as_str()))
+                    .or_default();
+                match name.as_str() {
+                    "showPopover" | "togglePopover" => entry.show = true,
+                    "hidePopover" => entry.hide = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    opened
+}
+
+/// The state or request that would lose its owning arm with the hint.
+fn local_declaration<'a>(target: &Node, ex: &'a Expanded) -> Option<&'a str> {
+    let tags: BTreeSet<_> = Node::walk(std::slice::from_ref(target))
+        .filter_map(|node| match node {
+            Node::Each { tag, .. }
+            | Node::When { tag, .. }
+            | Node::Match { tag, .. }
+            | Node::MatchArms { tag, .. } => Some(*tag),
+            _ => None,
+        })
+        .collect();
+    if tags.is_empty() {
+        return None;
+    }
+    let states = ex
+        .root
+        .states
+        .iter()
+        .zip(&ex.owners)
+        .map(|(s, owner)| (&s.name, owner));
+    let requests = ex.requests.iter().map(|(name, (owner, _))| (name, owner));
+    states.chain(requests).find_map(|(name, owner)| {
+        matches!(owner, Owner::Arm { tag, .. } if tags.contains(tag))
+            .then(|| name.split('#').next().unwrap())
+    })
+}
+
 /// An interest target must exist whenever its invoker does. Each arm and
 /// keyed row has its own set of ids, even in a shared component body.
 pub(crate) fn interest(
-    view: &[Node],
+    ex: &Expanded,
     ids: &mut HintIds,
-    android: bool,
+    cx: &mut crate::cx::LowerCx,
 ) -> Result<Option<Span>, LowerError> {
+    let view = &ex.root.view[..];
+    let platform = cx.shortcut_platform;
     if !Node::walk(view)
         .any(|n| matches!(n, Node::Element { attrs, .. } if has(attrs, "interestfor")))
     {
         return Ok(None);
     }
     ids.declare(view);
+    let explicit = (platform == Some("ios")).then(|| openers(ex, ids));
     let mut scopes = vec![view];
     let mut first = None;
     while let Some(scope) = scopes.pop() {
         let mut pending: Vec<_> = scope.iter().collect();
         let mut targets = BTreeMap::new();
         let mut invokers = Vec::new();
+        let mut local_openers = BTreeSet::new();
         let mut references = Vec::new();
         while let Some(node) = pending.pop() {
             if matches!(
@@ -292,16 +446,16 @@ pub(crate) fn interest(
             else {
                 continue;
             };
+            if explicit.is_some() {
+                if let Some(id) = opens(attrs) {
+                    local_openers.insert((instance, id));
+                }
+            }
             if let Some(id) = literal(attrs, "id") {
-                let hint = match literal(attrs, "popover") {
-                    Some("hint") => true,
-                    Some("manual") => literal(attrs, "role") == Some("tooltip"),
-                    _ => false,
-                };
                 targets
                     .entry((instance, id))
                     .and_modify(|unique| *unique = None)
-                    .or_insert(hint.then_some(node));
+                    .or_insert(hint(attrs).then_some(node));
             }
             for attr in attrs {
                 if names_ids(&attr.name) {
@@ -315,20 +469,20 @@ pub(crate) fn interest(
                 }
             }
             if let Some(attr) = attrs.iter().find(|a| a.name == "interestfor") {
-                invokers.push((instance, tag, attr));
+                invokers.push((instance, tag, attr, literal(attrs, "aria-describedby")));
             }
         }
-        let mut hints = BTreeSet::new();
-        for (instance, tag, attr) in invokers {
+        let mut hints = BTreeMap::new();
+        for (instance, tag, attr, description) in invokers {
             let name = match &attr.value {
                 Expr::Str(id, _) if !id.is_empty() && !id.contains(char::is_whitespace) => {
                     Some(id.as_str())
                 }
                 _ => None,
             };
-            let Some(target) = name
+            let Some((name, target)) = name
                 .filter(|_| matches!(tag.as_str(), "button" | "link"))
-                .and_then(|id| targets.get(&(instance, id)).copied().flatten())
+                .and_then(|id| Some((id, targets.get(&(instance, id)).copied().flatten()?)))
             else {
                 let name = name.unwrap_or("tip");
                 return crate::err(
@@ -339,7 +493,37 @@ pub(crate) fn interest(
                     attr.span,
                 );
             };
-            if android {
+            let mut qualify = ids.repeated(name);
+            let mut by_arm = true;
+            if let Some(open) = &explicit {
+                let owner = if qualify { *instance } else { 0 };
+                let entry = &open[&(owner, name)];
+                qualify &= !entry.show && !entry.hide;
+                by_arm = entry.targets > 1;
+                let button = if by_arm {
+                    local_openers.contains(&(instance, name))
+                } else {
+                    !entry.buttons.is_empty()
+                };
+                let copies = cx.ios_hints.panels.entry(target.span()).or_default();
+                if entry.show || button {
+                    copies.insert(*instance);
+                    // Literal commands use the authored id. Buttons can follow a qualified id.
+                    if qualify && !by_arm {
+                        for &span in &entry.buttons {
+                            ids.qualify(span, name, false);
+                        }
+                    }
+                } else {
+                    if entry.hide {
+                        return crate::err("lower-attr-value", format!("iOS omits this `interestfor` hint. Remove `hidePopover(\"{name}\")` or add a button with `popovertarget=\"{name}\"` to open the panel."), target.span());
+                    }
+                    if let Some(local) = local_declaration(target, ex) {
+                        return crate::err("lower-attr-value", format!("iOS leaves this `interestfor` hint out of the scene. Move the state or request `{local}` outside the hint and pass its value in."), target.span());
+                    }
+                }
+            }
+            if platform == Some("android") {
                 for child in Node::walk(std::slice::from_ref(target)) {
                     if let Node::Element {
                         tag, attrs, span, ..
@@ -356,14 +540,25 @@ pub(crate) fn interest(
                     }
                 }
             }
+            let described =
+                description.is_some_and(|ids| ids.split_ascii_whitespace().any(|id| id == name));
+            if crate::labelled_by::describes(platform) && (described || platform == Some("android"))
+            {
+                match crate::a11y_merge::hint_text(target) {
+                    Err(e) if described => return crate::err("lower-attr-value", "An `interestfor` description cannot read a `for` loop. Give the popover an `aria-label` for `aria-describedby`.", e.span),
+                    Ok(text) if text.as_ref().is_none_or(|t| matches!(t, Expr::Str(s, _) if s.trim().is_empty())) =>
+                        return crate::err("lower-attr-value", "Give the popover named by `interestfor` visible text or an `aria-label` that describes the control.", target.span()),
+                    _ => {}
+                }
+            }
             first.get_or_insert(attr.span);
-            if let Some(name) = name.filter(|id| ids.repeated(id)) {
-                hints.insert((instance, name));
+            if qualify {
+                hints.insert((instance, name), by_arm);
             }
         }
         for (key, span) in references {
-            if hints.contains(&key) {
-                ids.qualify(span, key.1, true);
+            if let Some(&by_arm) = hints.get(&key) {
+                ids.qualify(span, key.1, by_arm);
             }
         }
     }

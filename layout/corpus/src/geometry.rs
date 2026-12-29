@@ -89,6 +89,7 @@ fn unpublished(want: &Frame, got: &Frame) -> bool {
 
 /// The unpublished inline boxes of the whole frame list, wherever its
 /// first difference stands.
+#[cfg(test)]
 pub fn unpublished_in(expected: &Frames, actual: &Frames) -> Vec<usize> {
     let both = expected.iter().zip(actual).enumerate();
     both.filter(|(_, pair)| matches!(pair, (Some(want), Some(got)) if unpublished(want, got)))

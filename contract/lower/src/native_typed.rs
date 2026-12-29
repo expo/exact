@@ -33,6 +33,8 @@ pub use exact_plan::EVENT_MARKER;
 /// One package view's declaration, as the bake reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeclaredView {
+    /// Whether each placement can supply Contract nodes.
+    pub slot: bool,
     /// The interface whose implementation serves the view.
     pub extension: String,
     /// The full id of that interface.
