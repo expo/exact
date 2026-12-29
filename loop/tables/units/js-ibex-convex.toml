@@ -1,6 +1,7 @@
 prepare = '''
 set -e
 work=${EXACT_HOURLY_PRODUCTS:?the runner supplies a private directory}
+mkdir -p "$work"
 cp js/ts-build/src/exact-actor.mjs "$work/"
 cd js/ibex/sdk-matrix
 cp package.json bun.lock convex-actor.ts "$work/"

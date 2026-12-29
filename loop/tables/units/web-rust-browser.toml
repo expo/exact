@@ -7,7 +7,11 @@ exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
 package = "exact-static-web"
-paths = ["web", "cli", "data/seam", "logic/abi", "rust-toolchain.toml", "tools/browser", "package.json", "bun.lock"]
-requires = ["command -v bun", "rustup target list --installed | grep -qx wasm32-unknown-unknown"]
+paths = ["web", "cli", "data/seam", "logic/abi", "js/ts-build", "modules/schema", "rust-toolchain.toml", "tools/browser", "package.json", "bun.lock"]
+requires = [
+    "command -v bun",
+    "rustup target list --installed | grep -qx wasm32-unknown-unknown",
+    'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }',
+]
 
 reason = "Check module calls, worker failures, offline use and uploads from a picked file in Chromium."

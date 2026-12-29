@@ -69,6 +69,7 @@ paths = [
     "apple/tool/tests",
     "apple/transport/tests",
     "apple/world/tests",
+    "app-library/carrier/tests",
     "apps/caltrain/tests",
     "apps/forma-workload/tests",
     "apps/harness/tests",
