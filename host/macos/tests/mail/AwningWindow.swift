@@ -1,3 +1,6 @@
+import Metal
+import QuartzCore
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -31,7 +34,16 @@ extension ExactMacAppDelegate {
     check("scale Y", value("scale").m22, 0.53)
     followMacSwipe(host, id("card"), 32)
     check("drag", value("drag").m21, tan(-0.5 * .pi / 180) * 1.03)
-    check("delay", track("delay").duration, 0.5)
+    guard let device = MTLCreateSystemDefaultDevice() else { fatalError("missing Metal device") }
+    for (name, end) in [("delay", 0.5), ("jump", 1.0)] {
+      let animation = track(name)
+      check(name, animation.duration, end)
+      drawKeyframes(layer(name), animation.beginTime, [end / 2, end, end + 0.1], device, side: 256)
+      {
+        i, ink in
+        i == 0 ? ink.height == 43 : ink.height == 41
+      }
+    }
     check("steps", value("steps").m22, 1.04)
     check("reverse", value("reverse", at: 0.26).m22, 1.03)
     precondition(host.performAccessiblePress(id("resize")))

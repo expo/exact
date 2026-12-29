@@ -125,5 +125,33 @@
     check(
       hold?.duration == 0.5 && abs((first?.m21 ?? 0) + 0.05555224) < 1e-6,
       "hold the initial shear during the delay")
+
+    // A ten-second linear run from the resting shear to identity, encoded by the scene writer.
+    let wire =
+      "RVhLQQEBAAYAYXduaW5nAEAcRgAAAAAAAIA/AAMEAAEAAAACAAAAAAAAgD8AAAAAv4pjvRSuhz8AAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAABAACAPwAA"
+    let id: UInt32 = 402
+    let view = UIView(frame: child.frame)
+    let scene = session.snapshot!
+    session.views[id] = view
+    scene.nodes[id] = ExactSceneNode(node: id, generation: 1, width: 100, height: 40)
+    scene.keyframeAnims[id] = ExactSceneKeyframeAnim(node: id, flags: 1)
+    scene.keyframeWires[id] = Array(wire.utf8)
+    var row = ExactSceneTransform()
+    row.node = id
+    row.has_list = 1
+    row.matrix = (1, 0, -0.05555224, 1.06, 0, 0)
+    scene.transforms[id] = row
+    session.syncMotionApply([id])
+    func startScale() -> CGFloat {
+      let track = view.layer.animation(forKey: "exact.keyframe.0.transform") as? CAKeyframeAnimation
+      return (track?.values?.first as? NSValue)?.caTransform3DValue.m22 ?? 0
+    }
+    check(abs(startScale() - 1.06) < 1e-6, "implicit transform at rest")
+    row.scale_y = 0.5
+    scene.transforms[id] = row
+    session.reapplyMotionTransforms(MockRevision(transforms: [row]))
+    check(abs(startScale() - 0.53) < 1e-6, "changed scale under a running list")
+    session.retireMotion(id)
+    session.views[id] = nil
   }
 #endif

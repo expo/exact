@@ -113,6 +113,7 @@ core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 
 [dev-dependencies]
+exact-scene = { path = "../scene", features = ["native_headers"] }
 exact-app = { path = "../app-library/sdk" }
 exact-js-api = { path = "../js/api" }
 exact-js-ibex = { path = "../js/ibex", features = ["reply-files"] }

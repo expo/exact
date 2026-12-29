@@ -191,6 +191,12 @@ final class MotionHost: NSObject {
         let hadTransform = anim.committedPose.hasTransform
         let size = targetBoundsSize(for: id, view: session.views[id], on: session)
         let rest = authoredTransform(for: id, size: size, on: session)
+        if anim.lastRestingTransform != rest,
+          anim.enterSpecs.contains(where: { !$0.transforms.isEmpty })
+        {
+          syncKeyframes(id, on: session)
+          continue
+        }
         updateRestingTransform(rest, in: &anim)
         animStates[id] = anim
         if anim.committedPose.hasTransform {
@@ -1134,7 +1140,11 @@ final class MotionHost: NSObject {
       if existing.generation == gen, existing.lastViewLayerId == viewLayerId,
         view != nil || paintUnchanged, sameSpecsModuloPaused, existing.reducedMotion == reduced
       {
-        let reattachRunning = !paintUnchanged || !sizeUnchanged || !schemeUnchanged
+        // A list track includes the box's own transform in every sample.
+        let recompose =
+          (!wireUnchanged || existing.lastRestingTransform != resting)
+          && enterSpecs.contains { !$0.transforms.isEmpty }
+        let reattachRunning = recompose || !paintUnchanged || !sizeUnchanged || !schemeUnchanged
         existing.lastPaintLayerId = paintLayerId
         existing.lastSize = size
         existing.isDark = isDark

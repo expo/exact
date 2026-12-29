@@ -983,7 +983,10 @@ fn exercise_collection_sides(worker: bool) {
         worker,
         "Collection",
         include_str!("collection.contract"),
-        include_str!("CollectionWindow.swift"),
+        concat!(
+            include_str!("CollectionWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
     );
 }
 
@@ -1447,6 +1450,9 @@ fn awning_lists_follow_the_box_and_its_clock() {
         false,
         "Awning",
         include_str!("awning.contract"),
-        include_str!("AwningWindow.swift"),
+        concat!(
+            include_str!("AwningWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
     );
 }

@@ -16,4 +16,5 @@ component App:
         box testId="drag" width=200 height=40 animation="swing 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
       box testId="delay" width=200 height=40 animation="swing 0s 500ms both"
       box testId="steps" width=200 height=40 animation="swing 1s steps(3) -334ms both paused"
+      box testId="jump" width=200 height=40 animation="swing 1s steps(1) both"
       box testId="reverse" width=200 height=40 animation="swing 1s steps(4) reverse both"
