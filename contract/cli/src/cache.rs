@@ -94,7 +94,7 @@ pub struct SessionCache {
     files: HashMap<FileKey, Entry<CachedFileUnit>>,
     designs: HashMap<[u8; 32], Entry<Arc<forma::Design>>>,
     data: HashMap<(PathBuf, [u8; 32]), Entry<Arc<str>>>,
-    pub(crate) lowered: Option<Box<Lowered>>,
+    pub(crate) lowered: Option<Arc<Lowered>>,
     stats: CacheStats,
 }
 
@@ -109,8 +109,18 @@ impl SessionCache {
         self.stats = CacheStats::default();
     }
 
-    pub(crate) fn set_plan_hits(&mut self, hits: u64) {
-        self.stats.plan_hits = hits;
+    /// A cache that holds only this one's lowered plan, for a compile that can be dropped.
+    pub(crate) fn fork_lowered(&self) -> Self {
+        Self {
+            lowered: self.lowered.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Take the plan and the plan hits of a [`fork`](Self::fork_lowered) whose compile counts.
+    pub(crate) fn adopt_lowered(&mut self, fork: Self) {
+        self.lowered = fork.lowered;
+        self.stats.plan_hits += fork.stats.plan_hits;
     }
 
     /// Clear all cached entries.

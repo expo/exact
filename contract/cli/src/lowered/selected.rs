@@ -2,16 +2,9 @@
 //! conditions (LLP 1258.003 D4).
 
 use super::*;
+use crate::cache::SessionCache;
 use contract_syntax::Expr;
-#[cfg(test)]
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-#[cfg(test)]
-static TEST_FORCE_SERIAL: AtomicBool = AtomicBool::new(false);
-#[cfg(test)]
-static TEST_WORKER_FIRED: AtomicUsize = AtomicUsize::new(0);
-#[cfg(test)]
-static TEST_RETRIED_COUNT: AtomicUsize = AtomicUsize::new(0);
+use std::sync::mpsc;
 
 /// The program for one target, from a whole program that a language check accepted.
 pub(crate) struct CheckedSelection {
@@ -21,12 +14,70 @@ pub(crate) struct CheckedSelection {
     file: Box<File>,
 }
 
+type Compiled = Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>>;
+
+/// The compile of the selected program that ran beside the whole one, with what it adds to the
+/// context when it counts.
+struct Early {
+    file: Box<File>,
+    result: Compiled,
+    warnings: Vec<CompileError>,
+    paths: Vec<PathBuf>,
+    cache: Option<SessionCache>,
+}
+
+/// Run `whole`, and `selected` on another thread from the moment that the whole program has
+/// settled the selected one's types. There is no second result when the whole program stops
+/// before that, when no thread can start and when `selected` panics.
+fn overlap<'c, T>(
+    cx: &mut CompileCx<'c>,
+    whole: impl FnOnce(&mut CompileCx<'c>) -> T,
+    selected: impl FnOnce(&mut CompileCx<'_>, File, &mut Vec<CompileError>) -> Compiled + Send,
+) -> (T, Option<Early>) {
+    let inputs = cx.inputs();
+    let mut cache = cx.cache.as_deref().map(SessionCache::fork_lowered);
+    let observed = cx.observed_paths.is_some();
+    let (ready, settled) = mpsc::sync_channel::<Box<File>>(1);
+    std::thread::scope(|scope| {
+        // As much stack as a main thread has: a thread gets 2 MiB otherwise.
+        let builder = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
+        let worker = builder.spawn_scoped(scope, move || {
+            let file = settled.recv().ok()?;
+            let (mut warnings, mut paths) = (Vec::new(), Vec::new());
+            let mut cx = CompileCx {
+                cache: cache.as_mut(),
+                observed_paths: observed.then_some(&mut paths),
+                ..inputs
+            };
+            let result = selected(&mut cx, (*file).clone(), &mut warnings);
+            drop(cx);
+            Some(Early {
+                file,
+                result,
+                warnings,
+                paths,
+                cache,
+            })
+        });
+        // This frame owns the sender, so a panic in `whole` drops it and ends the worker's wait.
+        let mut owned = std::mem::take(cx);
+        owned.selected_ready = Some(ready);
+        let whole = whole(&mut owned);
+        owned.selected_ready = None;
+        *cx = owned;
+        let early = worker.ok().and_then(|worker| worker.join().ok().flatten());
+        (whole, early)
+    })
+}
+
 /// Compile a loaded program. When its target leaves out some arms, the whole program is compiled
 /// first, for no host: that checks every arm as a check without a host does (LLP 1258.003 D4).
 /// `exact check` checks and then admits in one session: its check is the compile for no host, and
 /// its admission takes the selected program from it. A target that refuses only the selected
 /// program compiles the whole one: a route can name a scroller of an arm that is left out.
 /// What only the target warns about comes from the admission then.
+/// The two compiles of a build overlap ([`overlap`]). The whole program's errors still come first,
+/// and the selected program's result counts only when the whole one is accepted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compile_loaded_lowered_with_holes(
     cx: &mut CompileCx<'_>,
@@ -54,136 +105,34 @@ pub(super) fn compile_loaded_lowered_with_holes(
             && checked.manifest == sources.manifest_bytes
             && checked.whole == file
     });
+    let warn = warned.is_some() || admitting;
+    let compile = |cx: &mut CompileCx<'_>, file, sources, own: &mut Vec<CompileError>| {
+        compile_loaded_once(
+            cx,
+            path,
+            app_root,
+            file,
+            sources,
+            target,
+            warn.then_some(own),
+            None,
+            &mut sources::Refused::default(),
+        )
+    };
     let mut early = None;
     let selected = if let Some(known) = known {
         cx.selected = None;
         known.file
     } else {
-        let (capture, surfaces, profile, port, tier, _) = target;
-        // The last plan and the design server's state belong to the selected program.
-        let kept = (cx.cache.take(), cx.retention.take());
-        // Retry can change the inferred types. Only the first attempt may overlap;
-        // discard its speculative output if the whole program has to retry.
-        let can_parallel = !checking;
+        // A check does not compile the selected program, and the design server stops that
+        // compile early.
+        let serial = checking || cx.retention.is_some();
         #[cfg(test)]
-        let can_parallel = can_parallel && !TEST_FORCE_SERIAL.load(Ordering::SeqCst);
-        let whole = if can_parallel {
-            let (mut sel_cache, sel_ret) = kept;
-            let orig_ret = sel_ret.clone();
-            let orig_plan_hits = sel_cache.as_deref().map(|c| c.stats().plan_hits);
-            let sel_sources = sources.clone();
-            let sel_warn = warned.is_some() || admitting;
-            let sel_policy = cx.policy.clone();
-            let sel_overlays = cx.contract_overlays.clone();
-            let sel_design_overlay = cx.design_overlay.clone();
-            let sel_preview = cx.preview.clone();
-            let sel_design_app = cx.design_app.clone();
-            let sel_verification_entry = cx.verification_entry.clone();
-            let sel_page_target = cx.page_target.clone();
-            let sel_hostless = cx.hostless;
-            let sel_authored_test = cx.authored_test;
-            let sel_observe = cx.observed_paths.is_some();
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Box<File>>(1);
-            let (whole, worker_out) = std::thread::scope(|s| {
-                // Match `stack::with_compiler_stack` (8 MiB) so deep component trees never
-                // overflow the default 2 MiB Rust worker thread stack.
-                let worker = std::thread::Builder::new()
-                    .name("contract-selected".into())
-                    .stack_size(8 * 1024 * 1024)
-                    .spawn_scoped(s, move || {
-                    let Ok(ready) = rx.recv() else {
-                        return (None, sel_cache, sel_ret);
-                    };
-                    #[cfg(test)]
-                    TEST_WORKER_FIRED.fetch_add(1, Ordering::SeqCst);
-                    let mut own = Vec::new();
-                    let mut observed = Vec::new();
-                    let mut sel_cx = CompileCx {
-                        contract_overlays: sel_overlays,
-                        design_overlay: sel_design_overlay,
-                        preview: sel_preview,
-                        design_app: sel_design_app,
-                        policy: sel_policy,
-                        cache: sel_cache.as_deref_mut(),
-                        retention: sel_ret,
-                        authored_test: sel_authored_test,
-                        hostless: sel_hostless,
-                        page_target: sel_page_target,
-                        verification_entry: sel_verification_entry,
-                        observed_paths: sel_observe.then_some(&mut observed),
-                        ..CompileCx::empty()
-                    };
-                    let res = compile_loaded_once(
-                        &mut sel_cx,
-                        path,
-                        app_root,
-                        *ready,
-                        sel_sources,
-                        target,
-                        sel_warn.then_some(&mut own),
-                        None,
-                        &mut sources::Refused::default(),
-                    );
-                    let ret = sel_cx.retention.take();
-                    drop(sel_cx);
-                    (Some((res, own, observed)), sel_cache, ret)
-                })
-                .expect("spawn selected compiler worker");
-                // Ensure the sender is dropped on panic as well as normal exit so `rx.recv()`
-                // never deadlocks when `std::thread::scope` joins the worker.
-                struct DropSender<'a, 'b>(&'a mut CompileCx<'b>);
-                impl Drop for DropSender<'_, '_> {
-                    fn drop(&mut self) {
-                        self.0.selected_ready_tx = None;
-                    }
-                }
-                cx.selected_ready_tx = Some(tx);
-                cx.selected_retried = false;
-                let whole = {
-                    let guard = DropSender(cx);
-                    compile_loaded_once(
-                        guard.0,
-                        path,
-                        app_root,
-                        file.clone(),
-                        sources.clone(),
-                        (capture, surfaces, profile, port, tier, None),
-                        warned.as_deref_mut(),
-                        holes_out,
-                        refused,
-                    )
-                };
-                let out = match worker.join() {
-                    Ok(out) => out,
-                    Err(payload) => std::panic::resume_unwind(payload),
-                };
-                (whole, out)
-            });
-            let (maybe_early, c, r) = worker_out;
-            cx.cache = c;
-            #[cfg(test)]
-            if cx.selected_retried {
-                TEST_RETRIED_COUNT.fetch_add(1, Ordering::SeqCst);
-            }
-            if cx.selected_retried || whole.is_err() {
-                cx.retention = orig_ret;
-                if let Some(cache) = cx.cache.as_deref_mut() {
-                    // Discard any speculative lowered plan/hints written by the worker when
-                    // whole retried or failed.
-                    if maybe_early.is_some() {
-                        cache.lowered = None;
-                    }
-                    if let Some(hits) = orig_plan_hits {
-                        cache.set_plan_hits(hits);
-                    }
-                }
-                early = None;
-            } else {
-                cx.retention = r;
-                early = maybe_early;
-            }
-            whole
-        } else {
+        let serial = serial || cx.serial;
+        let (capture, surfaces, profile, port, tier, _) = target;
+        let whole = |cx: &mut CompileCx<'_>| {
+            // The last plan and the design server's state belong to the selected program.
+            let kept = (cx.cache.take(), cx.retention.take());
             let whole = compile_loaded_once(
                 cx,
                 path,
@@ -196,6 +145,15 @@ pub(super) fn compile_loaded_lowered_with_holes(
                 refused,
             );
             (cx.cache, cx.retention) = kept;
+            whole
+        };
+        let whole = if serial {
+            whole(cx)
+        } else {
+            let sources = sources.clone();
+            let (whole, compiled) =
+                overlap(cx, whole, |cx, file, own| compile(cx, file, sources, own));
+            early = compiled;
             whole
         };
         // The compile for the target gives this advice, or not when the target refuses `delete=`.
@@ -217,29 +175,26 @@ pub(super) fn compile_loaded_lowered_with_holes(
         whole?;
         selected
     };
-    let mut own = Vec::new();
     let (refuse_whole, mut took_whole) = (cx.refuse_whole, false);
-    let early_res = early.map(|(res, early_own, obs)| {
-        if let Some(paths) = &mut cx.observed_paths {
-            paths.extend(obs);
+    let mut own = Vec::new();
+    // A later try of the whole program can settle more types than the first.
+    let first = match early.filter(|early| early.file == selected) {
+        Some(early) => {
+            if let (Some(cache), Some(fork)) = (cx.cache.as_deref_mut(), early.cache) {
+                cache.adopt_lowered(fork);
+            }
+            if let Some(paths) = &mut cx.observed_paths {
+                paths.extend(early.paths);
+            }
+            #[cfg(test)]
+            {
+                cx.overlapped += 1;
+            }
+            own = early.warnings;
+            early.result
         }
-        own = early_own;
-        res
-    });
-    let mut compile = |file, sources, own: &mut Vec<CompileError>| {
-        compile_loaded_once(
-            cx,
-            path,
-            app_root,
-            file,
-            sources,
-            target,
-            (warned.is_some() || admitting).then_some(own),
-            None,
-            &mut sources::Refused::default(),
-        )
+        None => compile(cx, *selected, sources.clone(), &mut own),
     };
-    let first = early_res.unwrap_or_else(|| compile(*selected, sources.clone(), &mut own));
     let result = first.or_else(|errors| {
         if refuse_whole {
             return Err(errors);
@@ -247,7 +202,7 @@ pub(super) fn compile_loaded_lowered_with_holes(
         own.clear();
         let mut sources = sources;
         sources.select_map_layers(&file);
-        let whole = compile(file, sources, &mut own).inspect(|_| took_whole = true);
+        let whole = compile(cx, file, sources, &mut own).inspect(|_| took_whole = true);
         whole.map_err(|_| errors)
     });
     cx.took_whole = took_whole;
@@ -310,307 +265,5 @@ pub(super) fn declare_inferred_types(selected: &mut File, checked: &contract_typ
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    static SERIAL_LOCK: Mutex<()> = Mutex::new(());
-
-    fn run_target(
-        path: &Path,
-        source: &str,
-        target: &str,
-        force_serial: bool,
-    ) -> (Result<exact_plan::Plan, Vec<CompileError>>, Vec<CompileError>, usize) {
-        TEST_FORCE_SERIAL.store(force_serial, Ordering::SeqCst);
-        TEST_WORKER_FIRED.store(0, Ordering::SeqCst);
-        let mut session = crate::CompileSession::new();
-        session.set_contract_overlay(path, source);
-        let mut warnings = Vec::new();
-        let res = session.with_cx(|cx| {
-            cx.page_target = Some(target.to_owned());
-            super::compile_publication_in(
-                cx,
-                path,
-                None,
-                contract_lower::CaptureSites::Publication { omissions: false },
-                false,
-                Some(target),
-                Some(&mut warnings),
-                None,
-            )
-            .map(|(lowered, _)| match lowered {
-                contract_lower::LoweredPlan::Ordinary(plan) => plan,
-                contract_lower::LoweredPlan::Collection(..) => panic!("unexpected collection"),
-            })
-        });
-        let fired = TEST_WORKER_FIRED.load(Ordering::SeqCst);
-        TEST_FORCE_SERIAL.store(false, Ordering::SeqCst);
-        (res, warnings, fired)
-    }
-
-    fn diag_sig(errors: &[CompileError]) -> Vec<(String, String, u32, u32)> {
-        errors
-            .iter()
-            .map(|e| (e.id.clone(), e.message.clone(), e.span.line, e.span.col))
-            .collect()
-    }
-
-    #[test]
-    fn parallel_selected_worker_fires_and_matches_serial() {
-        let _guard = SERIAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let source = r#"type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  state chosen = none
-  action pick:
-    chosen = some("one")
-  view:
-    column:
-      if page.platform == "web":
-        button "Pick" press=pick
-        text "Web"
-      else:
-        text "Native"
-        match chosen:
-          case some(v):
-            text v
-          case none:
-            text "Empty"
-"#;
-        let path = Path::new("app.contract");
-        let (par_res, par_warn, fired) = run_target(path, source, "ios", false);
-        let par_plan = par_res.expect("parallel compile succeeded");
-        assert_eq!(fired, 1, "parallel selected worker must fire once");
-        let (ser_res, ser_warn, ser_fired) = run_target(path, source, "ios", true);
-        assert_eq!(ser_fired, 0);
-        let ser_plan = ser_res.expect("serial compile succeeded");
-        assert_eq!(par_plan.page_platform(), Some("ios"));
-        assert_eq!(par_plan.strings, ser_plan.strings);
-        assert_eq!(diag_sig(&par_warn), diag_sig(&ser_warn));
-    }
-
-    #[test]
-    fn parallel_selected_no_deadlock_when_whole_fails_before_types() {
-        let _guard = SERIAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // Fails in type checking (`type-unknown-name`), before `declare_inferred_types` sends.
-        let source = r#"type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  state flag = missing
-  view:
-    column:
-      if page.platform == "web":
-        text "Web"
-      else:
-        text "Native"
-"#;
-        let path = Path::new("app.contract");
-        let run_admit = |force_serial: bool| {
-            TEST_FORCE_SERIAL.store(force_serial, Ordering::SeqCst);
-            TEST_WORKER_FIRED.store(0, Ordering::SeqCst);
-            let mut session = crate::CompileSession::new();
-            session.set_contract_overlay(path, source);
-            let mut files = BTreeMap::new();
-            let res = session.check_target(path, Some("ios"), &mut files);
-            let fired = TEST_WORKER_FIRED.load(Ordering::SeqCst);
-            TEST_FORCE_SERIAL.store(false, Ordering::SeqCst);
-            (res, fired)
-        };
-        let (par_res, fired) = run_admit(false);
-        let par_err = match par_res {
-            Err(e) => e,
-            Ok(_) => panic!("expected type error, got Ok (fired={fired})"),
-        };
-        assert_eq!(fired, 0, "worker must unblock cleanly without firing on type error");
-        let (ser_res, _) = run_admit(true);
-        let ser_err = ser_res.err().expect("serial type error in dropped arm must fail");
-        assert_eq!(diag_sig(&par_err), diag_sig(&ser_err));
-        assert_eq!(par_err[0].id, "type-unknown-name");
-    }
-
-    #[test]
-    fn parallel_selected_matches_serial_on_target_only_refusal() {
-        let _guard = SERIAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // Whole program succeeds; selected android compile refuses `toolbarPlacement="search"`.
-        let source = r#"type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  state all = false
-  action toggle:
-    all = !all
-  view:
-    column:
-      if page.platform == "android":
-        input id="q" type="search" aria-label="Find"
-        button "All" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=toggle
-"#;
-        let path = Path::new("app.contract");
-        let run_admit = |force_serial: bool| {
-            TEST_FORCE_SERIAL.store(force_serial, Ordering::SeqCst);
-            TEST_WORKER_FIRED.store(0, Ordering::SeqCst);
-            let mut session = crate::CompileSession::new();
-            session.set_contract_overlay(path, source);
-            let mut files = BTreeMap::new();
-            let res = session.check_target(path, Some("android"), &mut files);
-            let fired = TEST_WORKER_FIRED.load(Ordering::SeqCst);
-            TEST_FORCE_SERIAL.store(false, Ordering::SeqCst);
-            (res, fired)
-        };
-        let (par_res, fired) = run_admit(false);
-        assert_eq!(fired, 1, "worker must fire for target-only refusal");
-        let (ser_res, _) = run_admit(true);
-        let par_err = par_res.err().expect("android target must refuse search placement");
-        let ser_err = ser_res.err().expect("serial android target must refuse search placement");
-        assert_eq!(diag_sig(&par_err), diag_sig(&ser_err));
-    }
-
-    #[test]
-    fn parallel_selected_overlaps_on_parted_slot_and_matches_serial() {
-        let _guard = SERIAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // Realistic component pattern: wrapper with `children` inside `if` triggers `inlines_shared_calls`.
-        let parted_slot = r#"type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  view:
-    column:
-      Panel(open=true):
-        if page.platform == "web":
-          text "Web"
-        else:
-          text "Native"
-
-component Panel(open: bool):
-  slot
-  view:
-    if open:
-      column:
-        children
-"#;
-        let path = Path::new("app.contract");
-        let (res, warn, fired) = run_target(path, parted_slot, "ios", false);
-        let par_plan = res.expect("parallel parted-slot compile succeeded");
-        assert_eq!(fired, 1, "parted slot should now overlap on first try");
-        let (ser_res, ser_warn, _) = run_target(path, parted_slot, "ios", true);
-        let ser_plan = ser_res.expect("serial parted-slot compile succeeded");
-        assert_eq!(par_plan.strings, ser_plan.strings);
-        assert_eq!(diag_sig(&warn), diag_sig(&ser_warn));
-    }
-
-    #[test]
-    fn parallel_selected_no_extra_compile_when_parted_slot_fails_types() {
-        let _guard = SERIAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // `inlines_shared_calls=true` AND type error: worker must never fire on either try.
-        let source = r#"type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  state bad = missing
-  view:
-    column:
-      Panel(open=true):
-        if page.platform == "web":
-          text "Web"
-        else:
-          text "Native"
-
-component Panel(open: bool):
-  slot
-  view:
-    if open:
-      column:
-        children
-"#;
-        let path = Path::new("app.contract");
-        let (par_res, par_warn, fired) = run_target(path, source, "ios", false);
-        assert_eq!(fired, 0, "failed parted-slot compile must not launch extra worker work");
-        let (ser_res, ser_warn, _) = run_target(path, source, "ios", true);
-        assert_eq!(diag_sig(&par_res.unwrap_err()), diag_sig(&ser_res.unwrap_err()));
-        assert_eq!(diag_sig(&par_warn), diag_sig(&ser_warn));
-    }
-
-    #[test]
-    fn parallel_selected_cache_reuse_and_observed_paths_match_serial() {
-        let _guard = SERIAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let source = r#"type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  view:
-    column:
-      if page.platform == "web":
-        text "Web"
-      else:
-        text "Native"
-"#;
-        let path = Path::new("app.contract");
-        let run_twice = |force_serial: bool| {
-            TEST_FORCE_SERIAL.store(force_serial, Ordering::SeqCst);
-            TEST_WORKER_FIRED.store(0, Ordering::SeqCst);
-            let mut session = crate::CompileSession::for_target(Some("ios"));
-            session.set_contract_overlay(path, source);
-            let mut obs1 = Vec::new();
-            let p1 = session
-                .observe_source_paths(|s| s.compile_path(path))
-                .0
-                .expect("first compile");
-            let (_, paths1) = session.observe_source_paths(|s| s.compile_path(path));
-            obs1.extend(paths1);
-            let hits = session.cache_stats().plan_hits;
-            let fired = TEST_WORKER_FIRED.load(Ordering::SeqCst);
-            TEST_FORCE_SERIAL.store(false, Ordering::SeqCst);
-            (p1.strings, obs1, hits, fired)
-        };
-        let (par_str, par_obs, par_hits, par_fired) = run_twice(false);
-        let (ser_str, ser_obs, ser_hits, ser_fired) = run_twice(true);
-        assert_eq!(par_fired, 2, "worker fires on both compiles");
-        assert_eq!(ser_fired, 0);
-        assert_eq!(par_str, ser_str);
-        assert_eq!(par_obs, ser_obs, "observed paths must match serial");
-        assert_eq!(par_hits, ser_hits, "warm plan_hits must match serial");
-        assert!(par_hits >= 1, "second compile must hit lowered plan cache");
-    }
-
-    #[test]
-    fn parallel_selected_retries_keyed_call_and_matches_serial_errors() {
-        let _guard = SERIAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // Triggers `lower-component-key` during whole lowering, exercising `or_keyed` retry
-        // after `declare_inferred_types` has already run on try 1.
-        let source = r#"type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  state selected = 1
-  view:
-    column:
-      if page.platform == "web":
-        text "Web"
-      else:
-        text "Native"
-        Card() key=selected
-
-component Card:
-  view:
-    scroll:
-      text "x"
-"#;
-        let path = Path::new("app.contract");
-        TEST_RETRIED_COUNT.store(0, Ordering::SeqCst);
-        let (par_res, par_warn, _fired) = run_target(path, source, "ios", false);
-        let retried = TEST_RETRIED_COUNT.load(Ordering::SeqCst);
-        assert_eq!(retried, 1, "keyed-call failure must exercise or_keyed retry path");
-        let (ser_res, ser_warn, _) = run_target(path, source, "ios", true);
-        match (par_res, ser_res) {
-            (Err(pe), Err(se)) => {
-                assert_eq!(diag_sig(&pe), diag_sig(&se));
-                assert!(pe.iter().any(|e| e.id == "lower-component-key"), "{pe:?}");
-            }
-            other => panic!("expected lower-component-key error, got {:?}", other.0.is_ok()),
-        }
-        assert_eq!(diag_sig(&par_warn), diag_sig(&ser_warn));
-    }
-}
+#[path = "selected_tests.rs"]
+mod tests;

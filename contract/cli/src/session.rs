@@ -221,8 +221,11 @@ impl CompileSession {
             verification_entry: None,
             page_target: self.target.clone(),
             selected: None,
-            selected_ready_tx: None,
-            selected_retried: false,
+            selected_ready: None,
+            #[cfg(test)]
+            overlapped: 0,
+            #[cfg(test)]
+            serial: false,
             checked: None,
             refuse_whole: self.refuse_whole,
             took_whole: false,

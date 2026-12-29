@@ -35,13 +35,15 @@ pub(crate) struct CompileCx<'a> {
     /// While the whole program is compiled: the program for `page_target` alone, which takes the
     /// types that the other arms settle.
     pub(crate) selected: Option<Box<File>>,
-    /// Optional one-shot channel notified once `declare_inferred_types` settles `selected` on the
-    /// first `or_keyed`/`or_shared` try, so a scoped worker can overlap the selected compile with
-    /// the rest of the whole compile. If a retry runs, `selected_retried` is set and the speculative
-    /// worker output is discarded in favor of a serial selected compile.
-    pub(crate) selected_ready_tx: Option<mpsc::SyncSender<Box<File>>>,
-    /// Set when `compile_file_lowered_with_holes` enters a second try (`or_shared` / `or_keyed`).
-    pub(crate) selected_retried: bool,
+    /// Takes `selected` as soon as it has those types, for the thread that compiles it while the
+    /// rest of the whole program is compiled.
+    pub(crate) selected_ready: Option<mpsc::SyncSender<Box<File>>>,
+    /// How many programs for a target came from that thread.
+    #[cfg(test)]
+    pub(crate) overlapped: usize,
+    /// Compile the two programs one after the other.
+    #[cfg(test)]
+    pub(crate) serial: bool,
     /// The selection of the language check that this admission follows.
     pub(crate) checked: Option<CheckedSelection>,
     /// See the same fields of [`crate::CompileSession`].
@@ -58,6 +60,23 @@ impl<'a> CompileCx<'a> {
     /// Empty context with no overlays, policy, cache, or retention state.
     pub(crate) fn empty() -> Self {
         Self::default()
+    }
+
+    /// The inputs of this compile without its caches and results, for a compile on another
+    /// thread.
+    pub(crate) fn inputs(&self) -> CompileCx<'static> {
+        CompileCx {
+            contract_overlays: self.contract_overlays.clone(),
+            design_overlay: self.design_overlay.clone(),
+            preview: self.preview.clone(),
+            design_app: self.design_app.clone(),
+            policy: self.policy.clone(),
+            authored_test: self.authored_test,
+            hostless: self.hostless,
+            page_target: self.page_target.clone(),
+            verification_entry: self.verification_entry.clone(),
+            ..CompileCx::default()
+        }
     }
 
     /// Look up an overlaid Contract source text by canonical or raw key.

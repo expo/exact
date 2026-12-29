@@ -10,6 +10,7 @@ use contract_syntax::ModuleKind;
 use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub(crate) mod host_checks;
 mod selected;
@@ -1137,16 +1138,8 @@ fn compile_file_lowered_with_holes<'a>(
         )
     });
     let mut tried = false;
-    let initial_selected = again.then(|| cx.selected.clone()).flatten();
     let compile = |shared: &File| {
         let later = std::mem::replace(&mut tried, true);
-        if later {
-            cx.selected_retried = true;
-            cx.selected_ready_tx = None;
-            if let Some(orig) = &initial_selected {
-                cx.selected = Some(orig.clone());
-            }
-        }
         if let Some((warnings, paths, holes, retention)) = held.as_ref().filter(|_| later) {
             if let Some(warned) = &mut warned {
                 warned.truncate(*warnings);
@@ -1329,8 +1322,9 @@ fn compile_file_as_shared<'a>(
     };
     if let Some(selected) = &mut cx.selected {
         declare_inferred_types(selected, &checked);
-        if let Some(tx) = cx.selected_ready_tx.take() {
-            let _ = tx.send(selected.clone());
+        if let Some(ready) = cx.selected_ready.take() {
+            // Nothing receives it when no thread could start.
+            let _ = ready.send(selected.clone());
         }
     }
     if !port {
@@ -1469,7 +1463,7 @@ fn compile_file_as_shared<'a>(
     }
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {
-            cache.lowered = Some(Box::new(crate::cache::Lowered {
+            cache.lowered = Some(Arc::new(crate::cache::Lowered {
                 file: authored.clone(),
                 key,
                 reads,
