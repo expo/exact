@@ -8,7 +8,7 @@ component App:
   state looks = 0
   state leaving = false
   state word = ""
-  resource known = hasDefinition(term=word) as shape bool
+  resource known = hasDefinition(term=word) when word != "" as shape bool
   mutation shown as shape bool then closed
   action open:
     nav = push(nav, "/card")

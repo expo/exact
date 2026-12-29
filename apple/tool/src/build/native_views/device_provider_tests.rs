@@ -630,6 +630,16 @@ fn speech_stop_waits_for_the_last_words() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn a_cancelled_dictionary_check_does_not_search() {
+    let source = include_str!("../../../../../modules/packages/dictionary/swift/Dictionary.swift");
+    // The test's own `DCSCopyTextDefinition` takes the place of the system's.
+    let (_, macos) = source.split_once("#if os(macOS)").unwrap();
+    let (queue, _) = macos.split_once("#else").unwrap();
+    run_provider(include_str!("../../../tests/DictionaryTest.swift"), queue);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn gamepad_shortcuts_follow_the_connected_profiles() {
     let provider = provider_source("gamepad").replace("GCController.controllers()", "[initial]");
     run_provider(include_str!("../../../tests/GamepadTest.swift"), &provider);

@@ -1205,6 +1205,24 @@ fn a_dictionary_check_follows_the_word_and_a_look_up_waits_for_a_press() {
     );
     let refusal = finding(&out, "[contract-module-kind]").unwrap();
     assert!(refusal.message.contains("send m = lookUp"), "{refusal:?}");
+    let sent = entry
+        .replace(
+            "resource known = hasDefinition(term=word) as",
+            "mutation known as",
+        )
+        .replace(
+            "    word = next\n",
+            "    word = next\n    send known = hasDefinition(term=next)\n",
+        );
+    let (out, _) = run(
+        "exact check ios",
+        &[files[0], ("app.contract", sent.as_bytes())],
+    );
+    let refusal = finding(&out, "[contract-module-kind]").unwrap();
+    assert!(
+        refusal.message.contains("resource r = hasDefinition"),
+        "{refusal:?}"
+    );
 }
 
 #[test]
