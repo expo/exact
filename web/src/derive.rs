@@ -148,20 +148,20 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     let (_, start, _, _) = scope.component_def.unwrap();
                     format!("$p[{}]", id - start)
                 }
-                Opcode::LoadDerive
-                    if !conditional
-                        && page_derive(plan, id as usize).is_none()
-                        && !lazy_input(plan, id)
-                        && scope.component_def.is_none() =>
-                {
-                    call(plan, id, scope)?
-                }
                 Opcode::LoadDerive => {
                     let body = plan.derives[id as usize].body;
-                    if effects(plan, body).nonliteral {
-                        pending.push(body);
+                    if !effects(plan, body).nonliteral {
+                        continue;
                     }
-                    continue;
+                    if conditional
+                        || page_derive(plan, id as usize).is_some()
+                        || lazy_input(plan, id)
+                        || scope.component_def.is_some()
+                    {
+                        pending.push(body);
+                        continue;
+                    }
+                    call(plan, id, scope)?
                 }
                 op => match request_input(plan, op, id) {
                     Some(value) => value,
