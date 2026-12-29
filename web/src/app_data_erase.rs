@@ -1,5 +1,5 @@
 //! Erases what only the type checker reads from the TypeScript of a page (LLP 1208 D1).
-use oxc_ast::AstKind;
+use oxc_ast::{ast::Expression, AstKind};
 use oxc_semantic::{AstNode, Semantic};
 use oxc_span::{GetSpan, Span};
 
@@ -29,7 +29,8 @@ pub(super) fn types(edits: &mut Vec<(Span, String)>, semantic: &Semantic<'_>, no
         }
         AstKind::Class(c) => {
             let body = c.body.span.start;
-            gaps.push((start, c.id.as_ref().map_or(body, |id| id.span.start)));
+            let name = (c.heritage.as_ref()).map_or(body, |h| h.expression.span().start);
+            gaps.push((start, c.id.as_ref().map_or(name, |id| id.span.start)));
             if let Some(first) = c.implements.first() {
                 let word = source[..first.span().start as usize].rfind("implements");
                 cut(word.expect("its keyword") as u32, body, "");
@@ -43,6 +44,11 @@ pub(super) fn types(edits: &mut Vec<(Span, String)>, semantic: &Semantic<'_>, no
         AstKind::TSAsExpression(e) => cut(e.expression.span().end, end, ""),
         AstKind::TSSatisfiesExpression(e) => cut(e.expression.span().end, end, ""),
         AstKind::TSNonNullExpression(e) => cut(e.expression.span().end, end, ""),
+        // Without its cast, an object after `=>` would be a block.
+        AstKind::TSTypeAssertion(e) if matches!(e.expression, Expression::ObjectExpression(_)) => {
+            cut(start, e.expression.span().start, "(");
+            cut(end, end, ")");
+        }
         AstKind::TSTypeAssertion(e) => cut(start, e.expression.span().start, ""),
         _ => {}
     }

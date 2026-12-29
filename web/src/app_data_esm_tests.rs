@@ -317,6 +317,8 @@ fn types_are_erased_wherever_typescript_allows_them() {
         ("class A { m(x: string): void; m(x: any) {} o?(): void }", "class A { ; m(x) {} ; }"),
         ("class A { private static readonly x: number = 1; y?: string; z!: string }", "class A {  static  x = 1; y; z }"),
         ("class A { [key: string]: unknown; declare x: number; protected get y(): number { return 1 } }", "class A { ; ;  get y() { return 1 } }"),
+        ("return class extends abstractBase { m(): void {} }", "return class extends abstractBase { m() {} }"),
+        ("const h = () => <T>{ a: 1 }", "const h = () => ({ a: 1 })"),
         ("class A { private = 1; readonly() {} public override async m() {} }", "class A { private = 1; readonly() {}   async m() {} }"),
     ] {
         let got = admit(&format!("export function f() {{ {source} }}"));
