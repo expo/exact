@@ -474,6 +474,11 @@ pub(crate) fn check_auto_min_col(
 /// automatic minimum is 0 (CSS Grid 2 §6.6, §12.5).
 fn room_for_minimum(spanned: &[crate::tracks::Track], gap: LayoutUnit) -> Option<[i64; 2]> {
     use crate::tracks::Breadth;
+    if let [track] = spanned {
+        let width = i64::from(track.base.raw());
+        let grows = track.min == Breadth::Auto && matches!(track.max, Breadth::Flex(_));
+        return grows.then_some([width, width - 1]);
+    }
     let (mut flexible, mut least, mut room) = (0, i64::MAX, 0);
     let (mut weight, mut alike) = (0, true);
     for track in spanned {
@@ -674,19 +679,23 @@ pub(super) fn record_grid_child_obs(
     let (_, max_content_only) = widths.unwrap_or_default();
     let mut obs = ColdObs {
         ineligible,
-        measure_unconstrained_block: measured && !ineligible,
+        content_height: match measured && !ineligible {
+            true => ContentHeight::Asked,
+            false => ContentHeight::Unread,
+        },
         intrinsic_sizes: widths.and_then(|(sizes, _)| sizes).filter(|_| !ineligible),
         max_content_only,
         ..obs
     };
     let has_kids = !info.children.is_empty();
-    if obs.measure_unconstrained_block && has_kids {
+    if obs.content_height == ContentHeight::Asked && has_kids {
         cold.note_content_height();
     }
     if !kept || !cold.observed(&obs) {
-        if obs.measure_unconstrained_block && !has_kids {
+        if obs.content_height == ContentHeight::Asked && !has_kids {
             match keep_content_layout(ctx, cold, (ch, &info), &obs) {
-                Some(kept) => obs.content_kept = kept,
+                Some(true) => obs.content_height = ContentHeight::Kept,
+                Some(false) => {}
                 None => obs.ineligible = true,
             }
         }

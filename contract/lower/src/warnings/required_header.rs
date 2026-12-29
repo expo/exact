@@ -13,15 +13,15 @@ use std::collections::BTreeSet;
 type Route<'a> = (&'a [Attr], &'a [Node]);
 
 pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
-    let axis = any(
+    let preferences = any(
         view,
-        &|node| matches!(node, Node::Element { attrs, .. } if has(attrs, AXIS)),
+        &|node| matches!(node, Node::Element { attrs, .. } if attrs.iter().any(bar_preference)),
     );
-    if !axis && !any(view, &|node| asks(node, &file.styles).is_some()) {
+    if !preferences && !any(view, &|node| asks(node, &file.styles).is_some()) {
         return Vec::new();
     }
     let mut check = Check {
-        axis,
+        preferences,
         styles: &file.styles,
         routed: file.routes.is_some(),
         out: Vec::new(),
@@ -119,6 +119,13 @@ impl Spot {
     }
 }
 
+fn bar_preference(a: &Attr) -> bool {
+    matches!(a.name.as_str(), AXIS | PRIORITY)
+        || a.name == "toolbarPlacement"
+            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow"))
+}
+
+const PRIORITY: &str = "-exact-visibility-priority";
 const AXIS: &str = "-exact-bar-axis";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -129,7 +136,7 @@ enum Items {
 }
 
 struct Check<'a> {
-    axis: bool,
+    preferences: bool,
     styles: &'a [StyleDecl],
     /// Whether the app declares `routes`, in any form. Without them the plan has no router,
     /// and a release build links no bar.
@@ -153,12 +160,19 @@ impl Check<'_> {
         else {
             return Items::None;
         };
-        if let Some(axis) = attrs.iter().find(|a| a.name == AXIS) {
-            if parent == Items::None || !header_bar::action(node, self.styles) {
+        for attr in attrs.iter().filter(|a| bar_preference(a)) {
+            let name = &attr.name;
+            let placement = name == "toolbarPlacement";
+            if parent == Items::None
+                || placement && parent != Items::Header
+                || !header_bar::action(node, self.styles)
+            {
                 self.out.push(LowerError {
                     id: "lower-route-bar",
-                    message: format!("Use `{AXIS}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere."),
-                    span: axis.span,
+                    message: if placement {
+                        "Use `toolbarPlacement` for pinned or overflow actions only in the route's first native header. Elsewhere use a button that opens a menu.".into()
+                    } else { format!("Use `{name}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere.") },
+                    span: attr.span,
                 });
             }
         }
@@ -240,7 +254,7 @@ impl Check<'_> {
                 route
             };
             let spot = spot.element(first_root, attrs);
-            let items = if self.axis {
+            let items = if self.preferences {
                 self.items(node, route, items)
             } else {
                 Items::None

@@ -176,7 +176,7 @@ A column's page is reference-counted. A capture copies the table of page pointer
 
 **Physics is the stated exception.** A rigid-body solver, in 2D or 3D, owns bodies, contacts and islands outside the world's pages and is not captured in O(pages): exact2's executor serializes and decodes it. The kinematic crate (casts, overlaps, triggers, character controllers) keeps its state in pages. A claim that a world rolls back within a frame is made per capability set, from a benchmark that includes its physics: capture, restore and eight ticks re-simulated.
 
-**Parallelism is explicit, and not in the first version.** A game's tick is one function on one thread, and the web's default has one. When engine passes (hierarchy subtrees, skinning, particles, culling) and a game's explicit bulk operations are split across threads, pages are divided into fixed ranges, each writing its own range and queueing structural commands that are merged in range order, so the result is the same for any thread count, and `prove` checks it. A solver's parallel mode is enabled only after the same proof.
+**Parallelism is explicit.** A game's tick is one function on one thread, and the web's default has one. Only the spatial solver splits its work, where a host asks for it (LLP 1188 D3). When engine passes (hierarchy subtrees, skinning, particles, culling) and a game's explicit bulk operations are split across threads, pages are divided into fixed ranges, each writing its own range and queueing structural commands that are merged in range order, so the result is the same for any thread count, and `prove` checks it. A solver's parallel mode is enabled only after the same proof.
 
 ## 5. The renderer
 
