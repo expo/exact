@@ -5,7 +5,9 @@
 
 use crate::{build::select_for_plan, MacosAppConfig};
 use exact_apple_tool::admit::format_refusal_guidance;
-use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
+use exact_apple_tool::build::{
+    account_origin, clipboard::clipboard_writer, draws_with_gpu, native_views::local,
+};
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
 use exact_diag::Range;
@@ -81,6 +83,8 @@ pub(crate) fn collection_product(
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
     let collection = &compiled.plan;
+    reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
+        "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
     let Some(account) = account_origin::select(dir, collection)? else {
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
@@ -99,18 +103,19 @@ pub(crate) fn collection_product(
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
+    let manifest = contract::Manifest::read(dir)?;
     reject_if!(selected.workspace
         || selected.keep_running
         || selected.accessory
-        || crate::launches_documents(&contract::Manifest::read(dir)?.json) =>
+        || crate::launches_documents(&manifest.json) =>
         "The macOS account collection `{name}` supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
     reject_if!(dir.join("delivery.json").exists()
         || dir.join("app.ts").exists()
         || config.store
-        || crate::build::app_has_worlds(dir)? =>
-        "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from the macOS account collection `{name}`.");
+        || draws_with_gpu(&manifest, plan) =>
+        "Remove delivery.json, app.ts, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");
     use exact_core_plan::{native_tables::literal_string, BindingKey};
     for binding in plan
         .bindings
@@ -598,13 +603,16 @@ pub(super) fn plan_refusals(
         "Build a standalone Mac app to float a video above other apps.",
     )));
     out.extend(picture.map(|(key, message)| keyed(key, message)));
+    let manifest = crate::build::mapped_manifest(app_dir, map);
+    let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
     if exact_core_plan::show_file_required(plan) {
-        let grants = if is_origin {
-            Err("Use `showFile` in a standalone Mac app.".into())
-        } else {
-            contract::Manifest::read(app_dir)
-                .and_then(|m| contract::file_commands::show_file(plan, &m.json))
-        };
+        let grants = manifest.as_ref().map_err(Clone::clone).and_then(|m| {
+            if is_origin || gpu == Ok(true) {
+                Err("Use a standalone Mac app for `showFile`, or offer a web link.".into())
+            } else {
+                contract::file_commands::show_file(plan, &m.json)
+            }
+        });
         if let Err(message) = grants {
             out.push(keyed("command.showFile", message));
         }
@@ -636,9 +644,8 @@ pub(super) fn plan_refusals(
         }
     }
     // A manifest that does not read is no fault of a stream: the build refuses it by itself.
-    let streams = crate::build::mapped_manifest(app_dir, map).ok();
-    let streams = streams.and_then(|m| {
-        exact_apple_tool::build::streams::rows(&m, plan, !is_origin, account, !release).err()
+    let streams = manifest.as_ref().ok().and_then(|m| {
+        exact_apple_tool::build::streams::rows(m, plan, !is_origin, account, !release).err()
     });
     if let Some(error) = streams {
         let mut refusal = keyed("event_streams", error.message);
@@ -669,12 +676,11 @@ pub(super) fn plan_refusals(
             .err()
             .map(|message| keyed("prop.atomFaces", message)),
     );
-    let rows = if crate::build::app_has_worlds(app_dir).unwrap_or(false)
-        || exact_core_plan::uses_canvas_capture(plan)
-    {
-        contract::Manifest::read(app_dir).and_then(|manifest| {
-            let (rows, _) = exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
+    let rows = if gpu == Ok(true) || exact_core_plan::uses_canvas_capture(plan) {
+        manifest.as_ref().map_err(Clone::clone).and_then(|manifest| {
+            let (mut rows, _) = exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
                 .map_err(|finding| finding.message)?;
+            rows.extend(exact_apple_tool::build::apple_shaders(plan, app_dir, !is_origin)?.rows());
             if is_origin && exact_core_plan::uses_canvas_capture(plan) {
                 out.push(keyed(
                     "command.captureScreenshot",
@@ -724,10 +730,10 @@ pub(super) fn plan_refusals(
         if !required {
             continue;
         }
-        let message = match crate::build::app_has_worlds(app_dir) {
+        let message = match gpu {
             Ok(false) if !is_origin => continue,
             Ok(_) => missing.into(),
-            Err(error) => error,
+            Err(error) => error.clone(),
         };
         out.push(MacosAdmissionRefusal {
             guidance: Some(fix.into()),

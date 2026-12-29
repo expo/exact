@@ -35,6 +35,7 @@ pub(super) struct Configuration {
     pub(super) button_hints: bool,
     pub(super) access_options: bool,
     pub(super) list_rotors: bool,
+    pub(super) route_motion: bool,
     pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
     pub(super) focus_pairs: bool,
@@ -180,6 +181,7 @@ impl Configuration {
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
             focus_pairs: plan.reads_focus_pairs(),
@@ -218,6 +220,7 @@ impl Configuration {
             self.button_hints = true;
             self.access_options = true;
             self.list_rotors = true;
+            self.route_motion = true;
             self.accessibility_actions = true;
             self.access_focus = true;
             self.focus_pairs = true;

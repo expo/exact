@@ -392,6 +392,7 @@ extension SessionView {
     defer { syncSharedElements(self, applying: false) }
     if applyTransformOnlyHook(self, revision, header.tables, whole || !geometry.isEmpty) {
       settleFoldDisplay(self)
+      settleRoundedClips(self, [], [], [], revision)
       return []
     }
     mountedRoots = newRoots
@@ -442,6 +443,7 @@ extension SessionView {
         }
       }
       applyRouteSources(self, revision)
+      applyRouteMotions(self, revision)
       syncControllerMargins(self, revision, navChanged)
       #if BACK_GUARDS
         if backGuardsActive { applyBackGuards(revision.entries) }
@@ -957,6 +959,7 @@ extension SessionView {
       recordMountedScrollOrigins(scrolls)
     #endif
     refreshButtonMenus(self)
+    settleRoundedClips(self, touched, ancestors, frameSet, revision)
     return autofocus
   }
 
@@ -1014,6 +1017,7 @@ private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64,
 private func raisedNodes<T>(_: some UIView, _: SceneRevision, _ ids: T) -> T { ids }
 private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
+private func applyRouteMotions(_: some UIView, _: Revision) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
@@ -1081,3 +1085,7 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func beginMotionResults(_: some UIView) {}
 
 @inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
+
+@inline(__always) private func settleRoundedClips(
+  _: some UIView, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>, _: Revision?
+) {}

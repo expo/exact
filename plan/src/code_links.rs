@@ -112,7 +112,7 @@ pub struct Archive {
     pub text_language: bool,
     /// Hold the text of a subtree below a text size category.
     pub text_size_limit: bool,
-    /// Draw the lines of a text in a colour of their own.
+    /// Draw the lines of a text in a colour of their own, or its underline at a distance.
     pub decoration_ink: bool,
     /// Roll the digits of a numeric readout.
     pub numerals: bool,
@@ -288,6 +288,9 @@ pub const TEXT_FIT: &str = "// shrinking text\n";
 /// `-exact-allows-tightening` when a style sets one of them.
 pub const FACE_OPTIONS: &str = "// face options\n";
 
+/// Named view timelines carry the subject’s axis and insets.
+pub const VIEW_TIMELINES: &str = "// named view timelines\n";
+
 /// Only a numeric readout needs a content transition.
 pub const NUMERALS: &str = "// numerals\n";
 
@@ -297,7 +300,8 @@ pub const TEXT_LANGUAGE: &str = "// text language\n";
 /// Fixed products only limit text sizes when a style sets `-exact-max-text-size`.
 pub const TEXT_SIZE_LIMIT: &str = "// text size limits\n";
 
-/// Fixed products only colour the lines of a text when a style sets `text-decoration-color`.
+/// Fixed products only give the lines of a text a look of their own when a style sets
+/// `text-decoration-color` or `text-underline-offset`.
 pub const DECORATION_INK: &str = "// decoration inks\n";
 
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.

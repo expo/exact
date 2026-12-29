@@ -1143,3 +1143,34 @@ fn seeded_lines_of_a_text_have_the_colour_of_the_box_that_draws_them() {
     assert!(red > 30 && blue > 30, "{red} {blue}");
     assert_eq!([none, no], [0; 2]);
 }
+
+#[test]
+fn a_line_has_its_token_in_the_mode_of_the_box_that_draws_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let design = "forma lines\n\naxes\n  tone = calm | loud\n\ntheme\n  line = #ff0000\n    when tone=loud: #0000ff\n";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let shown = |outer: &str, inner: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column width=200 height=40 background-color=\"#ffffff\" color=\"#000000\" font-size=20:\n      text text-decoration=\"underline line\"{outer}:\n        text \"Sale\"{inner}\n"
+        );
+        let app = dir.path().join("app.contract");
+        std::fs::write(&app, source).unwrap();
+        let size = Size {
+            width: 200,
+            height: 40,
+            scale: 1.,
+        };
+        let mut frames = Frames::open(contract::compile_path(&app).unwrap(), size).unwrap();
+        frames.advance(STEP).unwrap();
+        inks(&frames.frame(), 200, 40)
+    };
+    let loud = " -exact-mode=\"tone=loud\"";
+    for (outer, inner, has_blue) in [("", "", false), ("", loud, false), (loud, "", true)] {
+        let [red, _, blue, _] = shown(outer, inner);
+        let (drawn, other) = if has_blue { (blue, red) } else { (red, blue) };
+        assert!(
+            drawn > 30 && other == 0,
+            "{outer:?} {inner:?}: {red} {blue}"
+        );
+    }
+}

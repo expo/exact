@@ -263,7 +263,7 @@ fn image_product_shows_a_video_poster_until_the_film_plays() -> Result<()> {
     device.install(&product)?;
     fs::create_dir_all(root().join("target/skelios/evidence")).unwrap();
     let pid = device.start(&product, &[])?;
-    let mut wait = |name: &str, covered: bool| -> Result<()> {
+    let wait = |name: &str, covered: bool| -> Result<()> {
         let until = Instant::now() + Duration::from_secs(20);
         let (mut rows, mut film) = (0, 0);
         while Instant::now() < until {

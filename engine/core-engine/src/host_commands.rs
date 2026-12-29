@@ -480,6 +480,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// The motions that actions await in this scene, for a host that reads them with it. They stay
+    /// until the scene is acknowledged, so a refusal still forgets them.
+    #[cfg(exact_motion_results)]
+    pub fn scene_motions(&self, shown: Acknowledgement) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let flight = self.window.in_flight_host_commands.as_ref();
+        let commands = flight.filter(|(ack, _)| *ack == shown).map(|f| &f.1);
+        commands.into_iter().flatten().filter_map(|c| match *c {
+            AwaitMotion(ticket, node) => Some((ticket, node)),
+            _ => None,
+        })
+    }
+
     /// A sign-out in a `cancel` handler retires the launches before it.
     #[cfg(all(exact_native, not(exact_core_no_std)))]
     pub(super) fn collect_before_cancel(&mut self, event: exact_plan::EventKind) {
@@ -563,7 +575,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }
             "flashScrollIndicators" => apple && n == 1,
-            "scrollBy" => Self::HOST_REVEALS && (n == 3 || !apple),
+            "scrollBy" => Self::HOST_REVEALS,
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(exact_canvas_capture)]
@@ -1422,8 +1434,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         None => self.departed(&id).unwrap_or(0),
                     };
                     motions.push((ticket, node, id));
-                    // The feature's host asks with `take_awaited_motions`.
-                    (!cfg!(feature = "motion-results")).then_some(AwaitMotion(ticket, node))
+                    // The feature's host asks with `take_awaited_motions`. A native one does not.
+                    cfg!(any(exact_native, not(feature = "motion-results")))
+                        .then_some(AwaitMotion(ticket, node))
                 }
             };
             self.window.resolved_host_commands.extend(command);

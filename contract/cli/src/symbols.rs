@@ -450,7 +450,17 @@ pub(crate) fn symbols_in(
             r.graph.refer(import.span, to);
         }
     }
+    let calls = r.graph.references.len();
     r.file(expanded.as_ref().map(|e| &e.root));
+    // The first `alias.name(…)` of a `use * as alias` is both the import and a call.
+    let called: BTreeSet<_> = (r.graph.references[calls..].iter())
+        .map(|reference| (reference.span, reference.to))
+        .collect();
+    let mut at = 0;
+    r.graph.references.retain(|reference| {
+        at += 1;
+        at > calls || !called.contains(&(reference.span, reference.to))
+    });
     let json = r.graph.json(&sources, name, &errors);
     match errors.is_empty() {
         true => Ok(json),

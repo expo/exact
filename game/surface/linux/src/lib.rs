@@ -35,7 +35,7 @@ impl HostEvent for DeviceEvent {
     fn input(&self) -> Option<surface::Input<'_>> {
         Some(match self {
             Self::Pointer(pointer) => surface::Input::Pointer(*pointer),
-            Self::Key { code, down } => surface::Input::Key(Key { code, down: *down }),
+            Self::Key { code, down } => surface::Input::Key(Key::new(code, *down)),
         })
     }
 }
@@ -154,7 +154,7 @@ impl Canvas {
             surface::Input::Pointer(p) if !matches!(p.phase, Phase::Hover | Phase::Leave) => {
                 DeviceEvent::Pointer(p)
             }
-            surface::Input::Key(Key { code, down }) => DeviceEvent::Key {
+            surface::Input::Key(Key { code, down, .. }) => DeviceEvent::Key {
                 code: code.into(),
                 down,
             },

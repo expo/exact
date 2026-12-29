@@ -519,6 +519,7 @@ mod audio;
 #[path = "secret_tests.rs"]
 mod secrets;
 
+#[cfg(target_os = "macos")]
 mod login_item_tests;
 
 #[cfg(target_os = "macos")]
@@ -848,61 +849,8 @@ fn build_provider(fixture: &str, provider: &str) -> (tempfile::TempDir, std::pro
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
-    use std::process::Command;
-    let (dir, pkg) = dictionary_app();
-    let root = root();
-    let provider = dir.path().join("modules/dictionary/ios/Dictionary.swift");
-    let swift_source = fs::read_to_string(&provider).unwrap() + &pkg.providers[0].bindings;
-    fs::write(
-        &provider,
-        swift_source.replace("import ExactAppModules\n", ""),
-    )
-    .unwrap();
-    let sdk = root.join("modules/apple-runtime");
-    let modules = dir.path().join("ExactModules.o");
-    let program = dir.path().join("picked");
-    let swift = || {
-        let mut cmd = Command::new("xcrun");
-        cmd.current_dir(dir.path())
-            .args(["swiftc", "-swift-version", "6"]);
-        cmd
-    };
-    assert!(swift()
-        .args([
-            "-parse-as-library",
-            "-emit-module",
-            "-emit-object",
-            "-module-name",
-            "ExactModules"
-        ])
-        .arg(sdk.join("ExactModules.swift"))
-        .arg("-o")
-        .arg(&modules)
-        .status()
-        .unwrap()
-        .success());
-    assert!(swift()
-        .args(["-I", "."])
-        .arg(modules)
-        .arg(provider)
-        .arg(sdk.join("ExactAppModules.swift"))
-        .arg(sdk.join("ExactSDK.swift"))
-        .arg(sdk.join("UnsafeInteger.swift"))
-        .arg(sdk.join("ExactTemporaryFiles.swift"))
-        .arg(sdk.join("ExactFileSnapshot.swift"))
-        .arg(sdk.join("ExactPickedFiles.swift"))
-        .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
-        .arg(root.join("apple/scene/PickedFiles.swift"))
-        .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
-        .arg("-o")
-        .arg(&program)
-        .status()
-        .unwrap()
-        .success());
-    assert!(Command::new(program).status().unwrap().success());
-}
+#[path = "file_provider_tests.rs"]
+mod files;
 
 #[test]
 fn live_video_reads_fragmented_jpegs() {
@@ -1496,4 +1444,56 @@ fn documents_open_text_in_place_on_both_apple_hosts() {
         include_str!("../../../tests/TextDocumentsTest.swift"),
         &provider,
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_icon_reports_a_fixed_icon_on_macos() {
+    let app = root().join("modules/packages/app-icon/tests/settings");
+    let pkg = packages_for(&app, "macos");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let mut args = build("macos", &pkg, out);
+    let test = r#"
+import Foundation
+import ExactModules
+import ExactAppModules
+import ExactAppIcon
+
+@main struct Test {
+  @MainActor static func main() async throws {
+    let module = ExactAppIconProvider().init(context: ExactModuleContext())
+    func invoke(_ name: String, pressed: Bool) async throws -> Data {
+      let context = CallContext(
+        sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: pressed ? .userGesture : .app,
+        userActivation: pressed, foreground: true)
+      return try await ExactAppIconInvoke(module, name, context, Data("{}".utf8))
+    }
+    let bytes = try await invoke("appIcon", pressed: false)
+    let state = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+    precondition(state["available"] as? Bool == false && state["icons"] as? [String] == [])
+    precondition(state["icon"] == nil || state["icon"] is NSNull)
+    for pressed in [false, true] {
+      do {
+        _ = try await invoke("setAppIcon", pressed: pressed)
+        fatalError("Changed a fixed icon")
+      } catch ModuleCallError.declaredRefusal(let reason) {
+        precondition(reason == (pressed ? "Alternate icons are unavailable on macOS."
+          : "Presentation needs a foreground user action"))
+      }
+    }
+  }
+}
+"#;
+    fs::write(out.join("Test.swift"), test).unwrap();
+    args.extend(strings(&[
+        "-parse-as-library",
+        "-I",
+        ".",
+        "Test.swift",
+        "-o",
+        "test",
+    ]));
+    crate::run_swift_in(out, &args, out).unwrap();
+    crate::run(out.join("test").to_str().unwrap(), &[]).unwrap();
 }

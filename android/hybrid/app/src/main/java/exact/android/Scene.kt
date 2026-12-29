@@ -326,6 +326,7 @@ class SceneState : CanvasOwner() {
 
     /** Clear a partially mutated scene after a decode failure before requesting a whole snapshot (`LLP 1247.000` D2). */
     fun resetOnDecodeFailure() {
+        if (MOTION_RESULTS) motionResults?.reset()
         if (LAYOUT_PANS) interruptPan()
         if (LIST_PLACEMENT) placements.resetOnDecodeFailure()
         revision = 0L
@@ -439,6 +440,7 @@ class SceneState : CanvasOwner() {
         generation = incomingGeneration
         val whole = frameKind == 1
         if (EXIT_MOTION && frameKind == 3) exits.read(this, buf)
+        if (MOTION_RESULTS) readAwaited(buf)
 
         val rootCount = buf.int
         check(rootCount >= 0 && rootCount <= buf.remaining() / 4) {

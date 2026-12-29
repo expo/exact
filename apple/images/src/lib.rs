@@ -2,9 +2,9 @@
 pub use exact_apple_inputs::captured;
 pub use exact_apple_inputs::{entries as inputs, transport};
 use exact_apple_session::captured_session::{read, Session};
-use exact_apple_session::{
-    let_or_return, return_if, CoreEngine, Measure, ParkedInput, StyledMeasure,
-};
+#[cfg(exact_native)]
+use exact_apple_session::let_or_return;
+use exact_apple_session::{return_if, CoreEngine, Measure, ParkedInput, StyledMeasure};
 #[cfg(exact_native)]
 use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, SECTION_REORDER};
 pub use exact_core_scene::Target;
@@ -59,6 +59,10 @@ mod keyboard_context {
 mod list_rotors {
     include!(concat!(env!("OUT_DIR"), "/list_rotors.rs"));
 }
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion {
+    include!(concat!(env!("OUT_DIR"), "/route_motion.rs"));
+}
 #[cfg(exact_motion_transaction)]
 mod motion_transaction {
     include!(concat!(env!("OUT_DIR"), "/motion_transaction.rs"));
@@ -92,6 +96,7 @@ enum Pending {
 }
 
 impl Pending {
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     fn input(&mut self) -> &mut ParkedInput {
         let (Self::Engine(input) | Self::Shown(_, _, input)) = self;
         input

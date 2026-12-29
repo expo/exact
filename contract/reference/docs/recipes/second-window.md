@@ -79,7 +79,8 @@ What to know:
   `state selection = "" restore` and `state collapsed = false restore` to
   keep the values with their window. On the web they survive a reload and
   Back in the same tab. On Android they return when the system recreates the
-  activity, unless the app uses Exact's sign-in. On Linux, macOS, iOS and
+  activity. In an app with Exact's sign-in they return when the same account
+  signs in again. On Linux, macOS, iOS and
   iPadOS they last while the window is open, and a relaunch does not bring
   them back. Windows refuses `restore`. A fresh window starts with the declared
   values. See [the size limits](../../../../docs/site/pages/data.md#keep-a-value-with-its-window).

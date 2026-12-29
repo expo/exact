@@ -29,7 +29,7 @@ impl Source {
 
 static SEGMENTS_LINKED: Once = Once::new();
 
-pub(super) fn link_segments() {
+pub(crate) fn link_segments() {
     SEGMENTS_LINKED.call_once(exact_kernel_style::style::link_segments);
 }
 
@@ -314,6 +314,11 @@ pub(crate) fn in_lines(id: u32) -> bool {
 /// Whether an expression reads the line height of its element.
 pub(crate) fn reads_lines(ops: &[MathOp]) -> bool {
     ops.iter().any(|op| matches!(op, MathOp::Lh(_)))
+}
+
+/// Whether [`resolve_font`] can read the interned calculation `id`.
+pub(crate) fn font_length(id: u32) -> bool {
+    with_entry(id, |entry| Some(!reads_env(&entry.ops()?.1))).unwrap_or(false)
 }
 
 /// Whether a change to the layout environment can invalidate this expression.

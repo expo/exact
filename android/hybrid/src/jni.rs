@@ -1082,6 +1082,16 @@ session_jni!(Java_exact_android_ScreenTurnNative_set(
     session.set_screen_turn(turn as u32);
 });
 
+#[cfg(all(exact_native, exact_dialogs, exact_point_reads))]
+session_jni!(Java_exact_android_LayerNative_show(
+    env, session: &mut Session,
+    layers: JByteArray,
+) -> (), fallback(()) {
+    if let Some(rows) = read_byte_array(env, layers) {
+        session.show_layers(&rows);
+    }
+});
+
 #[cfg(exact_pointers)]
 session_jni!(Java_exact_android_PointersNative_set(
     _env, session: &mut Session,

@@ -13,6 +13,7 @@ mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
+mod links_materials;
 mod links_menus;
 mod links_optional;
 mod links_router;
@@ -156,6 +157,9 @@ pub struct MacosAppConfig {
     pub mcp_relay: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_package: Option<String>,
+    /// `app.rs` lies beside `app.contract`.
+    #[serde(default)]
+    pub app_code: bool,
     /// Allow the engine worker when the release plan supports it.
     #[serde(default = "enabled")]
     pub worker_engine: bool,
@@ -233,6 +237,15 @@ impl MacosAppConfig {
     }
 
     fn load_mapped(
+        app_dir: &Path,
+        map: Option<&contract::SourceMap>,
+    ) -> Result<Self, MacosAdmissionRefusal> {
+        let mut config = Self::load_manifest(app_dir, map)?;
+        config.app_code = exact_apple_tool::build::app_code::file(app_dir).is_some();
+        Ok(config)
+    }
+
+    fn load_manifest(
         app_dir: &Path,
         map: Option<&contract::SourceMap>,
     ) -> Result<Self, MacosAdmissionRefusal> {
@@ -447,6 +460,7 @@ impl MacosAppConfig {
             store: false,
             mcp_relay: false,
             rust_package: None,
+            app_code: false,
             store_sources: Vec::new(),
             any_expression: false,
             transport_security: TransportSecurity::default(),

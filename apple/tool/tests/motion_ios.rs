@@ -133,6 +133,7 @@ component App
     column timeline-scope="--swipe"
       scroll height=100 scroll-timeline="--swipe x"
         text "Food" animation="fade 1s linear both" animation-timeline="--swipe" animation-range="0px 16px"
+        box view-timeline="--card x 10% 4px" animation="fade 1s linear both" animation-timeline="--card" animation-range="entry 0% entry 100%"
       box animation="fade 1s linear(0, .8 50%, 1) both" animation-timeline="--swipe"
 "#).unwrap();
     exact_apple_tool::admit_ios_plan(&plan, &repo_root().join("apps/hello"), false).unwrap();
@@ -141,6 +142,18 @@ component App
         let (actual, hint) = exact_apple_tool::admit::format_refusal_guidance(key);
         assert_eq!(actual.as_deref(), Some(key));
         assert!(hint.unwrap().contains("iOS"));
+    }
+    let guidance = exact_apple_tool::admit::format_refusal_guidance;
+    let hint = guidance("value.style.animation_timeline").1.unwrap();
+    assert!(hint.contains("view-timeline-inset"), "{hint}");
+    for key in [
+        "style.view_timeline_name",
+        "style.view_timeline_axis",
+        "style.view_timeline_inset",
+    ] {
+        let (actual, hint) = guidance(key);
+        assert_eq!(actual.as_deref(), Some(key));
+        assert!(hint.unwrap().contains("scroll"));
     }
 }
 
@@ -240,6 +253,9 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
         "style.animation_timeline",
         "style.timeline_scope",
         "style.scroll_timeline_axis",
+        "style.view_timeline_name",
+        "style.view_timeline_axis",
+        "style.view_timeline_inset",
         "style.animation_range",
         "style.drag_timeline",
         "navigationDetent.page-height",
@@ -260,6 +276,8 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
         "MotionHost",
         "MotionWire",
         "ScrollTimelines",
+        "ViewTimeline",
+        "MotionViewSource",
         "MotionAnimSpec",
         "LocalLinkTransfer",
         "fittedRouteDetent",
@@ -289,6 +307,15 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
     let motion_product = build::build_app_core_from(opts, "motion-p9-linked", &motion_contract)
         .expect("link motion core product");
     let motion_syms = nm_symbols(&motion_product.executable);
+    let motion_bytes = fs::read(&motion_product.executable).unwrap();
+    for marker in ["style.view_timeline_", "invalid view axis"] {
+        assert!(
+            !motion_bytes
+                .windows(marker.len())
+                .any(|b| b == marker.as_bytes()),
+            "timed keyframes retained the view timeline reader ({marker})"
+        );
+    }
     assert!(
         !motion_syms.contains("ScrollTimelines"),
         "timed keyframes pulled in the scroll driver"

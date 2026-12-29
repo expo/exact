@@ -54,7 +54,7 @@ open class ExactActivity : SourcePictureActivity() {
         results.post(action)
     }
 
-    internal val owner = OwnerGate("ExactOwner")
+    internal val owner = PressOwner("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(
         this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
@@ -353,9 +353,13 @@ open class ExactActivity : SourcePictureActivity() {
             }
         }
         if (SHARED_ELEMENTS) scene.shared.view = canvasView
-        if (EXIT_MOTION) {
-            scene.exits.view = canvasView
-            scene.exits.sheet = { scene.ownCanvasOf(it, openSheets()) }
+        if (EXIT_MOTION || MOTION_RESULTS) {
+            val sheet = { node: SceneNode -> scene.ownCanvasOf(node, openSheets()) }
+            if (EXIT_MOTION) {
+                scene.exits.view = canvasView
+                scene.exits.sheet = sheet
+            }
+            if (MOTION_RESULTS) scene.motionResults = MotionResults(scene, canvasView, sheet)
         }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
@@ -724,7 +728,7 @@ open class ExactActivity : SourcePictureActivity() {
         super.dump(prefix, fd, writer, args)
         writer.print(prefix)
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
-        dumpScreen(writer)
+        dumpScreen(writer, args)
     }
 
     private fun updateRefreshRate(displayChanged: Boolean = false) {
@@ -998,6 +1002,7 @@ open class ExactActivity : SourcePictureActivity() {
         val err = Native.lastError(h)
         if (err.isNotEmpty()) {
             android.util.Log.w("Exact", "session error: $err")
+            owner.noteRefusal(err)
         }
         val aborted = try {
             Native.takeAbortedHttp(h)
@@ -1188,6 +1193,7 @@ open class ExactActivity : SourcePictureActivity() {
                             }
                         },
                         finishAndAcknowledge = {
+                            if (MOTION_RESULTS) scene.motionResults?.settle()
                             if (CANVAS_CAPTURE) finishCaptures(true)
                             if (WINDOW_REQUESTS) applyCapture(capture)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
