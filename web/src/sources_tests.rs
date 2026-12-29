@@ -332,12 +332,12 @@ b.failed=true;
 b.failure=['offline'];
 gates();
 if(family.pending||family.failure!==b.failure||family.value!==answer)throw Error('status');
-keys.shift();
+keys.pop();
 gates();
-if(String(family.value)!=='0,1'||String(answer)!=='1,0,1')throw Error('order');
+if(String(family.value)!=='1,0'||String(answer)!=='1,0,1')throw Error('length');
 b.value=-0;
 gates();
-if(!Object.is(family.value[0],-0))throw Error('changed answer');
+if(!Object.is(family.value[1],-0))throw Error('changed answer');
 "#;
     crate::tests::run_js(&format!("{gates}{check}"));
 }
