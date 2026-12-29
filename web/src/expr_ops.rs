@@ -579,6 +579,24 @@ pub(super) fn lower_ops(
                         remaining.next();
                         return Ok(Some(count));
                     }
+                    if !plan.facts.development && !scope.page && !scope.inherits_steps {
+                        if let Some((end, mut hit)) = printer::indexed_search(
+                            plan,
+                            ops,
+                            at,
+                            locals.len(),
+                            &source,
+                            counted,
+                            &mut callback_reads,
+                        ) {
+                            if counted {
+                                *traps = true;
+                                save(&mut hit, &mut statements);
+                            }
+                            while remaining.next_if(|(_, i)| i.pc <= end).is_some() {}
+                            return Ok(Some(hit));
+                        }
+                    }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
                     let call = if scope.page {
