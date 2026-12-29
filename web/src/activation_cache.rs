@@ -22,9 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 pub(crate) struct ActivationInput {
     route_arms: Option<BTreeMap<u32, usize>>,
     cold: crate::control::ColdControls,
-    /// Exact `page.request_head` fields read by `resource::script` (`mutation::script` and
-    /// `tx_opt::sources_table`). `request_head.html` carries per-route URLs and is only spliced
-    /// outside `ActivationCache::run`, so keying on it broke sharing across parameterized routes.
+    /// The script reads these two fields of `page.request_head`. Its `html` names the route.
     request_head_sources: BTreeSet<usize>,
     request_head_eager: bool,
     tab_keys: crate::tab_keys::Selection,
@@ -38,7 +36,7 @@ pub(crate) struct ActivationInput {
     /// What the page and earlier pages selected. The output holds the same flags after the
     /// script, so a page takes it only when it starts from the same ones.
     script_flags: ScriptFlags<bool>,
-    selections: [bool; 13],
+    selections: [bool; 12],
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
@@ -67,7 +65,7 @@ struct ActivationOutput {
     row_tables: BTreeSet<u32>,
     covered: BTreeSet<usize>,
     list_windows: crate::list_window::Selection,
-    selections: [bool; 13],
+    selections: [bool; 12],
     // Plan fact flags toggled during script generation
     expr_helpers: crate::expr::Helpers,
     flags: ScriptFlags<bool>,
@@ -77,7 +75,7 @@ struct ActivationOutput {
 }
 
 // These selections accumulate across scripts. Use the same order to capture and replay.
-fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 13] {
+fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 12] {
     [
         &mut page.viewport_activation,
         &mut page.has_inline_script,
@@ -90,7 +88,6 @@ fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 
         &mut census.sides.fixed,
         &mut census.input,
         &mut census.events_multiple,
-        &mut census.mode_children,
         &mut census.editable_button_layout,
     ]
 }
@@ -230,14 +227,7 @@ impl ActivationCache {
             mounted_shadows: census.mounted_shadows.clone(),
             inline_ground: census.inline_ground.map(|site| site.0),
             script_flags: script_flags(&plan.facts).map(Cell::get),
-            // `census.mode_children` (index 11) is reset unconditionally inside `mutation::script`
-            // and only accumulates across routes on the same worker; mask it out of the input key
-            // so a worker's second route matches the first route's cached entry.
-            selections: {
-                let mut s = selections(page, census).map(|flag| *flag);
-                s[11] = false;
-                s
-            },
+            selections: selections(page, census).map(|flag| *flag),
             flags: [
                 census.pattern_cover,
                 plan.facts.variable_address,

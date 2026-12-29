@@ -353,79 +353,48 @@ fn a_failed_script_wakes_the_waiting_workers() {
     }
 }
 
-/// Two routes whose `request_head.html` differs (e.g. per-route URL) but whose script-visible
-/// `request_head.sources` and `request_head.eager` match must share one `ActivationInput` key,
-/// while differing `sources` or `eager` must keep distinct keys. Likewise, residual
-/// `census.mode_children` from an earlier route on the same worker must not split the key.
+/// The script reads neither the launch HTML, which names the route, nor what the script before it
+/// left in `mode_children`.
 #[test]
-fn activation_key_ignores_per_route_request_head_html_and_residual_mode_children() {
+fn a_key_holds_only_what_the_script_reads_of_the_launch() {
     let compiled = contract::compile(&guide(2)).unwrap();
     let plan = Plan::new(&compiled);
-
-    let mut p1 = Page::default();
-    p1.request_head.html = "<script>fetch('/api/a')</script>".into();
-    p1.request_head.sources.insert(0);
-    p1.request_head.eager = true;
-    let mut c1 = Census::default();
-    c1.mode_children = false;
-
-    let mut p2 = Page::default();
-    p2.request_head.html = "<script>fetch('/api/b')</script>".into();
-    p2.request_head.sources.insert(0);
-    p2.request_head.eager = true;
-    let mut c2 = Census::default();
-    c2.mode_children = true;
-
-    let k1 = ActivationCache::key(&plan, &mut p1, &mut c1);
-    let k2 = ActivationCache::key(&plan, &mut p2, &mut c2);
-    assert_eq!(
-        k1, k2,
-        "per-route request_head.html and residual mode_children must not split ActivationInput"
-    );
-
-    // Differing `sources` or `eager` must remain distinct keys.
-    p2.request_head.sources.insert(1);
-    assert_ne!(k1, ActivationCache::key(&plan, &mut p2, &mut c2));
-    p2.request_head.sources.remove(&1);
-    p2.request_head.eager = false;
-    assert_ne!(k1, ActivationCache::key(&plan, &mut p2, &mut c2));
+    let key = |html: &str, sources: &[usize], eager, mode_children| {
+        let mut page = Page::default();
+        page.request_head.html = html.into();
+        page.request_head.sources.extend(sources);
+        page.request_head.eager = eager;
+        let mut census = Census::default();
+        census.mode_children = mode_children;
+        ActivationCache::key(&plan, &mut page, &mut census)
+    };
+    let home = key("home", &[0], true, false);
+    assert_eq!(home, key("other", &[0], true, true));
+    assert_ne!(home, key("home", &[0, 1], true, false));
+    assert_ne!(home, key("home", &[0], false, false));
 }
 
-/// Multi-route production publish with per-route mode styles (`census.mode_children = true`)
-/// must share the invariant activation script across sibling routes and produce byte-identical
-/// HTML/JS/CSS files compared to an uncached publish.
 #[test]
-fn mode_children_routes_share_activation_and_match_uncached() {
-    // Put a mode boundary directly on a child of the root column so `attached_children` sets
-    // `census.mode_children = true` during `mutation::script`.
+fn pages_with_a_pinned_child_share_a_script() {
+    // Only a pin on a direct child of a pinned box needs the child runtime.
     let source = guide(16).replace(
-        "column gap=8 padding=12\n              head title=d.title description=d.body",
-        "column gap=8 padding=12 color=\"ink\"\n              head title=d.title description=d.body\n              column -exact-mode=(tab == \"a\" ? \"density=compact\" : \"density=roomy\")\n                text \"Pinned\" color=\"ink\"",
+        "              head title=d.title description=d.body\n",
+        r#"              head title=d.title description=d.body
+              column -exact-mode=(tab == "a" ? "density=compact" : "density=roomy")
+                column -exact-mode="density=roomy"
+                  text "Pinned" color="ink"
+"#,
     );
-    assert!(source.contains("-exact-mode="), "mode binding replacement must apply");
-    // Active CSS sheet consumer (production, css_sheet.enabled=true) at 1t and 2t.
-    let (uncached_1t, _) = publish(&source, false, 1, false);
-    let (cached_1t, census_1t) = publish(&source, false, 1, true);
-    let (uncached_2t, _) = publish(&source, false, 2, false);
-    let (cached_2t, census_2t) = publish(&source, false, 2, true);
-    assert!(census_1t.css_sheet.enabled, "production publish must exercise active CSS sheet");
-    assert_eq!(cached_1t.files, uncached_1t.files, "1-thread prod cached files differ from uncached");
-    assert_eq!(cached_2t.files, uncached_2t.files, "2-thread prod cached files differ from uncached");
-    let hits_1t = census_1t.activation_cache.as_ref().unwrap().lock().hits;
-    let misses_1t = census_1t.activation_cache.as_ref().unwrap().lock().misses;
-    let hits_2t = census_2t.activation_cache.as_ref().unwrap().lock().hits;
-    let misses_2t = census_2t.activation_cache.as_ref().unwrap().lock().misses;
-    eprintln!("mode_children prod activation cache: 1t=(hits={hits_1t}, misses={misses_1t}), 2t=(hits={hits_2t}, misses={misses_2t})");
-    assert_eq!((hits_1t, misses_1t), (hits_2t, misses_2t), "1t and 2t cache counts must match");
-    assert!(hits_1t >= 15 && misses_1t <= 3, "expected >=15 hits and <=3 misses across 16 docs, got hits={hits_1t} misses={misses_1t}");
-
-    // Inactive CSS sheet consumer (development, css_sheet.enabled=false) at 1t.
-    let (dev_uncached, _) = publish(&source, true, 1, false);
-    let (dev_cached, dev_census) = publish(&source, true, 1, true);
-    assert!(!dev_census.css_sheet.enabled, "dev publish must exercise inactive CSS sheet");
-    assert_eq!(dev_cached.files, dev_uncached.files, "dev cached files differ from uncached");
-    let dev_hits = dev_census.activation_cache.as_ref().unwrap().lock().hits;
-    let dev_misses = dev_census.activation_cache.as_ref().unwrap().lock().misses;
-    eprintln!("mode_children dev activation cache: 1t=(hits={dev_hits}, misses={dev_misses})");
-    assert!(dev_hits >= 15, "expected >=15 dev hits across 16 docs, got hits={dev_hits} misses={dev_misses}");
+    for (development, threads) in [(false, 1), (false, 2), (true, 1)] {
+        let (uncached, _) = publish(&source, development, threads, false);
+        let (prepared, census) = publish(&source, development, threads, true);
+        let named = format!("development {development}, {threads} threads");
+        let mut files = uncached.files.values();
+        let pins = |file: &Vec<u8>| String::from_utf8_lossy(file).contains("pinChildren(");
+        assert!(files.any(pins), "{named}");
+        assert!(prepared.files == uncached.files, "{named}");
+        let cache = census.activation_cache.as_ref().unwrap().lock();
+        let counts = (cache.hits, cache.misses);
+        assert_eq!(counts, (15, 3), "{named}");
+    }
 }
