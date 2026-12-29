@@ -59,6 +59,10 @@ mod keyboard_context {
 mod list_rotors {
     include!(concat!(env!("OUT_DIR"), "/list_rotors.rs"));
 }
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion {
+    include!(concat!(env!("OUT_DIR"), "/route_motion.rs"));
+}
 #[cfg(exact_motion_transaction)]
 mod motion_transaction {
     include!(concat!(env!("OUT_DIR"), "/motion_transaction.rs"));

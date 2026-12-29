@@ -380,3 +380,40 @@ fn header_select_and_bottom_toolbar_follow_the_pushed_route() -> Result<()> {
         include_str!("HeaderSelect.swift"),
     )
 }
+
+#[test]
+#[ignore = "samples a page transition and swipes back on an owned simulator"]
+fn route_motion() -> Result<()> {
+    let name = "d2-route-motion-rest";
+    let source = fixture(name, include_str!("route_motion.contract"));
+    let app = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    let swift = include_str!("RouteMotion.swift").replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|()| ui::run_xctest(&device, "testRouteMotion", &swift))
+        .and_then(|()| {
+            exact_apple_tool::simulator::simctl(&[
+                "spawn",
+                &device.id,
+                "defaults",
+                "write",
+                "com.apple.Accessibility",
+                "ReduceMotionEnabled",
+                "-bool",
+                "YES",
+            ])?;
+            ui::run_xctest(&device, "testReducedRouteMotion", &swift)
+        });
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}

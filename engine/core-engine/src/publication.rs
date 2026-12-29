@@ -74,6 +74,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_route_motion))]
+        if let Some(data) = carried_ref.and_then(|set| carried::column_text(set, PropId::Dataset)) {
+            let texts = data.with_str(exact_core_plan::page_motion::page_motion);
+            if texts.iter().any(Option::is_some) {
+                let [enter, exit] = crate::page_motion::resolve(&self.plan, node, texts)
+                    .map(|part| part.unwrap_or_default().1);
+                insert(
+                    sides,
+                    exact_scene::RouteMotion::new(node),
+                    format!("{enter}\n{exit}"),
+                );
+            }
+        }
         #[cfg(all(exact_native, exact_list_rotors))]
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {

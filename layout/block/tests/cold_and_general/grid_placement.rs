@@ -164,8 +164,8 @@ fn a_button_of_one_named_cell_takes_the_fast_path() {
 }
 
 #[test]
-fn items_that_name_a_row_and_their_columns_take_the_fast_path() {
-    use GridLine::{Auto, Line};
+fn items_that_name_a_row_or_are_over_several_take_the_fast_path() {
+    use GridLine::{Auto, Line, Span};
     let row = |line| at([Line(line), Auto], [Line(1), Auto]);
     let absolute = BoxStyle {
         position: Position::Absolute,
@@ -177,6 +177,12 @@ fn items_that_name_a_row_and_their_columns_take_the_fast_path() {
     };
     let last = BoxStyle { order: 1, ..row(1) };
     let across = at([Line(1), Auto], [Line(1), Line(-1)]);
+    let over_two = at([Span(2), Auto], [Auto; 2]);
+    let mut last_over_two = BoxStyle {
+        order: 1,
+        ..over_two.clone()
+    };
+    last_over_two.grid_item.align_self = GridAlignment::Standard(AlignSelf::FlexEnd);
     for (items, fast) in [
         // In rows out of order, in one cell, and past the rows of the template.
         (vec![row(3), row(1), row(2)], true),
@@ -196,11 +202,17 @@ fn items_that_name_a_row_and_their_columns_take_the_fast_path() {
         (vec![at([Line(1), Auto], [Auto; 2]); 2], true),
         // The fourth in a row needs a column after those of the template.
         (vec![at([Line(1), Auto], [Auto; 2]); 4], false),
-        // The search leaves out items over several rows.
+        // Also for and beside items over several rows.
+        (vec![at([Line(1), Line(3)], [Line(1), Auto]), span(1)], true),
         (
-            vec![at([Line(1), Line(3)], [Line(1), Auto]), span(1)],
-            false,
+            vec![row(1), at([Line(1), Line(-1)], [Auto; 2]), row(2)],
+            true,
         ),
+        (vec![span(2), over_two.clone(), span(2), span(1)], true),
+        // The first that needs a search comes before the one over two rows.
+        (vec![last_over_two, span(1), row(1)], true),
+        // Over more rows than the grid has with one for each item.
+        (vec![at([Span(9), Auto], [Auto; 2]), span(1)], false),
         (vec![row(4000), row(1)], false),
     ] {
         for packing in [GridPacking::Sparse, GridPacking::Dense] {

@@ -315,6 +315,7 @@ selection_flags! {
         app_socket: false,
         app_secrets: false,
         app_modules: false from app_modules,
+        module_emissions: false from exact_core_plan::host_facts::foreground_events(plan),
         mac_view_commands: false,
         lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
@@ -461,7 +462,7 @@ selection_flags! {
         native_chain: true from selection::native_chain(plan),
         auxiliary_areas: true from exact_core_plan::geometry_auxiliary(plan),
         opening_cover: false,
-        window_page: true from plan.has_live_sources() || plan.resources.iter()
+        window_page: true from plan.has_live_sources() || exact_core_plan::host_facts::foreground_events(plan) || plan.resources.iter()
             .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,
