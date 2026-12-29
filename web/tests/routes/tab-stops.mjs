@@ -220,11 +220,8 @@ const recovery = {
       b.commandForElement=document.querySelector('[role=menu]');
       b.command='Toggle-Popover';
       Object.defineProperty(b,'command',{get(){return this.getAttribute('command')}});
-      b.focus();
     })()`);
-    await key(p,'ArrowUp');
-    await settle(p);
-    assert.equal(await active(p),'save');
+    await menuKey(p,'before','ArrowUp','save');
   },
   async 'Up opens on the last eligible item while another popover closes'(p) {
     await p.evaluate(`(()=>{
@@ -1004,6 +1001,10 @@ export function tabStopTests({test,tab,afterAll}) {
           const target=kind==='routed-command'||kind==='routed-dialog'?'commandForElement':'popoverTargetElement';
           assert.equal(await p.evaluate(`${node('sort')}.${target}.matches('${opened}')`),true);
           assert.equal(await active(p),item);
+          if(kind==='routed-split'&&name==='ArrowUp'){
+            await p.evaluate(`${node('sort')}.popoverTargetElement.hidePopover()`);
+            await menuKey(p,'sort','ArrowUp','sort','the loaded action cancels the next Up');
+          }
           assert.deepEqual(p.errors(),[]);
         } finally {held.resolve();await p.close();}
       });
@@ -1096,10 +1097,8 @@ export function tabStopTests({test,tab,afterAll}) {
       assert.equal(await active(p),'name');
     }),300000);
     test(`tab lists leave focus set by the press action/${mode}`,()=>serve('routed-toolbar',mode,async p=>{
-      await keyFrom(p,'search','ArrowDown');
-      await settle(p);
+      await menuKey(p,'search','ArrowDown','field');
       assert.equal(await p.evaluate(`${node('search')}.popoverTargetElement.matches(':popover-open')`),true);
-      assert.equal(await active(p),'field');
     }),300000);
     test(`tab lists skip control snapshots on horizontal arrows/${mode}`,()=>serve('routed-toolbar',mode,async p=>{
       await focus(p,'nested');
@@ -1276,14 +1275,17 @@ export function tabStopTests({test,tab,afterAll}) {
         test(`tab lists arrow work/${kind}/${count}`,()=>serve(kind,mode,p=>arrowWork(p,count,kind,mode)),300000);
       }
     }
-    test(`tab lists shared menu buttons hear arrows inside keydown and keep toolbar keyup/${mode}`,()=>serve('local-menus',mode,async p=>{
-      await menuKey(p,'inside','ArrowDown','inside');
-      assert.equal(await p.evaluate(`${node('keys')}.textContent`),'1');
-      await menuKey(p,'outside','ArrowDown','First');
-      assert.equal(await p.evaluate(`${node('keys')}.textContent`),'2');
-      await p.evaluate("document.getElementById('shared').hidePopover()");
-      await menuKey(p,'outside','ArrowUp','Last');
-      assert.equal(await p.evaluate(`${node('keys')}.textContent`),'3');
+    test(`tab lists shared menu buttons respect group keys and keydown wrappers/${mode}`,()=>serve('local-menus',mode,async p=>{
+      let heard=0;
+      for(const [id,keyName,to] of [
+        ['inside','ArrowDown','inside'],['grid','ArrowDown','grid'],['vertical','ArrowUp','vertical'],
+        ['outside','ArrowDown','First'],['opener','ArrowDown','First'],['opener','ArrowRight','opener'],
+        ['outside','ArrowUp','Last'],
+      ]){
+        await p.evaluate("document.getElementById('shared').hidePopover()");
+        await menuKey(p,id,keyName,to,id+' '+keyName);
+        assert.equal(await p.evaluate(`${node('keys')}.textContent`),String(++heard),id);
+      }
       await key(p,'ArrowDown','First');
     }),300000);
     test(`tab lists a menu leaves its arrows to a shared item that hears them/${mode}`,()=>serve('local-menus',mode,async p=>{

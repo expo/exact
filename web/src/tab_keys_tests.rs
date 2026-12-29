@@ -416,6 +416,28 @@ fn a_menu_button_hears_arrows_inside_keydown_and_leaves_them_to_keyup() {
 }
 
 #[test]
+fn an_opener_with_keyup_or_an_authored_menu_needs_no_local_listener() {
+    let local = [
+        r#"popovertarget="sort" keyup=hear"#,
+        r#"popovertarget="custom""#,
+    ]
+    .map(|attrs| {
+        let compiled = group_beside_a_radio(&format!(
+            r#"row keydown=hear:
+        button "Sort" {attrs}
+      column id="sort" role="menu" popover="auto":
+        button "Name"
+      column id="custom" role="menu" popover="auto":
+        button "Date" keydown=hear"#
+        ));
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(script.keys, Some(Keys::Menus));
+        script.own_groups
+    });
+    assert_eq!(local, [false, false]);
+}
+
+#[test]
 fn a_selected_arm_takes_precedence_without_changing_the_cached_guard() {
     let compiled = contract::compile(
         r#"component App:

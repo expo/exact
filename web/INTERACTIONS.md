@@ -120,7 +120,7 @@ Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a 
 
 When a `role="menu"` with `popover="auto"` opens from its button, focus moves to its first available button or link. Press Enter or Down on the button to start there, or Up to start at the last one. An item with `autofocus`, or focus that your app sets elsewhere, takes precedence. If the items load later, the menu takes focus when one becomes available.
 
-On the web, a `keydown` action around the menu button hears each arrow once, after the button handles it. To cancel opening, call `preventDefault()` in a `keydown` action on the button itself. A key handler on the menu or one of its items turns off automatic focus, so move focus yourself. Up and Down do not open the menu when its button is inside a tab list, radio group or menu that uses those keys or has a key handler, inside a grid or vertical toolbar with built-in keys, or when the button or its toolbar has a `keyup` action.
+On the web, a `keydown` action around the menu button hears each arrow once, after the button handles it. To cancel opening, call `preventDefault()` in a `keydown` action on the button itself. A key handler on the menu or one of its items turns off automatic focus, so move focus yourself. Up and Down do not open the menu when its button is inside a tab list, radio group or menu that uses those keys or has a key handler, inside a grid or vertical toolbar that handles those arrows, or when the button or its toolbar has a `keyup` action.
 
 A `role="menu"` with `popover="auto"` closes when Tab or Shift+Tab moves focus out of it. The menu stays open when focus moves into a popover opened from it. To keep the menu open and focus in place, call `preventDefault()` for the `Tab` key in a `keydown` action. Put that action on an element around the menu to keep the built-in arrow keys.
 
@@ -134,13 +134,13 @@ Lists whose tabs can disappear or become disabled also keep one Tab stop. When y
 
 Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. An explicit `focus(id)` in the action that removes or disables the tab takes precedence. An embedded tab list also respects focus moved outside its shadow root.
 
-On the web and macOS, a `role="toolbar"` and a `role="grid"` each get [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids). Both move focus within the group when the focused control is removed or disabled. In a web toolbar, focus moves to the next available control in the previous order, or the preceding one at the end. A new button gets focus only if no previous member is available.
+On the web and macOS, a `role="toolbar"` and a `role="grid"` each get [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids). Both move focus within the group when the focused control is removed or disabled. In a web toolbar with built-in keys, focus moves to the next available control in the previous order, or the preceding one at the end. A new button gets focus only if no previous member is available.
 
 For a grid on Linux, supply the keys with `keydown`. On iOS the grid is a named group. Neither host supplies this focus recovery for a grid.
 
 On the web and macOS, a `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
 
-To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. Exact still moves the focus when the focused button is removed or disabled.
+To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
 
 ## Show selected words
 

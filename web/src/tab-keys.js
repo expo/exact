@@ -10,13 +10,18 @@ let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"/*ends{*/,"Home","End"/*pag
 if(i<0||e.defaultPrevented||/*local{*/e.cancelBubble||/*}else{*//*}local*/e.exactTabs||e.shiftKey||e.altKey||e.metaKey||e.ctrlKey/*grid{*/&&i<4/*}else{*//*}grid*/||e.isComposing||e.keyCode==229)return;
 let n=e.target,p=/*roving{*/group(n)/*}else{*//*dialogs{*/[n.closest?.("[role=tablist],dialog:modal")].find(p=>p?.role==="tablist")/*}else{*/n.closest?.("[role=tablist]")/*}dialogs*//*}roving*/;
 /*menus{*/const menu=opens(n);
-const enters=/*ends{*/i<4&&/*}else{*//*}ends*/!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key],[data-exact-keyup],[aria-disabled=true]');
+const enters=/*ends{*/i<4&&/*}else{*//*}ends*/!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&
+    /*wrapped{*/!p?.matches('[role=grid],[role=toolbar][aria-orientation=vertical]')&&/*}else{*//*}wrapped*/
+    !n.closest('[data-exact-key],[data-exact-keyup],[aria-disabled=true]');
 if(enters)p=menu;/*}else{*//*}menus*/
 if(!p||/*roving{*/!takes(p,i)/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
 /*fragment{*/
 if(!r.isConnected||!r.contains(p)||(n.closest('[data-exact-tabs]')??r.host)!==h)return;
 /*}else{*//*}fragment*/
-/*local{*/if(e.eventPhase===1)return (/*menus{*/enters?n:/*}else{*//*}menus*/p).addEventListener("keydown",arrows);/*}else{*//*}local*/
+/*local{*/if(e.eventPhase===1){
+    /*menus{*/if(enters)return n.addEventListener("keydown",arrows,{once:true});/*}else{*//*}menus*/
+    return p.addEventListener("keydown",arrows);
+}/*}else{*//*}local*/
 /*claim{*/e.exactTabs=1;/*}else{*//*}claim*/
 /*guarded{*/if(p.hasAttribute('data-exact-key'))return;/*}else{*//*}guarded*/
 /*menus{*/if(enters){

@@ -42,7 +42,7 @@ pub(crate) struct Script {
     /// Exact supplies the keys of a toolbar or a grid.
     pub(crate) widgets: bool,
     pub(crate) grid: bool,
-    /// A grid with authored keys can sit inside a toolbar whose keys Exact supplies.
+    /// A grid with authored keys separates its controls from toolbar and menu keys.
     pub(crate) own_grid: bool,
     /// A group or menu button hears arrows before an enclosing action can stop them.
     pub(crate) own_groups: bool,
@@ -143,6 +143,8 @@ struct MemberPath {
     varying: bool,
     in_fieldset: bool,
     inherits: bool,
+    wrapped: bool,
+    guarded: bool,
 }
 
 struct Owner {
@@ -319,7 +321,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut wrapped = BTreeSet::new();
     let check_openers =
         !automatic.is_empty() && (!keyup_sites.is_empty() || !keydown_sites.is_empty());
-    let mut wrapped_opener = false;
+    let mut wrapped_openers = BTreeSet::new();
     let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
@@ -337,7 +339,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let indexed = has(PropId::TabIndex);
         let node = plan.node(NodesId(id as u32));
         let opener = check_openers && opens_menu(plan, id, &automatic);
-        if opener && keyup_sites.contains(&(id as u32)) {
+        let guarded = opener && keyup_sites.contains(&(id as u32));
+        if guarded {
             guarded_openers.insert(id as u32);
         }
         let mut seen = BTreeMap::new();
@@ -345,6 +348,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             node.parent,
             node.arm,
             MemberPath {
+                guarded,
                 // A field keeps its own keys.
                 owned: !(button
                     || member.stop
@@ -363,11 +367,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 }
                 child = Some(parent);
                 if opener && keyup_sites.contains(&parent.0) {
+                    path.guarded = true;
                     // A shared button can also appear outside this toolbar.
                     guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
                 }
                 if keydown_sites.contains(&parent.0) {
-                    wrapped_opener |= opener;
+                    path.wrapped = opener;
                     wrapped.extend(path.owners.iter().map(|&index| owners[index].site.0));
                 }
                 // Only the nearest group owns the keys. Every surrounding menu holds focus.
@@ -392,10 +397,15 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 owners[index].in_fieldset |= path.in_fieldset;
                 owners[index].changing |= path.inherits;
             }
-            if callers.is_empty() {
-                continue;
-            }
-            let Some((root, _)) = plan.arm_path(arm).last() else {
+            let root = if callers.is_empty() {
+                None
+            } else {
+                plan.arm_path(arm).last()
+            };
+            let Some((root, _)) = root else {
+                if path.wrapped && !path.guarded {
+                    wrapped_openers.insert(id);
+                }
                 continue;
             };
             path.varying |= arm != Some(root);
@@ -416,6 +426,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             } else {
                 callers.get(&root)
             };
+            if next.is_none() && path.wrapped && !path.guarded {
+                wrapped_openers.insert(id);
+            }
             for &(at, arm) in next.into_iter().flatten() {
                 paths.push((at, arm, path.clone()));
             }
@@ -458,7 +471,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let supplied = &supplied - &keyed;
     let widgets = !supplied.is_empty();
     let grid = supplied.iter().any(|id| lists[id].contains("grid"));
-    let own_grid = widgets && !grid && keyed.iter().any(|id| lists[id].contains("grid"));
+    let keyed_grid = !grid && keyed.iter().any(|id| lists[id].contains("grid"));
     let mut own_groups = false;
     let dialogs = crate::control::holds_dialog(plan, false, |id| lists.contains_key(&(id as u32)));
     let (mut keys, mut menu_ends) = (None, false);
@@ -483,12 +496,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             });
         }
     }
-    if automatic
-        .intersection(&seen_menus)
-        .any(|id| !authored.contains(id))
-    {
+    // A menu item with its own keys can be declared after the opener.
+    automatic.retain(|id| seen_menus.contains(id) && !authored.contains(id));
+    if !automatic.is_empty() {
         keys = Some(Keys::Menus);
-        own_groups |= wrapped_opener;
+        own_groups |= wrapped_openers
+            .into_iter()
+            .any(|id| opens_menu(plan, id, &automatic));
     } else {
         guarded_openers.clear();
     }
@@ -502,7 +516,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         menu_ends,
         widgets,
         grid,
-        own_grid,
+        own_grid: keyed_grid && (widgets || own_groups && keys == Some(Keys::Menus)),
         own_groups,
         press,
     });
@@ -688,6 +702,7 @@ fn install(script: Script, fragment: bool) -> String {
         ("claim", fragment || script.own_groups),
         // This part is also inside the next one, so it is selected first.
         ("ends", script.menu_ends || script.widgets),
+        ("wrapped", script.own_groups),
         ("menus", menus),
         ("local", script.own_groups),
         ("guarded", selected != Keys::Tabs),
