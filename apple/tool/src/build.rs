@@ -403,6 +403,7 @@ fn build_at(
         hooks.canvas_capture = commands.canvas_capture;
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
+        own.config.page_scroll = enabled(exact_core_link::plan_uses_page_scroll);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         own.config.text_language = enabled(exact_core_plan::text_language);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
@@ -593,6 +594,8 @@ fn build_at(
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
+        own.config.uikit.update_refusals =
+            exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
         }
@@ -619,6 +622,8 @@ fn build_at(
             navigation && appearance && hooks.native_tab_bar,
             "tabs/ListPlace",
         );
+        let rounded_clips = enabled(selection::rounded_clips);
+        sources.swift(appearance && rounded_clips, "clip/RoundedClip");
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
         flags.routed_paint = navigation && (reloadable || plan_paints);
@@ -862,6 +867,10 @@ fn build_at(
             scroll_zoom::emit(companion, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
+        if own.config.hover_look {
+            hover_look::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "hover/HoverLook");
+        }
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");
@@ -1050,7 +1059,7 @@ fn build_at(
                 flags.field_policy && origin.is_none(),
                 field_submit,
                 keys,
-                hooks.hover,
+                hooks.hover && hover_look::link_input(&plan, reloadable, &mut sources),
                 hooks.gesture_commits && origin.is_none(),
             ],
             elapsed_only.then_some(swift(worker_engine, "worker", "session")),
@@ -1066,9 +1075,6 @@ fn build_at(
         }
         sources.swift(key_canvas, "keyboard/KeyCanvas");
         sources.focus(key_surface);
-        sources.swift(hooks.hover, "hover/Hover");
-        let hover_event = reloadable || plan.takes_event_record(exact_plan::EventKind::Hover, 1);
-        sources.swift(hooks.hover && hover_event, "hover/HoverBox");
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         hooks.add_field_checks(&mut sources, commands.selection_results, native_input);
@@ -1214,7 +1220,9 @@ fn build_at(
                 };
                 registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
             }
-            delivery::link_checks(prefix, &mut header, &mut registry);
+            own.config
+                .uikit
+                .link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.config.clipboard_writer {
@@ -1277,8 +1285,8 @@ fn build_at(
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
         }
         motion::link(
-            &own,
             &hooks,
+            &own,
             companion,
             &mut header,
             &mut registry,
@@ -1297,8 +1305,7 @@ fn build_at(
             typography,
             images || companion,
         );
-        let wires = (own.is_tier2(), hooks.box_shadow, hooks.motion);
-        scene_headers::write(&out, headers, wires, &mut sources)?;
+        scene_headers::write(&out, headers, own.is_tier2(), &hooks, &mut sources)?;
         sources.extend(appliers.map(|file| root().join("apple").join(file)));
         hooks.attach_window_sources(&mut sources);
         link_moments(&out, &mut sources).map_err(|e| e.to_string())?;

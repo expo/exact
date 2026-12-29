@@ -266,6 +266,13 @@ pub enum Event {
     /// An event that an authored test sends as a native view.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     View(ViewEvent),
+    /// An event of a package that the root component hears, as an authored test sends it.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Module {
+        event: String,
+        /// The event's argument as JSON text, a record as its fields in order.
+        payload: String,
+    },
     /// A platform Back selection on the stack shown at this revision.
     #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
     Traverse {

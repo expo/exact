@@ -170,6 +170,7 @@ final class SessionView: SessionViewBase {
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)
+    closeFilePreview(self)
     interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
@@ -643,8 +644,10 @@ final class SessionView: SessionViewBase {
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(self, commands.compactMap { $0.0 == 61 ? $0.1 : nil })
     var picker = MacPickerCommand()
+    var fade = MacWindowFade()
     var ranges = MacRangeCommits()
     for (kind, arg) in commands {
+      if fade.consume(self, kind, arg) { continue }
       let saving = export.consume(self, kind, arg)
       let selection = field.consume(self, kind, arg, replacement)
       if replacement.consume(self, kind, arg) || selection || ranges.consume(self, kind, arg) {
@@ -684,7 +687,8 @@ final class SessionView: SessionViewBase {
     case 80...85: videoSeek.apply(self, kind, arg)
     case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
-    default: applyMacWindowCommand(self, kind, arg)
+    default:
+      if !applyFilePreview(self, kind, arg) { applyMacWindowCommand(self, kind, arg) }
     }
   }
 

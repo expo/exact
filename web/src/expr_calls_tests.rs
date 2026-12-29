@@ -551,7 +551,7 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     // 2. A joined row and its index travel in the same frame.
     let indexed_src = routes_src.replace(
         "for i in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i}`",
-        "for i, idx in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i} (${idx})`",
+        "for i, idx in range(32) key=i\n            if idx == count\n              text `Item ${top(nav).params.id}, row ${i} (${idx})`",
     );
     assert_ne!(indexed_src, routes_src);
     let label = indexed_src.replace("text \"Open\"", "text \"Show items and indices\"");
@@ -563,6 +563,10 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     assert!(
         !indexed_page.contains("[undefined,...items]"),
         "a condition binds no item and can reuse the enclosing row"
+    );
+    assert!(
+        indexed_page.contains("(items[1]===s0)?[kept("),
+        "a short conditional can read the row without calling an arm function"
     );
     assert!(
         indexed_page.contains(&button("Show items and indices")),

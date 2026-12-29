@@ -2355,7 +2355,7 @@ output = '''
   "additionalProperties": false,
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
-    "url": { "type": ["string", "null"], "description": "Loopback URL served by `exact dev`, or null under `--once`." },
+    "url": { "type": ["string", "null"], "description": "Web preview URL from `EXACT_DEV_PUBLIC_URL` or the loopback default. Null when no web server starts, including under `--once`." },
     "host": { "enum": ["web", "ios", "macos", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
     "product_path": { "type": ["string", "null"], "description": "Movable Linux or Windows executable under --once." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of builds completed." },

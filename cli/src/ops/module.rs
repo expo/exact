@@ -118,6 +118,9 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
     if release.background_audio {
         text.push_str("  UIBackgroundModes includes audio\n");
     }
+    if release.remote_notification {
+        text.push_str("  UIBackgroundModes includes remote-notification\n");
+    }
     for (key, value) in &release.info_keys {
         text.push_str(&format!("  Info.plist sets {key} to {value}\n"));
     }

@@ -6,6 +6,8 @@ mod background;
 mod events;
 #[path = "ios/percentages.rs"]
 mod percentages;
+#[path = "ios/swift.rs"]
+mod swift_inputs;
 
 #[test]
 fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
@@ -1409,5 +1411,76 @@ fn linux_formats_markdown_in_a_plain_and_a_collection_app() {
     assert!(out.findings.is_empty(), "{:?}", out.findings);
 }
 
-#[path = "ios/swift.rs"]
-mod swift_inputs;
+#[test]
+fn the_reason_of_a_refused_update_is_admitted_only_where_the_host_gives_it() {
+    let source = br#"type Release = { refusedReason: string, refusedSeq: number }
+component App:
+  resource release = exactDelivery() as shape Release
+  view:
+    text `${release.refusedSeq} ${release.refusedReason}`
+"#;
+    let manifest = serde_json::json!({"app":{"id":"test.app","name":"Example"}}).to_string();
+    let files: &[(&str, &[u8])] = &[("app.contract", source), ("app.json", manifest.as_bytes())];
+    for host in ["android", "linux", "ios"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
+    }
+    let (mac, _) = run("exact check macos", files);
+    assert_ne!(mac.exit_code, 0);
+    assert!(
+        mac.findings.iter().any(|finding| {
+            ["refusedReason", "refusedSeq", "buildNumber"]
+                .iter()
+                .all(|name| finding.message.contains(name))
+        }),
+        "{:?}",
+        mac.findings
+    );
+    let (web, _) = run("exact check web", files);
+    assert_ne!(web.exit_code, 0);
+}
+
+#[test]
+fn apple_collections_refuse_page_scroll_without_command_delivery() {
+    let local = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          text n.title
+"#;
+    let account = include_str!("../../../contract/tests/fixtures/account/app.contract");
+    let account_manifest = include_bytes!("../../../contract/tests/fixtures/account/app.json");
+    for (entry, manifest) in [
+        (
+            local,
+            br#"{"app":{"name":"Notes","id":"dev.exact.notes"}}"#.as_slice(),
+        ),
+        (account, account_manifest.as_slice()),
+    ] {
+        let source = entry.replace(
+            "  view:\n    column:",
+            r#"  action down:
+    scrollBy(0, 120)
+  view:
+    column:
+      button "Down" press=down
+      scroll document height=100:
+        text "Body" height=500 flex-shrink=0"#,
+        );
+        let files = [("app.contract", source.as_bytes()), ("app.json", manifest)];
+        for host in ["ios", "macos"] {
+            let (out, _) = run(&format!("exact check {host}"), &files);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("scrollBy(x, y)")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}

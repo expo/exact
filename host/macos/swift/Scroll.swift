@@ -7,7 +7,8 @@ enum MacScrollerStyle: String { case system, overlay, legacy }
   _ view: NSView, _ extent: @autoclosure () -> CGSize, paneSize: CGSize? = nil,
   extentDirty: Bool = true, place: () -> Void = {}
 ) {
-  guard let scroll = view as? SceneScrollView else { return place() }
+  // Under `display: none` a scroll view has no box. Its extent stays, and so its place.
+  guard let scroll = view as? SceneScrollView, paneSize != .zero else { return place() }
   let reuse = !extentDirty && scroll.measuredPort != .zero
   if !reuse, scroll.deferredDisplays != nil { scroll.needsLayout = true }
   scroll.updateExtent(
