@@ -817,7 +817,7 @@ test "a wide window shows the list, then the message beside it":
 | `lower-header-no-bar` | The `header` has two headings, or content and no heading, so there is no bar. |
 | `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"`, or with a button that has a role, becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
 | `lower-back-twice` | A pushed screen draws its own Back button and gets the bar's too. |
-| `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. |
+| `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. A panel with `flex-shrink=0` beside the page can switch its content. |
 | `lower-route-place` | A pane is not directly inside the navigation root, or a tab has no matching `aria-controls`. |
 | `lower-route-scroll` | `navigationScroll` names no scroller in the route. |
 | `route-split-leaf` | A `split` route has no screen under it to show. |

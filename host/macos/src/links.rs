@@ -136,7 +136,7 @@ class MacMenuView: SceneSelectView {
 }
 "#] else "typealias MacMenuView = SceneSelectView\n");
     }
-    if selected.styled_measure && !selected.origin {
+    if selected.styled_measure && selected.account.is_none() {
         swift.push_str(
             r#"
 @_cdecl("exact_mac_control_metrics")

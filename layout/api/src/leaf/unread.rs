@@ -46,6 +46,30 @@ impl Role {
         }
     }
 
+    /// Whether two styles are the same in all that [`Self::of`] reads, as after most edits. Styles
+    /// with block properties, which can establish columns, are never said to be.
+    #[inline(always)]
+    fn has_same_source(a: &BoxStyle, b: &BoxStyle) -> bool {
+        let grid = |s: &BoxStyle| (s.grid_container.align_items, s.grid_container.justify_items);
+        let own = |s: &BoxStyle| {
+            (
+                s.align_self,
+                s.grid_item.align_self,
+                s.grid_item.justify_self,
+            )
+        };
+        a.display == b.display
+            && a.position == b.position
+            && a.overflow == b.overflow
+            && a.flex_direction == b.flex_direction
+            && a.writing == b.writing
+            && a.align_items == b.align_items
+            && own(a) == own(b)
+            && grid(a) == grid(b)
+            && a.block.is_none()
+            && b.block.is_none()
+    }
+
     /// Whether as much is unread in the box as around it, as in most: it neither reads nor hides how
     /// far those in it reach, and is no containing block.
     #[inline(always)]
@@ -276,7 +300,11 @@ impl SimpleTree {
 
     /// Whether `node` with this style reads its boxes, or is read, otherwise than now.
     pub(crate) fn reads_otherwise(&self, node: NodeKey, style: &BoxStyle) -> bool {
-        Role::of(self.style(node)) != Role::of(style)
+        let old = self.style(node);
+        let differ = || Role::of(old) != Role::of(style);
+        let same = Role::has_same_source(old, style);
+        debug_assert!(!same || !differ(), "a role reads more of a style");
+        !same && differ()
     }
 
     /// Reports the boxes that are now asked for more or for less than before the edit.
