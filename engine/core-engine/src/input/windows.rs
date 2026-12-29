@@ -44,6 +44,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Publish a turn's scene, and its columns and entries where a mounted page asks for others.
     pub(crate) fn publish_turn(&mut self, routed: bool) {
+        self.collect_surface_messages();
         let routed = routed || self.requests_changed();
         if routed {
             self.reproject(self.window.split_geometry());
@@ -108,8 +109,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// Keep two-argument canvas posts before a display drains the commands of a companion action.
-    pub fn collect_surface_messages(&mut self) {
+    /// Keep the texts for canvases, before a display drains the commands of the turn.
+    fn collect_surface_messages(&mut self) {
         let Some(session) = self
             .session
             .as_mut()

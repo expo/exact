@@ -1,0 +1,24 @@
+component App:
+  resource draft = loadDraft("note") as shape string
+  resource pref = loadPreference("theme") as shape string
+  resource keys = listPreferences("th") as shape string[]
+  mutation savedDraft as shape bool
+  mutation savedPref as shape bool
+  mutation clearedPref as shape bool
+  action save:
+    send savedDraft = saveDraft("note", "hi")
+    send savedPref = savePreference("theme", "dark")
+  action clear:
+    send clearedPref = clearPreference("theme")
+  action read:
+    refresh draft
+    refresh pref
+    refresh keys
+  view:
+    column:
+      text `Draft: ${draft}`
+      text `Theme: ${pref}`
+      text `Keys: ${keys.length}`
+      button "Save" press=save
+      button "Clear theme" press=clear
+      button "Read" press=read

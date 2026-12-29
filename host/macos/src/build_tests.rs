@@ -1306,6 +1306,51 @@ export function fetchNote(): string { return fetch("https://example.org/note"); 
 }
 
 #[test]
+fn store_sandbox_allows_the_google_token_exchange_only_when_linked() {
+    use exact_module_schema::local::SIGN_IN;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let options = crate::MacosBuildOptions {
+        profile: Some(exact_toolchain_api::DistributionProfile::AppStore),
+        release: true,
+        ..Default::default()
+    };
+    let manifest = serde_json::json!({
+        "app":{"id":"dev.example.preview","name":"Preview"},
+        "categories":["productivity"], "packages":[SIGN_IN], "grants":["signin.google","signin.apple"],
+        "config":{(SIGN_IN):{
+            "apple.clientId":"dev.example.preview",
+            "google.serverClientId":"123-web.apps.googleusercontent.com",
+            "google.iosClientId":"123-ios.apps.googleusercontent.com"
+        }}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    for (call, linked) in [("signInWithApple", false), ("signInWithGoogle", true)] {
+        let source = format!(
+            r#"use {{ {call}, SignInCredential }} from "{SIGN_IN}"
+component App:
+  mutation cred as shape SignInCredential
+  action start:
+    send cred = {call}(nonce="0123456789abcdef")
+  view:
+    button("Continue", press=start)
+"#
+        );
+        fs::write(app.join("app.contract"), source).unwrap();
+        let mut result = serde_json::json!({});
+        super::record_signing_plan(&mut result, app, &options, false, &mut vec![]).unwrap();
+        let plist = result["entitlements"].as_str().unwrap();
+        assert_eq!(
+            plist.contains("<key>com.apple.security.network.client</key><true/>"),
+            linked,
+            "{plist}"
+        );
+        assert!(!plist.contains("network.server"), "{plist}");
+    }
+}
+
+#[test]
 fn store_sandbox_excludes_the_relay_and_direct_updates() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

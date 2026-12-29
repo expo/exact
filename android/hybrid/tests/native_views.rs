@@ -955,6 +955,7 @@ class ExactFieldHost {
         var portScale = 1f
         var portScaleY = 1f
         val drawInPort get() = port != 0
+        val drawnBounds = android.graphics.RectF()
         var viewportClip: android.graphics.Rect? = null
     }
     class FieldBinding

@@ -80,7 +80,7 @@ pub(crate) fn dynamic_style(
     }
     // Text can carry its own unit. The checked printer keeps it, as for a single use.
     // A plain number style adds no unit, so its text prints as it is.
-    if !matches!(printer, Printer::Number) && expr::has_text_arm(plan, b.expr, scope, style_id)? {
+    if !matches!(printer, Printer::Number) && expr::has_text(plan, b.expr, scope, style_id)? {
         return Ok(None);
     }
     let value = expr::lower(plan, b.expr, scope)?;

@@ -15,6 +15,8 @@ mod calculations;
 mod captions;
 #[path = "cold_and_general/column_items.rs"]
 mod column_items;
+#[path = "cold_and_general/content_alignment.rs"]
+mod content_alignment;
 #[path = "cold_and_general/content_columns.rs"]
 mod content_columns;
 #[path = "cold_and_general/empty_containers.rs"]
