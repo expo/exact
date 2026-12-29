@@ -720,3 +720,54 @@ mod router_reads;
 
 #[path = "shared_document_tests.rs"]
 mod shared_documents;
+
+#[test]
+fn nested_rows_only_capture_a_group_they_read() {
+    let source = r#"routes nav:
+  tab catalog "/"
+  tab notes "/notes"
+  notfound
+type Group = { id: number, rows: number[] }
+component App:
+  state n = 3
+  action change(value: number):
+    n = value
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for tab in nav.tabs key=tab.name:
+        for page in tab.stack key=page.id:
+          column navigationKey=`${page.id}`:
+            for group in [Group(id=n, rows=range(n))] key=group.id:
+              let label = group.id + 1
+              if group.id > 0:
+                for item, i in group.rows key=item:
+                  button "Choose" press=change(i)
+"#;
+    let omits_group = |input: &str| {
+        let compiled = contract::compile(input).unwrap();
+        let plan = Plan::new(&compiled);
+        plan.facts.flat_view.set(true);
+        plan.facts.binding_graph.set(true);
+        plan.facts.derive_cache.set(true);
+        let mut census = Default::default();
+        crate::resource::view(&plan, None, None, &mut census, true).unwrap();
+        census
+            .view_functions
+            .take()
+            .contains("items.map((v,i)=>i===1?undefined:v)")
+    };
+    assert!(omits_group(source));
+    let alias = source
+        .replace("group.rows", "label")
+        .replace("group.id + 1", "group.rows")
+        .replace("change(i)", "change(item)");
+    assert!(omits_group(&alias));
+    for (from, to) in [
+        ("change(i)", "change(group.id)"),
+        ("change(i)", "change(label)"),
+        ("key=item", "key=(item + group.id)"),
+        ("\"Choose\"", "`${group.id}`"),
+    ] {
+        assert!(!omits_group(&source.replace(from, to)), "{to}");
+    }
+}

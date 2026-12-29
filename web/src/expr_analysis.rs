@@ -356,6 +356,20 @@ impl Scope {
             .iter()
             .any(|frame| frame.3 == Some(region.0))
     }
+    // A derive sees only its declaring scope. Across the gap to its caller,
+    // retain each outer row that the declaration could have read.
+    pub(crate) fn record_inherited_rows(&self, plan: &Plan) {
+        let (outer, inner) = self.frames.split_at(self.visible_frames().len());
+        let rows = |frame: &super::Frame| {
+            let id = RegionsId(frame.3?);
+            (plan.region(id).kind == RegionKind::Each).then_some(id)
+        };
+        let mut reads = plan.facts.outer_item_reads.borrow_mut();
+        for child in inner.iter().filter_map(rows) {
+            reads.extend(outer.iter().filter_map(rows).map(|parent| (parent, child)));
+        }
+    }
+
     pub(super) fn record_outer_item_read(&self, plan: &Plan, depth: u64) {
         if !plan.facts.flat_view.get() {
             return;
