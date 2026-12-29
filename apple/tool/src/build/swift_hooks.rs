@@ -652,6 +652,8 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub app_code: bool,
+    pub app_code_loaded: bool,
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,

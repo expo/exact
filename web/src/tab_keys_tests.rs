@@ -261,6 +261,9 @@ component List:
         );
         let listens = |s| install(s, false).contains("cancelBubble");
         assert_eq!(script.is_some_and(listens), local, "{around} {list} {item}");
+        if let Some(script) = script.filter(|s| s.own_groups) {
+            assert!(!install(script, false).contains(r#"addEventListener("keydown",arrows,true)"#));
+        }
     }
 }
 
@@ -351,20 +354,28 @@ fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
 }
 
 #[test]
-fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
+fn a_menu_button_hears_arrows_inside_keydown_and_leaves_them_to_keyup() {
     let row = r#" role="toolbar""#;
     let (target, command) = (
         r#"popovertarget="sort""#,
         r#"commandfor="sort" command="toggle-popover""#,
     );
-    for (toolbar, menu, button, kept) in [
-        (format!("{row} keydown=remember"), target, "", false),
-        (format!("{row} keyup=remember"), target, "", true),
-        (" keyup=remember".into(), target, "", false),
-        (row.into(), target, " keydown=remember", false),
-        (row.into(), target, " keyup=remember", true),
-        (String::new(), target, " keyup=remember", true),
-        (String::new(), command, " keyup=remember", true),
+    for (toolbar, menu, button, kept, local) in [
+        (format!("{row} keydown=remember"), target, "", false, true),
+        (format!("{row} keyup=remember"), target, "", true, false),
+        (" keyup=remember".into(), target, "", false, false),
+        (row.into(), target, " keydown=remember", false, false),
+        (row.into(), target, " keyup=remember", true, false),
+        (String::new(), target, " keyup=remember", true, false),
+        (String::new(), command, " keyup=remember", true, false),
+        (" keydown=remember".into(), command, "", false, true),
+        (
+            " keydown=remember".into(),
+            r#"popovertarget="info""#,
+            "",
+            false,
+            false,
+        ),
     ] {
         let compiled = contract::compile(&format!(
             r#"component App:
@@ -391,6 +402,11 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
         let plan = Plan::new(&compiled);
         let selection = select(&plan);
         assert!(selection.authored.is_empty());
+        assert_eq!(
+            selection.script.unwrap().own_groups,
+            local,
+            "{toolbar} {menu}{button}"
+        );
         let opener = selection.guarded_openers.iter().map(|id| {
             let names = |prop| props::direct(&plan, *id as usize, prop);
             names(PropId::Popovertarget).or(names(PropId::Commandfor))
@@ -400,6 +416,52 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
             "{toolbar} {menu}{button}"
         );
     }
+}
+
+#[test]
+fn a_group_that_keeps_both_arrows_needs_no_menu_button_listener() {
+    let local = [
+        ("grid", "", "gridcell"),
+        ("toolbar", r#" aria-orientation="vertical""#, "button"),
+        ("tablist", "", "tab"),
+        ("radiogroup", "", "radio"),
+        ("menu", "", "menuitem"),
+    ]
+    .map(|(group, attrs, member)| {
+        let compiled = group_beside_a_radio(&format!(
+            r#"column keydown=hear:
+        row role="{group}"{attrs} keydown=hear:
+          button "Sort" role="{member}" popovertarget="sort"
+      column id="sort" role="menu" popover="auto":
+        button "Name""#
+        ));
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(script.keys, Some(Keys::Menus));
+        script.own_groups
+    });
+    assert_eq!(local, [false; 5]);
+}
+
+#[test]
+fn an_opener_with_keyup_or_an_authored_menu_needs_no_local_listener() {
+    let local = [
+        r#"popovertarget="sort" keyup=hear"#,
+        r#"popovertarget="custom""#,
+    ]
+    .map(|attrs| {
+        let compiled = group_beside_a_radio(&format!(
+            r#"row keydown=hear:
+        button "Sort" {attrs}
+      column id="sort" role="menu" popover="auto":
+        button "Name"
+      column id="custom" role="menu" popover="auto":
+        button "Date" keydown=hear"#
+        ));
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(script.keys, Some(Keys::Menus));
+        script.own_groups
+    });
+    assert_eq!(local, [false, false]);
 }
 
 #[test]
