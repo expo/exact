@@ -1801,6 +1801,7 @@ name = "exact-apple-inputs"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-app",
  "exact-apple-session",
  "exact-core-engine",
  "exact-engine-api",
@@ -1853,6 +1854,7 @@ dependencies = [
  "contract",
  "core-foundation",
  "core-foundation-sys",
+ "exact-app",
  "exact-apple-keychain",
  "exact-canvas",
  "exact-core",
@@ -1872,6 +1874,7 @@ dependencies = [
  "exact-js-value",
  "exact-kernel-style",
  "exact-layout",
+ "exact-library-carrier",
  "exact-loader",
  "exact-location",
  "exact-markdown",
@@ -2001,6 +2004,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-shader-build",
  "exact-static-web",
  "exact-stdlib",
  "exact-store-file-host",
@@ -4590,6 +4594,7 @@ dependencies = [
  "exact-core-plan",
  "exact-plan",
  "exact-schema",
+ "exact-shader-build",
  "serde_json",
  "toml",
 ]

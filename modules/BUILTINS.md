@@ -629,15 +629,18 @@ component App:
   action send:
     share(title="Weekly report", files=["#report"], preview="#chart")
   view:
-    column id="report" background-color="-exact-secondary-grouped-background":
-      view id="chart" width=120 height=120 background-color="AccentColor"
-      text "12 reviewed"
+    column:
+      column id="report" padding=12:
+        view id="chart" width=120 height=120 background-color="AccentColor"
+        text "12 reviewed"
       button "Share" press=send
 ```
 
-Both elements must be on screen, and each needs something of its own to draw,
-such as a `background-color`. The web and Android refuse `preview=` in a
-call that can run there.
+Both elements must be on screen. On iOS and macOS, a column can be the
+picture or the preview even without a background. The report includes its
+12 points of transparent padding. The Share button sits outside the report,
+so it stays out of the picture. The web and Android refuse `preview=` in
+a call that can run there.
 
 Android links picture sharing when a `share` call with `files=` can run
 on Android, including inside `if page.canSharePictures`. An app that shares
@@ -830,7 +833,7 @@ component App:
 
 ## Copy a picture
 
-To copy an image file on Android, Linux or the web, use
+To copy an image file on Android, Linux, Windows or the web, use
 [`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
 
 On iOS and macOS, `copyImage("#chart")` copies the same picture as

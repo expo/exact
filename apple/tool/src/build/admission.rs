@@ -20,7 +20,8 @@ pub(super) struct Request<'a> {
     pub(super) shared_host: bool,
     pub(super) resident: Option<(&'a str, &'a Path, &'a prebuilt::Recipe)>,
     pub(super) selected_canvas: Option<&'a canvas::CanvasProduct>,
-    pub(super) app_worlds: &'a BTreeMap<String, String>,
+    pub(super) app_worlds: &'a mut BTreeMap<String, String>,
+    pub(super) given: &'a mut GivenToSurfaces,
 }
 
 pub(super) struct Admitted {
@@ -50,6 +51,7 @@ pub(super) fn admit(
         resident,
         selected_canvas,
         app_worlds,
+        given,
     } = request;
     let Options {
         development,
@@ -110,6 +112,15 @@ pub(super) fn admit(
             own.config.uikit.widget_values &= origin.account.is_none();
             origin.archive.widget_values = own.config.uikit.widget_values;
         }
+        *given = given_to_surfaces(&compiled.0, &compiled.1);
+        given
+            .read_shaders(
+                &compiled.0,
+                app_dir,
+                origin.is_none() && !shared_host && selected_canvas.is_none(),
+            )
+            .map_err(Failure::check)?;
+        app_worlds.extend(given.shaders.rows());
         let shares = !shared_host
             && selected_canvas.is_none()
             && app_worlds.is_empty()

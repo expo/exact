@@ -233,6 +233,7 @@ extension SessionView {
     #endif
     let replace = imageReplacement(view, style, source)
     defer { replace?() }
+    prepareImageArrival(view, snapshot, id, source, row?.kind ?? 0)
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
       label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,
@@ -342,3 +343,7 @@ private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
 private func symbolForeground<T>(_ style: T?) -> UIColor? { nil }
 
 @MainActor private func tabShowsImage(_: some UIView, _: UInt32) -> Bool { false }
+
+@inline(__always) private func prepareImageArrival<T>(
+  _ view: T, _: Snapshot, _: UInt32, _: String, _: UInt32
+) {}

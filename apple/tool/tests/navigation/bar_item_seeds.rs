@@ -1,6 +1,16 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
+            "projectTitleGroup(self, controller, titleGroup, s)",
+            "",
+            "missing title group",
+        ),
+        (
+            "if row.flags & chromeTitleButton != 0, let group",
+            "if false, let group",
+            "missing title group",
+        ),
+        (
             "badge.title = change.fallback",
             "",
             "removed badge retained a stale image",

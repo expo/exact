@@ -10,6 +10,7 @@ use contract_syntax::ModuleKind;
 use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub(crate) mod host_checks;
 mod selected;
@@ -687,6 +688,15 @@ fn compile_loaded_once(
     let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
+        if manifest.json["renderer"] == "uniform"
+            && matches!(host, Some("ios" | "macos"))
+            && exact_core_plan::image_fade(plan)
+        {
+            return Err(invalid_manifest(
+                "The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.".into(),
+                &app_root.join("app.json"),
+            ));
+        }
         if plan.publishes_handoff() {
             if host.is_some_and(|target| target != "ios") || account {
                 return Err(invalid_manifest(
@@ -1321,6 +1331,10 @@ fn compile_file_as_shared<'a>(
     };
     if let Some(selected) = &mut cx.selected {
         declare_inferred_types(selected, &checked);
+        if let Some(ready) = cx.selected_ready.take() {
+            // Nothing receives it when no thread could start.
+            let _ = ready.send(selected.clone());
+        }
     }
     if !port {
         contract_lower::check_collection_port(file).map_err(CompileError::from)?;
@@ -1458,7 +1472,7 @@ fn compile_file_as_shared<'a>(
     }
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {
-            cache.lowered = Some(Box::new(crate::cache::Lowered {
+            cache.lowered = Some(Arc::new(crate::cache::Lowered {
                 file: authored.clone(),
                 key,
                 reads,

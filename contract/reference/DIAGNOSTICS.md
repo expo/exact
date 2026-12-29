@@ -10365,11 +10365,11 @@ Remove notificationclick on …. Only iOS and macOS deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
-Use notificationclick with scheduleLocal in the same app.
 Use … from … on … in a standalone app without ….
+Use … with scheduleLocal in the same app.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
-`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web and Android only
+`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web, Android, iOS and macOS. Use an image or a gradient here.
 `…` cannot place children in the `slot` of `…`. Use a column around the view and its children on this target or build for iOS or macOS.
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
@@ -11036,6 +11036,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS, Android and Linux hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.
 Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 

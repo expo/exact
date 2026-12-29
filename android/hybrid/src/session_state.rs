@@ -1,6 +1,6 @@
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
-    #[cfg(exact_android_diagnostics)]
+    #[cfg(any(test, exact_android_diagnostics))]
     next_report: u64,
     pub(crate) engine: ActiveEngine,
     #[cfg(exact_native)]

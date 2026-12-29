@@ -358,7 +358,7 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     };
     hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
+        axis: resolve(plan).iter().any(|(_, row)| row.touch & 0x306 == 6),
         selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }
@@ -499,6 +499,7 @@ pub(super) struct SwiftHooks {
     pub route_zoom: bool,
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
+    pub route_motion: bool,
     pub drag_links: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -512,6 +513,7 @@ pub(super) struct SwiftHooks {
     pub image_data: bool,
     pub source_pictures: bool,
     pub image_cache_only: bool,
+    pub image_fade: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
@@ -635,6 +637,7 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
     pub sdui: bool,
@@ -983,6 +986,7 @@ struct HistoryPop {
 "#,
         );
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
+        out.when(self.shaders, "@MainActor func isShaderCanvas(_ view: UIView) -> Bool { (view as? SurfaceView)?.isShader == true }\n");
         out.push_str("extension SessionView {\n");
         let field = [
             (self.field, "fieldFace(id);"),

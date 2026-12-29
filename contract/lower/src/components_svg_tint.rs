@@ -19,15 +19,17 @@ pub(crate) fn is_self_contained_svg_component(c: &Component) -> bool {
     else {
         return false;
     };
+    c.states.is_empty() && c.actions.is_empty() && tag == "svg" && is_fixed_drawing(attrs, children)
+}
+
+/// Whether an `<svg>` reads names only for its size and its colors.
+pub(crate) fn is_fixed_drawing(attrs: &[Attr], children: &[Node]) -> bool {
     let fixed = |a: &Attr| {
         a.name == "color" || matches!(a.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..))
     };
-    c.states.is_empty()
-        && c.actions.is_empty()
-        && tag == "svg"
-        && attrs
-            .iter()
-            .all(|a| matches!(a.name.as_str(), "width" | "height") || fixed(a))
+    attrs
+        .iter()
+        .all(|a| matches!(a.name.as_str(), "width" | "height") || fixed(a))
         && Node::walk(children).all(|node| match node {
             Node::Element { tag, attrs, .. } => {
                 crate::components_frames::SVG_INNER_TAGS.contains(&tag.as_str())

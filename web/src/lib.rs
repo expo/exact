@@ -230,6 +230,8 @@ pub(crate) struct Prepared {
     /// Authored statuses of a publication without a route table, which would carry them.
     statuses: BTreeMap<String, u16>,
     files: BTreeMap<String, Vec<u8>>,
+    /// The encoded plan that `files` were emitted from.
+    plan: Vec<u8>,
     assets: assets::Cache,
     inputs_sha256: String,
     app_data_wasm_sha256: Option<String>,
@@ -700,7 +702,8 @@ fn prepare_inner(
         digest.update(b"exact-app-data-wasm\0");
         digest.update(wasm.as_bytes());
     }
-    digest.update(plan.encode());
+    let encoded_plan = plan.encode();
+    digest.update(&encoded_plan);
     let router_key = digest.clone().finalize().into();
     digest.update([u8::from(options.development)]);
     if census.session_selection {
@@ -1074,6 +1077,9 @@ fn prepare_inner(
     if split_shell && census.shell_codec.is_none() {
         census.data_regions = false;
     }
+    if let Some(cache) = &census.activation_cache {
+        cache.clear_entries();
+    }
     if cache_session && census.shell_codec.is_none() {
         output::cache_session(&mut files, &activations);
     }
@@ -1344,6 +1350,7 @@ fn prepare_inner(
         warnings,
         layout_warnings: Vec::new(),
         files,
+        plan: encoded_plan,
         assets: collected.fingerprints,
         inputs_sha256: hash,
         receipt,

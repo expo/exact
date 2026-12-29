@@ -9,6 +9,10 @@ use std::time::Instant;
 
 include!("../../../link_table.rs");
 
+pub(super) fn route_motion(canvas: bool, reloadable: bool, blocks: bool) -> bool {
+    !canvas && (reloadable || blocks)
+}
+
 /// Every row, reading accessibility through scene receipts; a host that may open a list
 /// (`lists`) pairs its rows, and one that cannot links no list row.
 pub(super) fn links(lists: bool) -> (String, String) {
@@ -205,6 +209,10 @@ impl Recipe {
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
             (
+                route_motion(canvas, shared, app.route_motion),
+                "exact_route_motion",
+            ),
+            (
                 shared || app.accessibility_actions,
                 "exact_accessibility_actions",
             ),
@@ -227,6 +235,7 @@ impl Recipe {
             (shared || app.scroll_clip, "exact_scroll_clip"),
             (shared || app.hover_look, "exact_hover_look"),
             (shared || app.scroll_zoom, "exact_scroll_zoom"),
+            (shared || app.image_fade, "exact_image_fade"),
             (shared || app.inset_clip, "exact_inset_clip"),
             (shared, "exact_motion_transaction"),
             (shared, "exact_apple_motion"),

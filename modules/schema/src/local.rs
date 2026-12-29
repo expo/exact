@@ -359,9 +359,8 @@ fn child(base: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(next)
 }
 
-// A versioned Mac framework exposes its current contents through a fixed set of
-// relative aliases. Walk the real version directories once and pin the alias
-// destinations separately, even when two versions have identical bytes.
+// Walk the physical version once. Pin each alias separately so a change
+// of version counts even when the bytes match.
 pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     let invalid = || format!("{}: invalid versioned framework alias", path.display());
     let dir = path.parent().ok_or_else(invalid)?;
@@ -397,12 +396,12 @@ pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     if current {
         return Ok(version);
     }
-    if name != stem && !matches!(name, "Resources" | "Headers" | "PrivateHeaders" | "Modules") {
-        return Err(invalid());
-    }
     let alias = path.read_link().map_err(|_| invalid())?;
+    let target = child(&physical, name)?;
+    let directory = matches!(name, "Resources" | "Headers" | "PrivateHeaders" | "Modules");
     if alias.as_os_str() != Path::new("Versions/Current").join(name).as_os_str()
-        || child(&physical, name)?.is_file() != (name == stem)
+        || (name == stem && !target.is_file())
+        || (directory && !target.is_dir())
     {
         return Err(invalid());
     }
@@ -670,7 +669,7 @@ pub const VAPID_FORMAT: &str =
     "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
 pub const PUSH_EVENTS: &str = "pushEvents";
 pub const NOTIFICATION_SHOW: &str = "notificationshow";
-pub const SHOW_REFUSAL: &str = "Only the web reports that a reminder appeared. On iOS, macOS, Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
+pub const SHOW_REFUSAL: &str = "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
 
 /// The uncompressed P-256 point is 65 bytes starting with 04. Check the
 /// base64url prefix and unused final bits. The browser checks the point.
@@ -985,6 +984,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
+        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
         | (language_model::PACKAGE_ID, _, _)
@@ -1005,8 +1005,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "android")
         }
-        (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
-        | (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
+        (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1024,7 +1023,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {
-            matches!(target, "ios" | "android")
+            matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
         (login_item::PACKAGE_ID, _, _) => target == "macos",

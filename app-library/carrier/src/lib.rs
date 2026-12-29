@@ -6,7 +6,7 @@ mod batch;
 mod opening;
 mod table;
 
-use exact_library_abi as abi;
+pub use exact_library_abi as abi;
 use exact_plan::Value;
 use std::{
     ffi::c_void,
@@ -70,6 +70,11 @@ impl Library {
             ));
         }
         Ok(Self { table, exports })
+    }
+
+    pub fn sources(&self) -> impl Iterator<Item = &str> {
+        let sources = self.exports.iter().filter(|export| !export.function);
+        sources.map(|export| export.name.as_str())
     }
 
     /// Refuses a library that does not offer each of `taken` with the same types.

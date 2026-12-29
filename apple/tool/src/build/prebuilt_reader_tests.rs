@@ -127,6 +127,10 @@ impl Linked {
         self.links = fs::read_to_string(self.out.path().join("Links.swift"))?;
         let files = sources.iter().filter_map(|p| p.strip_prefix(root()).ok());
         self.names = files.map(|p| p.display().to_string()).collect();
+        assert_eq!(
+            own.config.uikit.title_group,
+            self.names.contains("apple/title/TitleGroup.swift")
+        );
         let elsewhere = [
             (flags.field_change, "FIELD_CHANGE"),
             (own.config.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
@@ -686,4 +690,40 @@ fn only_motion_actions_override_vector_timing_after_creation() {
         let reader = "let exact_revision_still = exact_images_revision_still";
         assert_eq!(linked.links.contains(reader), !policy.is_empty());
     }
+}
+
+#[path = "../../../../kernel/schema/tests/support/title_groups.rs"]
+mod title_groups;
+
+#[test]
+fn title_buttons_link_only_for_a_group_with_an_inline_heading() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    title_groups::cases(|app, selected| {
+        // UIKit admission refuses an empty target before linking.
+        if app.contains(r#"popovertarget="""#) {
+            let plan = contract::compile(app).unwrap();
+            assert_eq!(
+                crate::selection::headers::controls(&plan).title_group,
+                selected
+            );
+            return;
+        }
+        fs::write(&source, app).unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            &Included::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            linked.names.contains("apple/title/TitleGroup.swift"),
+            selected,
+            "{app}"
+        );
+        if selected {
+            assert!(linked.names.contains("apple/title/TitleView.swift"));
+        }
+    });
 }

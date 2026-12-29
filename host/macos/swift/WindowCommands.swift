@@ -10,8 +10,8 @@ struct MacWindowFade {
 
   @MainActor mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool {
     let ms = duration
-    duration = kind == 118 ? arg : nil
-    guard kind == 119 else { return kind == 118 }
+    duration = kind == 130 ? arg : nil
+    guard kind == 131 else { return kind == 130 }
     if let ms, !host.retired {
       applyMacWindowCommand(host, 7, arg, milliseconds: Float(bitPattern: ms))
     }

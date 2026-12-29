@@ -163,10 +163,24 @@ fn resident_interactive_launches_and_presents() {
             Err(error) => break Err(error),
         }
     };
-    simulator::simctl(&["terminate", &sim.udid, &publication.identifier]).unwrap();
+    let (bundle, identifier) = (&publication.bundle, &publication.identifier);
+    let command = interactive::launch_bundle(&sim, bundle, identifier, None).map(|pid| {
+        let pid = pid.expect("the launch without a URL returned a PID");
+        let ps = std::process::Command::new("ps")
+            .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8(ps.stdout).unwrap()
+    });
+    let _ = simulator::simctl(&["terminate", &sim.udid, identifier]);
     device.delete().unwrap();
     drop(publication);
     std::fs::remove_dir_all(&out).unwrap();
+    let command = command.unwrap();
+    assert!(
+        command.trim_end().ends_with(".app/Hello"),
+        "a launch without a URL passes no arguments: {command}"
+    );
     let presented = presented.unwrap();
     let session = &presented["sessions"][0];
     assert!(
