@@ -238,6 +238,16 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
 }
 
 #[test]
+#[ignore = "drags in four directions on an owned iOS simulator"]
+fn touch_action_keeps_the_initial_direction() -> Result<()> {
+    drag_test(
+        "gestures/touch-directions",
+        "touch-directions",
+        "testDirections",
+    )
+}
+
+#[test]
 #[ignore = "drives two fingers, a scroll and a sheet on an owned iOS simulator"]
 fn a_pointer_hold_has_one_end() -> Result<()> {
     drag_test("gestures/pointer", "pointer", "testPointer")

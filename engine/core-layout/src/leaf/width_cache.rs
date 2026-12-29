@@ -55,6 +55,10 @@ impl CoreLeaf {
         let plain = |t: &TypographyRows| {
             let mut t = *t;
             (t.decoration, t.overflow_wrap, t.hyphens, t.text_transform) = (0, 0, 0, 0);
+            // A clamp to one line can hide the lines after it.
+            if t.clamp > 1 {
+                t.clamp = 0;
+            }
             t == TypographyRows::default()
         };
         // No line is lower than a line height that is set, whatever its fonts. Without one, the text
