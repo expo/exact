@@ -539,7 +539,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     guard row.style_mask != 0 || current != nil && current !== bridge else { return }
     let now = max(bridge.lastTime, CACurrentMediaTime())
     session.observe(id, mask: row.style_mask, values: values, at: now)
-    bridge.sampleAndApply(now: now)
+    if bridge.sampleAndApply(now: now) { session.setDisplayLink(true) }
   }
 
   static func detach(_ view: UIView, returningTo host: SessionView? = nil) {

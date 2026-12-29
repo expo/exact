@@ -592,6 +592,28 @@ fn swipe_progress_and_a_new_knee_during_return() {
     );
 }
 
+#[test]
+#[ignore = "changes the knee and direction in a background AppKit window"]
+fn held_swipe_retunes_with_cues() {
+    exercise_list_fixture(
+        false,
+        "SwipeCues",
+        &include_str!("swipe-retune.contract").replace("knee=40)", "knee=40, haptic=both)"),
+        include_str!("SwipeRetune.swift"),
+    );
+}
+
+#[test]
+#[ignore = "changes the knee and direction without trackpad feedback"]
+fn held_swipe_retunes_without_cues() {
+    exercise_list_fixture(
+        false,
+        "SwipeRetune",
+        include_str!("swipe-retune.contract"),
+        include_str!("SwipeRetune.swift"),
+    );
+}
+
 fn exercise_swipes(worker: bool) {
     exercise_list_fixture(
         worker,

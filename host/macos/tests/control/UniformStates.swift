@@ -38,8 +38,14 @@ extension ExactMacAppDelegate {
     shows("at rest", "white", "white")
     host.updateHover(key)
     shows("under the pointer", "blue", "white")
+    // The layer of the key's view, which the host scales, holds the key's drawing.
+    func isLifted() -> Bool {
+      key.layer?.sublayers?.contains { $0.zPosition == uniformDepth } == true
+    }
+    if isLifted() { fatalError("the key is apart before a press") }
     host.press.hold(key, true, host)
     shows("pressed", "red", "white")
+    if !isLifted() { fatalError("the key's drawing does not follow its view") }
     if key.layer?.animation(forKey: "exact.press.background") != nil {
       fatalError("the view covers the letter")
     }
@@ -49,5 +55,7 @@ extension ExactMacAppDelegate {
     shows("beside it", "white", "green")
     host.updateHover(nil)
     shows("at rest again", "white", "white")
+    while isLifted(), Date() < deadline { turn() }
+    if isLifted() { fatalError("the key stayed apart") }
   }
 }

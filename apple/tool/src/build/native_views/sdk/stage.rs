@@ -225,6 +225,8 @@ impl Graph {
             .values_mut()
             .next()
             .ok_or("no Swift package")?;
+        reject_if!(package.is_symlink() =>
+            "the linked Swift library {} requires a full Simulator build", package.display());
         let library = package.strip_prefix(app).map_err(|e| e.to_string())?;
         let library = library.to_owned();
         let name = library.file_name().and_then(|name| name.to_str());
