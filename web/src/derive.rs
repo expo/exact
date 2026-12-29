@@ -391,7 +391,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         if trivial_tx {
             definition.push_str(&format!("return {body};"));
         } else {
-            // A plain row projection reads one value, even in a deeply nested scope.
+            // A row projection and its negation each depend on just one value.
             let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
             let direct = joined
                 && !thunk
@@ -403,7 +403,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     }
                     _ => false,
                 })
-                && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Return));
+                && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
             let deps = if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
