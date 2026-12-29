@@ -1279,7 +1279,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                     let displayed = pieces.into_iter().map(|piece| piece.text).collect();
                     text = displayed;
                 }
-                #[cfg(exact_typography)]
+                #[cfg(any(
+                    exact_typography,
+                    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+                ))]
                 if let Some(row) = extended {
                     let hyphens = crate::viewport::paragraph_hyphens(row.typography.hyphens);
                     text = hyphens.shown(text.into()).into_owned();
