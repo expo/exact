@@ -48,11 +48,14 @@ pub(crate) fn heading_tag(
                 }
                 let mut scope = scope.clone();
                 scope.finite_items = true;
-                crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
+                match crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
                     Some(_) => Ok(String::new()),
                     None => Err("A live role needs text".into()),
-                })?;
-                return Ok(None);
+                }) {
+                    Ok(_) => return Ok(None),
+                    Err(_) if scope.component_def.is_some() => return Ok(None),
+                    Err(e) => return Err(e),
+                }
             }
             // A live level prevents tag promotion, but a later role still needs validation.
             _ => {
