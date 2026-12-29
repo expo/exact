@@ -1,0 +1,51 @@
+routes nav:
+  library "/" split Library width=260 minWidth=600 empty=NoDeck:
+    deck "/deck/:name" Deck
+    compose "/compose" modal Compose
+
+component App:
+  action back:
+    nav = back(nav)
+  action follow(url: string):
+    nav = top(nav).name == "deck" && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%":
+      outlet
+
+component Library:
+  action compose:
+    nav = push(nav, "/compose")
+  view:
+    column navigationScroll="decks" height="100%":
+      list id="decks" testId="decks" listStyle="sidebar" flex=1 min-height=0:
+        section:
+          header:
+            text "Decks" testId="heading"
+          for i in range(24) key=i:
+            link href=path("deck", `${i}`) testId=`deck-${i}`:
+              image "symbol:sf/folder" aria-hidden=true testId=`icon-${i}`
+              text `Deck ${i}` testId=`title-${i}`
+              image "symbol:forward-chevron" aria-hidden=true testId=`chevron-${i}`
+        section:
+          header:
+            text "Actions"
+          button "Compose" press=compose testId="compose"
+
+component NoDeck:
+  view:
+    text "Choose a deck"
+
+component Deck(name: string):
+  view:
+    column:
+      text name testId="page"
+      // The worker engine is only for an app with a virtualized list.
+      list virtualized=true height=96 estimated-item-height=24:
+        for i in range(40) key=i:
+          text `Card ${i}` height=24
+
+component Compose:
+  action done:
+    nav = back(nav)
+  view:
+    button "Done" press=done testId="done"

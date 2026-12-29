@@ -695,6 +695,7 @@ extension SessionView {
       if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
     syncMacTabs(self, snapshot, placementIds)
+    sidebarLists.sync(self, snapshot, revision, touched)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
     rests.restore(self, snapshot)

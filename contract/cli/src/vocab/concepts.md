@@ -715,7 +715,8 @@ component App
   `section`, or on a card in a `column` or `scroll` (warning `lower-delete-row` in a `row`
   or a grid). Use `listStyle` to choose their style
   (`"inset-grouped"`, `"grouped"`, or `"plain"`), as in the example; `listStyle="none"` keeps
-  rows of your own drawing, which are no cells.
+  rows of your own drawing, which are no cells. On iOS and macOS `"sidebar"` is the list that a
+  split's first page names in `navigationScroll`.
 - `swipeleft=action` and `swiperight=action` are not swipe actions: the node follows the
   finger and the one action runs when it lifts past 64 points, with no button revealed
   (a message's swipe to reply; `contract vocab swipeleft`). A row that shows Delete is

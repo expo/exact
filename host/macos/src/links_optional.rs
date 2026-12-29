@@ -405,14 +405,15 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) static func recover(_: Held, _: SessionView) {}
 }
 "#);
-    swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
+    let list_keys = selected.list_keys();
+    swift_sources!(swift; list_keys => [include_str!("../swift/ListKeys.swift")]
         else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
 @inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macListTabOrigin(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macListKeyNode(_ focused: NSResponder?) -> UInt32? { nil }
 @inline(__always) func macListStopsChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
-    if selected.archive_plan.list_selection {
+    if list_keys {
         use exact_scene::state::{BOUNDLIST, SELECTIONMODE};
         writeln!(swift, "let macBoundListMask: UInt32 = {BOUNDLIST}").unwrap();
         writeln!(swift, "let macBoundRowMask: UInt32 = {SELECTIONMODE}").unwrap();

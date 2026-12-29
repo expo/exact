@@ -78,6 +78,7 @@ final class SessionView: SessionViewBase {
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
   let paneChoice = AppPaneChoice()
+  let sidebarLists = MacSidebarLists()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()

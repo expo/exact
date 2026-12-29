@@ -539,11 +539,7 @@ impl Lowerer<'_> {
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
         // author's rows, and its sections' shape.
-        let grouped = grouped::sheet(
-            tag,
-            expanded,
-            self.cx.shortcut_platform.is_none_or(|p| p == "ios"),
-        )?;
+        let grouped = grouped::sheet(tag, expanded, self.cx.shortcut_platform)?;
         let listed;
         let mut sections = None;
         let (expanded, children) = match grouped {
@@ -556,7 +552,7 @@ impl Lowerer<'_> {
                     if !split {
                         return err(
                             "lower-grouped-list",
-                            r#"Use `listStyle="sidebar"` on the list named by an iOS split primary's `navigationScroll`. Elsewhere use `listStyle="inset-grouped"`."#,
+                            r#"Use `listStyle="sidebar"` on the list named by an iOS or macOS split primary's `navigationScroll`. Elsewhere use `listStyle="inset-grouped"`."#,
                             *span,
                         );
                     }

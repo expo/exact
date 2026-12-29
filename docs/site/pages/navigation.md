@@ -695,6 +695,62 @@ The columns move at once, and the URL stays the same. Each visit to the list has
 
 `navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it. Linux takes `"none"` there.
 
+### Show the list as a sidebar
+
+On an iPad and a Mac, `listStyle="sidebar"` gives the list of a split the system's look for a sidebar. The row that links to the page beside it is selected:
+
+```contract
+routes nav:
+  library "/" split Library width=240 minWidth=600 empty=NoDeck:
+    deck "/deck/:name" Deck
+    compose "/compose" modal Compose
+
+component App:
+  action back:
+    nav = back(nav)
+  action follow(url: string):
+    nav = top(nav).name == "deck" && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%":
+      outlet
+
+component Library:
+  action compose:
+    nav = push(nav, "/compose")
+  view:
+    column navigationScroll="decks" height="100%":
+      list id="decks" listStyle="sidebar" flex=1 min-height=0:
+        section:
+          header:
+            text "Decks"
+          link "Birds" href="/deck/birds"
+          link "Trees" href="/deck/trees"
+        section:
+          button "New Deck" press=compose
+
+component NoDeck:
+  view:
+    text "Choose a deck"
+
+component Deck(name: string):
+  view:
+    text name
+
+component Compose:
+  action done:
+    nav = back(nav)
+  view:
+    button "Done" press=done
+```
+
+- Give the list an `id`, and name it in `navigationScroll` on the page of the split. A list elsewhere is refused (`lower-grouped-list`).
+- A row is selected when its `href` is the whole address of the first page beside the list. If two rows link there, or none does, no row is selected. A sheet, or a page that the detail opens, leaves the selection and the scroll position as they are.
+- `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
+- On a Mac a click on a row gives the list the keyboard. Up and Down open the link above or below, and Option-Up and Option-Down the first or last one. The Tab key stops at the list once. Use a `button` for a row that opens a sheet, because the arrow keys pass over it.
+- While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
+- On iOS it needs iOS 26 or later for the look, and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
+- The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
+
 ### Hide the list
 
 On an iPad and a Mac, a person can hide the list to read at the full width of the window. Give them a button, or let the system's own controls do it:
