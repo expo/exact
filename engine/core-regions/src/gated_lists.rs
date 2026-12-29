@@ -3,7 +3,7 @@
 use super::super::store::LITERAL_BODY;
 use super::*;
 use crate::Region;
-use exact_core::scene_delta::Field;
+use exact_core::{keyed::tree::Siblings, scene_delta::Field};
 use exact_core_eval::{equivalent, op::record_field, Pixels, PIXELS_BYTES};
 use exact_plan::BindingsId;
 use exact_schema::StyleId;
@@ -76,9 +76,9 @@ fn translate(field: Field) -> Option<bool> {
 
 impl<G: Gate> Walk<'_, G> {
     /// Start the part at `position`, which a list can fill.
-    pub(super) fn enter(&mut self, scope: &mut dyn Scope, position: usize) {
+    pub(super) fn enter(&mut self, parts: &Siblings<Value>, position: usize) {
         if REFRESHES {
-            let prior = scope.siblings().and_then(|(p, _)| p.leaves(position));
+            let prior = parts.leaves(position);
             self.list = Some(List { prior, next: None });
         }
     }

@@ -526,10 +526,11 @@ impl<G: Gate> Walk<'_, G> {
             let stands = self.gate.may_stand(site);
             let mut subject = None;
             if among {
-                if run.reuse(scope, position, &path, rows.len(), false, stands) {
+                let Some(parts) = run.begin(scope, position, &path, rows.len(), false, stands)
+                else {
                     continue;
-                }
-                self.enter(scope, position);
+                };
+                self.enter(parts, position);
             }
             if let Some(region) = list {
                 let sole = children.len() == 1 && matches!(at, Group::Node(_));
@@ -545,10 +546,11 @@ impl<G: Gate> Walk<'_, G> {
                 }
             }
             if split && !among {
-                if run.reuse(scope, position, &path, rows.len(), false, stands) {
+                let Some(parts) = run.begin(scope, position, &path, rows.len(), false, stands)
+                else {
                     continue;
-                }
-                self.enter(scope, position);
+                };
+                self.enter(parts, position);
             }
             // Only a condition's contents stand among the node's own children.
             let holder = self.holder;
@@ -611,16 +613,16 @@ impl<G: Gate> Walk<'_, G> {
                                     }) || guard
                                         .as_mut()
                                         .is_some_and(|g| g.still_empty(p, frame, index));
-                                    if run.reuse(
+                                    let Some(_) = run.begin(
                                         frame.outer,
                                         index,
                                         &prefix,
                                         rows.len(),
                                         unchanged,
                                         stands,
-                                    ) {
+                                    ) else {
                                         return Ok(());
-                                    }
+                                    };
                                     self.first_branch = None;
                                 } else {
                                     self.first_branch.get_or_insert(branch);
