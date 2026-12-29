@@ -973,7 +973,6 @@ fn main() {
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
     w.push_str(
         "    /// Read the opcode and its raw operands. Numbers retain their IEEE 754 bits.
-    #[inline(always)]
     pub fn read_raw(r: &mut crate::bytes::Reader<'_>) -> Option<(Self, [u64; 3])> {
         let op = Self::from_wire(r.u8().ok()?)?;
         let args = match op {
