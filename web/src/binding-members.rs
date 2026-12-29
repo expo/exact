@@ -13,7 +13,6 @@ pub(super) struct Membership {
     pub collection: bool,
     pub visit: Option<(RegionsId, u64)>,
     pub arms: BTreeMap<String, Vec<Code>>,
-    pub omit_empty: bool,
     pub deeper: bool,
 }
 
@@ -91,8 +90,7 @@ fn visit_answer(plan: &Plan, code: Code, depth: usize, name: &str) -> Option<boo
     }
 }
 
-// A guard with no members still runs in the existing walk. Ignore its inputs
-// only when evaluating it cannot refuse or register a local owner.
+// A guard without members can disappear only if it cannot refuse or read an owned slot.
 fn simple_guard(plan: &Plan, code: Code) -> bool {
     exact_plan::bytecode::instructions(plan.code(code)).all(|i| {
         let i = i.unwrap();
@@ -118,14 +116,13 @@ pub(super) fn tree(
     arm: Option<ArmsId>,
     scope: &Scope,
     membership: &mut Membership,
-) -> Result<(Vec<String>, bool), String> {
+) -> Result<Vec<String>, String> {
     let mut rows = Vec::new();
     if let (None, Some(arm)) = (parent, arm) {
         for (i, _) in plan.local_slots(arm) {
             rows.push(format!("'l|'+JSON.stringify([{i},JSON.parse(k)])"));
         }
     }
-    let mut observes = !rows.is_empty();
     for (id, _) in plan
         .nodes_at(parent, arm)
         .filter(|(_, n)| crate::regions::included(plan, n.parent, n.arm))
@@ -139,13 +136,8 @@ pub(super) fn tree(
         {
             continue;
         }
-        let (child, observed) = tree(plan, Some(NodesId(id as u32)), arm, scope, membership)?;
-        if membership.omit_empty {
-            rows.extend(child);
-        } else {
-            rows.push(format!("...[{}]", child.join(",")));
-        }
-        observes |= observed;
+        let site = NodesId(id as u32);
+        rows.extend(tree(plan, Some(site), arm, scope, membership)?);
     }
     let joined = scope.uses_route_frames(plan);
     let indexed = crate::expr::indexed(plan);
@@ -170,7 +162,6 @@ pub(super) fn tree(
         let v = scope.next(joined);
         let x = indexed.then(|| format!("x{}", v.trim_start_matches('v')));
         let mut arms = Vec::new();
-        let mut observed = false;
         let guard = membership
             .visit
             .filter(|_| region.kind == RegionKind::When)
@@ -193,12 +184,12 @@ pub(super) fn tree(
                     .route_arm(id as u32)
                     .is_some_and(|selected| selected != n)
             {
-                arms.push((!membership.omit_empty).then(|| "[]".into()));
+                arms.push(None);
                 continue;
             }
             let inner = scope.clone().in_arm(plan, arm);
             let start = membership.codes.len();
-            let (body, child) = tree(plan, None, Some(arm), &inner, membership)?;
+            let body = tree(plan, None, Some(arm), &inner, membership)?;
             if let Some(guard) = guard
                 .as_ref()
                 .filter(|_| n == 0 && membership.codes.len() > start)
@@ -206,27 +197,18 @@ pub(super) fn tree(
                 let branch = membership.arms.entry(guard.clone()).or_default();
                 branch.extend(membership.codes.drain(start..));
             }
-            arms.push((child || !membership.omit_empty).then(|| format!("[{}]", body.join(","))));
-            observed |= child;
+            arms.push((!body.is_empty()).then(|| format!("[{}]", body.join(","))));
         }
-        let empty = !observed && region.kind != RegionKind::Each;
-        let simple = empty && simple_guard(plan, region.subject);
-        // Empty branches with pure guards have no membership or refusal to observe.
-        if membership.omit_empty && empty && (simple || guard.is_some()) {
+        let a = arms.first().and_then(Option::as_deref);
+        let b = arms.get(1).and_then(Option::as_deref);
+        let empty = region.kind != RegionKind::Each && a.is_none() && b.is_none();
+        if empty && (guard.is_some() || simple_guard(plan, region.subject)) {
             continue;
         }
-        if !simple {
-            membership.codes.push(region.subject);
-            observes = true;
-        }
-        if region.kind == RegionKind::Each {
-            membership.codes.push(region.key);
-            membership.collection = true;
-        }
-        let fallback = (!membership.omit_empty).then_some("[]");
-        let body = |n| arms.get(n).and_then(Option::as_deref).or(fallback);
-        let (a, b) = (body(0), body(1));
+        membership.codes.push(region.subject);
         let value = match region.kind {
+            // Keep the subject for refusals and local ownership.
+            _ if empty => format!("({subject},[])"),
             RegionKind::When => format!(
                 "({subject}?{}:{})",
                 frame(a, "undefined", "undefined"),
@@ -238,6 +220,8 @@ pub(super) fn tree(
                 frame(a, &v, "undefined")
             ),
             RegionKind::Each => {
+                membership.codes.push(region.key);
+                membership.collection = true;
                 let key = crate::resource::key_expr(
                     plan,
                     region.key,
@@ -272,5 +256,5 @@ pub(super) fn tree(
         };
         rows.push(format!("...{value}"));
     }
-    Ok((rows, observes))
+    Ok(rows)
 }
