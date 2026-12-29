@@ -242,6 +242,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let key =
             rule_key(b.kind, b.id) | (u128::from(switch_size) << 24) | (u128::from(look) << 25);
         let (rule_idx, _) = rules.get_or_insert_with(key, || {
+            // WebKit reads this declaration directly. The binding still needs a slot
+            // for node checks, but contributes no native admission key.
+            if support::browser_only(&b) {
+                return (String::new(), None, 0, [0; 4]);
+            }
             let key = if look {
                 "table.looks".into()
             } else if switch_size {
@@ -473,6 +478,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     } else if !c.computed
                         && !dynamic_field_type
                         && !b.is_prop(PropId::KeepMounted)
+                        && !b.is_prop(PropId::FontShorthand)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
@@ -542,7 +548,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     };
     a.count_str("style-binding.implied", implied_count, true);
     for (key, _, n, _) in rules.values() {
-        a.count_str(key, *n, true);
+        if !key.is_empty() {
+            a.count_str(key, *n, true);
+        }
     }
     a.count_str(
         "layout.typography-unlinked",

@@ -201,14 +201,19 @@ class SceneBoxView: SceneLayerNode {
   private func uniformWidth(_ p: ExactScenePaint, _ dark: Bool, _ scale: CGFloat, in rect: CGRect)
     -> CGFloat
   {
-    let width = max(0, CGFloat(p.top))
-    guard width > 0, scale > 0, (dark ? p.top_dark : p.top_light) & 255 != 0 else { return width }
-    // A stroke as wide as a one-pixel rounded box can disappear entirely.
-    return max(width, min(1 / scale, min(rect.width, rect.height) * 0.5))
+    MacBoxBorder.rasterWidth(
+      max(0, CGFloat(p.top)), dark ? p.top_dark : p.top_light, scale,
+      min(rect.width, rect.height))
   }
 
   private func widthChanges(_ prev: BoxPaint, at scale: CGFloat, in rect: CGRect) -> Bool {
-    guard let p = prev.paint, p.top > 0 else { return false }
+    guard let p = prev.paint else { return false }
+    if prev.radius < 0 {
+      let border = MacBoxBorder(p: p, dark: prev.dark)
+      return border.rasterWidths(in: rect, scale: scale)
+        != border.rasterWidths(in: paintedBounds, scale: prev.scale)
+    }
+    guard p.top > 0 else { return false }
     return uniformWidth(p, prev.dark, scale, in: rect)
       != uniformWidth(p, prev.dark, prev.scale, in: paintedBounds)
   }
@@ -313,14 +318,23 @@ class SceneBoxView: SceneLayerNode {
     needsDisplay = true
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if painted != nil { refreshBorderScale() }
+  }
+
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    refreshBorderScale()
+  }
+
+  private func refreshBorderScale() {
     if let window {
       let scale = macRasterScale(self, window.backingScaleFactor)
-      if let prev = painted, prev.scale != scale, prev.radius >= 0 {
+      if let prev = painted, prev.scale != scale {
         if widthChanges(prev, at: scale, in: paintedBounds) {
           needsDisplay = true
-        } else {
+        } else if prev.radius >= 0 {
           painted?.scale = scale
         }
       }

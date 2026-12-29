@@ -1000,3 +1000,27 @@ if(css()===before || !css().includes('width:88px;'))throw Error(css());
 "#,
     );
 }
+
+#[test]
+fn only_computed_touch_callout_needs_a_runtime_binding() {
+    let compiled = contract::compile(
+        r#"component App:
+  state on = false
+  view:
+    column -webkit-touch-callout="none":
+      text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let skipped: Vec<_> = plan
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::TouchCallout as u16
+        })
+        .map(|b| skipped_runtime_binding(&plan, &b))
+        .collect();
+    assert_eq!(skipped, [true, false]);
+}

@@ -1211,6 +1211,9 @@ impl Links {
                             || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
                     }
                     "command.canOpenURL" | "command.openURL.reply" => uikit && cfg!(any(not(exact_core_product), exact_url_results)),
+                    "command.restartSession" => cfg!(any(not(exact_core_product), exact_restart_session))
+                        && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+                        && self.native.is_some_and(|t| t.restart_session),
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

@@ -583,6 +583,7 @@ macro_rules! native_readers {
             pub(crate) style_snapshot: bool,
             pub(crate) windows_fields: bool,
             pub(crate) preview: bool,
+            pub(crate) restart_session: bool,
             record_commands: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
@@ -613,6 +614,7 @@ macro_rules! native_readers {
                     style_snapshot: false,
                     windows_fields: false,
                     preview: false,
+                    restart_session: false,
                     record_commands: false,
                     unpainted: false,
                     vertical_text: false,
@@ -683,6 +685,16 @@ native_readers! {
 impl NativeTables {
     pub const fn with_windows_fields(mut self, forms: bool) -> Self {
         self.windows_fields = forms;
+        self
+    }
+
+    /// Standalone Apple windows can replace their session in place.
+    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart();
+    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW.with_vertical_text();
+
+    /// Select only when the window owner can install a fresh engine and provider graph.
+    pub const fn with_session_restart(mut self) -> Self {
+        self.restart_session = true;
         self
     }
 

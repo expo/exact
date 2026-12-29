@@ -78,6 +78,7 @@ const ANY: &[StyleId] = {
     use StyleId::*;
     &[
         Mode,
+        TouchCallout,
         Width,
         Height,
         MinWidth,
