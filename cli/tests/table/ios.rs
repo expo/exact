@@ -6,8 +6,6 @@ mod background;
 mod events;
 #[path = "ios/percentages.rs"]
 mod percentages;
-#[path = "ios/swift.rs"]
-mod swift_inputs;
 
 #[test]
 fn native_targets_report_each_unlinked_gap_at_its_authored_span() {

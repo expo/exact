@@ -56,6 +56,8 @@ mod states;
 #[path = "table/streams.rs"]
 mod streams;
 mod support;
+#[path = "table/swift.rs"]
+mod swift_inputs;
 #[path = "table/text_selection.rs"]
 mod text_selection;
 #[path = "table/undescribed.rs"]
