@@ -6,8 +6,8 @@
 use exact_js_admit::{admit_source, GrantedCapabilities, ModuleOrigin};
 use exact_js_prelude::check_forbidden_globals;
 use exact_js_ts_build::{
-    account_esm, admit_bundle_with_origins, build_with_output, build_with_public_env, define_args,
-    AdmitCounts, BuildMode, BuildRequest, BundleManifest, PublicEnv, Tools, TOOLS_DIR_ENV,
+    admit_bundle_with_origins, build_with_output, build_with_public_env, define_args, factory_esm,
+    AdmitCounts, BuildMode, BuildRequest, BundleManifest, Factory, PublicEnv, Tools, TOOLS_DIR_ENV,
 };
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -389,7 +389,13 @@ fn seeded_a_tool_that_cannot_start_is_no_fault_of_the_app() {
         };
         build_with_output(&tools, &req, &|command| command.output()).unwrap_err()
     };
-    let account = account_esm(&tools, "app.ts", [("app.ts", &b"export {}"[..])], None);
+    let account = factory_esm(
+        &tools,
+        Factory::Login,
+        "app.ts",
+        [("app.ts", &b"export {}"[..])],
+        None,
+    );
     for (error, tool) in [
         (build(false), checker),
         (build(true), bundler),

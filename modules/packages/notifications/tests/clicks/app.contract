@@ -2,7 +2,7 @@ use scheduleLocal, notificationclick, NotificationEvent from "@exact/notificatio
 component App:
   state heard = ""
   action receive(e: NotificationEvent):
-    heard = `${heard}${e.id}${e.action}${e.reply}${e.data}`
+    heard = `${heard}${e.id}${e.title}${e.body}${e.action}${e.reply}${e.data}`
   action post:
     scheduleLocal(id="gate", title="Visitor", requestPermission=true)
   view:

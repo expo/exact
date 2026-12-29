@@ -16,6 +16,21 @@ fn short_circuit_chains_print_each_operand_once() {
 }
 
 #[test]
+fn mutation_pages_compare_lengths_directly_and_lists_by_value() {
+    let source = include_str!("../../apps/web-fixture/requests/scalar.contract").replace(
+        "  action save:",
+        r#"  derive unchanged = answers == [Answer(title="First")]
+  derive ready = answers.length != 0
+  action save:"#,
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
+    assert!(read(0).contains("equal("));
+    assert!(read(1).contains("!=="));
+}
+
+#[test]
 fn badge_ink_tests_presence_without_structural_equality() {
     let html = crate::expr_tests::build(
         r#"component App:
@@ -174,6 +189,7 @@ fn large_statement_arms_keep_the_turn_and_the_join() {
     scope.turns = true;
     let action = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
     assert_eq!(action.matches("const $arm=").count(), 1);
+    assert!(!action.contains("else{}"));
     crate::tests::run_js(&format!(
         r#"const finite = n => n, s1 = "first", s3 = 4, text = s1 + "x".repeat(16384);
 for (const s0 of [false, true]) {{
@@ -254,6 +270,50 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
     const write = (id, value) => trace.push(value);
     {pick}
     if (trace.join() !== (s1 ? "!, item!" : "?,item?")) throw Error(trace);
+}}"#
+    ));
+}
+
+#[test]
+fn nested_choices_keep_their_results_until_the_writes_run() {
+    let compiled = contract::compile(
+        r#"component App:
+  state price = 12
+  state total = 0
+  state first = true
+  state second = false
+  state label = ""
+  action adjust:
+    let old = price
+    price = first ? (second ? old / 3 : old / 6) : old / 2
+    total = second ? old / 4 : (first ? old / 3 : old / 6)
+    label = label + "!"
+  view:
+    button press=adjust:
+      text `${price}:${total}:${label}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    // Each choice declares its result in both arms. The label takes one more name.
+    assert_eq!(body.matches("var ").count(), 5, "{body}");
+    crate::tests::run_js(&format!(
+        r#"const s0 = 12, s4 = "", finite = x => x;
+for (const s2 of [true, false]) for (const s3 of [true, false]) {{
+    const writes = [], write = (slot, value) => writes.push([slot, value]);
+    const run = $concat => {{ {body} }};
+    try {{
+        run(() => {{ throw Error("stop"); }});
+        throw Error("missing refusal");
+    }} catch (e) {{
+        if (e.message !== "stop" || writes.length) throw e;
+    }}
+    run((a,b) => a+b);
+    const expected = [[0, s2 ? (s3 ? 4 : 2) : 6], [1, s3 ? 3 : (s2 ? 4 : 2)], [4, "!"]];
+    if (JSON.stringify(writes) !== JSON.stringify(expected)) throw Error(writes);
 }}"#
     ));
 }

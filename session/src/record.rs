@@ -258,6 +258,9 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::View(sent)) => Input::Other {
                 kind: format!("emit {} {}", label(sent.node), sent.event),
             },
+            Cause::Event(Event::Module { event, .. }) => Input::Other {
+                kind: format!("module event {event}"),
+            },
             Cause::Event(Event::Pan { node, by }) => Input::Other {
                 kind: format!("drag {} {by:?}", label(*node)),
             },

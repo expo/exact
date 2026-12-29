@@ -20,6 +20,11 @@ struct Sources {
     stage: Stage,
 }
 
+/// Whether the app chose the uniform renderer, which is in a program of its own (LLP 1172.023.007 D18).
+pub(super) fn uniform(root: &Path) -> Result<bool, String> {
+    Ok(contract::Manifest::read(root)?.json["renderer"] == "uniform")
+}
+
 impl Sources {
     fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
         let mut out = Self {
@@ -65,7 +70,7 @@ impl Sources {
             out.stage
                 .add(root, &schema, Target::Linux, (PACKAGE, api))?;
         }
-        if release.implementations.is_empty() && !out.clipboard {
+        if release.implementations.is_empty() && !out.clipboard && !uniform(root)? {
             return Err("no Linux packages selected".into());
         }
         out.stage.files.insert(
@@ -750,6 +755,11 @@ pub(super) fn link(
             lock = format!("{name}-{lock}");
         }
     }
+    let uniform = uniform(root)?;
+    if uniform {
+        features.push_str(r#"", "uniform"#);
+        lock = format!("uniform-{lock}");
+    }
     let manifest = MANIFEST
         .replace("TRANSPORT", &features)
         .replace("HOSTPATH", &quoted(&host)?);
@@ -771,6 +781,9 @@ pub(super) fn link(
     data.input = hash.finalize().into();
     let data = api::encode(&bound, plan)?;
     sources.main(&data);
+    let shaders = sdk.join("uniform/checks/tests/vulkan.sha256");
+    let shaders = uniform.then(|| fs::read_to_string(shaders)).transpose();
+    let shaders = shaders.map_err(io)?;
     let sdk = Sdk {
         host: "Linux",
         root: &sdk,
@@ -782,7 +795,18 @@ pub(super) fn link(
     let built = ("exact-linux-provider", &*output.join("app"));
     sdk.build(&sources.stage, "cargo".as_ref(), release, built, |cargo| {
         cargo.arg("--locked");
-        if !plan.views.is_empty() {
+        if let Some(digest) = shaders {
+            let rows = [
+                "tier2_text",
+                "typography",
+                "canvas_images",
+                "vectors",
+                "native",
+            ];
+            let flags = rows.map(|row| format!("--cfg exact_{row}")).join(" ");
+            cargo.env("RUSTFLAGS", flags);
+            cargo.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
+        } else if !plan.views.is_empty() {
             cargo.env("RUSTFLAGS", "--cfg exact_native");
         }
     })?;

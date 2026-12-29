@@ -835,7 +835,9 @@ impl crate::startup::SuiteBuild {
                     CompileMode::Authored | CompileMode::AuthoredFor("web")
                 );
                 match self.bundle {
-                    Some(build) if on_web && (build.web)(app) => format!("{why}\n{BROWSER_RUN}"),
+                    Some(build) if on_web && (build.web)(app, plan, map) => {
+                        format!("{why}\n{BROWSER_RUN}")
+                    }
                     _ => why,
                 }
             })

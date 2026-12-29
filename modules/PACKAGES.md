@@ -33,8 +33,9 @@ a host that cannot link these providers.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
-  choose contacts with [`@exact/contacts`](#exactcontacts) and photos or videos
-  with [`pickMedia`](#exactphotos).
+  choose contacts with [`@exact/contacts`](#exactcontacts).
+- Standalone iOS, macOS and Android apps without collections can let a person
+  choose photos or videos with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   The Android apps can also read [how the app ended before](#read-how-the-app-ended-before)
@@ -54,6 +55,8 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- Standalone iOS and macOS apps without collections can read labels in still
+  pictures with [`@exact/vision`](#exactvision).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -104,6 +107,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
+| [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -121,13 +125,13 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationshow`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia`, `queryLibrary`, `openPhoto` |
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
-| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU or Vulkan |
+| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
@@ -136,15 +140,16 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the web
-`shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
-`audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
-stream from `@exact/device`, the `hingeChanges` stream from
-`@exact/sensors`, the `state`, `scan` and `notifications` streams from
-`@exact/bluetooth`, the `clipboardKinds` stream from
-`@exact/clipboard`, the `nearbyServices` stream from
-`@exact/local-network` and, on Android and the web, the `pushEvents`
-stream from `@exact/notifications`.
+`@exact/pencil`, the web and Android `shader` surface from `@exact/shader`, the
+macOS `Browser` view from `@exact/webview`, the `audioLevel` and
+`playbackLevel` streams from `@exact/media`, the `networkChanges` stream from
+`@exact/device`, the `hingeChanges` stream from `@exact/sensors`, the `state`,
+`scan` and `notifications` streams from `@exact/bluetooth`, the iOS
+`callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
+`@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
+the iOS, macOS and Android `promptStreaming` stream from
+`@exact/language-model` and, on Android and the web, the `pushEvents` stream
+from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -474,6 +479,47 @@ Android and the web exclude `enqueueTransfer` with
 `contract-module-target-unsupported`. On iOS, macOS, Linux and Windows
 the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
+
+### `@exact/vision`
+
+On iOS and macOS, add `"packages": ["@exact/vision"]` to `app.json`.
+For a file, grant read access to its folder, for example
+`"grants": ["fs.read app:/data"]`. You can also pass a photo ID from
+`pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
+still shows the shot. Each viewfinder keeps its own shot. These session
+pictures need no file grant. Changing the folders that Vision may read
+requires a new binary.
+
+```contract
+use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
+
+component App:
+  state photo = "app:/data/label.png"
+  mutation codes as shape DetectedBarcodes
+  mutation words as shape DetectedText
+
+  action scan:
+    send codes = detectBarcodes(image=photo, formats=["qr_code", "ean_13"])
+    send words = detectText(image=photo)
+
+  view:
+    button "Scan" press=scan()
+```
+
+Each call returns `width` and `height` after turning the picture upright and
+reducing its longer side to at most 4096 pixels. Each item in `barcodes` or
+`lines` has `rawValue` and a `boundingBox` with `x`, `y`, `width` and `height`
+in those pixels, measured from the top left. No matches means an empty list.
+Check recognized text before saving it.
+
+A barcode also has a `format`. Omit `formats` or pass an empty list to read all
+formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
+`code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code` and `upc_e`.
+Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSupportedError`.
+
+A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
+one that cannot be decoded gives `InvalidStateError`. A path outside the
+granted folders gives `NotAllowedError`.
 
 ### `@exact/barcode-scanner`
 
@@ -822,7 +868,8 @@ on white. The other hosts supply a PNG. Each host applies the orientation
 and leaves out the place, dates and other data of the file. Android
 turns a PNG only if `image` shows it turned there. The colors of a file with a
 color profile, such as Display P3, can change a little on Linux, and in a PNG
-on every host.
+on every host. A PNG turns only if its EXIF data comes before its pixels, as in
+a browser.
 
 The web publishes only the pictures that Contract names in full or that
 [`assets`](../contract/reference/APP-JSON.md) in `app.json` lists. If `app.ts`
@@ -831,7 +878,7 @@ names the picture, or your app computes the name, list the picture there.
 A picture can have at most 64 MiB and 64 million pixels. In the app
 package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
-link, and stops if Contract names it. A Windows package can hold 64 MiB
+link and names it in a warning. It stops if Contract names the picture. A Windows package can hold 64 MiB
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On Windows, leaving the window or copying something
 else while a picture loads cancels the copy.
@@ -1488,9 +1535,10 @@ Web only. Removes focus from a text field in the app. Contract's
 ### `@exact/language-model`
 
 Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
-iOS, macOS or Android app without collections. The package sends prompts only to
-the on-device model. Each prompt starts a new conversation. Neither a status
-read nor a prompt starts a download or falls back to a network model.
+iOS, macOS or Android app without collections. On iOS, also omit Canvas drawers
+in `data/`. The package sends prompts only to the on-device model. Each prompt
+starts a new conversation. Neither a status read nor a prompt starts a download
+or falls back to a network model.
 
 | Operation | Arguments | Result | Grant |
 |---|---|---|---|
@@ -2703,8 +2751,8 @@ because Android draws the opaque parts in one color.
 On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
-the route, the app starts at its start page. Without `tapUrl`, a tap only
-opens the app. On iOS, macOS, Android and Linux the path can end in a section of
+the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
+[run an action](#hear-a-reminder-tap) on iOS and macOS. On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -2803,6 +2851,79 @@ first test to set a default for the file. The `denied` preference fails
 `answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app makes one of these calls.
+
+#### NotificationEvent
+
+Both handlers receive the same record. All six fields are strings.
+`id`, `title` and `body` come from the reminder. An omitted body is empty.
+For local reminders, `data` is the JSON string `"{}"`. Only a button sets
+`action`, and only a text reply sets `reply`. Both are empty on display
+and on an ordinary tap.
+
+| Root attribute | Host | When the handler runs |
+|---|---|---|
+| [`notificationshow`](#hear-that-a-reminder-appeared) | Web and `exact test` | A local reminder appears while the page is visible |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS and macOS | The person activates a local reminder without a destination |
+
+#### Hear a reminder tap
+
+On iOS and macOS, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+alongside `scheduleLocal`. Write `column notificationclick=receive` on the
+root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
+reads all six fields in `action receive(e: NotificationEvent)`.
+A reminder with `tapUrl` opens that destination instead.
+
+#### Hear that a reminder appeared
+
+On the web, an app can update itself when one of its reminders appears while
+the person has the page in view. Import `notificationshow` and
+[`NotificationEvent`](#notificationevent), and name an action of the root component on its outermost
+node:
+
+```contract
+use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+component App:
+  state latest = "No reminder yet"
+  action remind:
+    scheduleLocal(id="review", title="Read", body="Chapter 3", requestPermission=true)
+  action arrived(e: NotificationEvent):
+    latest = `${e.title}: ${e.body}`
+  view:
+    column notificationshow=arrived:
+      text latest testId="latest"
+      button "Notify" press=remind testId="remind"
+```
+
+`e.id`, `e.title` and `e.body` are what the app gave to `scheduleLocal`. The
+body is empty if the app gave none. The other three strings are `e.action`
+and `e.reply`, both empty on show, and `e.data`, the reminder’s data as JSON
+or `"{}"` if it has none. The action runs when the browser
+[shows the notification](https://developer.mozilla.org/en-US/docs/Web/API/Notification/show_event)
+and the page is visible. It does not run for a reminder that appears while the
+page is hidden, for one that another page or an earlier load of this page
+posted, or for a push, which [`pushEvents`](#web-push) reports. The person did not
+press anything, so the action cannot do what a browser
+[allows only after a press](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation),
+such as asking for permission.
+
+`exact check` refuses `notificationshow` for iOS, macOS, Android, Linux and
+Windows. To open a page when the person taps the reminder on the first four, pass
+`tapUrl` to `scheduleLocal`.
+
+`exact test` without a target also accepts `at`, and shows the reminder when
+`clock` reaches that time:
+
+```contract
+test "a reminder in view":
+  prefer permission.notifications granted
+  tap "remind"
+  clock +5000
+  expect text "latest" == "Read: Chapter 3"
+```
+
+Put `prefer visibility-state hidden` before the `clock` step to test that a
+hidden page stays as it was. A reminder without `at` appears at once. One with
+`daily` does not appear in a test.
 
 #### Show a number on the app's icon
 
@@ -2944,8 +3065,22 @@ On iOS, `token` is a hex string. The development build answers `sandbox` in
 `apnsEnvironment` and a distribution build `production`.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
-Silent background wakes are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+If your own Swift uses `CKSyncEngine`, add these entries to `app.json` for
+[background updates on iOS](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+
+```json
+{
+  "grants": ["notifications.push"],
+  "host": {"ios": {"backgroundModes": ["remote-notification"]}}
+}
+```
+
+Keep your CloudKit settings and other grants. Rebuild the app so its
+`Info.plist` includes the mode. This setting alone runs no Contract action.
+iOS decides how often to wake the app and may never wake it. Read again
+when the app opens.
 
 #### Answer a push from its buttons
 

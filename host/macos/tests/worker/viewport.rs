@@ -4,6 +4,8 @@ use super::*;
 fn each_preference_selects_an_appkit_sample_with_only_its_own_reader() {
     for (field, ty, reads, display) in [
         ("prefersColorScheme", "string", true, 0),
+        ("orientationType", "string", true, 0),
+        ("orientationAngle", "number", true, 0),
         ("screenReader", "string", true, 0),
         ("displayMode", "string", true, 0),
         ("fullscreen", "bool", true, 0),
@@ -44,7 +46,17 @@ component App:
             let entry = format!("{prefix}resize_with_window_insets_and_preferences");
             assert_eq!(header.contains(&entry), reads);
             assert_eq!(swift.contains(&entry), reads);
+            assert_eq!(
+                swift.contains("CGDisplayRotation"),
+                field.starts_with("orientation")
+            );
             if reads {
+                assert!(
+                    swift.contains("private let readsScreen = false\n"),
+                    "{field}"
+                );
+                let turns = field.starts_with("orientation");
+                assert!(swift.contains(&format!("private let readsOrientation = {turns}\n")));
                 let reader = field == "screenReader";
                 assert!(swift.contains(&format!("private let readsScreenReader = {reader}\n")));
                 let screen = matches!(field, "displayMode" | "fullscreen");
