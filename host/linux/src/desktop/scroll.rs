@@ -8,6 +8,9 @@ mod action_tests;
 #[path = "scroll/fixed_tests.rs"]
 mod fixed_tests;
 #[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/keyed_tests.rs"]
+mod keyed_tests;
+#[cfg(all(test, feature = "context-menus"))]
 mod point_tests;
 pub(super) mod surface;
 use exact_engine_api::ScrollPosition;
@@ -902,6 +905,16 @@ pub(super) fn scroll_by(port: &ScrolledWindow, delta: [f32; 2]) {
     for (axis, by) in [port.hadjustment(), port.vadjustment()].iter().zip(delta) {
         axis.set_value(axis.value() + f64::from(by));
     }
+}
+
+/// Move a list as little as brings its offset into the span. The live offset can differ from
+/// the last one that the engine heard.
+pub(super) fn scroll_within(port: &ScrolledWindow, [least, greatest]: [f64; 2]) {
+    if let Some(view) = port.child().and_downcast::<Viewport>() {
+        stop_kinetic(&view);
+    }
+    let axis = port.vadjustment();
+    axis.set_value(axis.value().clamp(least, greatest));
 }
 
 pub(super) fn reveal(widget: &Widget, focus: bool) {

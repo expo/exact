@@ -209,6 +209,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.window.display_list_seek = true;
     }
 
+    /// Mount and measure the row that a keyed `scrollIntoView` names, before a host that owns
+    /// the live offset moves there. Returns whether a laid-out list has the row.
+    #[cfg(feature = "display-list-seek")]
+    pub fn mount_list_row(&mut self, args: &[Value]) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        let mounted = crate::host_commands::reveal(session, args).is_some();
+        if mounted {
+            self.view.forget_frames();
+            self.view.status.changed(false);
+        }
+        mounted
+    }
+
     /// Read the list anchor after measuring the rows in the current window.
     #[cfg(not(exact_core_no_std))]
     pub fn display_list_offset(&self, node: u32) -> Option<f64> {

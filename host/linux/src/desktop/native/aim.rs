@@ -37,6 +37,7 @@ pub(in crate::desktop) fn bind(
 pub(in crate::desktop) enum Request {
     Scroll(Widget, bool),
     ScrollBy(ScrolledWindow, [f32; 2]),
+    ScrollWithin(ScrolledWindow, [f64; 2]),
     #[cfg(feature = "commands")]
     Open(Widget, Option<forms::picker::Field>),
     #[cfg(feature = "commands")]
@@ -67,6 +68,10 @@ pub(in crate::desktop) fn mount(
                 Aimed::ScrollBy(delta) => {
                     let port = native.scroll.as_ref()?.window.clone();
                     Request::ScrollBy(port, delta.map(f32::from_bits))
+                }
+                Aimed::ScrollWithin(span) => {
+                    let port = native.scroll.as_ref()?.window.clone();
+                    Request::ScrollWithin(port, span.map(f64::from_bits))
                 }
                 Aimed::Focus | Aimed::Reveal => {
                     Request::Scroll(native.widget.clone(), matches!(action, Aimed::Focus))
@@ -109,6 +114,7 @@ pub(in crate::desktop) fn run(batch: Vec<Request>) {
         match request {
             Request::Scroll(widget, focus) => scroll::reveal(&widget, focus),
             Request::ScrollBy(port, delta) => scroll::scroll_by(&port, delta),
+            Request::ScrollWithin(port, span) => scroll::scroll_within(&port, span),
             #[cfg(feature = "commands")]
             Request::Open(_, Some(field)) => field.open(),
             // A `GtkDropDown` opens its list.

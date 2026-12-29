@@ -383,7 +383,7 @@ pub(super) fn alignment(block: &Value, inline: &Value) -> [u8; 2] {
     [align(block, 0), align(inline, 3)]
 }
 
-fn reveal<const DATA: bool, const SELECT: u32>(
+pub(crate) fn reveal<const DATA: bool, const SELECT: u32>(
     session: &mut exact_core_plan::Session<DATA, SELECT>,
     args: &[Value],
 ) -> Option<PendingHostCommand> {

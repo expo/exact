@@ -276,6 +276,9 @@ pub enum Aimed {
     Reveal,
     /// Move a scroller by signed x and y distances, in finite float bits.
     ScrollBy([u32; 2]),
+    /// Move a list as little as brings its offset between a least and a greatest, in float bits.
+    #[cfg(feature = "list-seek")]
+    ScrollWithin([u64; 2]),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
     /// Open the picker of a control.

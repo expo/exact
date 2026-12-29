@@ -78,6 +78,8 @@ impl<
         size: (u32, u32),
     ) -> Result<Self, String> {
         engine.set_drawn_bars(true);
+        #[cfg(feature = "list-seek")]
+        engine.deliver_list_seeks();
         #[cfg(feature = "sized-buttons")]
         engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;

@@ -410,6 +410,13 @@ impl Model {
                 self.scroll_to(target, to + f64::from(f32::from_bits(y)));
                 continue;
             }
+            if let Aimed::ScrollWithin(span) = aim {
+                self.stop_fling(target);
+                let [least, greatest] = span.map(f64::from_bits);
+                let at = self.offsets.get(&target).copied().unwrap_or(0.);
+                self.scroll_to(target, at.clamp(least, greatest));
+                continue;
+            }
             if takes_focus && matches!(aim, Aimed::Focus) {
                 self.focus(Some(Hit::Control(target)));
             }
