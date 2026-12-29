@@ -216,12 +216,16 @@ test('app.rs runs beside a server-driven view under the recorded policy', async 
     writeFileSync(out + '.json', built.stdout);
     browser = await suiteBrowser();
     await withPublicationHost(out, async (origin) => {
-      const page = await browser.newPage();
+      const page = await browser.newPage(), errors = [];
+      page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+      page.on('pageerror', (error) => errors.push(String(error)));
       const response = await page.goto(origin);
       expect(await response.headerValue('content-security-policy')).toContain("'wasm-unsafe-eval'; style-src");
       await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
       await page.getByTestId('add').click();
       await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 milk');
+      expect(await page.evaluate(() => import('exact-sdui/surface-host').then((library) => typeof library.mountRemoteSurface))).toBe('function');
+      expect(errors.filter((text) => !text.includes('favicon'))).toEqual([]);
     });
   } finally {
     await browser?.close();
