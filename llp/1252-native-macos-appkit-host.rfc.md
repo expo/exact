@@ -713,8 +713,12 @@ Paint a linear background (LLP 1263.001 D2) on the box's native fill during `upd
 #### Scale, rotation and translation
 
 For a box with a 2D `transform` list, keep the layout frame and apply
-the complete matrix to the layer, including its controls. Invert that
-matrix for a press. A singular matrix takes no press. Keyframes use the
+the complete matrix to the layer. Restore the matrix when AppKit
+resets it on attachment or a frame change. Stop observing the layer
+when the box loses its list.
+Controls inside the box move with it. Put the list on a box or button
+so its hit test can invert the matrix for presses and pointer offsets.
+A singular matrix takes no press. Keyframes use the
 engine’s samples (LLP 1172.012). A change to either scale factor
 rebuilds the layer track at its current time. Check both factors, a
 half drag and stepped playback with `awning_lists_follow_the_box_and_its_clock`.

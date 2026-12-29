@@ -151,6 +151,15 @@
     scene.transforms[id] = row
     session.reapplyMotionTransforms(MockRevision(transforms: [row]))
     check(abs(startScale() - 0.53) < 1e-6, "changed scale under a running list")
+    let animation = view.layer.animation(forKey: "exact.keyframe.0.transform")!
+    animation.delegate!.animationDidStop!(animation, finished: true)
+    check(view.layer.transform.m21 == 0, "forwards fill holds the last stop")
+    row.matrix = (1, 0, 0.25, 1, 0, 0)
+    scene.transforms[id] = row
+    session.reapplyMotionTransforms(MockRevision(transforms: [row]))
+    check(
+      abs(view.layer.transform.m21 - 0.25) < 1e-6,
+      "a new resting list supersedes the completed fill, got \(view.layer.transform.m21)")
     session.retireMotion(id)
     session.views[id] = nil
   }

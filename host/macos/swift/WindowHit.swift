@@ -65,6 +65,6 @@ extension SceneBoxView {
   }
 }
 
-@MainActor private func listWindowPoint<T: NSView>(_ v: T, _ p: CGPoint) -> CGPoint? {
+@MainActor func listWindowPoint<T: NSView>(_ v: T, _ p: CGPoint) -> CGPoint? {
   v.convert(p, from: nil)
 }

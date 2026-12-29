@@ -49,10 +49,31 @@ extension ExactMacAppDelegate {
         i == 0 ? ink.height == 43 : ink.height == 41
       }
     }
+    check("shear after layout", layer("pad").transform.m21, 1)
+    check("flip at rest", layer("flip").transform.m11, 1)
+    check("flip in motion", value("flip").m11, 1)
+    check("none scale", layer("none").transform.m11, 2)
+    check("none origin", layer("none").transform.m41, 0)
+    let pad = host.views[id("pad")]!
+    let location = pad.convert(NSPoint(x: 40, y: 30), to: nil)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      window.sendEvent(
+        NSEvent.mouseEvent(
+          with: type, location: location, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+          pressure: 0.5)!)
+    }
+    wait { host.snapshot?.text(id("offset")) != "" }
+    let local = host.snapshot!.text(id("offset"))
+    if local != "10,30" { errors.append("pointer at \(local), expected 10,30") }
     precondition(host.performAccessiblePress(id("resize")))
     wait { layer("scale").transform.m11 == 2 }
+    check("shear after resize", layer("none").transform.m21, 2)
     check("new scale X", value("scale").m11, 2)
     check("new scale Y", value("scale").m22, 1.06)
+    _ = placeMacView(pad, pad.frame, id("resize"), host.snapshot!)
+    precondition(CATransform3DIsIdentity(pad.layer!.transform))
     if !errors.isEmpty { fatalError(errors.joined(separator: "\n")) }
   }
 }

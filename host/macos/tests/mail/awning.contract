@@ -4,9 +4,14 @@ keyframes swing:
 keyframes settle:
   to transform="skewX(2deg) scaleY(1)"
 component App:
+  state offset = ""
+  state pair = -1
+  action point(e: PointerEvent):
+    offset = `${round(e.offsetX)},${round(e.offsetY)}`
   state big = false
   action resize:
     big = true
+    pair = 2
   view:
     column:
       button "Resize" testId="resize" press=resize
@@ -18,3 +23,7 @@ component App:
       box testId="steps" width=200 height=40 animation="swing 1s steps(3) -334ms both paused"
       box testId="jump" width=200 height=40 animation="swing 1s steps(1) both"
       box testId="reverse" width=200 height=40 animation="swing 1s steps(4) reverse both"
+      box testId="pad" width=100 height=40 transform="skewX(45deg)" transform-origin="0 0" pointerdown=point
+      text offset testId="offset"
+      box testId="flip" width=100 height=40 scale=`${pair} 2` animation="swing 1s linear both paused"
+      box testId="none" width=100 height=40 scale=2 transform-origin="0 0" transform=(big ? "skewX(45deg)" : "none")

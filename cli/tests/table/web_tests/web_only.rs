@@ -144,6 +144,68 @@ fn the_advice_for_an_unbounded_page_scroller_works_on_every_host() {
 }
 
 #[test]
+fn apple_transform_lists_use_one_layer_track_and_its_own_pivot() {
+    let source = |view: &str| {
+        format!(
+            r#"keyframes swing:
+  from transform="skewX(-3deg)"
+  to transform="skewX(2deg)"
+keyframes grow:
+  to scale=2
+keyframes mixed:
+  to transform="skewX(2deg)" rotate="10deg"
+component App:
+  view:
+    {view}
+"#
+        )
+    };
+    for host in ["ios", "macos"] {
+        for view in [
+            r#"box rotate="10deg" transform-origin="50% 0" animation="swing 1s""#,
+            r#"box translate="10px" transform-origin="50% 0" animation="swing 1s""#,
+            "box animation=\"grow 1s\":\n      box animation=\"swing 1s\"",
+        ] {
+            let out = check(host, &source(view));
+            assert_eq!(out.exit_code, 0, "{host} {view}: {:?}", out.findings);
+        }
+        for view in [
+            r#"box animation="mixed 1s""#,
+            r#"box animation="swing 1s, grow 1s""#,
+        ] {
+            let out = check(host, &source(view));
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("`transform`") && f.message.contains("`scale`")),
+                "{host} {view}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn mac_lists_keep_native_controls_inside_the_transformed_box() {
+    for view in [
+        r#"input aria-label="Name" transform="skewX(45deg)""#,
+        "scroll height=200 transform=\"skewX(10deg) scaleY(0)\":\n      text \"Scroll\"",
+        r#"text "Label" animation="swing 1s""#,
+    ] {
+        let app = format!("keyframes swing:\n  to transform=\"skewX(5deg)\"\ncomponent App:\n  view:\n    {view}\n");
+        let out = check("macos", &app);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("`transform`") && f.message.contains("`box`")),
+            "{view}: {:?}",
+            out.findings
+        );
+        assert_eq!(check("ios", &app).exit_code, 0);
+    }
+}
+
+#[test]
 fn transform_lists_of_css_name_the_hosts_that_draw_them() {
     let sway = |rule: &str| {
         format!("fn lean(on: bool) -> string:\n  on ? \"skewX(5deg)\" : \"none\"\nkeyframes k:\n{rule}component App:\n  view:\n    box animation=\"k 1s\"\n")

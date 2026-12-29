@@ -307,6 +307,16 @@ fn only_extended_containers_link_their_reader() {
 
 #[test]
 fn only_box_lists_extend_the_transform_row() {
+    let host = || {
+        crate::build::native_session::Host::default()
+            .appearance()
+            .clock()
+            .transform()
+            .native_hints()
+    };
+    let animated = contract::compile("keyframes lean:\n  to transform=\"skewX(5deg)\"\ncomponent App:\n  view:\n    box animation=\"lean 1s\"\n").unwrap();
+    let error = host().emit(&animated).err().expect("no embedded player");
+    assert!(error.to_string().contains("`transform`"), "{error}");
     for (style, uses) in [
         ("", false),
         ("rotate=\"5deg\"", false),
@@ -318,6 +328,24 @@ fn only_box_lists_extend_the_transform_row() {
         own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
             .unwrap();
         assert_eq!(own.config.box_transforms, uses, "{style}");
+        let bindings = host().emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_box_transforms"),
+            uses
+        );
+        assert_eq!(
+            bindings
+                .required_flags
+                .iter()
+                .any(|f| f == "-DEXACT_BOX_TRANSFORMS"),
+            uses
+        );
+        for name in ["BoxList.swift", "ListHit.swift"] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(name)),
+                uses
+            );
+        }
     }
 }
 

@@ -41,6 +41,7 @@ fn apple_list_pixels_and_press_bounds_follow_the_top_hinge() {
         &host,
         concat!(
             "import AppKit\n",
+            include_str!("../../../host/macos/swift/ScaleFactors.swift"),
             include_str!("../../../host/macos/swift/BoxList.swift")
         ),
     )
@@ -383,6 +384,14 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
             .expect("read motion link.map"),
     )
     .into_owned();
+    for marker in ["MotionList", "boxListMatrix", "boxPoint"] {
+        for symbols in [&hello_syms, &hello_map, &motion_syms, &motion_map] {
+            assert!(
+                !symbols.contains(marker),
+                "unused transform list reader {marker}"
+            );
+        }
+    }
     let host_count = motion_map
         .lines()
         .filter(|l| l.contains("MotionHost"))

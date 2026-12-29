@@ -193,6 +193,12 @@ impl Host {
             ));
         }
         let mut own = Selected::default();
+        own.config.box_transforms = self.hooks.box_transforms;
+        if own.config.box_transforms && exact_core_link::plan_uses_animations(plan) {
+            return Err(Failure::check(
+                "The embedded UIKit host can draw a `transform` list at rest. Remove element animations or use a standalone UIKit app.",
+            ));
+        }
         own.config.apple_backdrop = super::scene_headers::holds_backdrops(plan, false);
         let host = &self.hooks;
         let mut sources = Vec::new();
@@ -379,6 +385,7 @@ impl Host {
     /// method to call and what to link with it.
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         self.hooks.select_event_fields(plan, false);
+        self.hooks.box_transforms = exact_core_link::plan_uses_box_lists(plan);
         let (needs, commands, flags) = self.needs(plan)?;
         let missing: Vec<_> = needs
             .into_iter()
@@ -463,6 +470,7 @@ impl Host {
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.box_transforms, "exact_box_transforms"),
                 (hooks.popover_side, "exact_popover_side"),
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
@@ -495,6 +503,7 @@ impl Host {
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
             (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
+            (hooks.box_transforms, &["-Xcc", "-DEXACT_BOX_TRANSFORMS"]),
             (hooks.popover_side, &["-Xcc", "-DEXACT_POPOVER_SIDE"]),
         ] {
             if selected {
@@ -504,6 +513,9 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        if hooks.box_transforms {
+            files.group("transform", &["BoxList", "ListHit"]);
+        }
         let display_corner = exact_core_plan::uses_display_corner(plan);
         files.swift(display_corner, "display-corner/DisplayCorner");
         if hooks.vectors {

@@ -73,6 +73,7 @@ final class MotionHost: NSObject {
     case translate
     case scale
     case rotate
+    case list
     case background
   }
 
@@ -841,6 +842,7 @@ final class MotionHost: NSObject {
     if state.superseded.contains(.translate) { pose.translate = nil }
     if state.superseded.contains(.scale) { pose.scale = nil }
     if state.superseded.contains(.rotate) { pose.rotateDeg = nil }
+    if state.superseded.contains(.list) { pose.list = MotionList() }
     if state.superseded.contains(.background) { pose.background = nil }
     return pose
   }
@@ -852,6 +854,7 @@ final class MotionHost: NSObject {
       case .translate: return stop.translate != nil
       case .scale: return stop.scale != nil
       case .rotate: return stop.rotate != nil
+      case .list: return !spec.transforms.isEmpty
       case .background: return stop.background != nil
       }
     }
@@ -906,6 +909,10 @@ final class MotionHost: NSObject {
     {
       state.superseded.insert(.translate)
       state.committedPose.translate = nil
+    }
+    if old.list != rest.list && isHeldByCompletedPose(state, channel: .list) {
+      state.superseded.insert(.list)
+      state.committedPose.list = MotionList()
     }
     if old.scale != rest.scale && isHeldByCompletedPose(state, channel: .scale) {
       state.superseded.insert(.scale)
