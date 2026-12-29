@@ -126,6 +126,11 @@ const SLICES: &[(&str, &str, Android)] = &[
     ),
     (
         "@exact/notifications",
+        "show",
+        Refused("Only the web reports that a reminder appeared"),
+    ),
+    (
+        "@exact/notifications",
         "settings",
         Called("ReminderProvider.kt", &[], &[]),
     ),

@@ -628,3 +628,47 @@ component App:
     );
     assert_eq!(refusals(&app, Some("linux")), []);
 }
+
+#[test]
+fn only_the_web_hears_that_a_reminder_appeared() {
+    let app = App::new();
+    let source = r#"use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action remind:
+    scheduleLocal(id="r", title="Read")
+  action arrived(e: NotificationEvent):
+    heard = e.id + e.title + e.body
+  view:
+    column notificationshow=arrived:
+      text heard
+      button "Remind" press=remind
+"#;
+    app.write("app.contract", source);
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    let asks = json!({"android.permission.POST_NOTIFICATIONS": "Tells you what is due."});
+    manifest["permissions"] = asks;
+    app.manifest(&manifest);
+    let path = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(&path, source).unwrap();
+    assert_eq!(plan.module_events.len(), 1);
+    assert_eq!(refusals(&app, Some("web")), []);
+    contract::check_plan_target(&plan, "web", Some(&map), &path).unwrap();
+    let does = "Only the web reports that a reminder appeared.";
+    for host in ["ios", "macos", "android", "linux"] {
+        let remedy =
+            format!("Remove `notificationshow` from `@exact/notifications` on `{host}`. {does}");
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert_eq!(errors[0].code, UNSUPPORTED);
+        assert!(errors[0].remedy.starts_with(&remedy), "{errors:?}");
+        // The outermost node is in no branch, so no branch can keep the attribute.
+        assert!(!errors[0].remedy.contains("page.platform"), "{errors:?}");
+        // A saved plan gets the same answer.
+        let errors = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
+        assert!(errors[0].message.starts_with(&remedy), "{host}: {errors:?}");
+    }
+    let errors = contract::preflight(&app.0, Some("windows")).unwrap_err();
+    assert!(errors[0].remedy.contains("notificationshow"), "{errors:?}");
+}

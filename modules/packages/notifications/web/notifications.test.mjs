@@ -561,4 +561,32 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
 
     await session.destroy();
   });
+
+  test("a visible page hears each reminder that it still has when the browser shows it", async () => {
+    const shown = [], heard = [];
+    const document = globalThis.document;
+    globalThis.document = { visibilityState: "visible" };
+    try {
+      const session = createNotificationsSession({
+        sessionId: 23, notificationCtor: notificationDouble(shown), onShow: (event) => heard.push(event),
+      });
+      await session.scheduleLocal({ id: "a", title: "Read", body: "Chapter 3" });
+      await session.scheduleLocal({ id: "b", title: "Rest" });
+      expect(heard).toEqual([]);
+      shown[0].onshow();
+      shown[1].onshow();
+      expect(heard).toEqual([{ id: "a", title: "Read", body: "Chapter 3" }, { id: "b", title: "Rest", body: "" }]);
+      globalThis.document.visibilityState = "hidden";
+      shown[1].onshow();
+      globalThis.document.visibilityState = "visible";
+      await session.scheduleLocal({ id: "a", title: "Again" });
+      shown[0].onshow();
+      expect(heard).toHaveLength(2);
+      await session.destroy();
+      shown[2].onshow();
+      expect(heard).toHaveLength(2);
+    } finally {
+      globalThis.document = document;
+    }
+  });
 });

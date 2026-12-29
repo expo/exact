@@ -511,6 +511,23 @@ fn check_target_with(
             errors.push(at_use(name, "contract-module-target-unsupported", message));
         }
     }
+    for event in compiled_events(plan).filter(|event| {
+        target != "web"
+            && event.name == local::NOTIFICATION_SHOW
+            && local::provider_interface(event.package) == local::NOTIFICATIONS
+    }) {
+        let message = format!(
+            "Remove `{}` from `{}` on `{target}`. {}",
+            event.name,
+            local::NOTIFICATIONS,
+            local::SHOW_REFUSAL
+        );
+        errors.push(at_use(
+            event.name,
+            "contract-module-target-unsupported",
+            message,
+        ));
+    }
     for (name, message) in option_refusals(plan, target) {
         errors.push(at_use(name, "contract-module-target-unsupported", message));
     }

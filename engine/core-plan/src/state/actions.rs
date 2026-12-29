@@ -149,6 +149,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         })
     }
 
+    /// Run the root's action for an event of a package, and return the slots it wrote.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub fn module_event_at(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.sampled(now, ActionError::UnknownAction(id), |s| {
+            s.invoke(id, params, Context::default(), |_, _| Ok(()))
+        })
+    }
+
     /// Sample live time for a multi-argument event delivery (`LLP 1215.003` D3).
     pub fn dispatch_at_args(
         &mut self,

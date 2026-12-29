@@ -121,7 +121,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationshow`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
@@ -2798,6 +2798,56 @@ first test to set a default for the file. The `denied` preference fails
 `answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app makes one of these calls.
+
+#### Hear that a reminder appeared
+
+On the web, an app can update itself when one of its reminders appears while
+the person has the page in view. Import `notificationshow` and
+`NotificationEvent`, and name an action of the root component on its outermost
+node:
+
+```contract
+use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+component App:
+  state latest = "No reminder yet"
+  action remind:
+    scheduleLocal(id="review", title="Read", body="Chapter 3", requestPermission=true)
+  action arrived(e: NotificationEvent):
+    latest = `${e.title}: ${e.body}`
+  view:
+    column notificationshow=arrived:
+      text latest testId="latest"
+      button "Notify" press=remind testId="remind"
+```
+
+`e.id`, `e.title` and `e.body` are what the app gave to `scheduleLocal`. The
+body is empty if the app gave none. The action runs when the browser
+[shows the notification](https://developer.mozilla.org/en-US/docs/Web/API/Notification/show_event)
+and the page is visible. It does not run for a reminder that appears while the
+page is hidden, for one that another page or an earlier load of this page
+posted, or for a push, which [`pushEvents`](#web-push) reports. The person did not
+press anything, so the action cannot do what a browser
+[allows only after a press](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation),
+such as asking for permission.
+
+`exact check` refuses `notificationshow` for iOS, macOS, Android, Linux and
+Windows. To open a page when the person taps the reminder on the first four, pass
+`tapUrl` to `scheduleLocal`.
+
+`exact test` without a target also accepts `at`, and shows the reminder when
+`clock` reaches that time:
+
+```contract
+test "a reminder in view":
+  prefer permission.notifications granted
+  tap "remind"
+  clock +5000
+  expect text "latest" == "Read: Chapter 3"
+```
+
+Put `prefer visibility-state hidden` before the `clock` step to test that a
+hidden page stays as it was. A reminder without `at` appears at once. One with
+`daily` does not appear in a test.
 
 #### Show a number on the app's icon
 

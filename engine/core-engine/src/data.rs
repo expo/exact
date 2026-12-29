@@ -355,6 +355,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.window_sample().unwrap_or_default()
     }
 
+    /// Whether an authored test has hidden the page.
+    #[cfg(exact_engine_development)]
+    pub fn page_hidden(&self) -> bool {
+        self.window_page().hidden
+    }
+
     /// Focus alone cannot make a hidden window visible.
     pub fn set_window_focus(&mut self, focused: bool) -> Verdict {
         self.set_window_visibility(focused, self.window_page().hidden)

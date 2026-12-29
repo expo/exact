@@ -219,6 +219,10 @@ file. The test never shows a system prompt.
 With the `denied` preference, `scheduleLocal` and `setAppBadge` fail
 with `PermissionDenied`, and `clearAppBadge` still succeeds.
 
+An app that hears [`notificationshow`](../../@main/modules/PACKAGES.md#hear-that-a-reminder-appeared)
+hears each granted reminder at once, or when `clock` reaches its `at`. After
+`prefer visibility-state hidden` the reminder appears unheard.
+
 ### Test a local view
 
 Put `views.test.json` beside `modules/sensor/module.contract`. Use the view's

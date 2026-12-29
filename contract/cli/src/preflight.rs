@@ -350,7 +350,10 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                         local::media::LEVEL | local::media::PLAYBACK_LEVEL
                     )
                     | (local::calls::PACKAGE_ID, "callEvents")
-                    | (local::NOTIFICATIONS, local::PUSH_EVENTS)
+                    | (
+                        local::NOTIFICATIONS,
+                        local::PUSH_EVENTS | local::NOTIFICATION_SHOW
+                    )
             )
 }
 
@@ -885,14 +888,18 @@ impl ModuleRequirements {
                             if crate::module_targets::call_refusal(name, op, target).is_some() {
                                 continue;
                             }
-                            let kept = Self::on_other_platforms(manifest, refused);
+                            // The outermost node, which hears an event, is in no branch.
+                            let kept = match (name, slice_name) {
+                                (local::NOTIFICATIONS, "show") => String::new(),
+                                _ => Self::on_other_platforms(manifest, refused),
+                            };
                             issues.diagnostics.push(PreflightDiagnostic {
                                 code: "contract-module-target-unsupported".into(),
                                 file: issues.path.into(),
                                 pointer: pointer.into(),
                                 remedy: if browser && slice_name == local::webview::BROWSER {
                                     crate::module_targets::browser_refusal(target) + &kept
-                                } else if matches!((name, slice_name), (local::NOTIFICATIONS, "badge" | "push") | ("local/documents", "android")) {
+                                } else if matches!((name, slice_name), (local::NOTIFICATIONS, "badge" | "push" | "show") | ("local/documents", "android")) {
                                     format!("Remove `{op}` from `{name}` on `{target}`. {reason}{kept}")
                                 } else {
                                     format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}{kept}")

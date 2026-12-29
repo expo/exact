@@ -106,6 +106,7 @@ export function createNotificationsSession({
   serviceWorker = null,
   notificationCtor = typeof Notification === "function" ? Notification : null,
   onTapUrl = null,
+  /*show{*/onShow = null,/*}else{*//*}show*/
   now = () => Date.now(),
 } = {}) {
   if (!Number.isInteger(sessionId) || sessionId < 0) {
@@ -211,6 +212,13 @@ export function createNotificationsSession({
       handle.onclick = () => {
         dispatchTap(reminder.id, "default");
       };
+      /*show{*/// https://notifications.spec.whatwg.org/#show-steps
+      handle.onshow = () => {
+        if (isCurrentOp(reminder.id, op) && globalThis.document?.visibilityState === "visible") {
+          onShow?.({ id: reminder.id, title: reminder.title, body: reminder.body ?? "" });
+        }
+      };
+      /*}else{*//*}show*/
       active.set(reminder.id, { reminder, handle, via: "notification", op });
     }
   };
@@ -392,6 +400,7 @@ export function implementation(context = {}) {
     allowedSchemes: Array.isArray(cfg.allowedSchemes) ? cfg.allowedSchemes : ["https", "exact-notes"],
     allowedOrigins: Array.isArray(cfg.allowedOrigins) ? cfg.allowedOrigins : [],
     serviceWorker: cfg.serviceWorker ?? null,
+    /*show{*/onShow: (event) => context.emit?.("notificationshow", [event]),/*}else{*//*}show*/
     onTapUrl: (event) => {
       if (typeof context.emit === "function") {
         // The host's emit takes the event's argument list; anything else raises it with none.

@@ -10,6 +10,7 @@ use crate::Carries;
 mod between;
 mod layout;
 mod reads;
+mod reminders;
 mod replay;
 mod replies;
 #[path = "selection.rs"]
@@ -286,6 +287,7 @@ pub(crate) struct State<E: Engine> {
     streams: BTreeMap<Ticket, streams::Subscription>,
     /// A test's time, and the subscriptions that started at it.
     stream_starts: (f64, u32),
+    reminders: Vec<reminders::Reminder>,
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     /// Calls that `app.ts` has not answered.
@@ -396,6 +398,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             test_work: None,
             streams: BTreeMap::new(),
             stream_starts: (0., 0),
+            reminders: Vec::new(),
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             scripted: BTreeSet::new(),

@@ -430,6 +430,23 @@ fn push_event() -> ShapeDecl {
     }
 }
 
+fn notification_event() -> ShapeDecl {
+    ShapeDecl {
+        name: "NotificationEvent".into(),
+        fields: [("id", 128), ("title", 512), ("body", 4096)]
+            .map(|(name, bytes)| FieldDecl {
+                name: name.into(),
+                ty: TypeRef::String {
+                    max_bytes: Some(bytes),
+                },
+                optional: false,
+                doc: String::new(),
+            })
+            .into(),
+        doc: "A reminder that this page posted, as `scheduleLocal` took it.".into(),
+    }
+}
+
 /// An icon has no room for more, and every host holds this number.
 const BADGE_MAX: i64 = i32::MAX as i64;
 
@@ -498,7 +515,7 @@ pub fn schema() -> ModuleSchema {
             name: "user-notification-center".into(),
             policy: CoordinatorPolicy::Share,
         }],
-        shapes: vec![subscription(), push_event(), ShapeDecl {
+        shapes: vec![subscription(), push_event(), notification_event(), ShapeDecl {
             name: "NotificationSettings".into(),
             fields: ["authorizationStatus", "alertSetting", "badgeSetting"].map(|name| FieldDecl {
                 name: name.into(),
@@ -609,6 +626,18 @@ pub fn schema() -> ModuleSchema {
                 required_config_keys: vec![],
                 doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
+            SliceDecl {
+                name: "show".into(),
+                link_unit: "exact_pkg_notifications_show".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.deliver".into(),
+                }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "Reminders of this page that appear while it is visible.".into(),
+            },
         ],
         providers: vec![ProviderDecl {
             name: "default".into(),
@@ -627,7 +656,7 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Web,
                     "createNotificationsSession",
-                    vec!["local".into(), "push".into(), "events".into(), "badge".into()],
+                    vec!["local".into(), "push".into(), "events".into(), "badge".into(), "show".into()],
                 ),
                 limited(
                     Target::Macos,
@@ -842,6 +871,15 @@ pub fn schema() -> ModuleSchema {
                 contract: StreamContract::Lossless { capacity: 128 },
                 grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
                 doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
+            },
+            StreamDecl {
+                name: local::NOTIFICATION_SHOW.into(),
+                slice: "show".into(),
+                args: vec![],
+                item: TypeRef::Named { name: "NotificationEvent".into() },
+                contract: StreamContract::Event { hold: 16 },
+                grants: vec![GrantSpec::Capability { name: "notifications.deliver".into() }],
+                doc: "A reminder that this page posted appeared while the page was visible.".into(),
             },
             StreamDecl {
                 name: "actions".into(),

@@ -1366,3 +1366,40 @@ if (JSON.stringify(result) !== '{{"status":404}}') throw Error(JSON.stringify(re
         String::from_utf8_lossy(&run.stderr)
     );
 }
+
+#[test]
+fn only_an_app_that_hears_a_reminder_publishes_the_code_for_it() {
+    let quiet = r#"use scheduleLocal from "@exact/notifications"
+component App:
+  action remind:
+    scheduleLocal(id="r", title="Read")
+  view:
+    column:
+      button "Remind" press=remind
+"#;
+    let hears = quiet
+        .replace("use scheduleLocal", "use scheduleLocal, notificationshow, NotificationEvent")
+        .replace("  view:", "  state heard = \"\"\n  action arrived(e: NotificationEvent):\n    heard = e.title\n  view:")
+        .replace("column:", "column notificationshow=arrived:\n      text heard");
+    for (source, heard) in [(quiet, false), (&hears, true)] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
+            "packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let text = |file: &str| {
+            let (_, bytes) = site
+                .files
+                .iter()
+                .find(|(name, _)| name.ends_with(file))
+                .unwrap();
+            String::from_utf8(bytes.to_vec()).unwrap()
+        };
+        let page = text("index.html");
+        assert_eq!(page.contains("moduleEvents"), heard, "{page}");
+        let adapter = text("/notifications.mjs");
+        assert_eq!(adapter.contains("onshow"), heard, "{adapter}");
+        assert!(!adapter.contains("/*show{*/"), "{adapter}");
+    }
+}
