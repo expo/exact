@@ -1162,8 +1162,10 @@ for (const [name, [source, settings]] of Object.entries(views)) {
           assert.equal(await page.evaluate(() => import('exact-sdui/surface-host').then(module => typeof module.mountRemoteSurface)), 'function');
           const width = () => page.getByTestId('pane').evaluate(node => node.offsetWidth);
           assert.equal(await width(), 120);
+          if (name === 'reader') await page.getByText('narrow', {exact: true}).waitFor({timeout: 5000});
           await page.getByTestId('toggle').click();
           assert.equal(await width(), 240);
+          if (name === 'reader') await page.getByText('wide', {exact: true}).waitFor({timeout: 5000});
           if (source.includes('testId="open"')) {
             await page.getByTestId('open').click();
             await page.getByTestId('other').waitFor({timeout: 5000});
@@ -1177,3 +1179,27 @@ for (const [name, [source, settings]] of Object.entries(views)) {
     }, 60000);
   }
 }
+
+test('the static host refuses a defective policy of a server-driven view', () => {
+  const {out} = publishSite('views-defects', singleView, true, false, null);
+  const record = out + '.json', path = join(out, 'sdui-csp.json');
+  const envelope = JSON.parse(readFileSync(record, 'utf8')), original = JSON.parse(readFileSync(path, 'utf8'));
+  const artifact = envelope.artifacts.find(artifact => artifact.path.endsWith('/sdui-csp.json'));
+  const seed = change => {
+    const policies = {...original.policies};
+    change(policies);
+    const text = JSON.stringify({...original, policies});
+    artifact.revision = createHash('sha256').update(text).digest('hex');
+    writeFileSync(path, text);
+    writeFileSync(record, JSON.stringify(envelope));
+    return staticPublication(out);
+  };
+  seed(() => {});
+  for (const [change, reason] of [
+    [policies => delete policies['index.html'], /Missing recorded policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace(/ 'sha256-[^']+'/, ''), /its inline hashes differ/],
+    [policies => policies['index.html'] = policies['index.html'].replace(';', ' blob:;'), /Invalid server-driven page policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace("style-src 'self'", "$& 'unsafe-inline'"), /Invalid recorded policy/],
+    [policies => policies['index.html'] = policies['index.html'].replace(';', " 'wasm-unsafe-eval';"), /Invalid recorded policy/],
+  ]) assert.throws(() => seed(change), reason);
+});
