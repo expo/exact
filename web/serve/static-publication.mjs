@@ -9,11 +9,13 @@ import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} fro
 const HTML = /\.html?$/i;
 const hashes = "(?: 'sha256-[A-Za-z0-9+/]{43}=')";
 const origin = ' (?:https?|wss?)://[a-zA-Z0-9.\\[\\]:-]+';
+// A `net.websocket` grant can also name a scheme, or every host below a domain.
+const sockets = ' wss?:(?://\\*\\.[a-zA-Z0-9.:-]+)?';
 const policyShape = head => new RegExp(
   "^script-src 'self'" + hashes + "*( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
   + "; worker-src (?:'none'|'self'(?: blob:)?|blob:); object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
+  + (head ? "(?:; connect-src 'self'(?:" + origin + '|' + sockets + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
   + "(?![\\s\\S])");
 
 /** Whether scripts can have `blob:` addresses. Workers and pictures have lists of their own. */

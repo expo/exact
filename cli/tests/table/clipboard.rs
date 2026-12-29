@@ -253,7 +253,7 @@ pub(super) fn refuses(op: &str, config: &[u8], entry: &str, found: &[&[&str]]) {
 
 #[test]
 fn each_host_refuses_the_clipboard_writes_that_it_lacks() {
-    for host in ["android", "linux", "web"] {
+    for host in ["android", "ios", "macos", "linux", "web"] {
         copies(&format!("exact check {host}"), COPY, &[]);
     }
     let html = "`writeHtml` from `@exact/clipboard` is not available on";
@@ -268,10 +268,8 @@ component App:
     button "Copy" press=copy
 "#;
     let secret = text.replace("OPTION", ", sensitive=hide");
-    for host in ["android", "linux", "web"] {
+    for host in ["android", "ios", "macos", "linux", "web"] {
         copies(&format!("exact check {host}"), &secret, &[]);
-    }
-    for host in ["android", "linux", "web"] {
         let invalid = secret.replace("sensitive=hide", "sensitive=123");
         let files = [
             ("app.json", COPY_CONFIG),
@@ -279,12 +277,6 @@ component App:
         ];
         let (out, _) = run(&format!("exact check {host}"), &files);
         assert_ne!(out.exit_code, 0, "{host} accepted a number for sensitive");
-    }
-    let sensitive = "Remove `sensitive` from `writeText`";
-    for host in ["ios", "macos"] {
-        let check = format!("exact check {host}");
-        copies(&check, &secret, &[&[sensitive, "works on Android"]]);
-        copies(&check, COPY, &[&[sensitive]]);
     }
     let marked = r#"    if page.platform == "android":
       put(text="314159", sensitive=true)
@@ -352,7 +344,9 @@ component App:
         assert!(!plain.encode().windows(option.len()).any(|w| w == option));
     }
     let secret = ", sensitive=true";
-    assert_eq!(package(&plan(secret, "android")), "local/@exact/clipboard");
+    for host in ["android", "ios", "macos"] {
+        assert_eq!(package(&plan(secret, host)), "local/@exact/clipboard");
+    }
     assert_eq!(package(&plan(secret, "linux")), "@exact/clipboard");
     let local = ", localOnly=true";
     for (target, linked) in [
@@ -391,7 +385,7 @@ component App:
 fn a_picture_copies_by_its_address_where_the_host_can() {
     let entry = include_str!("../../../modules/packages/clipboard/tests/image/app.contract");
     let badge = include_bytes!("../../../modules/packages/clipboard/tests/image/assets/badge.png");
-    for host in ["android", "linux", "windows", "web"] {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         let files = [
             ("app.json", COPY_CONFIG),
             ("app.contract", entry.as_bytes()),
@@ -416,16 +410,4 @@ fn a_picture_copies_by_its_address_where_the_host_can() {
     ];
     let (out, _) = run("exact test", &files);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    for (host, instead) in [
-        ("ios", "`copyImage(\\\"#picture\\\")`"),
-        ("macos", "`copyImage(\\\"#picture\\\")`"),
-    ] {
-        let named = format!("`writeImage` from `@exact/clipboard` is not available on `{host}`");
-        let refusal: &[&str] = &[
-            &named,
-            "It works on Android, Linux, Windows and the web.",
-            instead,
-        ];
-        copies(&format!("exact check {host}"), entry, &[refusal]);
-    }
 }

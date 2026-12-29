@@ -22,8 +22,9 @@ pub(crate) enum Needs {
 }
 
 impl Needs {
+    #[inline(always)]
     pub fn of(Quad { outer, hole, .. }: &Quad, mask: u32) -> Self {
-        let whole = outer.edges.iter().all(|edge| edge.fract() == 0.);
+        let whole = outer.edges.iter().all(|edge| *edge as i64 as f32 == *edge);
         match *hole == Shape::default() && mask != DRAWN {
             true if whole && outer.corners == Corners::default() => Needs::None,
             true => Needs::Edges,
@@ -68,7 +69,7 @@ impl Part {
     }
 }
 
-type Edges = [f32; 4];
+pub(crate) type Edges = [f32; 4];
 
 fn past(edges: Edges, i: usize, edge: f32) -> bool {
     match i {
@@ -174,9 +175,33 @@ impl Cross {
 
     /// Whether none of the hull's other pixels is between these edges.
     fn has(&self, edges: Edges) -> bool {
-        let apart = (0..2).any(|i| edges[i] >= self.hull[i + 2] || self.hull[i] >= edges[i + 2]);
-        apart || is_within(edges, self.rows) || is_within(edges, self.columns)
+        !meet(self.hull, edges) || is_within(edges, self.rows) || is_within(edges, self.columns)
     }
+}
+
+/// Whether two boxes have a part in common.
+pub(crate) fn meet(a: Edges, b: Edges) -> bool {
+    (0..2).all(|i| a[i] < b[i + 2] && b[i] < a[i + 2])
+}
+
+/// The parts to draw of a chunk that is for one instance or, unless it is `alone`, for several. When
+/// something opaque of the same shape is drawn over it at once, only its edges show. `cut` says
+/// whether a clip splits its pixels.
+pub(crate) fn parts_of(
+    needs: Needs,
+    alone: bool,
+    covered: bool,
+    cut: impl FnOnce() -> bool,
+) -> &'static [Part] {
+    let parts: &[Part] = match needs {
+        Needs::All => return &[Part::Mixed],
+        Needs::Box => return &[Part::Edge],
+        Needs::None if !cut() => &[Part::Whole],
+        Needs::None if !alone => return &[Part::All],
+        Needs::None | Needs::Edges => &[Part::Core, Part::Edge],
+    };
+    // The first is what is inside.
+    if covered { &parts[1..] } else { parts }
 }
 
 /// How many draws wait at most. Each draw looks at them all.
@@ -190,15 +215,23 @@ pub(crate) struct Making {
     waiting: Vec<(Cross, Texels, Part, Range<u32>)>,
 }
 
-fn push(draws: &mut Draws, texels: Texels, part: Part, instances: Range<u32>) {
-    match draws.last_mut() {
-        Some((last, of, range))
-            if (*last, *of) == (texels, part) && range.end == instances.start =>
-        {
-            range.end = instances.end;
+fn push(draws: &mut Draws, texels: Texels, part: Part, instances: Range<u32>, hull: Edges) {
+    if let Some((last, of, range, touched)) = draws.last_mut()
+        && *of == part
+        && range.end == instances.start
+        && (*last == texels || [*last, texels].contains(&Texels::Any))
+    {
+        range.end = instances.end;
+        *touched = std::array::from_fn(|i| match i {
+            0 | 1 => touched[i].min(hull[i]),
+            _ => touched[i].max(hull[i]),
+        });
+        if *last == Texels::Any {
+            *last = texels;
         }
-        _ => draws.push((texels, part, instances)),
+        return;
     }
+    draws.push((texels, part, instances, hull));
 }
 
 impl Making {
@@ -222,12 +255,12 @@ impl Making {
         {
             self.draw_waiting();
         }
-        push(&mut self.draws, texels, part, instances);
+        push(&mut self.draws, texels, part, instances, cross.hull);
     }
 
     fn draw_waiting(&mut self) {
-        for (_, texels, part, instances) in self.waiting.drain(..) {
-            push(&mut self.draws, texels, part, instances);
+        for (cross, texels, part, instances) in self.waiting.drain(..) {
+            push(&mut self.draws, texels, part, instances, cross.hull);
         }
     }
 

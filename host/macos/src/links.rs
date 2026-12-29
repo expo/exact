@@ -234,7 +234,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
                 "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
                  bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n",
             );
-            swift_sources!(header; selected.surfaces => ["const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"]);
+            swift_sources!(header; selected.surfaces => [&exact_apple_tool::build::surface_args_header("exact_session_")]);
         }
     }
     if selected.archive_plan.tier2 {
@@ -254,6 +254,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     if selected.markdown_editor {
         swift.push_str(include_str!("../../../apple/selection/MarkdownEdit.swift"));
+        swift.push_str(include_str!("../../../apple/selection/MarkdownStyle.swift"));
         hooks! { swift, selected.growing_textarea;
             @MainActor "keepMacTypingStyle(_ area: SceneTextAreaView, _ typing: inout [NSAttributedString.Key: Any])" =>
                 "if let style = area.defaultParagraphStyle { typing[.paragraphStyle] = style }; typing[.kern] = area.typingAttributes[.kern]";
@@ -428,6 +429,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
+    swift_sources!(swift; selected.growing_textarea && selected.custom_fonts => [include_str!("../../../apple/fonts/EditorLines.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
     if selected.source_pictures {
@@ -545,7 +547,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         if selected.worker_engine {
             header.push_str(exact_apple_tool::build::WORKER_ENGINE_C_HEADER);
             bindings! { header, swift, "exact_worker_";
-                selected.route_sheets || selected.dialog_sheets, "int32_t", "update_owner",
+                selected.route_sheets || selected.dialog_sheets || selected.native_slots, "int32_t", "update_owner",
                     "void *, ExactContentOwnerId, const ExactOwnerSample *" => "let exact_session_update_owner";
                 selected.viewport, "int32_t", "resize_with_insets",
                     "void *, float, float, float, ExactSafeAreaInsets" => "let exact_session_resize_with_insets";
@@ -592,6 +594,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
+                slot_owner: selected.native_slots && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,

@@ -379,6 +379,17 @@ impl SourceMap {
         needed_locally: bool,
         check_secondary: bool,
     ) -> Result<Option<PublicationDeclarations>, String> {
+        self.publication_declarations_excluding(plan, needed_locally, check_secondary, &[])
+    }
+
+    /// TypeScript declarations for `app.ts`, omitting sources that compiled Rust code exports.
+    pub fn publication_declarations_excluding(
+        &self,
+        plan: &exact_plan::Plan,
+        needed_locally: bool,
+        check_secondary: bool,
+        rust_sources: &[String],
+    ) -> Result<Option<PublicationDeclarations>, String> {
         let exports = self
             .sources
             .app_design_source
@@ -404,7 +415,7 @@ impl SourceMap {
         let text = crate::typescript_exporting(
             widget_plan.as_ref().unwrap_or(plan),
             exports.as_deref(),
-            &[],
+            rust_sources,
         )?;
         Ok(Some(PublicationDeclarations {
             text,
@@ -433,7 +444,10 @@ impl SourceMap {
         let mut calls = self.sites.share_files.keys();
         let manifest = self.sources.manifest.as_ref();
         manifest
-            .filter(|_| calls.any(|&call| !skips_share(plan, call, host, true)))
+            .filter(|_| {
+                matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
+                    || calls.any(|&call| !skips_share(plan, call, host, true))
+            })
             .map_or_else(Default::default, |m| crate::grants::share(m))
     }
 

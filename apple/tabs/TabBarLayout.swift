@@ -135,7 +135,18 @@ extension SessionView {
 extension TabBarHost {
   func fitPage(_ page: UIView, in container: UIView) {
     var frame = container.bounds
-    frame.size.height = max(0, frame.height - underKeyboard)
+    var covered = underKeyboard
+    // A slot embeds its navigation controller as a child. UIKit places the child's
+    // toolbar at its bottom edge, even when the floating tab bar covers that edge.
+    if let nav = page.next as? UINavigationController, !nav.isToolbarHidden,
+      let tabs = nav.tabBarController, !tabs.tabBar.isHidden
+    {
+      let bar = tabs.tabBar.convert(tabs.tabBar.bounds, to: container)
+      if bar.width > bar.height, bar.minY > frame.midY, bar.intersects(frame) {
+        covered = max(covered, container.safeAreaInsets.bottom, frame.maxY - bar.minY)
+      }
+    }
+    frame.size.height = max(0, frame.height - covered)
     guard page.frame != frame else { return }
     // Core Animation can start an animation outside the window twice and end it once. A UI test
     // then waits for it before every step.

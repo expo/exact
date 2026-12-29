@@ -542,6 +542,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
+            #[cfg(exact_engine_development)]
+            Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
@@ -549,7 +551,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Reveal { .. }
             | Event::Pan { .. }
             | Event::Touch(_)
-            | Event::View(_) => Verdict::AppRefused,
+            | Event::View(_)
+            | Event::Module { .. } => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -716,6 +719,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
+                        if self.leads_nowhere(id) {
+                            return Verdict::Dropped;
+                        }
                     }
                     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                     if let Event::MousePress { release, .. } = *event {
@@ -785,6 +791,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_native)]
             Event::Submit { target } => self.submit_field(*target, writes),
         }
+    }
+
+    #[cfg(all(
+        exact_native,
+        any(exact_android_frames, exact_reader_links, exact_reader_lost)
+    ))]
+    fn deliver_reader_action(
+        &mut self,
+        id: SlotId,
+        event: EventKind,
+        record: Value,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        // The host already decided the navigation. Spend only this action's veto.
+        let prior = self.session.as_mut().unwrap().drain_commands();
+        let result = self.deliver_action(id, event, Some(record), writes);
+        let session = self.session.as_mut().unwrap();
+        session.drain_named_commands("preventDefault");
+        session.restore_commands(prior);
+        result
     }
 
     #[cfg(exact_native)]
@@ -928,13 +954,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     {
                         return Verdict::Dropped;
                     }
-                    // The sandbox already cancelled this request. Spend only this action's veto.
-                    let prior = self.session.as_mut().unwrap().drain_commands();
-                    let result = self.deliver_action(id, event_kind, Some(record), writes);
-                    let session = self.session.as_mut().unwrap();
-                    session.drain_named_commands("preventDefault");
-                    session.restore_commands(prior);
-                    return result;
+                    return self.deliver_reader_action(id, event_kind, record, writes);
                 }
                 let link_target = session
                     .reader()

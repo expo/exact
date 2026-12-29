@@ -1,9 +1,10 @@
 //! Publish named TypeScript sources as browser ES modules (LLP 1208 D1/D5).
+use super::client::Client;
 use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
-use exact_js_ts_build::{GrantExport, GrantedCapabilities, MapWriter};
+use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
@@ -54,21 +55,30 @@ const FORBIDDEN_GLOBALS: &[&str] = &[
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,
-    /// Local names backed by app.ts or a typed package operation.
+    /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
-    assets: BTreeMap<String, Vec<u8>>,
+    pub(super) assets: BTreeMap<String, Vec<u8>>,
     pub(crate) local_imports: bool,
+    pub(crate) client: Option<Client>,
+    pub(crate) wasm_path: Option<String>,
+    pub(crate) extra_modules: Vec<String>,
+    pub(crate) fetch_origins: Vec<String>,
 }
 
 const APP_SOURCES: &str = "exact-app-modules/index.mjs";
 
 impl AppModule {
-    pub(super) fn owned(names: Vec<String>) -> Self {
+    pub(super) fn owned(names: Vec<String>, client: Option<Client>) -> Self {
         Self {
             asset_path: APP_SOURCES.into(),
             exports: names.into_iter().collect(),
+            client,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.wasm_path.is_some()
     }
 
     pub(crate) fn has_owned_sources(&self) -> bool {
@@ -169,6 +179,7 @@ pub(crate) fn prepare(
     entry: &Path,
     entry_bytes: Vec<u8>,
     required_exports: &[String],
+    client: Option<Client>,
     plan: &exact_plan::Plan,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
@@ -245,15 +256,20 @@ pub(crate) fn prepare(
         };
         if !type_only {
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
-            let module =
-                transpile_and_admit(&semantic, (grants, granted), link, positions.as_mut())
-                    .map_err(|reason| {
-                        if modules.is_empty() {
-                            reason
-                        } else {
-                            format!("{name}: {reason}")
-                        }
-                    })?;
+            let module = transpile_and_admit(
+                &semantic,
+                (grants, granted),
+                client.is_some(),
+                link,
+                positions.as_mut(),
+            )
+            .map_err(|reason| {
+                if modules.is_empty() {
+                    reason
+                } else {
+                    format!("{name}: {reason}")
+                }
+            })?;
             if let (Some(maps), Some(positions)) = (&mut maps, positions) {
                 maps.push(positions.finish(&name));
             }
@@ -275,7 +291,7 @@ pub(crate) fn prepare(
         inputs.insert(name, bytes);
     }
     let account = crate::admission::auth::declared(plan);
-    let grouped = !local && !account && required.len() > 1;
+    let grouped = !local && !account && client.is_none() && required.len() > 1;
     for (index, names) in required {
         for name in names {
             if !modules[index].1.contains(&name) {
@@ -286,6 +302,11 @@ pub(crate) fn prepare(
                 .into());
             }
         }
+    }
+    if local && client.is_some() {
+        return Err(
+            "dataActor on the web cannot call a package from app.ts. Call it from Contract".into(),
+        );
     }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
@@ -306,7 +327,7 @@ pub(crate) fn prepare(
         let bundle = bundle_local_esm(&tools, &req, &linked, maps.as_mut())?;
         modules.truncate(1);
         modules[0].0 = bundle;
-    } else if account {
+    } else if account || client.is_some() {
         let paths = (0..modules.len())
             .map(|i| format!("m{i}.mjs"))
             .collect::<Vec<_>>();
@@ -315,7 +336,12 @@ pub(crate) fn prepare(
             .zip(&modules)
             .map(|(path, (js, _))| (path.as_str(), js.as_bytes()));
         let tools = super::types::required(root)?;
-        let bundle = exact_js_ts_build::account_esm(&tools, "m0.mjs", graph, maps.as_mut())?;
+        let factory = match client {
+            Some(_) => Factory::Client,
+            None => Factory::Login,
+        };
+        let bundle =
+            exact_js_ts_build::factory_esm(&tools, factory, "m0.mjs", graph, maps.as_mut())?;
         modules.truncate(1);
         modules[0].0 = String::from_utf8(bundle).map_err(|e| e.to_string())?;
     }
@@ -348,12 +374,14 @@ pub(crate) fn prepare(
         AppModule {
             asset_path: path(0),
             local_imports: local,
+            client,
             exports: required_exports.iter().cloned().collect(),
             assets: modules
                 .into_iter()
                 .enumerate()
                 .map(|(i, (js, _))| (path(i), js.into_bytes()))
                 .collect(),
+            ..AppModule::default()
         },
     ))
 }
@@ -534,6 +562,8 @@ fn check_object_pattern_purity(
 fn transpile_and_admit(
     semantic: &oxc_semantic::Semantic<'_>,
     (grants, granted): (GrantedCapabilities, Option<GrantExport>),
+    // The module keeps its state, and has the names that the build binds to its host.
+    client: bool,
     mut resolve_import: impl FnMut(&str, Vec<String>) -> Result<String, String>,
     positions: Option<&mut MapWriter>,
 ) -> Result<(String, BTreeSet<String>), String> {
@@ -590,6 +620,7 @@ fn transpile_and_admit(
             ast::Statement::ExportDefaultDeclaration(_) => {
                 return Err("app.ts must use named exports matching Contract resources".into());
             }
+            ast::Statement::VariableDeclaration(_) if client => {}
             ast::Statement::VariableDeclaration(decl) => {
                 check_top_const_decls(decl, &mut consts)?;
             }
@@ -608,7 +639,7 @@ fn transpile_and_admit(
                     if granted.as_ref().is_some_and(|g| g.range.start == start) {
                         // Its value has been read, so it is constant.
                         consts.insert("grants".to_owned());
-                    } else {
+                    } else if !client {
                         check_top_const_decls(v, &mut consts)?;
                     }
                     for d in &v.declarations {
@@ -663,6 +694,7 @@ fn transpile_and_admit(
             | ast::Statement::TSNamespaceExportDeclaration(_) => {
                 return Err("unsupported TypeScript declaration in app.ts".into());
             }
+            _ if client => {}
             _ => {
                 return Err(
                     "top-level executable statements are forbidden in pure app.ts modules".into(),
@@ -675,7 +707,9 @@ fn transpile_and_admit(
 
     for (name, refs) in scoping.root_unresolved_references() {
         let ident = name.as_str();
-        if !FORBIDDEN_GLOBALS.contains(&ident) {
+        if !FORBIDDEN_GLOBALS.contains(&ident)
+            || client && matches!(ident, "WebSocket" | "setTimeout" | "setInterval")
+        {
             continue;
         }
         let granted = |&id| {
@@ -1174,14 +1208,16 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start) = if owned {
+    let (stream, retire_stream, start) = if owned || module.client.is_some() {
+        let stream =
+            crate::routes::select_template(include_str!("source-stream.js"), "owned", owned);
         (
-            include_str!("source-stream.js"),
+            crate::routes::select_template(&stream, "client", module.client.is_some()),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )
     } else {
-        ("", "", "settle(true,v)")
+        (String::new(), "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
@@ -1226,14 +1262,18 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     } else {
         (
-            if owned {
+            if module.client.is_some() {
+                "false"
+            } else if owned {
                 "$appMod&&$appMod[fnName]?.pure===true"
             } else if has_provider || !plan.resource_pages.is_empty() {
                 "$appMod&&!row.afterPages"
             } else {
                 "$appMod"
             },
-            if account {
+            if let Some(client) = &module.client {
+                client.runtime(plan, owned, loader, &load)
+            } else if account {
                 format!("function {loader}(){{\
                   const gen=accountGen;\
                   return $appModP??={load}.then(m=>{{accountStill(gen);return $appMod=m}}).catch(e=>{{if(gen===accountGen)$appModP=null;throw e;}});\
@@ -1242,7 +1282,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                 format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}")
             },
             "",
-            String::new(),
+            pick(module.client.is_some(), ",true").to_owned(),
         )
     };
     let keeps_records = plan.facts.keeps_records.get()
@@ -1420,7 +1460,13 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         } else if runtime.contains("forced.clear();}") {
             runtime = runtime.replacen("forced.clear();}", "appEsmSync();forced.clear();}", 1);
         }
+        let resets = plan.facts.app_module.client.is_some() && super::client::resets(plan);
         runtime.after("function release(){", "appEsmRelease();")?;
+        if resets {
+            runtime.after("function release(){", "$clientTurn();")?;
+            runtime.after("function snapshot(){return {", "client:$clientReset,")?;
+            runtime.after("function putBack(saved){", "$clientReset=saved.client;")?;
+        }
         // Each gate pass starts a fresh queue. A synchronous turn during commit
         // must return the enclosing turn's jobs after releasing its own. A routed
         // blur skips release and joins its jobs to the enclosing turn instead.

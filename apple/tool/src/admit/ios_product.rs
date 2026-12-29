@@ -48,7 +48,11 @@ pub fn check_ios_product(
     }
     let tier2 = !is_origin && selection::needs_tier2_text(plan);
     match build::check_worlds(app_dir, &manifest.json) {
-        Ok((rows, _)) => {
+        Ok((mut rows, _)) => {
+            match build::apple_shaders(plan, app_dir, !is_origin) {
+                Ok(shaders) => rows.extend(shaders.rows()),
+                Err(why) => refusals.push(app_error(Some("shader".into()), why, None)),
+            }
             if let Err(message) = build::capture_folders(plan, &manifest.json, &rows) {
                 refusals.push(app_error(
                     Some("command.captureScreenshot".into()),
@@ -71,8 +75,11 @@ pub fn check_ios_product(
     if let Err(message) = build::queries::ios(app_dir, &manifest, plan, is_origin) {
         refusals.push(app_error(Some("rust.module.package".into()), message, None));
     }
-    let has_world = manifest.draws_in_rust();
+    let has_world = build::draws_with_gpu(&manifest, plan);
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
+    if let Err(message) = build::app_code::check_ios(app_dir, &manifest, is_origin, canvas) {
+        refusals.push(app_error(Some("app.rs".into()), message, None));
+    }
     let standalone = !is_origin && !canvas && !has_world;
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {
         refusals.push(app_error(Some("controls".into()), message, None));
@@ -112,6 +119,9 @@ pub fn check_ios_product(
             refusals.push(app_error(Some(key.into()), message.into(), None));
         }
     };
+    if has_world && exact_core_plan::show_file_required(plan) {
+        check(Some(build::sharing::SHOW_FILE));
+    }
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if selection::tab_targets(plan).any(|id| {
         last_prop(plan, &plan.node(id), PropId::DropAccept)
@@ -120,11 +130,17 @@ pub fn check_ios_product(
     }) {
         check(Some(("dropAccept", "Put the file filter on a view. A native iOS tab takes only a local type such as `x-exact/card`.")));
     }
+    if !standalone {
+        check(classify::unlinked_list_strip(plan));
+    }
     if canvas || is_origin {
         check(selection::unlinked_file_drops(plan));
         check(classify::unlinked_list_placement(plan));
     }
     if canvas {
+        if let Err(message) = uikit_motion(plan, canvas) {
+            check(Some(("animation", message)));
+        }
         for refusal in selection::canvas_traits(plan) {
             check(Some(refusal));
         }
@@ -138,6 +154,11 @@ pub fn check_ios_product(
         check(classify::tier2_atom_faces(plan));
     }
     if !standalone {
+        match classify::local_push_registration(app_dir, &manifest, plan) {
+            Ok(true) => check(Some(("grants", "A module with `requires notifications.push` needs a standalone iOS app. Remove the requirement or build without collections, Canvas or a world."))),
+            Err(message) => check(Some(("packages", &message))),
+            Ok(false) => {}
+        }
         if manifest.maps_spotlight() {
             check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
         }
@@ -147,6 +168,7 @@ pub fn check_ios_product(
         check(classify::unlinked_atom_faces(plan));
         check(classify::unlinked_orientationlock(plan));
         check(classify::unlinked_pane_choice(plan));
+        check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));
     }
     if is_origin {
@@ -371,7 +393,9 @@ pub fn check_ios_product(
                 refusals.extend(errors.map(IosAdmissionRefusal::from));
             }
         }
-    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
+    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new())
+        .and_then(|()| modules::ios_remote_notification(&manifest.json, plan))
+    {
         if is_new(&message) {
             refusals.push(app_error(None, message, None));
         }

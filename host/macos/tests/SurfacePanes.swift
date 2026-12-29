@@ -1,12 +1,29 @@
 import AppKit
 
-final class SurfaceInput {}
+final class SurfaceInput { var listening = false }
 extension SurfaceView {
-  func listen() {}
+  func listen() { input.listening = true }
 }
 
 /// The view under the surface's, with a handle in place of a mounted surface.
 class MacWorldView: NSView {
+  private var visible = true
+  private let windowVisible = true
+  private var lastScale: CGFloat = 0
+  private var lastDrawableSize = CGSize.zero
+  var resized: (UInt32, UInt32, Float) = (0, 0, 0)
+  private func syncWorldActivity() {}
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  private func exact_world_set_visible(_ handle: OpaquePointer, _ visible: Bool) {}
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  private func exact_world_resize(_ handle: OpaquePointer, _ w: UInt32, _ h: UInt32, _ scale: Float)
+  {
+    resized = (w, h, scale)
+  }
+  func wake() { wakeAfterDisplayChange() }
+  // World view methods
+  let metalLayer: CAMetalLayer? = CAMetalLayer()
+  var onRecord: ((String) -> Void)?
   var surfaceName = "terminal"
   var handle: OpaquePointer?
   var failure: String?
@@ -25,7 +42,14 @@ class MacWorldView: NSView {
 final class SessionView: NSView {
   typealias SurfaceBase = MacWorldView
   struct Node { let generation: UInt32 = 1 }
-  struct Snapshot { func node(_ id: UInt32) -> Node? { Node() } }
+  final class Snapshot {
+    var scope = ExactSceneColourScope()
+    func node(_ id: UInt32) -> Node? { Node() }
+    func parent(_ id: UInt32) -> Int { id == 1 ? 10 : -1 }
+    func row(_ id: UInt32, _ table: PaneTable) -> ExactSceneColourScope? {
+      id == 10 ? scope : nil
+    }
+  }
   let session = OpaquePointer(bitPattern: 1)
   let snapshot: Snapshot? = Snapshot()
   var views: [UInt32: NSView] = [:]
@@ -48,7 +72,82 @@ final class SessionView: NSView {
     view.mountIfNeeded()
     return view
   }
+  let window = NSWindow()
+  let shader = SurfaceView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+  window.contentView?.addSubview(shader)
+  shader.surfaceName = SessionView.shaderPrefix + "fog"
+  shader.attach(to: host, 0)
+  shader.mountIfNeeded()
+  for (ratio, expected) in [(0.5, 0.5), (2.0, 0.5), (1.0, 1.0)] {
+    var args = [UInt8]()
+    for field in [
+      Array("renderScale".utf8), Array("number".utf8), withUnsafeBytes(of: ratio, Array.init),
+    ] {
+      args += [UInt8(field.count), 0, 0, 0] + field
+    }
+    heard.shaderArgs = args
+    shader.turned()
+    shader.resized = (0, 0, 0)
+    shader.wake()
+    let scale = window.backingScaleFactor * expected
+    guard shader.resized == (UInt32(200 * scale), UInt32(100 * scale), Float(scale)) else {
+      return false
+    }
+  }
+  let button = NSButton(frame: NSRect(x: 10, y: 10, width: 80, height: 30))
+  shader.addSubview(button)
+  let middle = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+  guard shader.hitTest(button.convert(middle, to: shader.superview)) === button else {
+    return false
+  }
+  for type in ["string", "number"] {
+    heard.shaderArgs = ["alphaMode", type, "premultiplied"].flatMap {
+      [UInt8($0.utf8.count), 0, 0, 0] + $0.utf8
+    }
+    shader.turned()
+    guard shader.shaderLayer?.isOpaque == (type != "string") else { return false }
+  }
+  var record: String?
+  shader.onRecord = { record = $0 }
+  SessionView.ShaderPicture().failed(shader, "lost")
+  guard record?.contains("lost") == true else { return false }
+  heard.reads = 0
   let (first, second, log) = (add(1), add(2), add(3, "log"))
+  let directions = [
+    CGPoint(x: -2, y: 1), CGPoint(x: 2, y: 1), CGPoint(x: 0, y: -2), CGPoint(x: 0, y: 2),
+  ]
+  guard directions.map(first.leaves) == [true, false, true, true],
+    directions.map(second.leaves) == [false, true, false, false]
+  else { return false }
+  guard heard.reads == 3, first.input.listening, !shader.input.listening,
+    !shader.acceptsFirstResponder,
+    shader.hitTest(shader.convert(NSPoint(x: 130, y: 60), to: shader.superview)) == nil
+  else { return false }
+  window.appearance = NSAppearance(named: .aqua)
+  let scope = NSView()
+  window.contentView?.addSubview(scope)
+  scope.addSubview(first)
+  first.turned()
+  guard heard.scheme == 0, heard.accent == 0x1234_56ff else { return false }
+  host.snapshot?.scope.scheme = SceneScopeScheme.dark.rawValue | 4
+  first.turned()
+  guard heard.scheme == 1, heard.accent == 0xabcd_ef80 else { return false }
+  host.snapshot?.scope.scheme = 0
+  first.turned()
+  guard heard.scheme == 0 else { return false }
+  scope.appearance = NSAppearance(named: .darkAqua)
+  first.viewDidChangeEffectiveAppearance()
+  let deadline = Date(timeIntervalSinceNow: 1)
+  while heard.scheme == 0 && Date() < deadline {
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+  }
+  guard heard.scheme == 1, heard.accent == 0xabcd_ef80 else { return false }
+  guard heard.args[first.handle!] == "1-abcdef80" else { return false }
+  scope.appearance = nil
+  window.appearance = NSAppearance(named: .darkAqua)
+  first.turned()
+  guard heard.scheme == 1 else { return false }
+  first.removeFromSuperview()
   first.setAccessibilityLabel("Shell")
   for start in 0...1 {
     let lines = (start..<start + 60).map { "📁 \($0)" }
@@ -84,7 +183,7 @@ final class SessionView: NSView {
   // The one that ended holds no place, and a new one gets that of the one that left.
   host.views[1] = nil
   let sixth = add(6)
-  return given == ["1", "2", "3"]
+  return given == ["1-abcdef80", "2", "3"]
     && [first, second, log].map(\.commands) == [["newest"], ["newest"], []]
     && [first, second, log].map(\.keys) == [1, 0, 0]
     && [second, log, fourth, sixth].allSatisfy { $0.handle != nil && $0.failure == nil }

@@ -366,6 +366,7 @@ if [ "$all_features$profile$installed$has_tier2$drawn$export_kit" = 1host-dev00 
         case $feature in
             # These add a permission, a service or a declaration to the manifest, or another activity.
             has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2 | has_video_picture) ;;
+            has_native_slots) has_native_slots=$has_native_views ;;
             has_*) eval "$feature=1" ;;
         esac
     done
@@ -546,12 +547,16 @@ for option in \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
     "$has_show_picker:--cfg exact_show_picker" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
+    "$has_motion_results:--cfg exact_motion_results --cfg exact_reveal_results" \
+    "$((has_motion_results * gestures)):--cfg exact_motion_tracks" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_markdown_field:--cfg exact_markdown_field" \
     "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_list_strip:--cfg exact_list_strip" \
+    "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
     "$has_point_reads:--cfg exact_point_reads" \
@@ -590,6 +595,7 @@ for option in \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
     "$has_full_size_sheets:--cfg exact_full_size_sheets" \
     "$has_sheet_stops:--cfg exact_sheet_stops" \
+    "$has_native_slots:--cfg exact_native_slots" \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events"
 do
@@ -756,12 +762,13 @@ for option in \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
+    "$((has_motion_results * gestures)):motion-results:Java_exact_android_MotionResultsNative_*;" \
     "$has_page_keyframes:page-keyframes:Java_exact_android_PageKeyframesNative_sample;" \
     "$rust_queries:queries:Java_exact_android_RustSources_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
-    "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report;" \
+    "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report; Java_exact_android_SlotNative_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
@@ -787,6 +794,7 @@ for option in \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
     "$has_screen_turn:turn:Java_exact_android_ScreenTurnNative_set;" \
     "$has_pointers:pointers:Java_exact_android_PointersNative_set;" \
+    "$((has_dialogs * has_point_reads)):layers:Java_exact_android_LayerNative_show;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
     "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
@@ -1060,7 +1068,7 @@ case "$has_gradients$has_background_layers" in
     10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
     11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
 esac
-if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
+if [ "$has_key_routes$has_key_shortcuts$has_surfaces" != 000 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi
 case $has_event_streams$has_socket_streams in

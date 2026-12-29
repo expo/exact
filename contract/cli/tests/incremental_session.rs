@@ -1368,7 +1368,7 @@ fn seeded_push_buttons_need_a_push_a_kept_login_and_a_phone() {
     let read = |file: &str| fs::read_to_string(fixture.join(file)).unwrap();
     let (page, script, manifest) = (read("app.contract"), read("app.ts"), read("app.json"));
     let path = dir.path().join("app.contract");
-    let mut check = |page: &str, script: &str, manifest: &str, host| {
+    let check = |page: &str, script: &str, manifest: &str, host| {
         fs::write(dir.path().join("app.ts"), script).unwrap();
         fs::write(dir.path().join("app.json"), manifest).unwrap();
         // A session keeps what it read, and each case changes the files.
@@ -1452,4 +1452,41 @@ fn seeded_push_buttons_need_a_push_a_kept_login_and_a_phone() {
             );
         }
     }
+}
+
+#[test]
+fn warm_session_matches_fresh_after_removing_second_component_use() {
+    let tmp = TempDir::new("closed-cache-drop-use");
+    let entry = tmp.path().join("app.contract");
+    let before = r#"component App:
+  view:
+    column:
+      Label(value="a")
+      Label(value="b")
+      Other()
+      Other()
+component Label(value: string):
+  view:
+    text value
+component Other:
+  view:
+    text "other"
+"#;
+    let after = before.replace("Label(value=\"b\")", "text \"b\"");
+    fs::write(&entry, before).unwrap();
+
+    let mut warm = CompileSession::new();
+    warm.compile_path_mapped_with_omissions(&entry, true)
+        .unwrap();
+    fs::write(&entry, &after).unwrap();
+    let (warm_plan, _) = warm
+        .compile_path_mapped_with_omissions(&entry, true)
+        .unwrap();
+
+    let mut fresh = CompileSession::new();
+    let (fresh_plan, _) = fresh
+        .compile_path_mapped_with_omissions(&entry, true)
+        .unwrap();
+
+    assert_eq!(warm_plan.encode(), fresh_plan.encode());
 }

@@ -126,16 +126,47 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     let around = read_part(
         s,
         Part {
-            top: None,
             apart: &apart,
+            ..Part::default()
         },
     )
     .unwrap();
     assert_eq!(faces(&around), ["Under", APART, "Over"]);
-    let part = read_part(s, Part { top, apart: &[] }).unwrap();
+    let part = read_part(
+        s,
+        Part {
+            top,
+            ..Part::default()
+        },
+    )
+    .unwrap();
     assert_eq!(faces(&part), ["In"]);
     let text = part.display.iter().find(|it| of(it)).unwrap();
     assert!(text.faded.is_none() && text.within.is_none());
+}
+
+/// A host that paints its own controls has a scene without opacities.
+#[test]
+fn a_host_can_say_how_faint_a_node_is() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      column:\n        text \"In\"\n      text \"Out\"\n",
+    );
+    let s = page.snapshot();
+    let whole = read(s).unwrap();
+    let text = |read: &Read, face: &str| {
+        let found = |it: &&Drawing| it.text.as_deref() == Some(face);
+        read.display.iter().find(found).unwrap().clone()
+    };
+    let column = s.parent(text(&whole, "In").node).unwrap();
+    let faded = &[(column, 0.5)];
+    let part = Part {
+        faded,
+        ..Part::default()
+    };
+    let part = read_part(s, part).unwrap();
+    let shown = text(&part, "In").faded.unwrap();
+    assert_eq!((shown.node, shown.opacity), (column, 0.5));
+    assert!(text(&part, "Out").faded.is_none());
 }
 
 #[cfg(exact_native)]
@@ -148,11 +179,18 @@ fn the_view_of_a_part_moves_and_fades_it() {
     let whole = read(s).unwrap();
     let moved = |d: &&Drawing| d.unread == Some("a transform");
     let top = Some(whole.display.iter().find(moved).unwrap().node);
-    let part = read_part(s, Part { top, apart: &[] }).unwrap();
+    let part = read_part(
+        s,
+        Part {
+            top,
+            ..Part::default()
+        },
+    )
+    .unwrap();
     let apart = [top.unwrap()];
     let apart = Part {
-        top: None,
         apart: &apart,
+        ..Part::default()
     };
     let around = read_part(s, apart).unwrap();
     let stands = around.display.iter().find(|d| d.unread == Some(APART));

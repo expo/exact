@@ -65,6 +65,45 @@ fn raster(photo: &Picture, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8
 }
 
 #[test]
+fn only_the_edges_of_a_box_show_under_an_opaque_picture() {
+    let mut card = image((4., 4., 56., 56.), 1);
+    let round = Paint {
+        top_left_x: 8.,
+        top_left_y: 8.,
+        ..filled()
+    };
+    card.paint = Some(round);
+    let draws = |alpha: u8| {
+        let photo = photo([4, 2], [255, 0, 0, alpha].repeat(8));
+        let known = having(&photo);
+        let page = lower(
+            std::slice::from_ref(&card),
+            &[],
+            &known,
+            &Vectors::default(),
+            Scheme::Light,
+            1.,
+        );
+        let mut host = Host::new();
+        host.show(&page.unwrap(), 0);
+        let size = Size {
+            width: 64,
+            height: 64,
+        };
+        for key in host.renderer.wanted(size, |_| [0; 2]) {
+            host.renderer.give(key, key.resample(&photo));
+        }
+        let drawn = drawn(&host.draw(0)).into_iter();
+        drawn
+            .flat_map(|(start, end)| start..end)
+            .collect::<Vec<_>>()
+    };
+    // The inside and the edges of the box, then those of the picture.
+    assert_eq!(draws(128), [0, 1, 0, 1]);
+    assert_eq!(draws(255), [1, 0, 1]);
+}
+
+#[test]
 fn a_picture_at_its_own_size_keeps_its_pixels() {
     let pixels: Vec<u8> = (0..6 * 5)
         .flat_map(|at| [at * 7, 255 - at, at * 3 + 9, 255])
@@ -120,6 +159,54 @@ fn an_opaque_picture_stays_opaque_at_every_size() {
     }
 }
 
+/// From nine pixels of the picture for one of the box to three of the box for one of the picture.
+#[test]
+fn each_pixel_is_the_mean_that_a_triangle_weighs() {
+    const SIDE: usize = 36;
+    let channel = |at: usize| (at * at / 7 % 256) as u8;
+    let opaque = |at: usize| [channel(at), channel(at + 5), channel(at * 3), 255];
+    let clear = |at: usize| {
+        [
+            channel(at),
+            channel(at + 5),
+            channel(at * 3),
+            channel(at + 9),
+        ]
+    };
+    for pixels in [&opaque as &dyn Fn(usize) -> [u8; 4], &clear] {
+        let pixels: Vec<_> = (0..SIDE * SIDE).map(pixels).collect();
+        let photo = photo([SIDE as u32; 2], pixels.concat());
+        for size in [4, 7, 9, 13, 19, 24, 35, 36, 50, 108] {
+            let step = SIDE as f64 / size as f64;
+            let reach = step.max(1.);
+            let weights = |at: usize| {
+                let centre = (at as f64 + 0.5) * step;
+                let near = (0..SIDE).map(|p| (reach - (p as f64 + 0.5 - centre).abs()).max(0.));
+                let sum: f64 = near.clone().sum();
+                near.map(|near| near / sum).collect::<Vec<_>>()
+            };
+            let weights: Vec<_> = (0..size).map(weights).collect();
+            let shown = raster(&photo, [0.; 2], [size as f32; 2], 1);
+            for (at, shown) in shown.iter().enumerate() {
+                let (across, down) = (&weights[at % size], &weights[at / size]);
+                let mut mean = [0.; 4];
+                for (y, down) in down.iter().enumerate() {
+                    for (x, across) in across.iter().enumerate() {
+                        let [red, green, blue, alpha] = pixels[y * SIDE + x].map(f64::from);
+                        let part = down * across * alpha / 255.;
+                        for (mean, value) in mean.iter_mut().zip([red, green, blue, 255.]) {
+                            *mean += part * value;
+                        }
+                    }
+                }
+                for (mean, shown) in mean.iter().zip(shown) {
+                    assert!((mean - f64::from(*shown)).abs() < 1., "{size}: {at}");
+                }
+            }
+        }
+    }
+}
+
 /// Pictures 40 high, one below another, in a scroller 64 high. Each is 32 pixels wide or more.
 fn album(count: usize) -> Page {
     let picture = |at: usize| Drawing {
@@ -145,7 +232,7 @@ fn album(count: usize) -> Page {
 }
 
 /// Gives the pictures wanted at this position, and says how wide each is.
-fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
+pub fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
     let size = Size {
         width: 64,
         height: 64,
@@ -189,6 +276,12 @@ fn pictures_are_written_a_part_at_a_time() {
     while let Some(frame) = host.renderer.feed() {
         assert!(frame.bytes.len() <= 2 << 20);
         for command in &frame.commands {
+            if let Command::CreateTextureView(_, texture) = command {
+                assert!(
+                    rows.contains_key(&texture.index),
+                    "view before first upload"
+                );
+            }
             if let Command::WriteTexture(texture, region, ..) = command {
                 let region = [region.width, region.y, region.y + region.height];
                 rows.entry(texture.index).or_default().push(region);
@@ -243,6 +336,36 @@ fn a_picture_is_wanted_near_the_screen_and_let_go_far_from_it() {
     );
     assert_eq!(give(&mut host, 0), [32, 33, 34, 35]);
     host.draw(0);
+}
+
+#[test]
+fn a_picture_in_the_hosts_memory_is_not_written_and_is_given_back() {
+    let mut host = Host::new();
+    host.show(&album(20), 0);
+    let lend = |host: &mut Host, scrolled: i32| -> Vec<u32> {
+        let size = Size {
+            width: 64,
+            height: 64,
+        };
+        let by = |node| [0, if node == 5 { scrolled } else { 0 }];
+        let wanted = host.renderer.wanted(size, by);
+        let lent = wanted.iter().map(|key| host.renderer.lend(*key, true));
+        lent.map(Option::unwrap).collect()
+    };
+    let near = lend(&mut host, 0);
+    assert!(host.renderer.feed().is_none());
+    let frame = host.draw(0);
+    assert_eq!((made(&frame), uploads(&frame)), ([4, 0], 0));
+    assert_eq!(drawn(&frame), [(0, 1), (1, 2)]);
+
+    // One that is let go before its texture is made has the texture made first, which takes the memory.
+    let passed = lend(&mut host, -300);
+    let far = lend(&mut host, -600);
+    host.draw(-600);
+    assert_eq!(host.renderer.returned(), near);
+    host.draw(-600);
+    assert!(passed.len() > 1 && far.len() > 1);
+    assert_eq!(host.renderer.returned(), passed);
 }
 
 #[test]

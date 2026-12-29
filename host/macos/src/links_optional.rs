@@ -6,6 +6,7 @@
 
 use crate::build::SelectedPlan;
 use crate::links::{bindings, hooks, optional};
+use crate::links_materials::emit_materials;
 use crate::links_menus::emit_dialog_and_menu_links;
 use crate::links_router::emit_router_and_href_links;
 use exact_apple_tool::swift_sources;
@@ -257,6 +258,7 @@ let macKeyFlags = SceneFlag.fieldKey
             for (name, enabled) in [
                 ("readsWindowContent", selected.window_content_insets),
                 ("readsScreen", selected.screen_insets),
+                ("readsOrientation", selected.archive_plan.screen_turn),
                 ("readsNativeChain", selected.native_chain),
                 ("readsFullscreen", selected.fullscreen),
                 ("readsAuxiliary", selected.auxiliary_areas),
@@ -264,6 +266,11 @@ let macKeyFlags = SceneFlag.fieldKey
                 writeln!(swift, "private let {name} = {enabled}").unwrap();
             }
             let display = selected.display_preferences();
+            if selected.hide_buttons && selected.system_scheme {
+                writeln!(swift, "@MainActor private func reportWindowButtons(_ window: NSWindow, _ scheme: inout SchemeReading) {{
+  if window.hasHiddenWindowButtons {{ scheme.display |= {} }}
+}}", exact_core_plan::NO_WINDOW_BUTTONS).unwrap();
+            }
             if selected.system_scheme {
                 for (name, enabled) in [
                     ("readsColorScheme", selected.color_scheme),
@@ -289,6 +296,7 @@ let macKeyFlags = SceneFlag.fieldKey
                 swift_sources!(swift; !selected.route_inspectors => ["private func reportColumn(_ h: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ geometry: UnsafePointer<ExactSheetGeometry>, _ frames: UnsafePointer<ExactWindowFrames>) -> Int32 { -1 }\n"]);
             }
             swift.push_str(include_str!("../swift/WindowInsets.swift"));
+            swift_sources!(swift; selected.archive_plan.screen_turn => [include_str!("../swift/ScreenOrientation.swift")]);
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
             swift_sources!(swift; display != 0 => [include_str!("../swift/DisplayPreferences.swift")]);
@@ -911,6 +919,11 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return scene.parent(action) == scene.parent(id)
 }
 "#] else "@inline(__always) func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool { false }\n");
+    let header_select = selected.header_select
+        && selected.nav_chrome
+        && selected.form_controls
+        && selected.native_hints;
+    swift_sources!(swift; header_select => [include_str!("../swift/ToolbarSelect.swift")]);
     let scopes = selected.search_controls && selected.form_controls && selected.native_hints;
     swift_sources!(swift; scopes => [
         include_str!("../../../apple/scene/SearchOptions.swift"),
@@ -1016,7 +1029,15 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
             "  defer { updateMacSidebar(host, snapshot, revision) }\n"),
         r#"  let th = MacToolbarHost.of(host)
   syncNavigationScroll(host, snapshot, revision, th, whole: whole)
-  var candidates = Set(revision.chrome_items.map(\.node))
+"#,
+        optional(header_select, "  defer { refreshToolbarSelects(win, snapshot, whole ? nil : changed) }\n"),
+        optional(header_select && route_toolbars(selected), r#"  defer {
+    for sheet in host.routeSheets.windows {
+      refreshToolbarSelects(sheet, snapshot, whole ? nil : changed)
+    }
+  }
+"#),
+        r#"  var candidates = Set(revision.chrome_items.map(\.node))
   var routesChanged = !revision.entries.isEmpty || !revision.chrome.isEmpty
   var modalChanged = !revision.dialogs.isEmpty
   var named = !revision.labels.isEmpty
@@ -1287,7 +1308,13 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 "#,
         );
     }
-    let tint = button_face && selected.button_tint;
+    let tint = (button_face || selected.markdown_editor) && selected.button_tint;
+    if tint && selected.scene_admission {
+        hooks! { swift, selected.markdown_editor;
+            @MainActor "retintMacTasks(_ view: NSView?)" =>
+                "((view as? SceneTextAreaScroll)?.textArea as? MacTaskArea)?.needsLayout = true";
+        }
+    }
     swift_sources!(swift; tint => [include_str!("../swift/ButtonTint.swift")]
         else "@inline(__always) func tintMacButton(_: MacButtonFace, _: Snapshot, _: UInt32) {}\n");
     // Without `accent-color` the scene header can lack the scopes that this reads.
@@ -1445,38 +1472,4 @@ typealias MacTitleCell = MacCaptionCell
   if !roots.isEmpty { host.refreshAppearances(in: snapshot.subtree(roots)) }
 }"#];
     }
-}
-
-fn emit_materials(swift: &mut String) {
-    swift.push_str(include_str!("../swift/Materials.swift"));
-    swift.push_str("\nprivate func macBackdrop(_ row: ExactSceneMaterial) -> MacMaterial? {\n  switch row.material {\n");
-    for (index, name) in exact_schema::MATERIALS.iter().enumerate() {
-        let native = exact_schema::material(name)
-            .unwrap()
-            .macos
-            .trim_start_matches('~');
-        let material = match native {
-            "glass" | "glassClear" => format!(
-                ".glass(clear: {}, prominent: false)",
-                native == "glassClear"
-            ),
-            _ => format!(".blur(.{native})"),
-        };
-        writeln!(swift, "  case {}: return {material}", index + 1).unwrap();
-    }
-    swift.push_str("  default: return nil\n  }\n}\n\nprivate func macButtonBackdrop(_ row: ExactSceneButtonFace) -> MacMaterial? {\n  switch row.style {\n");
-    for (index, name) in exact_schema::BUTTON_STYLES.iter().enumerate() {
-        let style = exact_schema::button_style(name).unwrap();
-        if let Some(glass) = style.macos.trim_start_matches('~').strip_prefix("glass") {
-            writeln!(
-                swift,
-                "  case {}: return .glass(clear: {}, prominent: {})",
-                index + 1,
-                name.contains("clear"),
-                glass == "-accent"
-            )
-            .unwrap();
-        }
-    }
-    swift.push_str("  default: return nil\n  }\n}\n");
 }

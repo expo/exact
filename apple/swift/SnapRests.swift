@@ -16,8 +16,10 @@ import CoreGraphics
         snapshot.snapAreas.resting(
           id, port, vertical, at: rest.at, range: rest.range, visible: rest.visible)
       }
+      let placed = rest.placedVertical(snapshot, id)
       areas[id] = (
-        snapshot.node(id)?.generation, area(false), rest.placesRows ? nil : area(true)
+        snapshot.node(id)?.generation, placed == false ? nil : area(false),
+        placed == true ? nil : area(true)
       )
     }
     for row in revision.nodes { capture(row.node) }
@@ -43,8 +45,10 @@ import CoreGraphics
         let port: ExactSceneSnapPort = snapshot.row(id, .snapport),
         let rest = snapRest(host, snapshot, id)
       else { continue }
+      // The first placement request can arrive in this revision.
+      let placed = rest.placedVertical(snapshot, id)
       func place(_ vertical: Bool, _ node: Int?) -> CGFloat {
-        guard let node else { return vertical ? rest.at.y : rest.at.x }
+        guard let node, vertical != placed else { return vertical ? rest.at.y : rest.at.x }
         return snapshot.snapAreas.offset(
           id, port, vertical, resting: node, near: rest.at, range: rest.range,
           visible: rest.visible)
@@ -55,5 +59,13 @@ import CoreGraphics
         moveSnap(host, id, to: offset)
       }
     }
+  }
+}
+
+extension SnapRest {
+  @MainActor fileprivate func placedVertical(_ snapshot: Snapshot, _ id: UInt32) -> Bool? {
+    guard placesRows else { return nil }
+    let extent: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
+    return extent?.report_axis != 1
   }
 }

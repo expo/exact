@@ -34,6 +34,10 @@
    "reason": "the browser lays out the results in the authored tree and exposes aria-controls"
   },
   {
+   "property": "hidesNavigationBar",
+   "reason": "the page shows the authored control"
+  },
+  {
    "property": "springload",
    "reason": "the browser owns drag navigation for ordinary links"
   },

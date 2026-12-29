@@ -58,8 +58,7 @@ impl Placer {
     }
 
     /// `None` if the item is outside the columns of a template, or in a row far past the others,
-    /// which would take a track for each one between, or if one item is over several rows and one
-    /// needs a search.
+    /// which would take a track for each one between.
     #[inline]
     pub fn next(&mut self, item: &GridItemStyle) -> Option<Cell> {
         let [(column, span), (row, rows)] =
@@ -70,7 +69,7 @@ impl Placer {
             return self.next_implicit(span, rows);
         }
         if rows != 1 || self.spans_rows {
-            return self.next_over_rows((row?, rows), column, span);
+            return self.next_over_rows((row, rows), column, span);
         }
         let named = row.is_some();
         self.searches |= *self.names_rows.get_or_insert(named) != named;
@@ -98,27 +97,31 @@ impl Placer {
     #[inline(never)]
     fn next_implicit(&mut self, span: i64, rows: i64) -> Option<Cell> {
         self.searches = true;
+        self.spans_rows |= rows != 1;
         let sized = span == 1 || !self.fits_content;
-        (self.implicit && sized && rows == 1 && !self.spans_rows).then_some(Cell::Searched)
+        (self.implicit && sized).then_some(Cell::Searched)
     }
 
-    /// `next` for an item over several rows and those after it. `None` if one needs a search.
+    /// `next` for an item over several rows and those after it.
     #[cold]
     #[inline(never)]
     fn next_over_rows(
         &mut self,
-        (row, rows): (i64, i64),
+        (row, rows): (Option<i64>, i64),
         column: Option<i64>,
         span: i64,
     ) -> Option<Cell> {
-        if self.searches
-            || self.names_rows == Some(false)
-            || column.is_none() && self.items != 1
-            || row + rows - 1 > self.explicit[1] + self.items as i64
-        {
+        self.spans_rows = true;
+        let named = row.is_some() && self.names_rows != Some(false);
+        self.names_rows = Some(named);
+        self.searches |= !named || column.is_none() && self.items != 1;
+        let row = row.unwrap_or(0);
+        if row + rows - 1 > self.explicit[1] + self.items as i64 {
             return None;
         }
-        (self.names_rows, self.spans_rows) = (Some(true), true);
+        if self.searches {
+            return Some(Cell::Searched);
+        }
         self.more_rows = (rows - 1) as u16;
         let start = column.unwrap_or(0) as usize;
         Some(Cell::At(row as usize, start, start + span as usize))
@@ -171,8 +174,8 @@ pub(super) fn search_cells(
     for (item, cell) in items.iter_mut().zip(&cells.items) {
         debug_assert_eq!(item.node, cell.node);
         let [cols, rows] = [0, 1].map(|axis| cell.range(axis, cells.first[axis]));
-        debug_assert_eq!(rows.len(), 1);
-        (item.row, last) = (rows.start as u16, last.max(rows.start));
+        (item.row, item.more_rows) = (rows.start as u16, (rows.len() - 1) as u16);
+        last = last.max(rows.end - 1);
         (item.col_start, item.col_end) = (cols.start as u8, cols.end as u8);
     }
     Some([count[0], last])

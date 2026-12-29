@@ -14,7 +14,6 @@ pub(super) fn initializers(
     census: &mut Census,
     scope: &Scope,
 ) -> Vec<String> {
-    use super::sources;
     let mut initializers = Vec::new();
     #[cfg(test)]
     crate::census::record_visit(&plan.facts.publication_work.arm_emissions);
@@ -23,9 +22,7 @@ pub(super) fn initializers(
         return initializers;
     }
     if scope.instances
-        || locals
-            .iter()
-            .any(|&(_, id)| sources::delayed(plan, &plan.slots[id as usize]))
+        || locals.iter().any(|&(_, id)| plan.delayed_slot(id as usize))
         || plan
             .component_def_frames
             .iter()
@@ -41,7 +38,7 @@ pub(super) fn initializers(
                 } else {
                     format!("routeLocal({i},k).mutation={index}")
                 }
-            } else if sources::delayed(plan, slot) {
+            } else if plan.delayed_slot(id as usize) {
                 let value = crate::list_maximum::admit(
                     plan,
                     slot.ty,
@@ -49,6 +46,8 @@ pub(super) fn initializers(
                     plan.str(slot.name),
                 );
                 format!("routeLocal({i},k,()=>{value})")
+            } else if plan.direct_local_defaults() {
+                format!("routeLocal({i},k,()=>s{i})")
             } else {
                 format!("routeLocal({i},k)")
             });
@@ -145,11 +144,20 @@ pub(super) fn emit(
     let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
+    // A condition binds no row. Keep short branches in the caller unless the
+    // loader can move views to route modules. Split panes use one document.
+    let inline = kind == RegionKind::When
+        && joined
+        && !scope.root_text
+        && !census.development
+        && *plan.facts.inline_arms.get_or_init(|| {
+            crate::routes::split::selected(plan) || !crate::regions::data_blockers(plan).is_empty()
+        });
     let mut render = |expr: &Option<String>, arm: &Scope, args: &str| {
         let Some(expr) = expr else {
             return "[]".to_owned();
         };
-        if compact && expr == "[]" {
+        if expr == "[]" || (inline && expr.len() <= 128) {
             return expr.clone();
         }
         let names = environment(plan, arm);
@@ -180,6 +188,9 @@ pub(super) fn emit(
                 side(branch)
             } else {
                 let (yes, no) = (side(0), side(1));
+                if yes == "[]" && no == "[]" {
+                    return Ok("...[]".into());
+                }
                 selects(census, &yes);
                 format!("({subject}?{yes}:{no})")
             }
@@ -193,6 +204,9 @@ pub(super) fn emit(
             };
             let some = render(some, some_scope, &some_args);
             let none = render(none, none_scope, &params);
+            if some == "[]" && none == "[]" {
+                return Ok("...[]".into());
+            }
             let select = census.view_functions.declare(
                 &format!("k{params},{item}"),
                 &format!("return {item}===null?{none}:{some}"),
@@ -299,11 +313,16 @@ pub(super) fn emit(
             } else {
                 format!("'r{id}:'+key")
             };
+            let parent_key = choose(
+                joined && plan.facts.parent_keys.borrow().contains(&row),
+                "items.parentKey=parentKey;",
+                "",
+            );
             let arm = arm.as_deref().unwrap_or("[]");
             let mut row_function = |value: &str| {
                 census.view_functions.declare(
                     &format!("{pattern},key,[parentKey{layout}]"),
-                    &format!("const k={instance};{frames}return {value}"),
+                    &format!("const k={instance};{frames}{parent_key}return {value}"),
                 )
             };
             let row = row_function(arm);
@@ -400,7 +419,8 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Censu
             || plan
                 .slots
                 .iter()
-                .any(|s| s.owner.is_some() && (joined || super::sources::delayed(plan, s)))
+                .enumerate()
+                .any(|(id, s)| s.owner.is_some() && (joined || plan.delayed_slot(id)))
             // Each copy of repeated children finds the state around them by its key.
             || plan.keyed_fill_arms().any(|arm| plan.slots.iter().any(|s| s.owner == Some(arm)))
     }
@@ -507,6 +527,7 @@ pub(super) fn regions(
                 None => {}
             }
         }
+        let inputs = crate::viewport_list::inputs(plan, id, scope)?;
         let mut arms = Vec::with_capacity(region.arms.len as usize);
         for (n, a) in region.arms.iter().enumerate() {
             let skipped = !plan.baked_arm(a)
@@ -523,6 +544,9 @@ pub(super) fn regions(
             };
             let (body, inner) = arms.push_mut(arm());
             if !skipped {
+                if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
+                    inner.enclosing_list = inputs.clone();
+                }
                 *body = Some(super::nested(plan, None, Some(a), census, inner, split)?);
             }
         }
@@ -611,7 +635,7 @@ pub(super) fn regions(
         }
         rows.push((
             region.order,
-            crate::viewport_list::region(plan, id, scope, value, census)?,
+            crate::viewport_list::region(plan, id, scope, value, census, inputs)?,
         ));
     }
     Ok(None)

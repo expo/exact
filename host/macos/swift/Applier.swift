@@ -359,7 +359,10 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = withMeters(withLanguages(revision.presented, revision), revision)
+      let presented = withMeters(
+        withLanguages(
+          withLineInks(withImageArrivals(revision.presented, revision), revision), revision),
+        revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -544,6 +547,7 @@ extension SessionView {
       placementIds.append(contentsOf: updates.lazy.filter { !newSet.contains($0) })
     }
 
+    updateSlotHeights(self, revision)
     var parentCache: [UInt32: (NSView, CGPoint, CGPoint)] = [:]
     func resolveParent(_ pid: UInt32) -> (NSView, CGPoint, CGPoint) {
       if let cached = parentCache[pid] { return cached }
@@ -563,8 +567,10 @@ extension SessionView {
         return placement(id, in: snapshot)
       }
       let (parent, local, abs) = resolveParent(pid)
+      var frame = node.frame.offsetBy(dx: local.x, dy: local.y)
+      let target = nativeSlot(self, id, parent, &frame) ?? parent
       return (
-        parent, node.frame.offsetBy(dx: local.x, dy: local.y),
+        target, frame,
         CGPoint(x: CGFloat(node.x) + abs.x, y: CGFloat(node.y) + abs.y), grid
       )
     }
@@ -664,6 +670,7 @@ extension SessionView {
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
+    refreshHoverLook(self)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
     syncAppMenuCommands(
@@ -1125,7 +1132,7 @@ extension SessionView {
       box.isDisabled = disabled || inert
       box.isPressable = pressable
       box.isFocusableNode = focusable || pressable
-      box.listensHover = (node.flags & SceneFlag.nativeHover) != 0
+      box.listensHover = (node.flags & SceneFlag.nativeHover) != 0 || hasHoverLook(snapshot, id)
       box.listensKey = (node.flags & SceneFlag.fieldKey) != 0
       box.hitSlop =
         (snapshot.row(id, .slop) as ExactSceneSlop?).map {
@@ -1169,7 +1176,8 @@ extension SessionView {
         tightening: tightens(clampInfo.numeric),
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
-        smoothing: MacSmoothing(snapshot, id), language: textLanguage(snapshot, id))
+        smoothing: MacSmoothing(snapshot, id), lineInk: TextLineInk(snapshot, id),
+        language: textLanguage(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
@@ -1288,6 +1296,7 @@ extension SessionView {
 
   func refreshAllAppearances() {
     refreshAppearances(in: views.keys)
+    refreshHoverLook(self)
     press.refresh(self)
     syncAppCaret(self)
   }
@@ -1418,3 +1427,10 @@ private func retirePhotoZoom(_: some NSView) {}
 private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
 private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
 {}
+
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
+@MainActor private func refreshHoverLook<T>(_: T) {}
+@inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
+
+@inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }

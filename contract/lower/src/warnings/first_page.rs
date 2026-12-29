@@ -89,7 +89,7 @@ fn read(e: &Expr, name: &str, found: &mut impl FnMut(Option<&str>)) {
 }
 
 /// Every expression of a component.
-pub(crate) fn exprs(root: &Component, visit: &mut dyn FnMut(&Expr)) {
+pub(crate) fn exprs<'a>(root: &'a Component, visit: &mut dyn FnMut(&'a Expr)) {
     root.bindings().for_each(|b| visit(&b.expr));
     for r in &root.resources {
         r.args.iter().chain(&r.gate).for_each(&mut *visit);

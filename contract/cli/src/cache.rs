@@ -94,9 +94,9 @@ pub struct SessionCache {
     files: HashMap<FileKey, Entry<CachedFileUnit>>,
     designs: HashMap<[u8; 32], Entry<Arc<forma::Design>>>,
     data: HashMap<(PathBuf, [u8; 32]), Entry<Arc<str>>>,
-    pub(crate) lowered: Option<Box<Lowered>>,
-    /// Framed component names admitted by the previous successful dev compile.
-    pub(crate) last_framed: std::collections::BTreeSet<String>,
+    pub(crate) lowered: Option<Arc<Lowered>>,
+    /// Cached closed-component selection keyed by declarations, call sites, and types.
+    pub(crate) closed_selection: Option<contract_types::ClosedSelectionCache>,
     stats: CacheStats,
 }
 
@@ -111,13 +111,29 @@ impl SessionCache {
         self.stats = CacheStats::default();
     }
 
+    /// A cache that holds only this one's lowered plan, for a compile that can be dropped.
+    pub(crate) fn fork_lowered(&self) -> Self {
+        Self {
+            lowered: self.lowered.clone(),
+            closed_selection: self.closed_selection.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Take the plan and the plan hits of a [`fork`](Self::fork_lowered) whose compile counts.
+    pub(crate) fn adopt_lowered(&mut self, fork: Self) {
+        self.lowered = fork.lowered;
+        self.closed_selection = fork.closed_selection;
+        self.stats.plan_hits += fork.stats.plan_hits;
+    }
+
     /// Clear all cached entries.
     pub fn clear(&mut self) {
         self.files.clear();
         self.designs.clear();
         self.data.clear();
         self.lowered = None;
-        self.last_framed.clear();
+        self.closed_selection = None;
     }
 
     pub(crate) fn reuse_lowered(&mut self, file: &File, key: &LoweredKey) -> Option<&Lowered> {

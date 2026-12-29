@@ -1,4 +1,6 @@
-use super::{host, received, Engine, Snapshot, Text, VIEWPORT};
+use super::{host, VIEWPORT};
+#[cfg(all(exact_native, exact_field_decorations))]
+use super::{received, Engine, Snapshot, Text};
 
 #[test]
 fn field_decorations_need_a_reader_in_the_running_session() {

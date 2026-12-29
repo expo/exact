@@ -97,16 +97,23 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
+/// AppKit reports a full-width, zero-height title bar in the window display word.
+/// This geometry bit is outside the display preferences mask.
+pub const NO_WINDOW_BUTTONS: u32 = 1 << 31;
+
+pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
+    "setWindowOpacity",
+    "setWindowAlwaysOnTop",
+    "setWindowIgnoreMouseEvents",
+];
+
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
-    matches!(
-        name,
-        "hideWindow"
-            | "setWindowOpacity"
-            | "exitFullscreen"
-            | "requestFullscreen.window"
-            | PAGE_ZOOM_COMMAND
-    )
+    MAC_WINDOW_CONTROLS.contains(&name)
+        || matches!(
+            name,
+            "hideWindow" | "exitFullscreen" | "requestFullscreen.window" | PAGE_ZOOM_COMMAND
+        )
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -154,7 +161,10 @@ pub const SCROLL_METRICS: bool = cfg!(any(not(exact_core_product), exact_scroll_
 /// Whether an action can ask the host where a field draws a range of its text.
 pub const RANGE_FRAMES: bool = cfg!(any(not(exact_core_product), exact_range_frames));
 /// Whether this build can remove a kept value.
-const FORGETS: bool = cfg!(not(any(exact_core_no_std, exact_core_product)));
+const FORGETS: bool = cfg!(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_forget)
+));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -175,14 +185,15 @@ pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
     closes_bound_dialog, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
-    haptic_commands_required, has_app_sources, has_focus_stops, hears_paste, list_seek_required,
-    lossless_changes, lossless_stream, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, opens_find, paste_html_required, reads_points, root_font_command_required,
-    route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
-    share_required, share_results_required, shares_stream, shares_streams, show_file_required,
-    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_results, uses_motion_transaction, uses_range_frame,
-    uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
+    frame_partition, frame_veto, haptic_commands_required, has_app_sources, has_focus_stops,
+    hears_paste, list_seek_required, lossless_changes, lossless_stream, modal_back_required,
+    needs_dialogs, never_wakes, open_url_required, opens_find, paste_html_required, reads_points,
+    root_font_command_required, route_sheets, routes_keys, secret_header_names,
+    share_html_required, share_preview_required, share_required, share_results_required,
+    shares_stream, shares_streams, show_file_required, shows_time, sounds_required,
+    surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
+    uses_motion_results, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
+    uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -503,6 +514,14 @@ impl Decoder {
     }
 }
 
+/// The cell inset and the default controller margin in 1/64 points. Both fit in the
+/// space of one layout length. Mounted controllers supply their own margins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UIKitRowInsets {
+    pub inner: u16,
+    pub outer: u16,
+}
+
 #[derive(Clone, Copy)]
 pub struct Links {
     pub decoder: Decoder,
@@ -511,8 +530,8 @@ pub struct Links {
     pub clipboard: Option<fn(&Plan, ClipboardSite<'_>, bool, &mut Option<bool>) -> bool>,
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
-    /// The UIKit grouped cell’s text inset in layout units, sampled at session creation.
-    pub uikit_row_inset: Option<i32>,
+    /// UIKit list defaults sampled before layout starts.
+    pub uikit_row_inset: Option<UIKitRowInsets>,
     /// The plan sets a property whose words select layout, publication or secure input, has a
     /// list, a region at a delivered list's places ([`delivers`]) or a row of the admission
     /// table with no unit, makes a call in a guard, toggles display, matches an option, computes position, sets a
@@ -1059,6 +1078,13 @@ impl Links {
                 && self
                     .native
                     .is_some_and(|tables| tables.windows_display == Some(true));
+            #[cfg(feature = "web-links")]
+            if windows_fields
+                && key == "command.showFile"
+                && self.native.is_some_and(|tables| tables.web_links)
+            {
+                return Some(Lower::Metadata);
+            }
             if windows_fields
                 && matches!(
                     key,
@@ -1120,7 +1146,7 @@ impl Links {
             }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {
-                return metadata(authored || host == AdmissionHost::AndroidCanvas);
+                return metadata(authored || apple || host == AdmissionHost::AndroidCanvas);
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
@@ -1153,17 +1179,17 @@ impl Links {
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key == "handlers.event.select"))
                 .or_else(|| metadata(REVEAL_RESULTS && host == AdmissionHost::Gtk && key == "command.setSelectionRange.then"))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(FORGETS
-                    && (matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) || authored && !cfg!(exact_native))
-                    && key == "command.forget"))
+                .or_else(|| metadata(FORGETS && key == "command.forget"))
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.accessibilityfocuschange" | "handlers.event.-exact-detent-change")))
                 .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key == "command.removeAllRanges"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
+                // A test can supply an event even on a host without its provider.
+                .or_else(|| metadata(self.columns.is_some_and(ColumnLink::lenient) && matches!(key, "table.module_events" | "completion.module_events")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata(key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
@@ -1195,9 +1221,9 @@ impl Links {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.showFile" => support::SHOW_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk),
+                    "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk, host == AdmissionHost::AndroidCanvas),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
@@ -1209,7 +1235,7 @@ impl Links {
                     "command.setRangeText" => apple,
                     "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
-                    "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
+                    "command.scrollBy.page" => (apple && cfg!(any(exact_page_scroll, not(exact_core_product)))) || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.showPicker" => {

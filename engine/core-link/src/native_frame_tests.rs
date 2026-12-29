@@ -23,7 +23,7 @@ fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
 }
 
 #[test]
-fn android_frames_report_navigation_and_refuse_a_veto() {
+fn android_frames_only_veto_links_in_passive_inline_documents() {
     let source = r#"component App
   state last = ""
   action went(e: FrameNavigation)
@@ -34,6 +34,21 @@ fn android_frames_report_navigation_and_refuse_a_veto() {
     iframe "data:text/html,Hello" sandbox="allow-scripts" navigate=went currententrychange=moved navigatesuccess=moved navigateerror=moved
 "#;
     let vetoed = source.replace("    last = e.destination", "    preventDefault()");
+    let passive = vetoed.replace("allow-scripts", "");
+    let check = |src: &str| {
+        require_presenters(&contract::compile(src).unwrap(), Some(android_targets()[0]))
+    };
+    check(&passive).unwrap();
+    for bad in [
+        passive.replace("data:text/html,Hello", "https://example.com/"),
+        passive.replace(r#" sandbox="""#, ""),
+        passive.replace(
+            "preventDefault()",
+            "if e.url == last\n      preventDefault()",
+        ),
+    ] {
+        assert!(check(&bad).unwrap_err().contains("preventDefault"));
+    }
     let [plan, vetoed] = [source, &vetoed].map(|src| contract::compile(src).unwrap());
     for target in android_targets() {
         require_presenters(&plan, Some(target)).unwrap();

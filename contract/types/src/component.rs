@@ -415,7 +415,7 @@ pub(crate) fn check_component_expanded(
         c,
         &handlers,
         &mut ct,
-        types,
+        shapes,
         &mut miscounted,
     ));
     if !c.actions.is_empty() || has_owned_states {
@@ -457,7 +457,7 @@ pub(crate) fn check_component_expanded(
                 c,
                 &handlers,
                 &mut ct,
-                types,
+                shapes,
                 &mut miscounted,
             ));
             refuse(&miscounted[seen..], &ct, sink);
@@ -823,10 +823,9 @@ fn refine_params_from_view(
     c: &Component,
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
-    types: &Types,
+    shapes: &Shapes,
     miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
-    let shapes = &types.shapes;
     for n in nodes {
         match n {
             Node::Children { .. } => {}
@@ -837,58 +836,19 @@ fn refine_params_from_view(
                 ..
             } => {
                 refine_element_handlers(tag, attrs, scope, c, names, ct, shapes, miscounted)?;
-                refine_params_from_view(children, scope, c, names, ct, types, miscounted)?;
+                refine_params_from_view(children, scope, c, names, ct, shapes, miscounted)?;
             }
-            Node::Use {
-                name,
-                args,
-                children,
-                ..
-            } => {
-                refine_params_from_view(children, scope, c, names, ct, types, miscounted)?;
-                let target_ct = types.components.iter().find(|t| t.name == *name);
+            Node::Use { args, children, .. } => {
+                refine_params_from_view(children, scope, c, names, ct, shapes, miscounted)?;
                 for a in args {
-                    let (act_name, call_args): (&str, &[Expr]) = match &a.value {
-                        Expr::Call(n, call_args, _) => (n.as_str(), call_args.as_slice()),
-                        Expr::Ident(n, _) => (n.as_str(), &[]),
-                        _ => continue,
-                    };
-                    let Some(&ai) = names.actions.get(act_name) else {
-                        continue;
-                    };
-                    names.refine_siblings(ai, &c.actions[ai].body, scope, shapes, ct);
-                    for (i, arg) in call_args.iter().enumerate() {
-                        if i < ct.actions[ai].len() {
-                            if let Ok(t) = infer(arg, scope, shapes) {
-                                if let Some(u) = ct.actions[ai][i].unify(&t) {
-                                    ct.actions[ai][i] = u;
-                                }
-                            }
-                        }
-                    }
-                    // Also refine trailing payload params from the target component's typed action prop.
-                    if let Some(tct) = target_ct {
-                        for prop_ty in &tct.props {
-                            if let Ty::Action(Some(params)) = prop_ty {
-                                let base = call_args.len();
-                                if base + params.len() == ct.actions[ai].len() {
-                                    for (j, pt) in params.iter().enumerate() {
-                                        if let Some(u) = ct.actions[ai][base + j].unify(pt) {
-                                            ct.actions[ai][base + j] = u;
-                                        }
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                    let _ = a;
                 }
             }
             Node::When {
                 then, otherwise, ..
             } => {
-                refine_params_from_view(then, scope, c, names, ct, types, miscounted)?;
-                refine_params_from_view(otherwise, scope, c, names, ct, types, miscounted)?;
+                refine_params_from_view(then, scope, c, names, ct, shapes, miscounted)?;
+                refine_params_from_view(otherwise, scope, c, names, ct, shapes, miscounted)?;
             }
             Node::Each {
                 var,
@@ -905,7 +865,7 @@ fn refine_params_from_view(
                 c,
                 names,
                 ct,
-                types,
+                shapes,
                 miscounted,
             )?,
             Node::Match {
@@ -913,7 +873,7 @@ fn refine_params_from_view(
                 some,
                 none,
                 ..
-            } => refine_match(subject, some, none, scope, c, names, ct, types, miscounted)?,
+            } => refine_match(subject, some, none, scope, c, names, ct, shapes, miscounted)?,
             Node::MatchArms {
                 subject,
                 outcome,
@@ -927,14 +887,14 @@ fn refine_params_from_view(
                 c,
                 names,
                 ct,
-                types,
+                shapes,
                 miscounted,
             )?,
             Node::Let {
                 name, value, body, ..
-            } => refine_let(name, value, body, scope, c, names, ct, types, miscounted)?,
+            } => refine_let(name, value, body, scope, c, names, ct, shapes, miscounted)?,
             Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                refine_params_from_view(body, scope, c, names, ct, types, miscounted)?;
+                refine_params_from_view(body, scope, c, names, ct, shapes, miscounted)?;
             }
             Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
@@ -1202,13 +1162,13 @@ fn refine_each(
     c: &Component,
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
-    types: &Types,
+    shapes: &Shapes,
     miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
-    if let Ok(Ty::List(item) | Ty::BoundedList(item, _)) = infer(list, scope, &types.shapes) {
+    if let Ok(Ty::List(item) | Ty::BoundedList(item, _)) = infer(list, scope, shapes) {
         let mut inner = scope.clone();
         inner.push_each(var, index, *item);
-        refine_params_from_view(body, &inner, c, names, ct, types, miscounted)?;
+        refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)?;
     } else {
         names.skip(body);
     }
@@ -1225,19 +1185,19 @@ fn refine_match(
     c: &Component,
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
-    types: &Types,
+    shapes: &Shapes,
     miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
-    if let Ok(Ty::Option(item)) = infer(subject, scope, &types.shapes) {
+    if let Ok(Ty::Option(item)) = infer(subject, scope, shapes) {
         let mut inner = scope.clone();
         inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
-        refine_params_from_view(&some.1, &inner, c, names, ct, types, miscounted)?;
+        refine_params_from_view(&some.1, &inner, c, names, ct, shapes, miscounted)?;
     } else {
         names.skip(&some.1);
     }
     let mut none_scope = scope.clone();
     none_scope.push_region(None);
-    refine_params_from_view(none, &none_scope, c, names, ct, types, miscounted)
+    refine_params_from_view(none, &none_scope, c, names, ct, shapes, miscounted)
 }
 
 #[inline(never)]
@@ -1250,15 +1210,15 @@ fn refine_match_arms(
     c: &Component,
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
-    types: &Types,
+    shapes: &Shapes,
     miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
-    let kind = crate::match_arms::classify(subject, outcome, scope, &types.shapes)
+    let kind = crate::match_arms::classify(subject, outcome, scope, shapes)
         .unwrap_or(crate::match_arms::MatchKind::Unknown);
     for arm in arms {
         let mut inner = scope.clone();
         inner.push_region(None);
-        let binds = crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, &types.shapes);
+        let binds = crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, shapes);
         if !binds.is_empty() {
             inner.push(
                 binds
@@ -1268,7 +1228,7 @@ fn refine_match_arms(
                     .collect(),
             );
         }
-        refine_params_from_view(&arm.body, &inner, c, names, ct, types, miscounted)?;
+        refine_params_from_view(&arm.body, &inner, c, names, ct, shapes, miscounted)?;
     }
     Ok(())
 }
@@ -1283,13 +1243,13 @@ fn refine_let(
     c: &Component,
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
-    types: &Types,
+    shapes: &Shapes,
     miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
-    let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
+    let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
     let mut inner = scope.clone();
     inner.push(vec![(name.to_owned(), Ref::Local(0), ty)]);
-    refine_params_from_view(body, &inner, c, names, ct, types, miscounted)
+    refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)
 }
 
 /// A state's initializer's type. A declared type (`state n: number = …`,

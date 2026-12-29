@@ -417,6 +417,30 @@ fn a_percentage_flex_basis_counts_in_the_row_of_a_column() {
     }
 }
 
+/// A table cell without a height of its own fills its row, but that height is not definite, also
+/// where the table is a grid. The cell keeps the layout that measured the row.
+#[test]
+fn a_cell_as_high_as_its_row_keeps_its_layout() {
+    let cell = |inside| {
+        let part = Some(BoxPart::TableCell);
+        node(with(style(Display::Block), |s| s.part = part), inside)
+    };
+    let picture = node(sized(px(20.), FULL), vec![]);
+    let small = node(style(Display::Grid), vec![picture, high(30.)]);
+    let mut table = style(Display::Grid);
+    table.grid.columns = vec![GridTrackSize::Length(px(100.)); 2];
+    let words = text(style(Display::Block), SHORT + 5);
+    let tree = |height| {
+        let cells = vec![
+            cell(vec![small.clone(), words.clone()]),
+            cell(vec![high(height)]),
+        ];
+        node(style(Display::Block), vec![node(table.clone(), cells)])
+    };
+    let edits = [90., 10.].map(|height| Edit::Style(8, high(height).0));
+    assert_fresh(tree(10.), &edits);
+}
+
 /// A percentage row of lanes has no height until the lanes have that of their row, and then
 /// half of it. What can be scrolled in them follows. The numbers are Chromium's.
 #[test]

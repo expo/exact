@@ -25,7 +25,8 @@ impl StyledPlatform for Even {
 }
 
 /// Breaks a text at any character. Each is half its size wide, and each line is as high as the
-/// largest size, or as the largest line height that is set.
+/// largest size, or as the largest line height that is set. Layout never breaks a text of letters
+/// and digits alone, so a text that wraps here has a hyphen.
 struct Lines;
 impl StyledPlatform for Lines {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
@@ -340,6 +341,8 @@ fn a_host_refuses_text_fit_where_it_cannot_shrink_one_line() {
             false,
         ),
         ("text \"A \":\n      Day()", false),
+        ("text:\n      Day()\n      Day()", false),
+        ("column:\n      Day()\n      Day()", true),
     ] {
         // `Day` shrinks in a box and is one of several runs in a paragraph.
         let source = format!(
@@ -373,9 +376,9 @@ fn a_text_that_wraps_follows_its_words_its_box_and_its_runs() {
       button "Words" press=words testId="words"
       button "Box" press=box testId="box"
       button "Run" press=run testId="run"
-      text (long ? "abcdefghijabcdefghijabcdefghij" : "abc") testId="card" width=(narrow ? 50 : 100) font-size=20 line-clamp=2 line-height=1.5 text-fit="shrink 50%"
+      text (long ? "abcdefghi-abcdefghi-abcdefghij" : "abc") testId="card" width=(narrow ? 50 : 100) font-size=20 line-clamp=2 line-height=1.5 text-fit="shrink 50%"
       column height=40:
-        text "abcdefghijabcdefghijabcdefghij" testId="high" width=100 min-height=0 font-size=20 text-fit="shrink 50%"
+        text "abcdefghi-abcdefghi-abcdefghij" testId="high" width=100 min-height=0 font-size=20 text-fit="shrink 50%"
       text testId="runs" width=40 line-clamp=1 font-size=20 text-fit="shrink 25%":
         text "abcd" testId="same"
         text "ef" testId="large" font-size=(big ? 40 : 20) line-height="30px"

@@ -112,7 +112,18 @@ fn direct_use_targets(c: &Component) -> Vec<&str> {
 
 /// Check whether `c` is a strictly closed-interface component that can be checked once
 /// without syntactic expansion during `contract_types::check_with_sites`.
-fn is_closed_candidate(file: &File, c: &Component, ct: &ComponentTypes) -> bool {
+fn is_closed_candidate(
+    file: &File,
+    c: &Component,
+    ct: &ComponentTypes,
+    inline: impl Fn(&str) -> bool,
+) -> bool {
+    // A shared body can include a copy of a stateless leaf. A slot needs its
+    // caller's fill, and state and actions need their own frame.
+    let copy = inline(&c.name);
+    if copy && (c.slot || !c.states.is_empty() || !c.actions.is_empty()) {
+        return false;
+    }
     // Must not be a route component or have any ambient/host-lifted declarations.
     let own = c.resources.is_empty()
         && c.mutations.is_empty()
@@ -184,7 +195,9 @@ fn is_closed_candidate(file: &File, c: &Component, ct: &ComponentTypes) -> bool 
                 && CLOSED_BODY_TAGS.contains(&tag.as_str())
                 && attrs.iter().all(closed_attr_ok)
         }
-        Node::Use { .. } | Node::Children { .. } => true,
+        // Lowering preserves the yields of a body with a slot by keeping its calls.
+        Node::Use { name, .. } => !copy && !(c.slot && inline(name)),
+        Node::Children { .. } => !copy,
         Node::WithStyle { .. }
         | Node::MatchArms { .. }
         | Node::Empty(_)
@@ -365,20 +378,17 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
         return BTreeSet::new();
     }
 
+    let inline = |name: &str| !has_multi_slot && counts.get(name) == Some(&1);
     let page_roots = page_roots(file, types);
     let mut closed = BTreeSet::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        if page_roots.contains(c.name.as_str()) {
-            continue;
-        }
-        let use_count = counts.get(c.name.as_str()).copied().unwrap_or(0);
-        if use_count < 2 && !(has_multi_slot && use_count >= 1) {
+        if page_roots.contains(c.name.as_str()) || !counts.contains_key(c.name.as_str()) {
             continue;
         }
         let Some(ct) = types.components.get(ci) else {
             continue;
         };
-        if is_closed_candidate(file, c, ct) {
+        if is_closed_candidate(file, c, ct, inline) {
             closed.insert(c.name.clone());
         }
     }
@@ -397,9 +407,10 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
         closed.remove(&name);
     }
 
-    // Prune to a valid acyclic DAG of depth <= 16 where every nested `Node::Use` inside a
-    // closed component targets another closed component.
+    // Check each single-use leaf with its parent, then leave it inline. Otherwise
+    // one such call in a variant would force every call to expand every arm.
     prune_closed_dag(file, &mut closed);
+    closed.retain(|name| !inline(name));
     closed
 }
 
@@ -546,5 +557,195 @@ fn prune_closed_dag(file: &File, keep: &mut BTreeSet<String>) {
             keep.remove(&name);
         }
         prune_closed_dag(file, keep);
+    }
+}
+
+/// Cached result of [`select_unexpanded`] keyed by the exact inputs it reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosedSelectionCache {
+    key: ClosedSelectionKey,
+    selected: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ClosedSelectionKey {
+    has_collections: bool,
+    has_vnext_gates: bool,
+    route_components: BTreeSet<String>,
+    components: Vec<ComponentSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ComponentSnapshot {
+    component: Component,
+    prop_defaults: Vec<Option<Expr>>,
+    props: Vec<Ty>,
+    slots: Vec<Ty>,
+    derives: Vec<Ty>,
+    actions: Vec<Vec<Ty>>,
+}
+
+impl ClosedSelectionKey {
+    fn capture(file: &File, types: &Types) -> Self {
+        let has_vnext_gates = file.names.vnext().is_some_and(|vn| {
+            !vn.chrome.is_empty()
+                || !vn.refinements.is_empty()
+                || !vn.asserts.is_empty()
+                || !vn.assert_scenarios.is_empty()
+                || !vn.previews.is_empty()
+                || !vn.holes.is_empty()
+        });
+        let components = file
+            .components
+            .iter()
+            .enumerate()
+            .map(|(ci, c)| {
+                let ct = types.components.get(ci);
+                ComponentSnapshot {
+                    component: c.clone(),
+                    prop_defaults: c
+                        .props
+                        .iter()
+                        .map(|p| file.prop_default(&c.name, &p.name).cloned())
+                        .collect(),
+                    props: ct.map_or_else(Vec::new, |t| t.props.clone()),
+                    slots: ct.map_or_else(Vec::new, |t| t.slots.clone()),
+                    derives: ct.map_or_else(Vec::new, |t| t.derives.clone()),
+                    actions: ct.map_or_else(Vec::new, |t| t.actions.clone()),
+                }
+            })
+            .collect();
+        Self {
+            has_collections: !file.collections().is_empty(),
+            has_vnext_gates,
+            route_components: types.shapes.route_components.clone(),
+            components,
+        }
+    }
+
+    fn matches(&self, file: &File, types: &Types) -> bool {
+        let has_vnext_gates = file.names.vnext().is_some_and(|vn| {
+            !vn.chrome.is_empty()
+                || !vn.refinements.is_empty()
+                || !vn.asserts.is_empty()
+                || !vn.assert_scenarios.is_empty()
+                || !vn.previews.is_empty()
+                || !vn.holes.is_empty()
+        });
+        if self.has_collections != !file.collections().is_empty()
+            || self.has_vnext_gates != has_vnext_gates
+            || self.route_components != types.shapes.route_components
+            || self.components.len() != file.components.len()
+        {
+            return false;
+        }
+        self.components.iter().enumerate().all(|(ci, snap)| {
+            let c = &file.components[ci];
+            let Some(ct) = types.components.get(ci) else {
+                return snap.props.is_empty()
+                    && snap.slots.is_empty()
+                    && snap.derives.is_empty()
+                    && snap.actions.is_empty()
+                    && snap.component == *c;
+            };
+            snap.component == *c
+                && snap.props == ct.props
+                && snap.slots == ct.slots
+                && snap.derives == ct.derives
+                && snap.actions == ct.actions
+                && snap.prop_defaults.len() == c.props.len()
+                && snap
+                    .prop_defaults
+                    .iter()
+                    .zip(&c.props)
+                    .all(|(cached, p)| cached.as_ref() == file.prop_default(&c.name, &p.name))
+        })
+    }
+}
+
+/// Select closed-interface components, reusing `cache` when every declaration,
+/// call site, prop default, route set, and component signature matches.
+pub(crate) fn select_unexpanded_cached(
+    file: &File,
+    types: &Types,
+    cache: Option<&mut Option<ClosedSelectionCache>>,
+) -> BTreeSet<String> {
+    if let Some(slot) = cache {
+        if let Some(cached) = slot.as_ref() {
+            if cached.key.matches(file, types) {
+                return cached.selected.clone();
+            }
+        }
+        let selected = select_unexpanded(file, types);
+        *slot = Some(ClosedSelectionCache {
+            key: ClosedSelectionKey::capture(file, types),
+            selected: selected.clone(),
+        });
+        selected
+    } else {
+        select_unexpanded(file, types)
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    #[test]
+    fn closed_selection_cache_invalidates_on_callsite_or_declaration_edit() {
+        let many = r#"component App:
+  view:
+    column:
+      Label(value="1")
+      Label(value="2")
+      Label(value="3")
+      Label(value="4")
+      Label(value="5")
+      Label(value="6")
+      Label(value="7")
+      Label(value="8")
+component Label(value: string):
+  view:
+    text value
+"#;
+        let file_many = contract_syntax::parse(many).unwrap();
+        let mut cache = None;
+        let c1 = crate::check_all_with_closed_cache(
+            &file_many,
+            false,
+            Some(&mut cache),
+            |_| false,
+            None,
+        )
+        .unwrap();
+        assert!(c1.expanded.unexpanded.contains("Label"));
+        assert!(cache.is_some());
+
+        // Same inputs hit the cache and match fresh check.
+        let c1_hit = crate::check_all_with_closed_cache(
+            &file_many,
+            false,
+            Some(&mut cache),
+            |_| false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(c1_hit.expanded.unexpanded, c1.expanded.unexpanded);
+
+        // Dropping below the reuse threshold invalidates the cache and matches fresh check.
+        let few = r#"component App:
+  view:
+    column:
+      Label(value="1")
+      text "2"
+component Label(value: string):
+  view:
+    text value
+"#;
+        let file_few = contract_syntax::parse(few).unwrap();
+        let warm =
+            crate::check_all_with_closed_cache(&file_few, false, Some(&mut cache), |_| false, None)
+                .unwrap();
+        let fresh = crate::check_all(&file_few, false, |_| false, None).unwrap();
+        assert_eq!(warm.expanded.unexpanded, fresh.expanded.unexpanded);
+        assert!(warm.expanded.unexpanded.is_empty());
     }
 }

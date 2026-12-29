@@ -6,9 +6,13 @@ fn covered_view() -> String {
     .unwrap();
     let mut plan = Plan::new(&compiled);
     plan.facts.development = true;
+    covered_region(&plan)
+}
+
+fn covered_region(plan: &Plan) -> String {
     plan.facts.binding_graph.set(true);
     hidden(
-        &plan,
+        plan,
         0,
         &Scope::default(),
         ",inert:covered",
@@ -38,21 +42,119 @@ fn covered_runtime(seed: &str) -> String {
 }
 
 #[test]
+fn a_list_count_does_not_retain_the_items() {
+    let compiled = contract::compile(
+        r#"component App:
+  state tags: number[] = [1]
+  derive count = tags.length
+  derive empty = tags.isEmpty()
+  derive head = first(tags) ?? 0
+  derive ids = tags.map(tag => tag + 1)
+  derive size = ids.length
+  derive top = first(ids) ?? 0
+  derive copies = [1].map(tag => tags).length
+  derive many = tags.length > 1
+  derive any = ids.length != 0
+  action add:
+    tags = tags.concat([2])
+  view:
+    column:
+      text `${count} ${empty} ${head} ${size} ${top} ${copies}`
+      button "Add" press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |ids: &[usize]| {
+        let codes = || ids.iter().map(|&i| plan.derives[i].body).collect();
+        let scope = Scope::default();
+        let view = inputs(&plan, codes(), &scope).unwrap();
+        let text = version_inputs(&plan, codes(), &scope, Version::Text, false).unwrap();
+        assert_eq!(text.values, view);
+        // Only the first expression guards the rows while the view is covered.
+        let guard = vec![plan.derives[ids[0]].body];
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert_eq!(members.values, view);
+        view
+    };
+    assert_eq!(read(&[0, 1]), ["s0?.length"]);
+    assert_eq!(read(&[1]), ["s0?.length>0"]);
+    assert_eq!(read(&[0, 2]), ["s0"]);
+    assert_eq!(read(&[2, 0]), ["s0"]);
+    assert_eq!(read(&[4]), ["d3('')?.length"]);
+    assert_eq!(read(&[4, 5]), ["d3('')"]);
+    assert_eq!(read(&[5, 4]), ["d3('')"]);
+    assert_eq!(read(&[6]), ["s0"]);
+    assert_eq!(read(&[7]), ["s0?.length"]);
+    assert_eq!(read(&[8]), ["d3('')?.length>0"]);
+}
+
+#[test]
+fn a_list_count_does_not_retain_the_items_while_covered() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  tab home "/"
+  tab more "/more"
+  notfound
+component App:
+  state tags: number[] = [1]
+  action add:
+    tags = tags.concat([2])
+  view:
+    column:
+      if tags.length > 0:
+        for id in [1, 2] key=id:
+          text `${id} of ${tags.length}`
+      button "Add" press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let view = covered_region(&plan);
+    plan.facts.cache_journal.set(true);
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{}{}
+const assert = require('node:assert/strict'), k = '';
+let s0, builds = 0, walks = 0;
+function sample() {{ builds++; return s0.length; }}
+function each() {{ walks++; return []; }}
+const read = (tags, covered) => {{ s0 = tags; return {view}; }};
+assert.equal(read([1], false), 1);
+assert.equal(read([2], false), 1);
+read([3], true);
+assert.deepEqual([builds, walks], [1, 1]);
+read([3, 4], true);
+assert.deepEqual([builds, walks], [1, 1]);
+read([], true);
+read([5, 6], true);
+assert.deepEqual([builds, walks], [1, 2]);
+assert.equal(read([5, 6], false), 2);
+assert.equal(builds, 2);
+"#,
+        cache_runtime(&plan, true, false, false, true),
+        scope_runtime(&plan, "", None)
+    ));
+}
+
+#[test]
 fn a_list_keeps_its_state_field_as_the_only_input() {
     let raw = contract::compile(
-        r#"type Catalog = { label: string, products: string[] }
+        r#"type Catalog = { label: string, products: string[], updated: bool }
 component App:
-  state catalog = Catalog(label="Open", products=["Pen"])
+  state catalog = Catalog(label="Open", products=["Pen"], updated=false)
   action close:
-    catalog = Catalog(label="Closed", products=[])
+    catalog = Catalog(label="Closed", products=[], updated=true)
   view:
     column:
       text `Matches ${catalog.products.filter(p => p == "Pen").length}`
-      text catalog.label
+      text (catalog.updated ? "Changed" : "Original")
       button "Close" press=close
       column:
-        for product in catalog.products key=product:
-          text product
+        text catalog.label
+        column:
+          for product in catalog.products key=product:
+            text product
 "#,
     )
     .unwrap();
@@ -60,6 +162,8 @@ component App:
     let deps = |codes| inputs(&plan, codes, &Scope::default()).unwrap();
     let products = plan.regions[0].parent;
     assert_eq!(deps(codes(&plan, products, None).0), ["s0?.[1]"]);
+    let section = plan.node(products.unwrap()).parent;
+    assert_eq!(deps(codes(&plan, section, None).0), ["s0?.[0]", "s0?.[1]"]);
     let view = deps(codes(&plan, None, None).0);
     assert_eq!(view, ["s0"]);
     let members = version_inputs(
@@ -1177,12 +1281,15 @@ fn a_forwarded_read_compares_the_value_and_a_direct_read_keeps_the_row() {
         r#"type Sensor = { name: string, reading: number }
 component App:
   state sensors = [Sensor(name="Roof", reading=1)]
+  state unit = "kg"
+  derive suffix = unit
   view:
     column:
       for sensor in sensors key=sensor.name:
         let label = sensor.name
         text label
         text `${label} ${sensor.reading}`
+        text `Unit ${suffix}`
 "#,
     )
     .unwrap();
@@ -1191,7 +1298,7 @@ component App:
     plan.facts.binding_graph.set(true);
     plan.facts.derive_cache.set(true);
     plan.facts.flat_view.set(true);
-    let mut scope = Scope::at_arm(&plan, plan.derives[0].owner);
+    let mut scope = Scope::at_arm(&plan, plan.derives[1].owner);
     scope.flat = true;
     let mut census = crate::census::Census::default();
     let mut reads = Vec::new();
@@ -1205,7 +1312,11 @@ component App:
                     binding.expr,
                     &scope,
                     BindingsId(i as u32),
-                    "sample(items)".into(),
+                    if reads.len() == 2 {
+                        "unit()".into()
+                    } else {
+                        "sample(items)".into()
+                    },
                     &mut census,
                 )
                 .unwrap(),
@@ -1214,16 +1325,46 @@ component App:
     }
     crate::tests::run_js(&format!(
         r#"{EQUALITY}{}{}
-let calls=0;
+let calls=0, units=0, s1="kg";
+const unit=()=>s1+(++units);
 const sample=items=>{{ if(!items) throw Error("missing frame"); return ++calls; }};
-const d0=(_,items)=>items[0][0], k='sensor';
+const d0=()=>s1, d1=(_,items)=>items[0][0], k='sensor';
 const read=items=>[{}];
-for (const [row,want] of [[['Roof',1],'1,2'],[['Roof',2],'1,3'],[['Door',2],'4,5']]) {{
+for (const [row,want] of [[['Roof',1],'1,2,kg1'],[['Roof',2],'1,3,kg1'],[['Door',2],'4,5,kg1']]) {{
   const got=read([row]).join();
   if (got!==want) throw Error(got+' expected '+want);
-}}"#,
+}}
+s1="lb";
+if(read([['Door',2]]).join()!=="4,5,lb2") throw Error("stale unit");"#,
         cache_runtime(&plan, false, false, false, false),
         census.view_functions.take(),
         reads.join(",")
     ));
+}
+
+#[test]
+fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
+    for (read, input) in [
+        ("next.length", "?undefined:d0('')?.length"),
+        ("next.isEmpty()", "?undefined:d0('')?.length>0"),
+    ] {
+        let source = include_str!("../tests/fixtures/reply-visits.contract")
+            .replace(
+                "  state asked",
+                "  derive next = list.rows.map(id => id + 1)\n  state asked",
+            )
+            .replace(
+                "                button press=open",
+                &format!("                text `${{{read}}}`\n                button press=open"),
+            );
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            site.files
+                .values()
+                .any(|file| String::from_utf8_lossy(file).contains(input)),
+            "{read}"
+        );
+    }
 }

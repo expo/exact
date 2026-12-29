@@ -90,6 +90,8 @@ pub(crate) mod copies;
 mod incoming;
 #[cfg(feature = "player")]
 pub(super) mod playback;
+#[cfg(feature = "outside")]
+mod preview;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
 #[cfg(feature = "player")]
@@ -534,6 +536,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
     let _look = targets.look.watch(hwnd);
+    #[cfg(feature = "dialog-blur")]
+    let _effects = (!cfg!(feature = "uniform")
+        && exact_core_plan::backdrops::has_blur(app.program.app.plan()))
+    .then(|| appearance::EffectWatch::watch(hwnd, &targets.look));
     #[cfg(feature = "appearance")]
     let dpi = targets.look.dpi(hwnd);
     #[cfg(not(feature = "appearance"))]
@@ -825,7 +831,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             let outside = false;
             let output = pending.take();
             drop(pending);
-            match output.filter(|_| outside || foreground()) {
+            match output.and_then(|write| write.for_window(outside || foreground())) {
                 Some(copies::Output::Copy(text)) => {
                     let owner = windows::Win32::Foundation::HWND(hwnd);
                     let text = std::iter::once(text.as_str());
@@ -835,6 +841,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
                 #[cfg(feature = "outside")]
                 Some(copies::Output::Open(address)) => shell::browse(address),
+                #[cfg(feature = "outside")]
+                Some(copies::Output::Preview(launch)) => launch(),
                 None => (),
             }
             return 0;
@@ -868,6 +876,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(2);
         }
     };
+    #[cfg(feature = "dialog-blur")]
+    if hwnd == (*sender).hwnd {
+        if let Some(result) =
+            targets
+                .look
+                .blur
+                .message(message, wparam, lparam, appearance::read_effects, || {
+                    post(Input::EffectsChanged)
+                })
+        {
+            return result;
+        }
+    }
     #[cfg(feature = "appearance")]
     if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {
         post(Input::Tick);

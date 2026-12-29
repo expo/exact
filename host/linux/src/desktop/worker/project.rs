@@ -258,7 +258,7 @@ pub(super) fn project<const MOTION: bool>(
                         unread.get_or_insert(why);
                         None
                     }),
-                    veil: paint::veil(&host.view, node, palette),
+                    veil: paint::veil(&host.view, node, palette, |_| {}),
                     material: material(palette, &meta),
                     radius: scene
                         .row::<exact_scene::Paint>(node)
@@ -817,6 +817,8 @@ pub(super) fn project<const MOTION: bool>(
             rect,
             title,
             runs,
+            #[cfg(feature = "uniform")]
+            words: uniform::lines(scene, node),
             name,
             description: (meta.described_by.as_ref())
                 .map(|ids| describe(node, ids))

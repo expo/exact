@@ -21,6 +21,7 @@ pub struct LinkSelection {
     pub back_history: bool,
     pub live_routes: bool,
     pub dialog_owner: bool,
+    pub slot_owner: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -44,6 +45,7 @@ impl CapturedInputs {
             || exact_core_plan::snap_changes(plan)
             || exact_core_plan::presentation::has_swipe_toggles(plan)
             || super::sharing::uses_share(plan)
+            || exact_core_plan::show_file_required(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
             || ["Color", "Field", "Range", "Stepper", "Switch"]
@@ -65,9 +67,7 @@ impl CapturedInputs {
     pub fn emit_worlds(self, surfaces: bool, header: &mut String, swift: &mut String) {
         let prefix = self.prefix();
         if surfaces {
-            *header += &format!(
-                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"
-            );
+            *header += &super::surface_args_header(prefix);
             *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
         }
         *header += &format!(
@@ -217,10 +217,13 @@ impl CapturedInputs {
         if self.shown && links.motion && !links.worker {
             *swift += "@MainActor func pendingTapInputs(_ host: SessionView, _ raw: UnsafeMutableRawPointer) -> Int? { exact_session_pending_inputs(raw) }\n";
         }
-        super::measured::bind(header, swift, |kind, _| {
+        super::measured::bind(header, swift, |kind, name| {
             use super::measured::Measured::*;
             let (selected, (_, prefix)) = match kind {
-                Page => (controller, publisher),
+                Page => (
+                    controller || links.slot_owner && name == "update_owner",
+                    publisher,
+                ),
                 PageKeyboard => (navigation, publisher),
                 PageBars => (controller && links.native, publisher),
                 Window => (direct, publisher),
@@ -370,7 +373,11 @@ impl super::swift_hooks::SwiftHooks {
         let search_insets = self.search_field && self.padded_fields;
         let resize = self.resizable_split();
         sources.swift(
-            self.window_host && (self.owner.inspector || resize || self.hides_panes()),
+            self.window_host
+                && (self.owner.inspector
+                    || self.owner.split_sidebar
+                    || resize
+                    || self.hides_panes()),
             "panes/Inspector",
         );
         sources.swift(resize, "panes/SplitResize");
@@ -403,6 +410,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
+        sources.swift(
+            self.growing_textarea && self.font_lines,
+            "fonts/EditorLines",
+        );
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");

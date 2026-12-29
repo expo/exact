@@ -1010,6 +1010,13 @@ fn open_text_lengths_subscribe_only_when_a_body_unit_can_arrive() {
             required,
             "spacing {expression}"
         );
+        let offset = source.replace("line-height", "text-underline-offset");
+        let links = exact_core_link::emit_android(&contract::compile(&offset).unwrap()).unwrap();
+        assert_eq!(
+            links.contains("BODY_READERS"),
+            required,
+            "offset {expression}"
+        );
     }
 }
 

@@ -64,6 +64,9 @@ internal class ExitMotion {
     var sheet: ((SceneNode) -> ExactCanvasView?)? = null
     val running get() = leaving.isNotEmpty()
 
+    /** Whether an element that has gone still plays its exit, though the window may show no frames. */
+    fun plays(id: Int) = ValueAnimator.areAnimatorsEnabled() && leaving.any { it.id == id && show(it) }
+
     /** Take the pictures while the elements are still in the scene. */
     fun read(scene: SceneState, buf: ByteBuffer) {
         val count = buf.int
@@ -193,7 +196,7 @@ internal class ExitMotion {
         if (!at.resolve(view.scene, port, view.renderRootOverride, density, view::gestureTransform) || at.alpha <= 0f) return
         canvas.save()
         // From the content of the scroller back to the page, where the boxes of the fields are.
-        canvas.translate((port.scrollX * density).roundToInt().toFloat(), (view.scene.shownScrollY(port) * density).roundToInt().toFloat())
+        canvas.translate((view.scene.shownScrollX(port) * density).roundToInt().toFloat(), (view.scene.shownScrollY(port) * density).roundToInt().toFloat())
         canvas.scale(1f / at.scale, 1f / at.scaleY)
         canvas.translate(-(at.x * density).roundToInt().toFloat(), -(at.y * density).roundToInt().toFloat())
         view.primitives.grid.within(0f, 0f, whole = false) { drawOverFields(view, canvas, port.id, at.alpha) }
@@ -253,7 +256,7 @@ internal class ExitMotion {
             val place = left.place
             if (place != null && left.fields.isNotEmpty() && !scene.backdrops.recording) {
                 val node = scene.nodeById(parent)?.takeIf { it.isScrollable }
-                val (scrollX, scrollY) = (node?.scrollX ?: 0f) to (node?.let(scene::shownScrollY) ?: 0f)
+                val (scrollX, scrollY) = (node?.let(scene::shownScrollX) ?: 0f) to (node?.let(scene::shownScrollY) ?: 0f)
                 canvas.clipOutPath(left.fields.outline { px, py ->
                     val (ownX, ownY) = place.unshown(px, py)
                     (ownX + scrollX) * primitives.density to (ownY + scrollY) * primitives.density
@@ -374,7 +377,7 @@ private fun ExactCanvasView.onGridOf(node: SceneNode, overlay: Canvas? = null, d
                     val pastX = node.clipPastX * density
                     val pastY = node.clipPastY * density
                     overlay.clipRect(-pastX, -pastY, widthPx + pastX, heightPx + pastY)
-                    overlay.translate(-(node.scrollX * density).roundToInt().toFloat(),
+                    overlay.translate(-(scene.shownScrollX(node) * density).roundToInt().toFloat(),
                         -(scene.shownScrollY(node) * density).roundToInt().toFloat())
                 }
             }

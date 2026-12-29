@@ -23,7 +23,7 @@ mod symbols;
 pub(crate) mod uniform;
 mod version;
 pub(crate) mod widgets;
-pub use identity::{check_secret_owner, SECRET_OWNER};
+pub use identity::{app_package, check_secret_owner, SECRET_OWNER};
 pub(crate) use identity::{hybrid_package, normalize_package};
 
 use crate::build::linked_symbols;
@@ -876,7 +876,7 @@ fn verify_folder(
             match entry.symbol_kind.as_str() {
                 "operation" | "published-value" | "stream" => local_calls = true,
                 "view" => {
-                    local_views = true;
+                    local_views |= native_views::shows_views(&decoded_plan, &entry.package_id);
                     local_calls |= !entry.view_commands.is_empty();
                 }
                 _ => bail!("unsupported symbol in {MODULES}"),

@@ -97,9 +97,13 @@ pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
 pub(crate) const SHOW_ROWS: bool = HOST_TOOL || cfg!(exact_show_file);
 pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
-/// The feature serves the GTK window. It can be on in a tool that checks plans for every host.
-pub(crate) const fn motion_results(apple: bool, gtk: bool) -> bool {
-    cfg!(all(exact_motion_results, not(feature = "motion-results"))) || HOST_TOOL && (apple || gtk)
+/// The feature serves the GTK window. It can be on in a tool that checks plans for every host,
+/// and beside a native engine in one workspace build.
+pub(crate) const fn motion_results(apple: bool, gtk: bool, android: bool) -> bool {
+    cfg!(all(
+        exact_motion_results,
+        any(exact_native, not(feature = "motion-results"))
+    )) || HOST_TOOL && (apple || gtk || android)
 }
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
@@ -281,7 +285,7 @@ pub(crate) fn lookup_for(
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
         #[cfg(not(exact_core_product))]
-        "style.transform" if host != crate::AdmissionHost::Gtk => Some(Metadata),
+        "style.transform" if !apple && host != crate::AdmissionHost::Gtk => Some(Metadata),
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
@@ -315,7 +319,7 @@ pub(crate) fn lookup_for(
         // The text of a Mac app does not follow a size of the reader, so no limit is reached there.
         "style.max_text_size" if appkit => Some(Metadata),
         "style.max_text_size" if !uikit => None,
-        "style.text_decoration_color" if apple => None,
+        "style.text_underline_offset" if !canvas && host != crate::AdmissionHost::Portable => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]
@@ -338,6 +342,12 @@ pub(crate) fn lookup_for(
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        #[cfg(all(exact_view_timelines, any(not(exact_core_product), exact_native)))]
+        "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset"
+            if !uikit =>
+        {
+            None
+        }
         // AppKit, Android and GTK follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"

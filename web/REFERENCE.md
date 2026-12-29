@@ -202,6 +202,35 @@ The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
 
+### Preview through a reverse proxy
+
+By default, `exact dev web` prints and opens a `http://127.0.0.1:<port>/`
+address. If a reverse proxy serves the preview at another address, set
+`EXACT_DEV_PUBLIC_URL` to it and choose a fixed port for the proxy:
+
+```sh
+EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
+```
+
+The variable changes only the address that the command prints and opens. It
+takes an `http` or `https` URL. A blank value keeps the default, and the server
+refuses to start with any other value.
+
+Without `--lan`, the server still listens only on loopback. Run the proxy on
+the same computer and configure it for the server's request checks:
+
+- Send `Host: 127.0.0.1:8765`, with your port. The server answers 403 to a
+  public host name.
+- If a request has an `Origin` header, check it against the public origin, here
+  `https://preview.example.com`. Then send `Origin: http://127.0.0.1:8765`. The
+  server answers 403 to an `https` origin.
+- The server answers 403 when `Sec-Fetch-Site` is anything other than
+  `same-origin` or `none`, so opening the preview from a link on another site
+  fails if the proxy forwards that header. Type the address in the browser
+  instead.
+- Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
+  when to reload.
+
 ### Open without a connection
 
 Set `host.web.offline` in `app.json` for an app that people open where there is no signal:
@@ -241,6 +270,19 @@ maps each element to the source range of its declaration, including its
 children. A key starts with the route URL and `#`, followed by zero-based
 child indices from the route root. For example, `/#0` identifies the first
 child on the home page. Release builds omit this file.
+
+#### The compiled plan
+
+To inspect the plan that a site was made from, set `EXACT_EMIT_PLAN` to a file
+outside the output directory. The build writes the encoded plan there before it
+publishes the site, creates missing parent directories and replaces an earlier
+file. `exact_plan::Plan::decode` reads it. The published files and their hashes
+stay the same. `exact dev web` writes the file again at each rebuild. A check
+does not write it.
+
+```sh
+EXACT_EMIT_PLAN=target/app.plan exact --static-web build APP --out dist
+```
 
 #### Private TypeScript source maps
 

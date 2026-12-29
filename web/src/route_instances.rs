@@ -1,7 +1,6 @@
 //! Per-instance arm-local and framed-component state lowering for the static web route runtime.
 use crate::events::Template;
 use crate::plan::Plan;
-use crate::resource::sources;
 use exact_plan::RegionKind;
 use serde_json::json;
 
@@ -79,13 +78,22 @@ pub(crate) fn instances(
     if plan.facts.cold_region.is_some() {
         return Ok(view);
     }
-    let mut local_slots = plan.slots.iter().filter(|s| s.owner.is_some());
-    let delayed = local_slots.clone().any(|s| sources::delayed(plan, s));
+    let mut local_slots = plan
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.owner.is_some());
+    let mutations = plan.conditional_mutations();
+    let initializers = local_slots.clone().any(|(id, _)| plan.delayed_slot(id))
+        || plan.direct_local_defaults()
+            && reached
+                .iter()
+                .any(|&id| plan.slots[id as usize].owner.is_some() && !mutations.contains_key(&id));
     let snapshot = slots.snapshot(plan);
-    let mut runtime = kept::instances(plan, development, delayed, startup, slots);
+    let mut runtime = kept::instances(plan, development, initializers, startup, slots);
     let own = slots.keeps();
     let graph = plan.facts.binding_graph.get();
-    let observers = !plan.conditional_mutations().is_empty();
+    let observers = !mutations.is_empty();
     if graph {
         runtime = crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()));
         if observers {
@@ -120,14 +128,14 @@ pub(crate) fn instances(
         };
         runtime.patch("JSON.parse(key||'[]').slice(0,routeDepth[slot])", &prefix)?;
     }
-    if delayed {
+    if initializers {
         if own {
             runtime.patch("keptValue(slot,key)", "keptValue(slot,key,init)")?;
         }
         // Kept visits and early input replay refer to init by name. With only
         // delayed locals, the fallback is always null (sources::initial).
         let shared = own || plan.facts.adoption.get().is_some_and(|a| a.locals);
-        let (signature, value) = if shared || local_slots.any(|s| sources::constant(plan, s)) {
+        let (signature, value) = if shared || local_slots.any(|(id, _)| !plan.delayed_slot(id)) {
             (
                 "function routeLocal(slot,key,init){",
                 "{value:init?init():read()[slot]}",

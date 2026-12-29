@@ -489,6 +489,12 @@ fn launches(app: &Path, schema: &ModuleSchema, library: Option<&Library>) -> Res
     Ok(launches)
 }
 
+/// Whether Android can reach a view of this package. An app's own module needs no Kotlin for the
+/// views that the app shows only on other platforms.
+pub(crate) fn shows_views(plan: &exact_plan::Plan, id: &str) -> bool {
+    !local::app_owned(id) || plan.views.iter().any(|v| plan.str(v.package) == id)
+}
+
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     crate::world_table::check_world(app, plan)?;
@@ -715,7 +721,18 @@ pub(crate) fn stage_or_check(
             let mut plain = schema.clone();
             plain.slices.retain(|slice| slice.name != device::CORE);
             plain.operations.retain(|op| op.slice != device::CORE);
-            plain.streams.clear();
+            // Android only records exits of previous processes. The initial
+            // list is the final answer for the lifetime of this process.
+            for stream in plain.streams.drain(..).filter(|s| s.slice == device::EXITS) {
+                plain
+                    .operations
+                    .push(exact_module_schema::OperationDecl::reading(
+                        &stream.name,
+                        &stream.slice,
+                        stream.args,
+                        stream.item,
+                    ));
+            }
             if !plain.slices.is_empty() {
                 let slices: Vec<_> = plain.slices.iter().map(|s| s.name.as_str()).collect();
                 let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
@@ -1043,14 +1060,15 @@ pub(crate) fn stage_or_check(
             schema.package_id != bluetooth::PACKAGE_ID
                 || !bluetooth::LEGACY.contains(&name.as_str())
         }));
-        for view in &schema.views {
+        let shown = shows_views(plan, id);
+        for view in schema.views.iter().filter(|_| shown) {
             let tag = local::view_tag(id, &view.name);
             views.push_str(&format!(
                 "            \"{tag}\" to ExactNativeFactory.bind(m{idx}, \"{}\"),\n",
                 view.name
             ));
         }
-        if !schema.views.is_empty() {
+        if shown && !schema.views.is_empty() {
             providers.push_str(&format!(
                 "        private val m{idx} = lazy<ExactModule> {{ {pkg}.exactModule(context) }}\n"
             ));

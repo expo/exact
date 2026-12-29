@@ -233,6 +233,7 @@ pub(super) fn account_archive<'a>(
         button_hints: hooks.button_hints,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        route_motion: hooks.route_motion,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
         focus_pairs: hooks.focus_pairs,
@@ -247,6 +248,7 @@ pub(super) fn account_archive<'a>(
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
+        box_transforms: hooks.box_transforms,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -277,6 +279,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.route_motion
         || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
@@ -288,7 +291,7 @@ pub(super) fn command(
         || hooks.access_focus;
     // Native controls also carry typography, including the line height for system gaps.
     let supported = (!needs_native || flags.contains(&"exact_native"))
-        && (!(selected.system_spacing || selected.text_language)
+        && (!(selected.system_spacing || selected.text_language || selected.text_line_ink)
             || flags.contains(&"exact_typography"));
     reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
         "The iOS collection host needs the shown or inputs archive, but this plan selects {catalogue}/{piece}.");
@@ -332,6 +335,11 @@ pub(super) fn command(
         ),
         (hooks.popover_rect, "-popover-rect", "exact_popover_rect"),
         (
+            hooks.box_transforms,
+            "-box-transforms",
+            "exact_box_transforms",
+        ),
+        (
             hooks.background_layers,
             "-background-layers",
             "exact_background_layers",
@@ -342,6 +350,7 @@ pub(super) fn command(
         (hooks.button_hints, "-advisory", "exact_advisory"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.route_motion, "-route-motion", "exact_route_motion"),
         (
             hooks.accessibility_actions,
             "-access-actions",
@@ -364,7 +373,10 @@ pub(super) fn command(
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),
         (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
+        (selected.hover_look, "-hover-look", "exact_hover_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
+        (selected.image_fade, "-image-fade", "exact_image_fade"),
+        (selected.text_line_ink, "-line-ink", "exact_text_line_ink"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,
@@ -393,6 +405,11 @@ pub(super) fn command(
             "exact_shared_labels",
         ),
         (selected.list_pins, "-list-pins", "exact_list_pins"),
+        (
+            selected.update_refusals,
+            "-refusals",
+            "exact_update_refusals",
+        ),
         (selected.bundle_version, "-version", "exact_bundle_version"),
         (
             selected.list_selection,

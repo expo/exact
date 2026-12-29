@@ -990,19 +990,22 @@ pub fn check_all(
     check_with_sites(file, (mapped, true, true), None, style_attr, strings).0
 }
 
-/// Like [`check_all`], keeping components in `unexpanded_hint` (when present and non-route)
-/// unexpanded during frontend checking so warm dev rebuilds avoid redundant full AST expansion.
-pub fn check_all_with_unexpanded_hint<'a>(
+pub use closed::ClosedSelectionCache;
+
+/// Like [`check_all`], reusing a cached closed-component selection when every
+/// declaration, call site, and component signature matches, and falling back to
+/// fresh selection otherwise.
+pub fn check_all_with_closed_cache<'a>(
     file: &'a File,
     mapped: bool,
-    unexpanded_hint: Option<&std::collections::BTreeSet<String>>,
+    closed_cache: Option<&mut Option<ClosedSelectionCache>>,
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'a>, Vec<TypeError>> {
     check_with_sites(
         file,
         (mapped, true, true),
-        unexpanded_hint,
+        closed_cache,
         style_attr,
         strings,
     )
@@ -1046,7 +1049,7 @@ pub fn check_all_for_verification(
 fn check_with_sites<'a>(
     file: &'a File,
     (capture_sites, capture_callers, allow_unexpanded): (bool, bool, bool),
-    unexpanded_hint: Option<&std::collections::BTreeSet<String>>,
+    closed_cache: Option<&mut Option<ClosedSelectionCache>>,
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> (
@@ -1129,26 +1132,7 @@ fn check_with_sites<'a>(
     // checking (`LLP 1243.002` D4 / Wave 4), preventing O(2^D) slot blowup and O(U * |C|)
     // expansion cost before lowering.
     let unexpanded = if allow_unexpanded && sink.errors.is_empty() {
-        let mut set = closed::select_unexpanded(&called, &types);
-        if let Some(hint) = unexpanded_hint {
-            for (ci, c) in called.components.iter().enumerate().skip(1) {
-                if !hint.contains(&c.name) || types.shapes.route_components.contains(&c.name) {
-                    continue;
-                }
-                let Some(ct) = types.components.get(ci) else {
-                    continue;
-                };
-                let props_complete = ct.props.iter().all(|t| match t {
-                    Ty::Action(Some(params)) => params.iter().all(Ty::is_complete),
-                    Ty::Action(None) => false,
-                    other => other.is_complete(),
-                });
-                if props_complete && c.provides.is_empty() && c.injects.is_empty() {
-                    set.insert(c.name.clone());
-                }
-            }
-        }
-        set
+        closed::select_unexpanded_cached(&called, &types, closed_cache)
     } else {
         std::collections::BTreeSet::new()
     };

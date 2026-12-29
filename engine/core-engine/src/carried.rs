@@ -532,7 +532,19 @@ pub(super) fn transform_row(
         }
     }
     let [mut tx_pct, mut ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
+    #[cfg(exact_box_transforms)]
+    let list = paint.and_then(|p| {
+        p.matrix.or_else(|| {
+            p.animations
+                .iter()
+                .flat_map(|entries| entries.iter())
+                .any(|a| !a.transforms.is_empty())
+                .then_some([1., 0., 0., 1., 0., 0.])
+        })
+    });
     let pivot = paint.and_then(|p| p.scale_origin);
+    #[cfg(exact_box_transforms)]
+    let pivot = pivot.filter(|_| list.is_none());
     // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
     #[cfg(exact_android_canvas)]
     if let Some(pivot) = pivot {
@@ -570,13 +582,19 @@ pub(super) fn transform_row(
         .and_then(|p| p.rotation)
         .map(exact_core_plan::paint::Rotation::transform)
         .unwrap_or(exact_core_plan::paint::IDENTITY_ROTATION);
+    #[cfg(exact_box_transforms)]
+    let has_list = list.is_some();
+    #[cfg(not(exact_box_transforms))]
+    let has_list = false;
     if [tx, ty, tx_pct, ty_pct, tz, angle] == [0.0; 6]
         && [scale, scale_y] == [1.0; 2]
+        && !has_list
         && !policy.styled()
     {
         return None;
     }
-    Some(exact_scene::Transform::new(
+    #[cfg_attr(not(exact_box_transforms), allow(unused_mut))]
+    let mut row = exact_scene::Transform::new(
         node,
         tx,
         ty,
@@ -599,7 +617,14 @@ pub(super) fn transform_row(
         policy.layout,
         policy.rotate,
         policy.background,
-    ))
+    );
+    #[cfg(exact_box_transforms)]
+    if let Some(matrix) = list {
+        row.has_list = 1;
+        row.matrix = matrix;
+        [row.pivot_x, row.pivot_y] = paint.and_then(|p| p.scale_origin).unwrap_or_default().at;
+    }
+    Some(row)
 }
 
 /// Only non-default styles or hidden edges need a presenter (LLP 1172.002 E7).
@@ -683,19 +708,33 @@ pub(super) fn keyframe_anim_row(
     };
     let [enter, exit] = &paint.animations;
     let t = &paint.timeline;
-    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
-        .then(|| {
-            let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
-            WireTimeline {
-                source: t.source,
-                horizontal: t.horizontal,
-                drag: t.drag,
-                scope: t.scope.to_vec(),
-                consumer: t.consumer,
-                range,
-                percent_mask,
-            }
-        });
+    #[cfg(exact_view_timelines)]
+    let view = (t.view_name != 0).then(|| exact_scene::motion::WireViewSource {
+        name: t.view_name,
+        horizontal: t.view_horizontal,
+        inset: t.view_inset.0,
+        percent_mask: t.view_inset.1,
+    });
+    #[cfg(not(exact_view_timelines))]
+    let view: Option<exact_scene::motion::WireViewSource> = None;
+    let timeline = (view.is_some()
+        || t.source != 0
+        || !t.scope.is_empty()
+        || t.consumer != 0 && !enter.is_empty())
+    .then(|| {
+        let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
+        WireTimeline {
+            #[cfg(exact_view_timelines)]
+            view,
+            source: t.source,
+            horizontal: t.horizontal,
+            drag: t.drag,
+            scope: t.scope.to_vec(),
+            consumer: t.consumer,
+            range,
+            percent_mask,
+        }
+    });
     if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
     }
@@ -723,6 +762,14 @@ pub(super) fn keyframe_anim_row(
         slice
             .iter()
             .map(|e| WireAnim {
+                #[cfg(exact_box_transforms)]
+                transform_stops: e.transform_stops,
+                #[cfg(exact_box_transforms)]
+                transforms: e
+                    .samples(paint.transform_list)
+                    .iter()
+                    .map(|s| s.map(f32::from_bits))
+                    .collect(),
                 name: e.name.as_ref().into(),
                 duration_ms: f32::from_bits(e.duration_ms),
                 delay_ms: f32::from_bits(e.delay_ms),
