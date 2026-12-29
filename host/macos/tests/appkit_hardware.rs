@@ -538,7 +538,7 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, source.replace(right, wrong)).unwrap();
     }
-    if name == "TextExport" {
+    if matches!(name, "TextExport" | "ReaderSelection") {
         links = export::isolated_panel(&links, &root);
     }
     if name == "ListSheetReturn" {
@@ -702,6 +702,9 @@ private let macSendSplitWidth = ";
     }
     if selected.video_reports {
         compile.arg(ws.join("apple/video/VideoReports.swift"));
+    }
+    if selected.video_start {
+        compile.arg(ws.join("apple/video/VideoStart.swift"));
     }
     if selected.video {
         compile

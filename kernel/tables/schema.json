@@ -2129,7 +2129,8 @@
     {"id": 402, "name": "listRotor", "kind": "str", "_comment": "UIAccessibilityCustomRotor name for a matching row, empty for another row in the list."},
     {"id": 403, "name": "scrollerStyle", "kind": "str", "_comment": "LLP 1172.002 E7. AppKit scrollbar preference for a scroll view."},
     {"id": 404, "name": "confirmLeave", "kind": "bool", "_comment": "LLP 1212.001. The routed content root requests native Keep Editing and Discard actions before user navigation removes its visit."},
-    {"id": 405, "name": "visibilityPriority", "kind": "str"}
+    {"id": 405, "name": "visibilityPriority", "kind": "str"},
+    {"id": 407, "name": "videoStart", "kind": "str"}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {

@@ -129,6 +129,7 @@ impl PresentedApp {
         let mut selected = self.select_modules(config, release);
         if self.origin_envelope.is_some() {
             selected.origin = true;
+            selected.archive_plan.share_files = false;
             selected.archive_plan.ibex_carrier = false;
             selected.no_std = false;
             selected.styled_measure = true;
@@ -196,7 +197,7 @@ impl PresentedApp {
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.plan, &self.map)
             .map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
-        exact_apple_tool::build::stage_file_reads(&dir, &self.plan, &self.map, None)?;
+        exact_apple_tool::build::stage_file_reads(&dir, &self.plan, &self.map, Some("macos"))?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;

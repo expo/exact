@@ -67,7 +67,7 @@ fn a_host_without_page_visibility_refuses_it_by_name() {
         "{visible:?}"
     );
     assert!(
-        task.2.contains("a task in a component on a page") && task.1 == 23,
+        task.2.contains("a task in a component on a route screen") && task.1 == 23,
         "{task:?}"
     );
     assert!(saved.len() == 1 && saved[0].2 == visible.2, "{saved:?}");
@@ -228,7 +228,7 @@ fn a_route_can_run_a_task_in_its_visit_but_a_child_needs_state() {
     for errors in refusals(&always, "tvos") {
         assert!(errors
             .iter()
-            .any(|e| e.2.contains("a task in a component on a page")));
+            .any(|e| e.2.contains("a task in a component on a route screen")));
     }
 }
 
@@ -252,5 +252,12 @@ fn screen_task_remedies_name_the_missing_state_or_option() {
         let error = contract::compile(&source).unwrap_err();
         assert_eq!(error.id, "syntax-child-request-place");
         assert!(error.message.contains(remedy), "{error}");
+        // The web's own refusal gives the same remedy.
+        let web = refusals(&SCREEN.replace("when visitVisible()", "mount"), "web");
+        for said in [&error.message, &web[0][0].2] {
+            for step in ["Move the task and the state that it uses to the root component, `provide` them there", "with `inject` (`contract vocab task`)"] {
+                assert!(said.contains(step), "{said}");
+            }
+        }
     }
 }

@@ -522,11 +522,7 @@ pub(super) fn snap(
             0
         }
     };
-    // The scroller's direction says which side is the start (CSS Scroll Snap 1 §6.1).
-    let x_align = match axis(px, false) {
-        side @ (1 | 2) if rtl => 3 - side,
-        align => align,
-    };
+    let x_align = super::physical_snap_align(axis(px, false), rtl);
     let y_align = axis(py, true);
     if x_align != 0 || y_align != 0 {
         let [top, right, bottom, left] =

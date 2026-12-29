@@ -211,6 +211,9 @@ internal class UniformPage {
         }
     }
 
+    /** Whether the renderer draws the page. The host does where it cannot. */
+    val draws: Boolean get() = view != 0L
+
     /** Takes the scenes of a session, before it gives the first. The compiled shaders are kept in `cache`. */
     fun join(session: Long, cache: File) {
         val opened = UniformNative.open(File(cache, "uniform.pipelines").path)

@@ -297,6 +297,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.video_start, "exact_video_start"),
             (plan.playback.poster, "exact_video_poster"),
             (plan.playback.picture, "exact_video_picture"),
             (
@@ -397,6 +398,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_show_file"),
         (true, "exact_url_results"),
         (true, "exact_share_html"),
+        (true, "exact_share_files"),
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_forget"),
@@ -576,7 +578,6 @@ pub struct UIKitFeatures {
     pub(super) access_focus: bool,
     pub(super) pointer_titles: bool,
     pub(super) access_disabled: bool,
-    pub(super) list_strip: bool,
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
@@ -640,6 +641,7 @@ pub struct CoreArchivePlan {
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
     pub mac_swipes: bool,
     pub font_smoothing: bool,
+    pub list_strip: bool,
     pub list_pins: bool,
     pub list_selection: bool,
     pub selection_events: bool,
@@ -774,6 +776,8 @@ pub struct CoreArchivePlan {
     pub share_results: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A share whose list may contain an app path.
+    pub share_files: bool,
     /// A `share` that names the picture for the sheet.
     pub share_preview: bool,
     /// A reveal with `then=`.
@@ -949,6 +953,7 @@ impl CoreArchivePlan {
             && !self.app_modules
             && !self.clipboard_writer
             && !self.clipboard_html
+            && !self.share_files
             && !self.show_picker
             && self.event_streams.is_empty()
             && self.queries.is_none()
@@ -1052,7 +1057,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
-        (plan.uikit.list_strip, "exact_list_strip"),
+        (plan.list_strip, "exact_list_strip"),
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.pane_choice, "exact_pane_choice"),
@@ -1098,6 +1103,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         ),
         (plan.uikit.url_results, "exact_url_results"),
         (plan.share_html, "exact_share_html"),
+        (plan.share_files, "exact_share_files"),
         (plan.share_preview, "exact_share_preview"),
         (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
