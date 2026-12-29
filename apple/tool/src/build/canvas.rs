@@ -24,10 +24,12 @@ pub(super) struct Configuration {
     pub(super) widget_values: bool,
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
+    pub(super) update_script: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
     pub(super) app_secrets: bool,
+    pub(super) button_subtitles: bool,
     pub(super) button_hints: bool,
     pub(super) access_options: bool,
     pub(super) list_rotors: bool,
@@ -159,11 +161,13 @@ impl Configuration {
             activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
+            update_script: false,
             app_http: false,
             app_upload: false,
             app_download: false,
             app_secrets: false,
             live_queries: false,
+            button_subtitles: resident || exact_core_plan::button_subtitles(plan),
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
@@ -253,6 +257,13 @@ pub(super) fn prepare(
     let mut configuration = Configuration::for_host(plan, host);
     configuration.widget_values = widget_values;
     configuration.live_queries = queries.is_some();
+    configuration.update_script = matches!(
+        host,
+        Host::Standalone {
+            ibex_carrier: true,
+            ..
+        }
+    ) && app.join("delivery.json").is_file();
     let shim = Shim::write(app, out, host, selected.has_undrawn, queries)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);

@@ -105,6 +105,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "navigationPresentation" => Some(
             r#"On a route, how it opens: `"modal"`, `"fullscreen"` or `"popover"`; without it the route is pushed. On a `select`, `navigationPresentation="push"` opens the options on iOS as a page of the navigation stack the `select` is in, with the chosen one checked. Back closes the list without a `change`. The list is no route: it has no URL. Outside a stack and on the other targets the `select` is the usual pop-up menu."#,
         ),
+        "-exact-scroller-style" => Some(
+            r#"On macOS, `scroll -exact-scroller-style="overlay"` draws scrollbars over the document. Omit the attribute or use `"system"` to follow the system preference."#,
+        ),
         "-exact-scroll-clip-margin" => Some(
             r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. iOS, macOS, Android and the web support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
         ),

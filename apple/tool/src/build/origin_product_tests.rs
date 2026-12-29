@@ -74,15 +74,29 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 }
 
 #[test]
-fn local_origin_reads_markdown_runs_only_for_styled_labels() -> Result<()> {
+fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
     let out = tempfile::tempdir()?;
     let source = out.path().join("app.contract");
     let editor = include_str!("../../tests/origin/outbox.contract");
-    for (label, runs) in [
-        ("text n.body", false),
-        (r#"text n.body markup="markdown""#, true),
+    for (app, runs, subtitle) in [
+        (editor.to_string(), false, false),
+        (
+            editor.replace("text n.body", r#"text n.body markup="markdown""#),
+            true,
+            false,
+        ),
+        (
+            editor.replace(
+                r#"button "Add" press=add"#,
+                r#"button press=add flex-direction="column":
+        text "Add"
+        text draft"#,
+            ),
+            false,
+            true,
+        ),
     ] {
-        fs::write(&source, editor.replace("text n.body", label))?;
+        fs::write(&source, app)?;
         let app = contract::compile_path_collection_mapped(&source).unwrap();
         let archive = crate::selection::OriginArchive::for_envelope(&app.envelope)?;
         let (_, args) = origin_product::command(
@@ -92,18 +106,21 @@ fn local_origin_reads_markdown_runs_only_for_styled_labels() -> Result<()> {
             (false, archive, &Default::default()),
         )?;
         let directory = &args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1];
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_apple_markdown")),
-            runs
-        );
-        assert_eq!(
-            Path::new(directory)
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .contains("-markdown"),
-            runs
-        );
+        for (flag, suffix, enabled) in [
+            ("exact_apple_markdown", "-markdown", runs),
+            ("exact_button_subtitles", "-subtitles", subtitle),
+        ] {
+            assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
+            assert_eq!(
+                Path::new(directory)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .contains(suffix),
+                enabled,
+                "{directory}"
+            );
+        }
     }
     Ok(())
 }
@@ -203,6 +220,7 @@ fn origin_archive_matches_the_swift_readers() {
             scroll_clip: false,
             scroll_zoom: false,
             inset_clip: false,
+            button_subtitles: false,
             text_size_limit: false,
             conditional_pan: false,
             slider_limits: false,

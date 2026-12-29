@@ -557,11 +557,11 @@ fn check_report(
             }
             Ok(Collection(coll)) => {
                 account = coll.plan.account_partition().is_some();
-                let admission = match host {
+                let admission: Result<(), exact_linux_api::Refusals> = match host {
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
-                    "macos" => exact_macos::admit::admit_collection(&coll),
+                    "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan),
+                    "android" => contract::check_android_collection(&coll.plan).map_err(Into::into),
                     _ => Ok(()),
                 };
                 match admission {
@@ -578,12 +578,14 @@ fn check_report(
                             if (host == "linux"
                                 && admit::linux_findings(&ctx, &message, &mut findings))
                                 || (host == "macos"
-                                    && calculations(&ctx, &mut findings).as_ref() == Some(&message))
+                                    && calculations(&ctx, &mut findings).as_deref()
+                                        == Some(&*message))
                             {
                                 return None;
                             }
                         }
-                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        let mut finding =
+                            Diagnostic::new(ids::CHECK_FINDING, String::from(message));
                         finding.range =
                             exact_apple_tool::build::collection_declaration_range(&coll.map);
                         target_findings.push(finding);
@@ -1070,6 +1072,7 @@ fn check_report(
                     }
                     Err(message) => {
                         if !admit::linux_findings(&ctx, &message, &mut findings) {
+                            let message = String::from(message);
                             findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                         }
                     }

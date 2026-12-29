@@ -243,12 +243,7 @@ impl Selected {
             || native_views::local::has_views(plan)
     }
 
-    pub(super) fn select_app_providers(
-        &mut self,
-        plan: &exact_plan::Plan,
-        manifest: &serde_json::Value,
-        standalone: bool,
-    ) -> std::result::Result<(), String> {
+    pub(super) fn select_vector_features(&mut self, plan: &exact_plan::Plan) {
         use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
         for node in plan.nodes.iter() {
             match exact_schema::NodeType::from_wire(node.node_type) {
@@ -259,6 +254,15 @@ impl Selected {
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn select_app_providers(
+        &mut self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        standalone: bool,
+    ) -> std::result::Result<(), String> {
+        self.select_vector_features(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);

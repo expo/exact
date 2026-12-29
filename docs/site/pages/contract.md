@@ -1024,6 +1024,29 @@ component App:
 
 The answer `{"error":"taken","by":"Ada"}` shows "Ada has it." and `{}` shows "It is yours." Such a refusal counts as a success: `failed(claimed)` is false, and a mutation's `then` runs. If you cannot change the server, a mutation in a standalone iOS or macOS app can [read the status and the whole body in `app.ts`](typescript.md#what-a-function-can-use).
 
+A resource can also ask with a `POST`, for a question that is too long for an address:
+
+```contract
+source preview(excerpt: string) -> string:
+  url "https://api.example.com/preview"
+  method "POST"
+  body json
+  readonly
+
+component App:
+  state draft = ""
+  resource shown = preview(draft) when draft != ""
+  view:
+    column:
+      textarea bind=draft aria-label="Excerpt" placeholder="Paste an excerpt"
+      if current(shown):
+        text shown
+      elif failed(shown):
+        text "Could not load the preview." role="status"
+```
+
+A resource sends its request whenever the view needs the answer, so use one only for a `POST` that asks for no change, and send every other one from an action. `readonly` in the source says so, and [`keep`](#show-rows-without-a-connection) requires it.
+
 ### Keep what loaded when a request fails
 
 A failed request leaves the last answer in `name`. Show it while `current(name)` is true and put the failure beside it, as `Reader` does. `match` draws one case at a time, so `Pending` and `Failed(e)` replace an answer that is already on the screen.

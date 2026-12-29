@@ -474,9 +474,9 @@ fn a_pinch_is_refused_with_what_windows_has() {
 }
 
 #[test]
-fn local_size_classes_are_refused_with_window_breakpoints() {
+fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -487,6 +487,8 @@ component App
     for name in [
         "horizontalSizeClass",
         "verticalSizeClass",
+        "tabAccessoryEnvironment",
+        "both placements",
         "exactViewport()",
     ] {
         assert!(why.contains(name), "{why}");
@@ -1212,51 +1214,38 @@ fn seeded_the_app_must_start_on_a_page_it_has() {
 }
 
 #[test]
-fn seeded_a_post_that_loads_a_page_is_refused() {
-    let source = |use_it: &str| {
-        plan(&format!(
-            r#"source search(tag: string) -> string:
-  url "https://example.com/search"
-  method "POST"
-  body json
-
-component App:
-{use_it}
-"#
-        ))
-    };
+fn seeded_only_a_get_or_a_post_loads_a_page() {
     let app = App {
         id: "com.example.search".into(),
         start: "/".into(),
         ..App::default()
     };
-    let read = source("  resource found = search(\"a\")\n  view:\n    text found");
-    let refusals = admit(&read, &app).unwrap_err();
-    assert!(refusals[0].message.contains("send"), "{refusals:?}");
-    // The carrier sends only a GraphQL document that reads.
-    let query = |argument: &str, body: &str| {
-        let app_reads = format!("  state typed = \"{{ me }}\"\n  state on = true\n  resource found = search({argument})\n  view:\n    text found");
-        let text = format!("source search(query: string) -> string:\n  url \"https://example.com/search\"\n  method \"POST\"\n{body}\ncomponent App:\n{app_reads}\n");
-        admit(&plan(&text), &app).is_ok()
+    let source = |lines: &str, body: &str| {
+        plan(&format!(
+            "source search(query: string) -> string:\n  url \"https://example.com/search\"\n{lines}\ncomponent App:\n{body}\n"
+        ))
     };
-    let json = "  body json\n";
-    for argument in [
-        "\"query { me }\"",
-        "(on ? \"query { me }\" : \"query { you }\")",
+    let read =
+        "  state typed = \"cats\"\n  resource found = search(typed)\n  view:\n    text found";
+    for lines in [
+        "  method \"POST\"\n  body json\n  readonly\n",
+        "  method \"POST\"\n  body json\n",
+        "  method \"POST\"\n",
     ] {
-        assert!(query(argument, json), "{argument}");
+        assert_eq!(
+            admit(&source(lines, read), &app).unwrap(),
+            Runner::Standard,
+            "{lines}"
+        );
     }
-    assert!(!query("\"query { me }\"", ""));
-    for argument in [
-        "\"cats\"",
-        "\"mutation { like }\"",
-        "typed",
-        "(on ? \"query { me }\" : \"mutation { like }\")",
-    ] {
-        assert!(!query(argument, json), "{argument}");
-    }
-    let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");
-    assert_eq!(admit(&write, &app).unwrap(), Runner::Standard);
+    let patch = "  method \"PATCH\"\n  body json\n";
+    let refusals = admit(&source(patch, read), &app).unwrap_err();
+    assert!(refusals[0].message.contains("action"), "{refusals:?}");
+    let write = "  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"";
+    assert_eq!(
+        admit(&source(patch, write), &app).unwrap(),
+        Runner::Standard
+    );
 }
 
 /// A popover that is not a menu of the notification area would never open.

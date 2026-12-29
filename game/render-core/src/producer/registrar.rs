@@ -1,7 +1,7 @@
 //! Producer registration: what a capability declares once when added to a renderer.
 
 use super::{Array, GeometryId, Pipeline, PipelineId, Registered, Role};
-use crate::gpu::{Gpu, Image};
+use crate::gpu::Image;
 use crate::pixel::{install_pixel, PixelConfig, UniformWrite};
 use crate::records::Geometry;
 use exact_game_core::math::Pose;
@@ -145,9 +145,32 @@ impl Registrar<'_> {
         self.registered.textures.push(Image {
             binding,
             size,
-            rgba,
+            pixels: rgba,
             levels: 1,
-            make: Gpu::immutable::<false>,
+            make: |gpu, w, image| gpu.immutable::<false>(w, image, Format::Rgba8Unorm),
+        });
+    }
+
+    /// An immutable `R8Unorm` texture. Supply one byte per texel in tightly packed
+    /// rows, top first. Sample the red channel of a `texture_2d<f32>` with
+    /// `textureSample(mask, mask_sampler, uv).r` to get a value in [0, 1].
+    /// The renderer retains the bytes and uploads them once per device generation.
+    ///
+    /// # Panics
+    /// If either side is zero, the byte count differs from width × height,
+    /// or the image exceeds the frame's 32-bit byte range.
+    pub fn r8_texture(&mut self, binding: u32, size: [u32; 2], pixels: Vec<u8>) {
+        let [width, height] = size;
+        let expected = width.checked_mul(height).map(|n| n as usize);
+        if size.contains(&0) || expected != Some(pixels.len()) {
+            crate::refusal::r8_texture(binding, width, height, pixels.len());
+        }
+        self.registered.textures.push(Image {
+            binding,
+            size,
+            pixels,
+            levels: 1,
+            make: |gpu, w, image| gpu.immutable::<false>(w, image, Format::R8Unorm),
         });
     }
 
@@ -190,9 +213,9 @@ impl Registrar<'_> {
         self.registered.textures.push(Image {
             binding,
             size,
-            rgba,
+            pixels: rgba,
             levels: count,
-            make: Gpu::immutable::<true>,
+            make: |gpu, w, image| gpu.immutable::<true>(w, image, Format::Rgba8Unorm),
         });
     }
 
