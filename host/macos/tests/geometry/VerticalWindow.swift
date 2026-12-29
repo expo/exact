@@ -13,6 +13,11 @@ extension ExactMacAppDelegate {
       while preview()?.label?.font.pointSize != size && Date() < deadline {
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
+      let runs = host.views[id("runs")!] as! SceneTextView
+      precondition(runs.label!.runs.joined != nil && MacParagraph.reader(runs) == nil)
+      runs.updateLayer()
+      precondition(runs.layer!.contents != nil)
+      precondition(host.views[id("empty")!]!.bounds.size == .zero)
       let view = preview()!
       let label = view.label!
       precondition(label.font.pointSize == size)

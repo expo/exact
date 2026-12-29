@@ -4,12 +4,14 @@ func checkColumns() {
   let worker = WorkerCoreTextMeasurer()
   let sample = "「今日は、ABCを読む。」🍵2026年（株）ー…—"
   for (text, size, pitch, length) in [
+    ("ABC DE", 20, 24, 0), ("日。月", 20, 24, 0),
     (sample, 20, 24, 130), (sample, 17, 0, 130), (sample, 34, 0, 130),
     (sample, 20, 24, Int.max), ("", 20, 24, 130), ("日\n本", 20, 24, 130),
   ] {
     let font = NSFont.systemFont(ofSize: CGFloat(size))
     let attr = NSAttributedString(string: text, attributes: [.font: font])
     let layout = VerticalText(attr, font, pitch == 0 ? nil : CGFloat(pitch), 0, CGFloat(length))
+    let offer: Float = length == 0 ? -0.0 : Float(length)
     var run = ExactSceneMeasureRun()
     run.style.size = Float(size)
     run.style.line_height_set = pitch == 0 ? 0 : 1
@@ -20,19 +22,27 @@ func checkColumns() {
     p.whitespace = 3
     p.direction = 4
     var m = ExactSceneMetrics()
-    measureStyledTextMac(&run, 1, &p, Array(text.utf8) + [0], text.utf8.count, Float(length), &m)
+    measureStyledTextMac(&run, 1, &p, Array(text.utf8) + [0], text.utf8.count, offer, &m)
     let answer = (Array(text.utf8) + [0]).withUnsafeBufferPointer { bytes in
       withUnsafePointer(to: &run) { ptr in
         let runs = UnsafeBufferPointer(start: ptr, count: 1)
         var horizontal = p
         horizontal.direction = 0
-        _ = worker.measure(runs, horizontal, bytes, Float(length))
-        return worker.measure(runs, p, bytes, Float(length))
+        _ = worker.measure(runs, horizontal, bytes, offer)
+        return worker.measure(runs, p, bytes, offer)
       }
     }
     precondition(
       answer.height == m.height && answer.width == m.width && answer.baseline == m.baseline)
-    precondition(m.height == Float(layout.extent) && m.baseline == Float(layout.pitch / 2))
+    if length == 0 {
+      let piece = attr.attributedSubstring(
+        from: NSRange(location: 0, length: text == "ABC DE" ? 3 : 2))
+      let expected = VerticalText(piece, font, 24, 0, .infinity)
+      precondition(m.width == layoutAdvance(expected.advance) && m.height == 48)
+      continue
+    }
+    precondition(m.height == Float(layout.extent))
+    precondition(m.baseline == (text.isEmpty ? 0 : Float(layout.pitch / 2)))
     if size == 17 { precondition(m.height == 84) }
     if size == 34 { precondition(m.height == 328) }
     if text.isEmpty { precondition(m.height == 0) }

@@ -86,6 +86,63 @@ pub(crate) fn all_stops(
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
+fn vertical_conflicts(plan: &Plan, style: StyleId) -> BTreeSet<AdmissionSite> {
+    use exact_plan::NodesId;
+
+    let mut sites = BTreeSet::new();
+    if !plan
+        .bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::WritingMode))
+    {
+        return sites;
+    }
+    let mut cache = Default::default();
+    let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut cache);
+    let mode = |id| {
+        plan.node(id).bindings.iter().find(|&key| {
+            let b = plan.binding(key);
+            b.is_style(StyleId::WritingMode)
+                && b.direct_text(plan).is_none_or(|word| word == "vertical-rl")
+        })
+    };
+    let applies = |id| {
+        plan.node(id).bindings.iter().any(|key| {
+            let b = plan.binding(key);
+            b.is_style(style) && b.direct_text(plan) != Some("none")
+        })
+    };
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let id = NodesId(i as u32);
+        if let Some(key) = mode(id) {
+            let boundary = |at, _, _| {
+                style == StyleId::UserSelect
+                    && plan
+                        .node(at)
+                        .bindings
+                        .iter()
+                        .any(|k| plan.binding(k).is_style(style))
+            };
+            if mounts
+                .ancestors_until(Some(id), None, None, boundary)
+                .into_iter()
+                .any(applies)
+            {
+                sites.insert(AdmissionSite::Binding(key));
+            }
+        } else if node.node_type == NodeType::Text as u8 && applies(id) {
+            sites.extend(
+                mounts
+                    .ancestors(&node)
+                    .into_iter()
+                    .filter_map(mode)
+                    .map(AdmissionSite::Binding),
+            );
+        }
+    }
+    sites
+}
+
 /// Check AppKit presenters against the plan. A refused motion still needs native
 /// hints during link inspection so the same binding gets only one diagnostic.
 pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<PresenterRefusal>, bool) {
@@ -122,25 +179,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         (StyleId::UserSelect, "user-select"),
         (StyleId::TextDecorationLine, "text-decoration"),
     ] {
-        let sites = plan
-            .nodes
-            .iter()
-            .filter(|node| {
-                node.bindings.iter().any(|id| {
-                    let mode = plan.binding(id);
-                    mode.is_style(StyleId::WritingMode)
-                        && mode
-                            .direct_text(plan)
-                            .is_none_or(|word| word == "vertical-rl")
-                })
-            })
-            .flat_map(|node| node.bindings.iter())
-            .filter_map(|id| {
-                let binding = plan.binding(id);
-                (binding.is_style(style) && binding.direct_text(plan) != Some("none"))
-                    .then_some(AdmissionSite::Binding(id))
-            })
-            .collect();
+        let sites = vertical_conflicts(plan, style);
         report(
             sites,
             &format!("style.{}", style.name()),

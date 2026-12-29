@@ -647,7 +647,7 @@ When visibility changes, update the timer even if its deadline stays the same.
 
 For `writing-mode="vertical-rl"`, AppKit uses the same Core Text lines for measurement and drawing. The column length is the physical height. Each line turns clockwise with its origin at the column centre. The first baseline sits half a line height from the right edge. Use the paragraph font's normal height when the author omits `line-height`. The ink bounds of a line vary with its mixture of scripts and cannot set the distance to the next column.
 
-Use the first scalar of each grapheme cluster to look up [Unicode vertical orientation](https://www.unicode.org/reports/tr50/). Request vertical forms for U, Tu and Tr. Centre R runs by lowering the baseline by half the difference between ascent and descent. At 20 points on 24 with a height of 130, the mixed sample in `host/macos/tests/VerticalText.swift` measures four columns or 96 points. Keep one text view and its accessibility role for the whole paragraph.
+Use the first scalar of each grapheme cluster to look up [Unicode vertical orientation](https://www.unicode.org/reports/tr50/). Request vertical forms for U, Tu and Tr. Centre R runs by lowering the baseline by half the difference between ascent and descent. At 20 points on 24 with a height of 130, the mixed sample in `apple/tests/swift/VerticalLines.swift` measures four columns or 96 points. Keep one text view and its accessibility role for the whole paragraph.
 
 #### Selectable paragraphs
 

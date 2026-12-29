@@ -307,6 +307,36 @@ fn writing_mode_on_mac_refuses_selection_and_decoration() {
 }
 
 #[test]
+fn writing_mode_checks_ancestors_and_runs_on_mac() {
+    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
+        let attr = format!(r#"{name}="{value}""#);
+        for (parent, child) in [(&*attr, ""), ("", &*attr), ("", "")] {
+            let source = format!(
+                r#"component Preview:
+  view:
+    article {parent}:
+      text writing-mode="vertical-rl":
+        text "今日"
+        strong "ABC" {child}
+"#
+            );
+            let (out, _) = run("exact check macos", &[("app.contract", source.as_bytes())]);
+            if parent.is_empty() && child.is_empty() {
+                assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            } else {
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|d| d.message.contains(name) && d.range.as_ref().unwrap().line == 4),
+                    "{source} {:?}",
+                    out.findings
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn writing_mode_preview_names_the_property_and_repair() {
     let source = b"component App:\n  view:\n    text \"A\" writing-mode=\"horizontal-tb\"\n";
     let (out, _) = run("exact check --strict", &[("app.contract", source)]);

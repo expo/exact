@@ -80,6 +80,11 @@ fn vertical_preview_remeasures_its_columns() {
   view:
     column:
       text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" align-self="flex-start" font-size=(large ? 34 : 17) line-height="40px" testId="preview"
+      article:
+        text writing-mode="vertical-rl" height=130 testId="runs":
+          text "今日"
+          strong "ABC"
+      text "" writing-mode="vertical-rl" align-self="flex-start" testId="empty"
       button press=enlarge testId="size":
         text "Font size"
 "#).unwrap();

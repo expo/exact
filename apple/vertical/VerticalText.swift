@@ -5,12 +5,13 @@ import Foundation
 /// occupies the rightmost column when the context turns clockwise.
 struct VerticalText {
   let lines: [CTLine]
+  private let minimum: Float?
   let pitch: CGFloat
   let gap: CGFloat
 
   init(
     _ source: NSAttributedString, _ font: CTFont, _ height: CGFloat?, _ gap: CGFloat,
-    _ length: CGFloat
+    _ length: CGFloat, wrap: UInt32 = 0
   ) {
     pitch = height ?? ceil(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
     self.gap = gap
@@ -31,11 +32,16 @@ struct VerticalText {
       }
       start += count
     }
+    var breaks: CFStringTokenizer?
+    minimum =
+      length == 0 && length.sign == .minus
+      ? fittingWidth(-0.0, text, wrap, &breaks) : nil
+    let limit = minimum.map { CGFloat($0) } ?? min(length, 1e12)
     let setter = CTTypesetterCreateWithAttributedString(text)
     var result: [CTLine] = []
     start = 0
     while start < text.length {
-      var count = CTTypesetterSuggestLineBreak(setter, start, min(length, 1e12))
+      var count = CTTypesetterSuggestLineBreak(setter, start, limit)
       if count == 0 {
         count = (source.string as NSString).rangeOfComposedCharacterSequence(at: start).length
       }
@@ -47,7 +53,8 @@ struct VerticalText {
 
   var extent: CGFloat { CGFloat(lines.count) * pitch + CGFloat(max(0, lines.count - 1)) * gap }
   var advance: CGFloat {
-    lines.reduce(0) { max($0, CTLineGetTypographicBounds($1, nil, nil, nil)) }
+    if let minimum { return CGFloat(minimum) }
+    return lines.reduce(0) { max($0, CTLineGetTypographicBounds($1, nil, nil, nil)) }
   }
 
   func draw(_ ctx: CGContext, in rect: CGRect, flush: CGFloat) {
