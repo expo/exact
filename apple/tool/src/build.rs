@@ -538,10 +538,12 @@ fn build_at(
         );
         let wordmark = flags.nav_chrome && images && (reloadable || header_controls.wordmark);
         sources.swift(wordmark, "title/Wordmark");
-        let title_group = flags.nav_chrome && (reloadable || header_controls.title_group);
-        sources.swift(title_group, "title/TitleGroup");
-        let title_view =
-            title_group || wordmark || own.config.title_segments || own.config.uikit.leading_titles;
+        own.config.title_group = flags.nav_chrome && (reloadable || header_controls.title_group);
+        sources.swift(own.config.title_group, "title/TitleGroup");
+        let title_view = own.config.title_group
+            || wordmark
+            || own.config.title_segments
+            || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;

@@ -108,6 +108,10 @@ impl Linked {
         self.links = fs::read_to_string(self.out.path().join("Links.swift"))?;
         let files = sources.iter().filter_map(|p| p.strip_prefix(root()).ok());
         self.names = files.map(|p| p.display().to_string()).collect();
+        assert_eq!(
+            own.config.title_group,
+            self.names.contains("apple/title/TitleGroup.swift")
+        );
         let elsewhere = [
             (flags.field_change, "FIELD_CHANGE"),
             (own.config.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
@@ -664,11 +668,34 @@ fn only_motion_actions_override_vector_timing_after_creation() {
 fn title_buttons_link_only_for_a_group_with_an_inline_heading() {
     let app = tempfile::tempdir().unwrap();
     let source = app.path().join("app.contract");
-    for (role, heading, selected) in [
-        (r#"role="group""#, "h2", true),
-        ("", "h2", false),
-        (r#"role="group""#, "h1", false),
+    let group = r#"role="group""#;
+    for (role, heading, action, selected) in [
+        (group, "h2", "press=next", true),
+        ("", "h2", "press=next", false),
+        (group, "h1", "press=next", false),
+        (group, "h3", "press=next", false),
+        (group, r#"text date role="heading""#, "press=next", true),
+        (
+            group,
+            r#"text date role=(date == "Today" ? "heading" : "status")"#,
+            "press=next",
+            false,
+        ),
+        (group, "h2", r#"popovertarget="more""#, false),
+        (group, "h2", r#"press=next contextPopover="more""#, false),
     ] {
+        let heading = if heading.starts_with('h') {
+            format!("{heading} date")
+        } else {
+            heading.into()
+        };
+        let menu = if action.contains("more") {
+            r#"          column id="more" popover="auto" role="menu":
+            button "Later" press=next popovertarget="more" popovertargetaction="hide"
+"#
+        } else {
+            ""
+        };
         fs::write(
             &source,
             format!(
@@ -684,9 +711,9 @@ component App:
         column navigationKey=`${{e.id}}`:
           header:
             row {role}:
-              {heading} date
-              button "Next" press=next
-"#
+              {heading}
+              button "Next" {action}
+{menu}"#
             ),
         )
         .unwrap();
@@ -699,7 +726,8 @@ component App:
         .unwrap();
         assert_eq!(
             linked.names.contains("apple/title/TitleGroup.swift"),
-            selected
+            selected,
+            "{role} {heading} {action}"
         );
         if selected {
             assert!(linked.names.contains("apple/title/TitleView.swift"));

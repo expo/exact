@@ -103,17 +103,11 @@ fn node_in_subtree(
 
 struct RouteTree<'a>(&'a BTreeMap<u32, NavNode>, Option<&'a str>);
 impl Tree for RouteTree<'_> {
+    const TITLE_GROUPS: bool = crate::bar::TITLE_GROUPS;
     type Node = u32;
     fn facts(&self, id: u32) -> u32 {
         let node = &self.0[&id];
-        let facts = if cfg!(any(not(exact_core_product), target_os = "ios"))
-            && !cfg!(any(exact_host_appkit, exact_android_canvas))
-        {
-            node.props.facts
-        } else {
-            node.props.facts & !fact::GROUP
-        };
-        facts
+        node.props.facts
             | if self.1.is_some() && self.1 == node.props.name.as_deref() {
                 fact::BACK
             } else {
@@ -563,15 +557,20 @@ impl Navigation {
                     }
                     let title = shape
                         .title_group
-                        .map(|group| self.nodes[&group].children.as_slice())
-                        .unwrap_or_default();
+                        .filter(|_| crate::bar::TITLE_GROUPS)
+                        .map(|group| (self.nodes[&group].children.as_slice(), TITLE_BUTTON));
                     for (ids, flags) in [
                         (shape.leading.as_slice(), 0),
                         (shape.trailing.as_slice(), 1),
-                        (title, TITLE_BUTTON),
-                    ] {
+                    ]
+                    .into_iter()
+                    .chain(title)
+                    {
                         for (ordinal, &id) in ids.iter().enumerate() {
-                            if flags == TITLE_BUTTON && !shape.items.contains(&id) {
+                            if crate::bar::TITLE_GROUPS
+                                && flags == TITLE_BUTTON
+                                && !shape.items.contains(&id)
+                            {
                                 continue;
                             }
                             if let Some((mut item, spec)) =

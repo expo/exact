@@ -808,17 +808,17 @@ fn a_header_places_a_select_but_keeps_groups_in_the_page() {
 
 #[test]
 fn title_buttons_need_an_inline_heading() {
-    for level in [1, 2, 3] {
+    for level in ["aria-level=1", "aria-level=2", "aria-level=3", ""] {
         let app = route(&format!(
             r#"  row role="group" align-items="center"
     button "Previous" press=go
-    text "Today" role="heading" aria-level={level}
+    text "Today" role="heading" {level}
     button "Next" press=go"#
         ));
         let warnings = crate::warnings::warned(&app);
         assert_eq!(
             warnings.iter().any(|(id, _)| id == "lower-header-unplaced"),
-            level != 2,
+            !matches!(level, "" | "aria-level=2"),
             "{warnings:?}"
         );
     }

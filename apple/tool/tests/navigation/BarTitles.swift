@@ -669,6 +669,7 @@ extension ChromeBarItemsMain {
         node: id, route: 20, header: 21, ordinal: 0, flags: 1 << 26)
       snap.store.texts[UInt64(SceneTable.chromeitem.rawValue) << 32 | UInt64(id)] = spec
     }
+    snap.chromes[20]?.title_weight = 700
     snap.store.texts[key] = "Today"
     session.applyNavigationChrome(changed: true, coverage: [])
     guard let view = item.titleView, view.subviews.count == 3,
@@ -679,6 +680,38 @@ extension ChromeBarItemsMain {
       item.leftBarButtonItems == left && item.rightBarButtonItems == right, "title buttons escaped")
     check(
       prev.currentImage != nil && next.accessibilityLabel == "Next", "lost title symbol or name")
+    let page = session.controllers[2]!
+    let paper = page.view.backgroundColor
+    if #available(iOS 26, *) {
+      page.view.backgroundColor = .black
+      session.refreshBarGround(page, 20)
+      let ink = item.standardAppearance?.titleTextAttributes[.foregroundColor] as? UIColor
+      check(ink != nil && label.textColor == ink, "title group missed bar ink")
+      page.view.backgroundColor = paper
+      session.refreshBarGround(page, 20)
+    }
+    session.entryByNode[20] = snap.entries[1]
+    session.updateChromeBarItemTestIdentifier(61, "yesterday")
+    session.entryByNode[20] = nil
+    check(prev.accessibilityIdentifier == "yesterday", "stale title button identifier")
+    check(
+      label.font == item.standardAppearance?.titleTextAttributes[.font] as? UIFont,
+      "title group lost heading weight")
+    if #available(iOS 17, *) {
+      session.traitOverrides.preferredContentSizeCategory = .extraExtraLarge
+      session.updateTraitsIfNeeded()
+      session.refreshChromeTitles(nil)
+      check(
+        label.font == item.standardAppearance?.titleTextAttributes[.font] as? UIFont,
+        "title group missed text size")
+      session.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+      session.updateTraitsIfNeeded()
+      session.refreshChromeTitles(nil)
+    }
+    let nav = session.navigation[1]!
+    nav.pushViewController(UIViewController(), animated: false)
+    nav.popViewController(animated: false)
+    check(item.titleView === view && item.title == "Today", "lost title after Back")
     // A navigation item without a window has no bar to constrain its title.
     let slot = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 44))
     slot.addSubview(view)
@@ -714,10 +747,13 @@ extension ChromeBarItemsMain {
       }
     }
     check(session.pressed.map(\.0) == [61, 63], "title press lost")
-    let nav = session.navigation[1]!
-    nav.pushViewController(UIViewController(), animated: false)
-    nav.popViewController(animated: false)
-    check(item.titleView === view && item.title == "Wednesday, May 12", "lost title after Back")
+    session.arrangementOwner = page
+    syncArrangementTitle(session, page, 20)
+    check(item.titleView == nil, "title group displaced the arrangement")
+    session.arrangementOwner = nil
+    syncArrangementTitle(session, page, 20)
+    check(item.titleView?.subviews.count == 3, "title group did not return")
+    snap.chromes[20]?.title_weight = 0
     snap.kids[21] = kids
     snap.kids[64] = nil
     snap.groups.remove(64)

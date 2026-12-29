@@ -92,12 +92,32 @@ pub mod fact {
         pub press: bool,
         /// Whether the node opens a popover or modal dialog.
         pub opens: bool,
+        /// A hold menu needs an ordinary bar item.
+        pub context_menu: bool,
         /// Navigation root's `navigationBack` id, if any.
         pub back: Option<&'a str>,
     }
 
+    impl BarAttrs<'_> {
+        /// Only ordinary buttons can move into a title view.
+        pub fn title_button(&self) -> bool {
+            self.role == Some("button")
+                && !self.opens
+                && !self.context_menu
+                && !self.has_href
+                && (self.press || self.disabled)
+        }
+    }
+
     /// Compute the bit-packed bar facts for one node from its borrowed attributes.
+    #[inline]
     pub fn from_attrs(a: BarAttrs<'_>) -> u32 {
+        from_attrs_for_titles(a, true)
+    }
+
+    /// Skip title group facts when the host only presents ordinary bar items.
+    #[inline]
+    pub fn from_attrs_for_titles(a: BarAttrs<'_>, title_groups: bool) -> u32 {
         let heading = a.node_type == Some(NodeType::Text) && a.role == Some("heading");
         let level = match a.heading_level {
             Some(level @ 1..=6) if heading => level as u32,
@@ -107,13 +127,10 @@ pub mod fact {
             (a.node_type.is_some_and(NodeType::is_metadata), METADATA),
             (heading, HEADING),
             (
-                a.node_type == Some(NodeType::View) && a.role == Some("group"),
+                title_groups && a.node_type == Some(NodeType::View) && a.role == Some("group"),
                 GROUP,
             ),
-            (
-                a.role == Some("button") && !a.opens && (a.press || a.disabled),
-                BUTTON,
-            ),
+            (title_groups && a.title_button(), BUTTON),
             (
                 a.node_type == Some(NodeType::Text) && a.role.is_none() && !a.has_href,
                 PLAIN_TEXT,
@@ -161,6 +178,8 @@ pub mod fact {
 
 /// A tree the navigation bar rule can read.
 pub trait Tree {
+    /// Whether the host can present buttons in the title.
+    const TITLE_GROUPS: bool = true;
     /// One of its nodes.
     type Node: Copy + PartialEq;
     /// The node's facts ([`fact`]).
@@ -440,9 +459,11 @@ fn project<T: Tree>(
     };
     let title_group = heading
         .filter(|&id| {
-            walk.tap.is_none()
+            T::TITLE_GROUPS
+                && walk.tap.is_none()
                 && walk.segments.is_none()
-                && (tree.facts(id) >> fact::LEVEL) & 7 == 2
+                && level == 2
+                && tree.facts(id) & fact::HEADING != 0
         })
         .and_then(|id| {
             tree.children(header).into_iter().find(|&group| {
@@ -617,7 +638,13 @@ mod tests {
         let mut t = StaticTree::new();
         let menu = t.add(button(), vec![]);
         let prev = t.add(button(), vec![]);
-        let today = t.add(heading(2), vec![]);
+        let today = t.add(
+            fact::BarAttrs {
+                heading_level: None,
+                ..heading(2)
+            },
+            vec![],
+        );
         let next = t.add(button(), vec![]);
         let pro = t.add(button(), vec![]);
         let group = t.add(
@@ -634,6 +661,8 @@ mod tests {
         assert_eq!(shape.leading, [menu]);
         assert_eq!(shape.trailing, [pro]);
         assert_eq!(shape.heading, Some(today));
+        t.facts[today] = fact::TITLE_FIELD;
+        assert_eq!(header_bar(&t, route, false).unwrap().title_group, None);
     }
 
     #[test]

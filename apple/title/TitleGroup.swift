@@ -59,11 +59,47 @@ private final class TitleGroup: UIView, ProjectedTitle {
 }
 
 @MainActor
+func updateTitleButtonIdentifier(_ host: SessionView, _ id: UInt32, _ identifier: String?) {
+  guard let row: ExactSceneChromeItem = host.snapshot?.row(id, .chromeitem),
+    row.flags & chromeTitleButton != 0, let entry = host.entryByNode[row.route],
+    let view = host.controllers[entry.visit]?.navigationItem.titleView as? TitleGroup
+  else { return }
+  for case let button as TitleButton in view.subviews where button.node == id {
+    button.accessibilityIdentifier = identifier
+  }
+}
+
+@MainActor
+func updateTitleGroupStyle(_ item: UINavigationItem) {
+  guard let view = item.titleView as? TitleGroup else { return }
+  let attributes = item.standardAppearance?.titleTextAttributes
+  view.heading.font = attributes?[.font] as? UIFont ?? .preferredFont(forTextStyle: .headline)
+  view.heading.textColor = attributes?[.foregroundColor] as? UIColor ?? .label
+  view.refit()
+}
+
+@MainActor
+func syncTitleGroup(_ host: SessionView, _ c: UIViewController, _ node: UInt32) {
+  guard let scene = host.snapshot, let row = host.chrome(node), row.header != 0 else { return }
+  for group in scene.children(row.header) where scene.role(group) == .group {
+    for id in scene.children(group) {
+      if let button: ExactSceneChromeItem = scene.row(id, .chromeitem),
+        button.flags & chromeTitleButton != 0
+      {
+        projectTitleGroup(host, c, group, scene)
+        return
+      }
+    }
+  }
+}
+
+@MainActor
 func projectTitleGroup(
-  _ host: SessionView, _ item: UINavigationItem, _ group: UInt32?, _ scene: Snapshot
+  _ host: SessionView, _ c: UIViewController, _ group: UInt32?, _ scene: Snapshot
 ) {
+  let item = c.navigationItem
   let current = item.titleView as? TitleGroup
-  guard let group else {
+  guard let group, !arrangementOwnsBar(host, c) else {
     if current != nil { setTitleView(item, nil) }
     return
   }
@@ -71,7 +107,6 @@ func projectTitleGroup(
   view.maximumContentSizeCategory = .extraExtraLarge
   let label = view.heading
   label.text = item.title
-  label.font = .preferredFont(forTextStyle: .headline)
   label.adjustsFontForContentSizeCategory = true
   label.accessibilityTraits.insert(.header)
   var children = [UIView]()
@@ -110,10 +145,10 @@ func projectTitleGroup(
     for child in children { view.addSubview(child) }
     view.accessibilityElements = children
   }
-  view.refit()
   if current == nil {
     view.translatesAutoresizingMaskIntoConstraints = false
-    view.frame.size = view.intrinsicContentSize
     setTitleView(item, view)
   }
+  updateTitleGroupStyle(item)
+  if current == nil { view.frame.size = view.intrinsicContentSize }
 }

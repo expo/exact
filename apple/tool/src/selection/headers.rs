@@ -147,6 +147,7 @@ pub fn controls(plan: &Plan) -> Controls {
         .flat_map(|node| around(&node))
         .collect();
     let mut groups = BTreeSet::new();
+    let mut inline = BTreeSet::new();
     let mut pairs = BTreeSet::new();
     let mut grouped_selects = BTreeSet::new();
     mounts.visit_child_sites(|id, parent, _| {
@@ -165,18 +166,30 @@ pub fn controls(plan: &Plan) -> Controls {
             && !never(&node)
         {
             pairs.insert(parent);
+            if last_prop(plan, &node, PropId::AccessibilityHeadingLevel)
+                .is_none_or(|b| matches!(literal_value(plan, &b), None | Some(Value::Number(2.0))))
+            {
+                inline.insert(parent);
+            }
         }
     });
     let mut wordmark = false;
-    let mut title_group = false;
+    let mut buttons = BTreeSet::new();
+    let mut excluded = BTreeSet::new();
     mounts.visit_child_sites(|id, parent, _| {
         let node = plan.node(id);
-        title_group |= groups.contains(&parent)
-            && pairs.contains(&parent)
-            && last_prop(plan, &plan.node(parent), PropId::AccessibilityRole)
-                .is_some_and(|b| names_role(plan, b.expr, &["group"]))
-            && bar_action(plan, &node, false)
-            && !never(&node);
+        if groups.contains(&parent)
+            && inline.contains(&parent)
+            && is(&plan.node(parent), PropId::AccessibilityRole, "group")
+            && !never(&node)
+            && !is(&node, PropId::AccessibilityRole, "heading")
+        {
+            if title_button(plan, &node) {
+                buttons.insert(parent);
+            } else if node.arm == plan.node(parent).arm && shown(&node) {
+                excluded.insert(parent);
+            }
+        }
         wordmark |= groups.contains(&parent)
             && pairs.contains(&parent)
             && node.node_type == NodeType::Image as u8
@@ -192,7 +205,7 @@ pub fn controls(plan: &Plan) -> Controls {
     let mut nodes = (0..).map(NodesId).zip(plan.nodes.iter());
     Controls {
         wordmark,
-        title_group,
+        title_group: buttons.difference(&excluded).next().is_some(),
         action: nodes.any(|(id, node)| {
             if keeps(id) {
                 return false;
@@ -241,4 +254,22 @@ fn bar_action(plan: &Plan, node: &NodesRow, title: bool) -> bool {
         || named(Href)
         || role("link")
         || role("button") && prop(Disabled).is_some_and(|b| !off(b))
+}
+
+fn title_button(plan: &Plan, node: &NodesRow) -> bool {
+    use exact_schema::bars::fact;
+    use PropId::{AccessibilityRole, Commandfor, ContextPopover, Disabled, Href, Popovertarget};
+    let prop = |key| last_prop(plan, node, key);
+    let named = |key| prop(key).is_some_and(|b| literal_string(plan, b.expr) != Some(""));
+    fact::BarAttrs {
+        role: prop(AccessibilityRole).and_then(|b| literal_string(plan, b.expr)),
+        opens: named(Commandfor) || named(Popovertarget),
+        context_menu: named(ContextPopover),
+        has_href: named(Href),
+        disabled: prop(Disabled)
+            .is_some_and(|b| literal_value(plan, &b) != Some(Value::Bool(false))),
+        press: handles(plan, node, EventKind::Press),
+        ..Default::default()
+    }
+    .title_button()
 }
