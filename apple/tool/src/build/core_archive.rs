@@ -1025,11 +1025,11 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
 }
 
 fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &'static str> {
-    let archive = linkage != Linkage::AppOwned;
-    let linked = linkage == Linkage::Generated;
-    let inputs = archive && plan.piece == "inputs";
+    let inputs = plan.piece == "inputs";
     let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some() || plan.queries.is_some());
     let mac = plan.appkit_host;
+    let archive = linkage != Linkage::AppOwned;
+    let linked = linkage == Linkage::Generated;
     cfgs([
         (!mac && plan.development && archive, IOS_DEVELOPMENT),
         (plan.uikit.remote_tab_icons, "exact_tab_images"),
@@ -1083,10 +1083,13 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
         (plan.reader_lost, "exact_reader_lost"),
         (plan.reader_place, "exact_reader_place"),
         (plan.reader_selection, "exact_reader_selection"),
-        (mac && inputs && plan.app_modules, "exact_mac_modules"),
+        (
+            mac && archive && inputs && plan.app_modules,
+            "exact_mac_modules",
+        ),
         (plan.mac_view_commands, "exact_mac_view_commands"),
         (
-            mac && calls && plan.data_actor.is_empty(),
+            mac && archive && calls && plan.data_actor.is_empty(),
             "exact_mac_calls",
         ),
     ])
