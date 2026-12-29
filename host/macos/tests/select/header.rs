@@ -198,7 +198,7 @@ fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
 }
 
 #[test]
-fn only_a_paired_multiple_select_links_mac_search_tokens() {
+fn macos_links_search_tokens_only_for_a_paired_multiple_select() {
     let config = MacosAppConfig::defaults_for("Study");
     for (file, tokens) in [("search.contract", false), ("search-tokens.contract", true)] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
