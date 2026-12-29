@@ -12,6 +12,7 @@
 |---|---|---|---|
 | `1070/strip-window` | A strip of 2,000 items mounts fewer than 20 of them at its start, middle and end, each where a strip that builds them all puts it (H2). | `cargo test -p exact-core-plan --lib a_strip_mounts_only_the_items_near_the_port` | holds |
 | `1070/strip-anchor` | On the way back from a jump, measuring an unequal item moves the item under the finger by at most half a point (H3). | `cargo test -p exact-core-plan --lib unequal_items_stay_under_the_finger_on_the_way_back` | holds |
+| `1070/strip-snap` | On the web, a snapping strip or pager of 2,000 items mounts fewer than 20 of them. A drag, a fling, a jump, a resize and an insertion leave it on an item (H7). | `bun test --timeout 60000 web/tests/snapping-strip-browser.test.mjs` | holds |
 
 ## H2. A horizontal list is a flex row
 
@@ -73,8 +74,8 @@ An item stands in an absolutely positioned slot, which is a flex row of its own.
 Some lists keep all their items in the page, where `content-visibility` skips
 those out of view:
 
-- a list with `scroll-snap-type`, because a browser stops only at an element that exists
-- an item whose width, margin or padding is a percentage
+- a list with `scroll-snap-type` whose items do not meet the conditions of H7
+- an item whose width, margin or padding is a percentage, except a width of `100%` that meets the conditions of H7
 - an item that grows, has a `flex-basis` or aligns to a shared baseline
 - an item with an `order` or an automatic margin, which moves its siblings. The
   test runner builds every item of a strip with an `order` too.
@@ -90,3 +91,36 @@ the gap, which the snap area excludes.
 
 macOS, Android and Linux refuse the strip in `exact check` as
 `list.window-axis`. Windows refuses the property `estimated-item-width`.
+
+## H7. Snapping strips and pagers on the web
+
+A browser [stops a snapping scroll](https://drafts.csswg.org/css-scroll-snap-1/#snap-concepts)
+only at an element that exists, and chooses where a fling ends when the finger
+lifts. So the strip holds an empty element, a mark, with the item's
+`scroll-snap-align`, `scroll-snap-stop` and scroll margins at the place of each
+item near the reader. Marks reach at least 6,000 pixels each way, past the end of
+an ordinary fling. The first and last items always have one, and a script that
+scrolls the strip, with `scrollTo` or `scrollBy`, first puts marks at its destination.
+
+A mark belongs to the key of its item. The browser stays on the mark when the item
+is built or removed, and follows it when a resize or an insertion moves it.
+`scrollsnapchange` names the item, not the mark.
+
+When a resize gives the items another width, the item at rest keeps its place at
+the start, center or end of the strip. The browser has moved the offset by the time
+the page learns the new width, so the window uses the offset of its last band. A
+script that scrolls the strip first lets the window take in new items and widths.
+
+The place of an item has to be known before it is built. The window takes a
+snapping strip only if every item has the same width:
+
+- a number of points
+- a computed number that `estimated-item-width` repeats
+- `100%`, which the page reads from the list, also without `scroll-snap-type`
+
+The item has no horizontal margin, minimum or maximum width. With horizontal
+padding, a border or a `border-style` it has `box-sizing="border-box"`, because a
+content box is wider than its `width`. Its snap styles do not depend on state, its
+scroll margins are in pixels, and no element inside it has a `scroll-snap-align`.
+A strip whose items have no `scroll-snap-align` or the value `none`, or whose
+`scroll-snap-type` is `none`, is a plain strip without marks.

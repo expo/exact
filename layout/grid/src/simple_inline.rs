@@ -642,7 +642,8 @@ pub(crate) fn try_answer_cold_grid(
             init_simple_cols(columns, Some(basis_x), calc, cols)?;
         }
     }
-    let tall = placer.spans_rows;
+    // Sorted by `order`, the items after the first that needs a search have not told the placer.
+    let tall = placer.spans_rows || searches && ordered && items.iter().any(|it| it.more_rows > 0);
     // The first and the last in row order (CSS Grid 2 §10.6).
     let baseline_items = if searches || placer.names_rows() {
         let cell = |&at: &usize| (items[at].row, items[at].col_start);

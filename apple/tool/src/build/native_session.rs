@@ -7,10 +7,9 @@
 //! `controlPress(_:value:)`), registry and transport.
 //!
 //! Declare the presenters that you link. The emitter refuses a plan that needs one you
-//! did not declare. It neither binds nor refuses a presenter that [Host] has no method
-//! for, such as a select, slider, switch, picker, video or motion. Your host admits only
-//! plans without them, observes wall-clock changes if a plan reads the time, and checks
-//! the final link. It refuses `format`, since it does not bind the Markdown editor.
+//! did not declare, as well as `format` and route animations. Your host must exclude
+//! selects, sliders, switches, pickers, video and element animations. It also observes
+//! wall-clock changes if a plan reads the time and checks the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
 //! [Bindings::required_flags]. For a plan with drawings, embed [Bindings::vectors] as
@@ -166,6 +165,11 @@ impl Host {
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
         super::wakelock::reject_unlinked_orientation(plan).map_err(Failure::check)?;
+        if exact_core_plan::page_motion::has_page_motion(plan) {
+            return Err(Failure::check(
+                "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
+            ));
+        }
         if selection::tab_presentation(plan) {
             return Err(Failure::check("Read `tabBarPlacement` and `isTabBarShowingSections` in a standalone app or always show the page shortcuts."));
         }

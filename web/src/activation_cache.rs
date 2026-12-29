@@ -22,7 +22,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 pub(crate) struct ActivationInput {
     route_arms: Option<BTreeMap<u32, usize>>,
     cold: crate::control::ColdControls,
-    request_head_html: String,
+    /// The script reads these two fields of `page.request_head`. Its `html` names the route.
+    request_head_sources: BTreeSet<usize>,
+    request_head_eager: bool,
     tab_keys: crate::tab_keys::Selection,
     fragment_mode: Option<String>,
     unreachable_destructive: BTreeSet<u32>,
@@ -34,7 +36,7 @@ pub(crate) struct ActivationInput {
     /// What the page and earlier pages selected. The output holds the same flags after the
     /// script, so a page takes it only when it starts from the same ones.
     script_flags: ScriptFlags<bool>,
-    selections: [bool; 13],
+    selections: [bool; 12],
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
@@ -63,7 +65,7 @@ struct ActivationOutput {
     row_tables: BTreeSet<u32>,
     covered: BTreeSet<usize>,
     list_windows: crate::list_window::Selection,
-    selections: [bool; 13],
+    selections: [bool; 12],
     // Plan fact flags toggled during script generation
     expr_helpers: crate::expr::Helpers,
     flags: ScriptFlags<bool>,
@@ -73,7 +75,7 @@ struct ActivationOutput {
 }
 
 // These selections accumulate across scripts. Use the same order to capture and replay.
-fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 13] {
+fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 12] {
     [
         &mut page.viewport_activation,
         &mut page.has_inline_script,
@@ -86,7 +88,6 @@ fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 
         &mut census.sides.fixed,
         &mut census.input,
         &mut census.events_multiple,
-        &mut census.mode_children,
         &mut census.editable_button_layout,
     ]
 }
@@ -217,7 +218,8 @@ impl ActivationCache {
         ActivationInput {
             route_arms: plan.facts.route_arms.clone(),
             cold: page.cold,
-            request_head_html: page.request_head.html.clone(),
+            request_head_sources: page.request_head.sources.clone(),
+            request_head_eager: page.request_head.eager,
             tab_keys: plan.facts.tab_keys.clone(),
             fragment_mode: census.fragment_mode.clone(),
             unreachable_destructive: census.unreachable_destructive.iter().map(|n| n.0).collect(),

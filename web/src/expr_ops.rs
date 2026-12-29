@@ -1455,7 +1455,7 @@ pub(super) fn lower_ops(
             return Err("unclosed resource branch".into());
         }
         if let Some(page) = budget.filter(|_| !scope.inherits_steps) {
-            statements.insert_str(0, &printer::list_budget(ops, page, each));
+            statements.insert_str(0, &printer::list_budget(plan, ops, page, each));
         }
         if !callback_reads.is_empty() {
             let declarations = callback_reads

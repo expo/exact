@@ -447,6 +447,7 @@ pub(crate) fn project_plan<'p>(
             page.request_head =
                 crate::routes::requests::document(plan, runner, &set, keep_headers, answers)
                     .map_err(unsupported)?;
+            page.cold.launch = !page.request_head.sources.is_empty();
             page.initial_read = crate::routes::requests::initial_read(plan, runner, &set);
         }
         if !context.census.emitted_live || context.census.refusals.is_empty() {

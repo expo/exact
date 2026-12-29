@@ -1,0 +1,9 @@
+check = "RUSTFLAGS='--cfg exact_app_library --cfg exact_mac_calls --cfg exact_host_appkit' cargo test -p exact-apple-inputs --lib library_tests"
+
+gate = false
+
+package = "exact-apple-inputs"
+
+paths = ["app-library", "apple/inputs", "apple/src/mac_calls.rs", "apple/src/mac_calls"]
+
+reason = "A Mac app whose engine runs off main asks the app's compiled code, and tells it which calls nobody waits for (LLP 1279 D2). The flags select that engine and the library, which the ordinary library tests leave out."

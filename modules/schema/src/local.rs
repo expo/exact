@@ -670,7 +670,7 @@ pub const VAPID_FORMAT: &str =
     "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
 pub const PUSH_EVENTS: &str = "pushEvents";
 pub const NOTIFICATION_SHOW: &str = "notificationshow";
-pub const SHOW_REFUSAL: &str = "Only the web reports that a reminder appeared. On iOS, macOS, Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
+pub const SHOW_REFUSAL: &str = "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
 
 /// The uncompressed P-256 point is 65 bytes starting with 04. Check the
 /// base64url prefix and unused final bits. The browser checks the point.
@@ -1024,7 +1024,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {
-            matches!(target, "ios" | "android")
+            matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
         (login_item::PACKAGE_ID, _, _) => target == "macos",

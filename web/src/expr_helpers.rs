@@ -130,6 +130,8 @@ helpers! {
     // A development page stops where the native hosts stop. It counts each outermost
     // list call with what its callback does, so it never stops at work that they accept.
     ListSteps => include_str!("list-steps.js"),
+    // Maps or filters a list in an action that counts its steps. `s` is the action's `$step`.
+    ActionEach => "function $ae(s,a,f,g){const r=[];for(let i=0;i<a.length;i++){s(1);const v=g(a[i],i);if(f&&!v)continue;r.push(f?a[i]:v)}return r}",
     // A component call appends its step to the parent's key, a JSON array. The first step has no comma.
     UseKey => "function $uk(k,u){return(k?.length>2?k.slice(0,-1)+',':'[')+'[\"u\",'+u+']]'}",
     // Adding a day to a positive remainder can round a fractional offset up to the next minute.

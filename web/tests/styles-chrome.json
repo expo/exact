@@ -7529,6 +7529,42 @@
    "same": true,
    "absent": true,
    "inherited": true
+  },
+  "text_underline_offset=12": {
+   "generated": "position:relative;display:flex;text-underline-offset:12px;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "text_underline_offset=\"50%\"": {
+   "generated": "position:relative;display:flex;text-underline-offset:50%;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "text_underline_offset=\"auto\"": {
+   "generated": "position:relative;display:flex;text-underline-offset:auto;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "text_underline_offset=\"1.5rem\"": {
+   "generated": "position:relative;display:flex;text-underline-offset:1.5rem;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "text_underline_offset=\"10vw\"": {
+   "generated": "position:relative;display:flex;text-underline-offset:10vw;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "text_underline_offset=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": true
   }
  }
 }

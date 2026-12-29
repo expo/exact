@@ -369,10 +369,10 @@ impl Manifest {
                 own.into_iter().chain(alternates).collect()
             }
             "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any")?),
-            // A stamped app and a site take every listed PNG that is there.
             "ios" | "web" => {
                 let alternates = self.json["alternate_icons"]
                     .as_array()
+                    .filter(|_| host == "ios")
                     .into_iter()
                     .flatten();
                 let sets = std::iter::once(&self.json).chain(alternates);

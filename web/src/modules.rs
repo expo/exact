@@ -55,6 +55,7 @@ const WAITS: [&str; 8] = [
     "sign-in",
 ];
 const BETA: &[(&str, &[Adapter])] = &[
+    package!("app-icon"),
     package!("auth-session"),
     package!("background"),
     package!("clipboard"),
@@ -763,6 +764,7 @@ impl Modules {
             let row = &plan.modules[i];
             let package = plan.str(row.package);
             package.starts_with("local/")
+                || package == exact_module_schema::local::app_icon::PACKAGE_ID
                 || package == exact_module_schema::local::browser::PACKAGE_ID
                 || package == exact_module_schema::local::contacts::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
