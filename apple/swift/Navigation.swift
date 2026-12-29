@@ -847,24 +847,24 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         nav.viewControllers.first !== controller
         && (entry.backGuarded
           || (nav.topViewController === controller && inspectorGuardsDetail(self, nav)))
-      if !guarded, let action = widgetBackAction(self, entry, controller, nav) {
-        guard item.routeBackAction?.identifier != action.identifier else { return }
-        item.routeBackAction = action
+      let widget = guarded ? nil : widgetBackAction(self, entry, controller, nav)
+      if let widget {
+        guard item.routeBackAction?.identifier != widget.identifier else { return }
       } else {
         guard (item.routeBackAction != nil) != guarded || widgetOwnsBack(item) else { return }
-        // backAction preserves UIKit's button appearance and replaces its tap action.
-        // https://developer.apple.com/documentation/uikit/uinavigationitem/backaction
-        item.routeBackAction =
-          guarded
-          ? UIAction { [weak self, weak controller] _ in
-            guard let controller,
-              let nav = controller.navigationController as? GuardedNavigationController,
-              nav.topViewController === controller
-            else { return }
-            self?.postBack(nav.outlet)
-          } : nil
       }
       worked("back-guard-update", entry.node)
+      // backAction preserves UIKit's button appearance and replaces its tap action.
+      // https://developer.apple.com/documentation/uikit/uinavigationitem/backaction
+      item.routeBackAction =
+        guarded
+        ? UIAction { [weak self, weak controller] _ in
+          guard let controller,
+            let nav = controller.navigationController as? GuardedNavigationController,
+            nav.topViewController === controller
+          else { return }
+          self?.postBack(nav.outlet)
+        } : widget
       if nav.topViewController === controller { nav.updatePopGuard() }
     }
   #endif
