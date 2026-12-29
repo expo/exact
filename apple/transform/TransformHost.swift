@@ -375,6 +375,7 @@ extension SessionView {
   }
 
   func retireTransform(_ id: UInt32, keepingDisplay: Bool = false) {
+    if let layer = views[id]?.layer { stopLabel(layer) }
     TransformHost.attached(to: self)?.retire(id, on: self, keepingDisplay: keepingDisplay)
   }
 

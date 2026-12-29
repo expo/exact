@@ -67,10 +67,23 @@ extension ExactMacAppDelegate {
           && abs(drawn[0].bounds.height - crop / 2) < 0.5
       }
     }
+    // The top half of the source is red. Read both halves through the flipped page.
+    func upright(_ x: Int, _ y: Int, _ offset: Int) {
+      let context = macBitmapContext(Int(page.bounds.width), Int(page.bounds.height))!
+      page.presentation()!.render(in: context)
+      let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+      func redMinusBlue(_ row: Int) -> Int {
+        let i = context.bytesPerRow * (context.height - 1 - row) + 4 * x
+        return Int(bytes[i + 2]) - Int(bytes[i])
+      }
+      precondition(redMinusBlue(y - offset) > 0 && redMinusBlue(y + offset) < 0)
+    }
+    upright(40, 40, 20)
     press("large")
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }
     advance("large", 0.5)
     check(160, 180, 60, 0.75, 8)
+    upright(140, 50, 20)
     let shade = host.views[find("shade")!]!.layer!
     let moving = pictures(page.presentation()!).first!.superlayer!
     precondition(shade.zPosition > 1 && moving.zPosition > shade.zPosition)
@@ -120,13 +133,20 @@ extension ExactMacAppDelegate {
     MacTransitions.reset(thumb)
     CATransaction.flush()
     precondition(abs(layer.presentation()!.opacity - 0.6) < 0.01)
+    var delayed = ExactSceneTransitionTiming()
+    delayed.delay = 0.2
+    move(place(), delayed)
+    advance("thumb", 0.1)
+    precondition(layer.presentation()!.opacity == 0, "delayed fade started early")
+    advance("thumb", 0.11)
+    precondition(abs(layer.presentation()!.opacity - 0.6) < 0.01, "delayed fade started late")
     thumb.alphaValue = 1
     thumb.setFrameOrigin(.zero)
 
     // A fresh loader posts its result on the main queue. Land before yielding to it.
     let pending = image("pending")!
     let loader = MacImageLoader()
-    for file in ["assets/sender.png", "assets/missing.png"] {
+    for file in ["assets/photo.png", "assets/missing.png"] {
       let start = capturePicture(host, scene, place())!
       var sizes = [CGSize?]()
       pending.configure(
@@ -142,11 +162,40 @@ extension ExactMacAppDelegate {
       let borrowed = pictures(pending.layer!.presentation()!)
       precondition(sizes.isEmpty && borrowed.count == 1)
       precondition(borrowed[0].bounds.size == CGSize(width: 20, height: 10))
+      let center = pending.convert(CGPoint(x: 10, y: 10), to: host)
+      upright(Int(center.x), Int(center.y), 3)
       wait("image completion") { !loader.hasPendingLoads }
-      let success = file == "assets/sender.png"
+      let success = file == "assets/photo.png"
       precondition(sizes == [success ? CGSize(width: 40, height: 20) : nil])
       precondition(pictures(pending.layer!).count == (success ? 1 : 0))
       thumb.isHidden = false
+    }
+
+    let parent = thumb.superview!
+    let alpha = parent.alphaValue
+    parent.alphaValue = 0
+    precondition(SharedPlace.holders(host, scene, presented: true)["photo"] == nil)
+    parent.alphaValue = alpha
+    let invisible = CABasicAnimation(keyPath: "opacity")
+    invisible.fromValue = 0
+    invisible.toValue = 0
+    invisible.duration = 1
+    parent.layer!.add(invisible, forKey: "hide")
+    CATransaction.flush()
+    precondition(SharedPlace.holders(host, scene, presented: true)["photo"] == nil)
+    parent.layer!.removeAnimation(forKey: "hide")
+    CATransaction.flush()
+
+    let source = place()
+    let size = thumb.frame.size
+    thumb.setFrameSize(.zero)
+    precondition(capturePicture(host, scene, source) == nil)
+    move(source, timing)
+    precondition(PictureFlight.on(layer) == nil)
+    thumb.setFrameSize(size)
+    for invalid: CGFloat in [0, -1, .infinity, .nan] {
+      precondition(!CGSize(width: invalid, height: 20).isPictureSize)
+      precondition(!CGSize(width: 40, height: invalid).isPictureSize)
     }
 
     move(place(), timing)

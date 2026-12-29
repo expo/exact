@@ -23,6 +23,7 @@
 
   let cut: Bool
   var picture: PictureMove?
+  var pictureOpacity: Float = 1
 
   static func names(_ scene: Snapshot) -> [(UInt32, String)] {
     var names: [(UInt32, String)] = []
@@ -50,6 +51,7 @@
         view.window === host.window, !view.isHidden, !scene.inert(id),
         let layer = view.layer as CALayer?, !layer.bounds.isEmpty
       else { continue }
+      let picture = view is SharedPictureView
       #if os(macOS)
         guard !view.isHiddenOrHasHiddenAncestor else { continue }
         let visible = view.visibleRect
@@ -68,8 +70,17 @@
           box = outer
         }
       #endif
-      let picture = view is SharedPictureView
       guard picture || !visible.isEmpty else { continue }
+      var opacity = layer.opacity
+      if picture {
+        for outer in sequence(first: parent, next: \.superview) {
+          if outer === host { break }
+          guard let ancestor = outer.layer as CALayer? else { continue }
+          let shown = presented ? ancestor.presentation() ?? ancestor : ancestor
+          if ancestor.opacity == 0 || shown.opacity == 0 { continue holder }
+          opacity *= shown.opacity
+        }
+      }
       guard seen.insert(name).inserted else {
         result[name] = nil
         continue
@@ -77,7 +88,7 @@
       if picture {
         var place = SharedPlace(
           id: id, generation: node.generation, point: .zero, layer: layer,
-          view: view, parent: parent, cut: cut)
+          view: view, parent: parent, cut: cut, pictureOpacity: opacity)
         if presented { place.picture = capturePicture(host, scene, place) }
         result[name] = place
         continue

@@ -4,19 +4,24 @@
   import UIKit
 #endif
 
+extension CGSize {
+  var isPictureSize: Bool { width > 0 && height > 0 && width.isFinite && height.isFinite }
+}
+
 private struct PhotoPixels {
   let image: CGImage
-  let size: CGSize
+  let size, natural: CGSize
+  var valid: Bool { size.isPictureSize && natural.isPictureSize }
 }
 
 extension SceneImageView: SharedPictureView {
   fileprivate var raster: PhotoPixels? {
     #if os(macOS)
       guard let image = currentImage else { return nil }
-      return PhotoPixels(image: image, size: natural)
+      return PhotoPixels(image: image, size: natural, natural: natural)
     #else
       guard let shown = displayedImage, let image = shown.cgImage else { return nil }
-      return PhotoPixels(image: image, size: shown.size)
+      return PhotoPixels(image: image, size: shown.size, natural: natural)
     #endif
   }
 }
@@ -32,13 +37,7 @@ private struct PicturePose {
   @MainActor init(_ host: SessionView, _ scene: Snapshot, _ place: SharedPlace) {
     let view = place.view
     box = view.convert(view.bounds, to: host)
-    opacity = 1
-    var outer = view
-    while outer !== host {
-      opacity *= (outer.layer as CALayer?)?.opacity ?? 1
-      guard let next = outer.superview else { break }
-      outer = next
-    }
+    opacity = place.pictureOpacity
     let p: ExactScenePaint = scene.row(place.id, .paint) ?? .init()
     x = SIMD4(p.top_left_x, p.top_right_x, p.bottom_right_x, p.bottom_left_x)
     y = SIMD4(p.top_left_y, p.top_right_y, p.bottom_right_y, p.bottom_left_y)
@@ -60,14 +59,18 @@ private struct PicturePose {
     return pose
   }
 
-  func fitted(_ size: CGSize) -> CGRect {
+  func fitted(_ pixels: PhotoPixels) -> CGRect {
+    let size = pixels.size
     let (w, h) = (box.width, box.height)
     let across = w / size.width
     let down = h / size.height
     let contained = min(across, down)
+    // A decode for none may keep only the center crop. Like the view, use the
+    // full size to choose between centering that crop and fitting its pixels.
+    let centered = pixels.natural.width <= w && pixels.natural.height <= h
     let factor =
       fits[2] * contained + fits[3] * max(across, down)
-      + fits[4] + fits[5] * min(1, contained)
+      + fits[4] + fits[5] * (centered ? 1 : contained)
     let fill = fits[0] + fits[1]
     let width = size.width * factor + w * fill
     let height = size.height * factor + h * fill
@@ -101,16 +104,19 @@ private struct PicturePose {
   let moving = PictureFlight.on(place.layer)
   let start = moving?.movingPose ?? PicturePose(host, scene, place)
   let pixels = moving?.pixels ?? image.raster
+  guard start.box.size.isPictureSize, pixels?.valid != false else { return nil }
   return { next, timing in
     guard let target = next.view as? SceneImageView, let root = host.layer as CALayer? else {
       return
     }
     let end = PicturePose(host, scene, next)
+    guard end.box.size.isPictureSize, target.raster?.valid != false else { return }
     let oldArea = start.box.width * start.box.height
     let newArea = end.box.width * end.box.height
     let now = root.convertTime(CACurrentMediaTime(), from: nil)
     if (oldArea <= newArea && place.cut) || (newArea <= oldArea && next.cut) {
       let fade = timing.animation("opacity", from: 0, to: next.layer.opacity, now: now)
+      if timing.duration == 0 { fade.beginTime = now }
       next.layer.add(fade, forKey: "exact.picture.fade")
     } else if let pixels {
       let flight = PictureFlight(start, end, pixels, target, timing, now)
@@ -216,7 +222,7 @@ private struct PicturePose {
     var landed = to
     landed.box = slot.bounds
     box.frame = slot.bounds
-    picture.frame = landed.fitted(pixels.size)
+    picture.frame = landed.fitted(pixels)
     CATransaction.commit()
   }
 
@@ -231,14 +237,17 @@ private struct PicturePose {
     }
     let progress = clock.toValue as? Int == 0 ? 0 : clock.motionProgress(at: now)
     shown = from.toward(to, progress)
-    pixels = target.raster ?? pixels
+    if let decoded = target.raster {
+      guard decoded.valid else { return stop() }
+      pixels = decoded
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     box.frame = shown.box
     box.opacity = shown.opacity
     shown.clip(box)
     if picture.contents as AnyObject? !== pixels.image { picture.contents = pixels.image }
-    picture.frame = shown.fitted(pixels.size)
+    picture.frame = shown.fitted(pixels)
     CATransaction.commit()
   }
 }

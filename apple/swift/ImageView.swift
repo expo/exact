@@ -102,10 +102,10 @@ final class SceneImageView: UIImageView {
   var waitsForPicture: Bool { interest != nil || assetInterest != nil }
   /// Keeps this view in the loader's list while it waits, so that a scroll need not look for it.
   private func noteWait() {
-    let now = interest != nil || assetInterest != nil || deferredLazySize != nil
+    if waits && !waitsForPicture { updateBorrowedPicture(self) }
+    let now = waitsForPicture || deferredLazySize != nil
     guard now != waits else { return }
     waits = now
-    if !now { updateBorrowedPicture(self) }
     if now { loader?.waiting.add(self) } else { loader?.waiting.remove(self) }
   }
   private var lazyLoading = false
@@ -115,7 +115,8 @@ final class SceneImageView: UIImageView {
   var symbolSource: String { source }
   var symbolFace: UIImageView { backdrop?.1 ?? self }
   private var symbolFont: UIFont?
-  private var pixels = CGSize.zero, natural = CGSize.zero
+  private var pixels = CGSize.zero
+  private(set) var natural = CGSize.zero
   var nearbySpec: (url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat)? {
     guard kind == 0, !lazyLoading, pixels != .zero, let url = URL(string: source),
       url.scheme == "https" || url.scheme == "http", url.host != nil

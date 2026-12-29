@@ -1156,19 +1156,22 @@ fn shared_picture_grows_from_its_thumbnail() -> Result<()> {
   -exact-layout-transition="2000s linear -1000s"
 component Photos:
   state open = false
-  task start mount:
-    after(1000, show)
+  state ready = false
+  action loaded:
+    ready = true
   action show:
     open = true
   view:
     column height="100%" padding-top=160 background-color="#000000":
-      if open:
+      if open && ready:
         column margin-left=120:
           image "assets/large.png" alt="Large" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move
-        image "http://HELD/full" alt="Pending" position="absolute" left=20 top=470 width=20 height=20 object-fit="scale-down" sharedElement="pending" -exact-layout-transition="100ms linear"
+        image "http://HELD/full" loading="lazy" alt="Pending" position="absolute" left=20 top=470 width=20 height=20 object-fit="scale-down" sharedElement="pending" -exact-layout-transition="100ms linear"
+        image "http://HELD/full" loading="lazy" alt="Cropped" position="absolute" left=70 top=470 width=20 height=20 object-fit="scale-down" sharedElement="crop" -exact-layout-transition="100ms linear"
       else:
-        image "assets/thumb.png" alt="Small" width=80 height=80 object-fit="cover" border-radius=20 sharedElement="photo" class=Move
+        image "assets/thumb.png" load=loaded alt="Small" width=80 height=80 object-fit="cover" border-radius=20 sharedElement="photo" class=Move
         image "assets/thumb.png" alt="Pending" position="absolute" left=120 top=470 width=40 height=20 object-fit="contain" sharedElement="pending" -exact-layout-transition="100ms linear"
+        image "http://HELD/thumb" load=show alt="Cropped" position="absolute" left=180 top=470 width=10 height=4 object-fit="none" sharedElement="crop" -exact-layout-transition="100ms linear"
 "##.replace("HELD", &server.local_addr()?.to_string()),
     )?;
     let assets = source.with_file_name("assets");
@@ -1235,22 +1238,46 @@ component Photos:
         };
         let mut measured = [0; 4];
         let mut pending = 0;
+        let mut cropped = 0;
+        let mut full = None;
         let mut failed = false;
         let mut landed = false;
         for _ in 0..SCREENSHOT_ATTEMPTS {
             simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
             let image = Pixels::read(&path)?;
+            if let Ok((mut socket, _)) = server.accept() {
+                socket.set_nonblocking(false)?;
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut request = String::new();
+                BufReader::new(&socket).read_line(&mut request)?;
+                if request.starts_with("GET /thumb ") {
+                    let photo = fs::read(assets.join("thumb.png"))?;
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        photo.len()
+                    )?;
+                    socket.write_all(&photo)?;
+                } else {
+                    assert!(request.starts_with("GET /full "));
+                    full = Some(socket);
+                }
+            }
             let mut rows = Vec::new();
             // Below the long flight a second photo lands while its response is
             // held. Its 40 by 20 thumbnail scales down to a 10 pt green stripe.
-            pending = (400 * 3..image.height)
-                .map(|y| {
-                    (0..50 * 3)
-                        .filter(|&x| matches!(image.rgb(x, y), [0..=50, 200..=255, 0..=50]))
-                        .count()
-                })
-                .max()
-                .unwrap();
+            let green = |left: usize| {
+                (400 * 3..image.height)
+                    .map(|y| {
+                        (left * 3..(left + 50) * 3)
+                            .filter(|&x| matches!(image.rgb(x, y), [0..=50, 200..=255, 0..=50]))
+                            .count()
+                    })
+                    .max()
+                    .unwrap()
+            };
+            pending = green(0);
+            cropped = green(50);
             for y in 0..400 * 3 {
                 let mut left = image.width;
                 let mut right = 0;
@@ -1276,7 +1303,7 @@ component Photos:
             if !matches(measured) {
                 continue;
             }
-            if reduced == "YES" || (failed && pending == 0) {
+            if reduced == "YES" || (failed && pending == 0 && cropped == 0) {
                 break;
             }
             if !failed && pending.abs_diff(30) <= 3 {
@@ -1284,13 +1311,13 @@ component Photos:
                     landed = true;
                     continue;
                 }
-                let (mut socket, _) = server.accept()?;
-                socket.set_nonblocking(false)?;
-                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-                let mut request = String::new();
-                BufReader::new(&socket).read_line(&mut request)?;
-                assert!(request.starts_with("GET /full "));
-                eprintln!("borrowed stripe width {pending}px");
+                let Some(mut socket) = full.take() else {
+                    continue;
+                };
+                // At 3x, none clipped the source to 30 by 12 pixels. Its original
+                // 40 pt width selects aspect fit in the new 20 pt box.
+                eprintln!("borrowed stripe width {pending}px, cropped {cropped}px");
+                assert!(cropped.abs_diff(40) <= 3, "cropped stripe {cropped}px");
                 socket.write_all(
                     b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 )?;
@@ -1301,6 +1328,7 @@ component Photos:
         eprintln!("Reduce Motion {reduced} [x, width, red stripe, height] {measured:?}");
         assert!(matches(measured), "expected {expected:?}, saw {measured:?}");
         assert_eq!(failed, reduced == "NO", "borrowed stripe {pending}px");
+        assert_eq!(cropped, 0, "cropped thumbnail survived the failed request");
         assert_eq!(pending, 0, "thumbnail survived the failed request");
     }
     device.delete()
