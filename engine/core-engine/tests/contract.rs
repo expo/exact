@@ -356,6 +356,9 @@ fn host_bounded_input_drains_in_order_without_effects() {
 #[path = "contract/canvas_display.rs"]
 mod canvas_display;
 
+#[path = "contract/field_padding.rs"]
+mod field_padding;
+
 #[path = "contract/display_guards.rs"]
 mod display_guards;
 

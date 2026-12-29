@@ -980,6 +980,15 @@ impl Native {
                 write!(properties, "font-size: {size}px;").unwrap();
             }
             text::from_meta(&c.meta, 0, None, c.language).push_face(&mut properties);
+            if let Some(inner) = c.inner.as_ref().filter(|_| !c.multiline) {
+                let [top, right, bottom, left] = inner.text.map(|edge| edge.round() as i32);
+                // Layout has the padding in the height, so the theme's least height goes.
+                write!(
+                    properties,
+                    "padding: {top}px {right}px {bottom}px {left}px; min-height: 0;"
+                )
+                .unwrap();
+            }
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }

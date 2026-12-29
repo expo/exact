@@ -35,9 +35,10 @@ impl Inner {
             let padding = host.engine.terminal_padding(node.node)?;
             Some(std::array::from_fn(|i| edges[i] + padding[i]))
         };
+        let insets = host.view.companion.insets.get(&node.node).copied();
         let text = match Kind::of(node.kind) {
-            Some(Kind::Field) => background.and_then(field),
-            _ => host.view.companion.insets.get(&node.node).copied(),
+            Some(Kind::Field) => background.and_then(field).or(insets),
+            _ => insets,
         };
         (clip.is_some() || text.is_some()).then(|| {
             Box::new(Self {
@@ -393,7 +394,7 @@ pub(super) fn project<const MOTION: bool>(
             flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
         let mut inner = if whole {
             Inner::read(host, item.node, background)
-        } else if kind == Kind::Field && multiline {
+        } else if kind == Kind::Field {
             companion.insets.get(&node).map(|&text| {
                 Box::new(Inner {
                     text,
