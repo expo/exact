@@ -762,7 +762,7 @@ fn compile_real_session_probe(dir: &Path, name: &str, host_swift: &Path) -> Path
         &links_swift,
         format!(
             "{}{SCROLL_EDGE_HOOKS}",
-            build::emit_row_raster_list_links(false)
+            build::emit_row_raster_list_links(false, false)
         ),
     )
     .unwrap();

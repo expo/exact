@@ -82,19 +82,23 @@ impl LinkedValues {
                 .binary_search_by(|b| b.as_slice().cmp(body))
                 .is_ok();
         };
-        exact_plan::bytecode::instructions(body).all(|step| {
-            step.is_ok_and(|step| {
-                let call = (step.op == exact_plan::Opcode::Call)
-                    .then(|| exact_plan::Stdlib::from_wire(step.args[0] as u8));
-                let name = match call {
-                    None => exact_core_link::instruction(step.op, None),
-                    Some(None) => return false,
-                    Some(f) => exact_core_link::instruction(step.op, f),
-                };
-                instructions.binary_search(&name).is_ok()
-            })
-        })
+        expression_instructions(body)
+            .all(|name| name.is_some_and(|name| instructions.binary_search(&name).is_ok()))
     }
+}
+
+/// The same wire names identify a candidate's instructions on both Apple hosts.
+/// An unknown instruction or function cannot qualify for an update.
+pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<String>> + '_ {
+    exact_plan::bytecode::instructions(body).map(|step| {
+        let step = step.ok()?;
+        let call = if step.op == exact_plan::Opcode::Call {
+            Some(exact_plan::Stdlib::from_wire(step.args[0] as u8)?)
+        } else {
+            None
+        };
+        Some(exact_core_link::instruction(step.op, call))
+    })
 }
 
 fn each_style(

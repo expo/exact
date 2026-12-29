@@ -1088,6 +1088,11 @@
       "name": "horizontalGroup",
       "uikit": "",
       "source": "A horizontal menu group can present its radio actions in a symbol palette."
+    },
+    {
+      "name": "compactGroup",
+      "uikit": "",
+      "source": "A named group with toolbarPlacement=menu always presents its actions in a menu."
     }
   ],
   "relations": [
@@ -2602,8 +2607,8 @@
         [
           "editor_events",
           "u32",
-          [0, 63],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength."
+          [0, 127],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad."
         ],
         [
           "content_sizing",
@@ -5761,6 +5766,7 @@
       "box_shadow",
       "clip_path",
       "cursor",
+      "touch_callout",
       "content_visibility",
       "contain_intrinsic_height",
       "direction",

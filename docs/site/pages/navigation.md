@@ -478,7 +478,7 @@ For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=
 | macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
 | Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
-**On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also use `splitCollapsed`, `paneHidden`, `showPane` or `hidePane`, that host cannot report or change the split state. Then `exact dev ios` with a CLI built from an Exact checkout [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) and shows both columns, and an installed toolchain refuses to launch the app.
+On iPad, `exact dev ios` and apps stamped by `exact build ios` show both columns when the window is wide enough. Dragging the edge between columns on iPad requires a [standalone build](platforms/ios.md#link-the-whole-app-from-a-checkout). If Exact warns that an older host lacks the split presenter, [update the host pack](platforms/ios.md#build-the-app).
 
 Below `minWidth`, the app shows one screen at a time, and the message opens on top of the list. An open message stays open when the window changes size. Without `minWidth`, an iPad also shows one screen while its window is compact, as in Slide Over.
 
@@ -532,6 +532,8 @@ component Article:
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
+
+A covered or hidden page keeps its timers and requests running. To pause one of them, use [`visitVisible()`](contract.md#pause-while-a-page-is-covered).
 
 ## Sheets
 
@@ -765,7 +767,7 @@ test "a wide window shows the list, then the message beside it":
 | `lower-header-no-bar` | The `header` has two headings, or content and no heading, so there is no bar. |
 | `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"`, or with a button that has a role, becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
 | `lower-back-twice` | A pushed screen draws its own Back button and gets the bar's too. |
-| `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. |
+| `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. A panel with `flex-shrink=0` beside the page can switch its content. |
 | `lower-route-place` | A pane is not directly inside the navigation root, or a tab has no matching `aria-controls`. |
 | `lower-route-scroll` | `navigationScroll` names no scroller in the route. |
 | `route-split-leaf` | A `split` route has no screen under it to show. |

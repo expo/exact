@@ -417,12 +417,52 @@ pub fn interface(app: &Path, package_id: &str) -> Result<ModuleSchema, String> {
     Workspace::read_inputs(app, package_id, &[]).map(|(unit, _)| unit.schema)
 }
 
+/// A reader supplies the last argument. The normal options map loses declaration order.
+fn illustration(schema: &ModuleSchema, op: &OperationDecl) -> bool {
+    let TypeRef::Named { name } = &op.result else {
+        return false;
+    };
+    let Some(shape) = schema.shapes.iter().find(|s| s.name == *name) else {
+        return false;
+    };
+    !op.read_only
+        && !op.requires_user_activation
+        && op
+            .args
+            .last()
+            .is_some_and(|f| matches!(f.ty, TypeRef::String { .. }) && !f.optional)
+        && shape.fields.len() == 2
+        && shape.fields.iter().all(|f| {
+            !f.optional
+                && matches!(
+                    (f.name.as_str(), &f.ty),
+                    ("type", TypeRef::String { .. }) | ("body", TypeRef::Bytes { .. })
+                )
+        })
+}
+
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
     let (mut unit, _) = Workspace::read(app, package_id)?;
     install::document_declaration(&mut unit.schema);
     let mut doc: Value = serde_json::from_str(&export::export_declaration_json(&unit.schema)?)
         .map_err(|e| e.to_string())?;
+    if let Some(rows) = doc["operations"].as_array_mut() {
+        for op in unit
+            .schema
+            .operations
+            .iter()
+            .filter(|op| illustration(&unit.schema, op))
+        {
+            if let Some(row) = rows.iter_mut().find(|v| v["name"] == op.name) {
+                row["readerArguments"] = op
+                    .args
+                    .iter()
+                    .map(|f| Value::from(f.name.as_str()))
+                    .collect();
+            }
+        }
+    }
     doc["shapeOrigins"] = serde_json::json!(unit.origins);
     if let Some(line) = unit.push_line {
         doc["pushRequirementLine"] = line.into();
@@ -936,7 +976,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
-            matches!(target, "android" | "linux")
+            matches!(target, "android" | "linux" | "windows")
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
@@ -1115,6 +1155,16 @@ pub fn clipboard_provider(
         ],
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
+    if target == Target::Windows {
+        // Windows links only the image slice. Other targets can name omitted slices.
+        for row in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+            for rule in &mut row.predicates {
+                if rule.field == crate::SLICE_PREDICATE {
+                    rule.allowed_values.retain(|s| s == IMAGE);
+                }
+            }
+        }
+    }
     let items = schema.slices.iter().any(|s| s.name == ITEMS);
     for slice in &mut schema.slices {
         let calls = || schema.operations.iter().filter(|op| op.slice == slice.name);

@@ -318,6 +318,9 @@ impl ExecBody {
         match self {
             Self::Literal(code) => eval_literal(p, *code),
             Self::Direct(load, None) => load.run(p, scope, depth),
+            Self::Direct(load @ DirectOp::Resource(id, ResourcePart::Value), Some(i)) => {
+                op::record_field(&scope.projected_resource(*id, *i, 0)?, *i, load.len())
+            }
             Self::Direct(load, Some(i)) => {
                 op::record_field(&load.run(p, scope, depth)?, *i, load.len())
             }

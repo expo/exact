@@ -78,6 +78,7 @@ const ANY: &[StyleId] = {
     use StyleId::*;
     &[
         Mode,
+        TouchCallout,
         Width,
         Height,
         MinWidth,
@@ -467,7 +468,9 @@ const STANDARD: &[&str] = &[
     "search tabs",
     "a client header to loopback",
     "a page that asks with POST",
+    "pictures that a source answers",
     "what a scaled box holds",
+    "inputmode on a surface",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -713,6 +716,21 @@ impl Report<'_> {
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if canvas && binding.is_prop(PropId::InputMode) {
+                // This hint opens a software keyboard on Android. The Windows drawer
+                // keeps receiving physical keys in either mode.
+                let modes = exact_core_plan::literal_values(self.plan, &binding);
+                let supported = |value: &Value| {
+                    value.as_str().is_some_and(|s| {
+                        s.eq_ignore_ascii_case("text") || s.eq_ignore_ascii_case("none")
+                    })
+                };
+                if !modes.is_some_and(|all| all.iter().all(supported)) {
+                    let why = "Use `text` or `none` for `inputmode` on a canvas.";
+                    self.refuse(why.into(), Some(site));
+                }
+                continue;
+            }
             if canvas && binding.is_style(StyleId::TouchAction) {
                 let value = exact_core_plan::literal_value(self.plan, &binding);
                 if !matches!(
@@ -1247,6 +1265,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::geometry_tab_presentation(plan, &resource) {
+                message.push_str(" Only UIKit and AppKit report `tabBarPlacement` and `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.");
+            }
             if exact_core_plan::geometry_tab_accessory(plan, &resource) {
                 message.push_str(" Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.");
             }
@@ -1324,7 +1345,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         let headers = exact_linux_api::request_headers(plan, &request);
         let sent = match (method, plan.str(request.body)) {
-            ("GET", "") => headers || exact_linux_api::sends_headers(&app.streams, plan, &request),
+            ("GET", "") => {
+                headers
+                    || exact_linux_api::picture_headers(plan, &request)
+                    || exact_linux_api::sends_headers(&app.streams, plan, &request)
+            }
             ("POST" | "PATCH", "" | "json") => headers,
             _ => false,
         };

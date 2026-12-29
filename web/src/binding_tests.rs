@@ -159,6 +159,23 @@ fn a_media_rule_can_drop_the_viewport_and_keep_the_row_index() {
 }
 
 #[test]
+fn a_split_list_can_read_its_visit_from_a_slice() {
+    let source = include_str!("../tests/routes/declared-split.contract")
+        .replace(
+            r#"tab home "/" "#,
+            r#"tab home "/" split width=280 minWidth=600 "#,
+        )
+        .replace(" navigationSplit=280", "")
+        .replace("in stack(nav)", "in stack(nav).slice(0)");
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // The reader must call its visibility test in addition to defining it.
+    assert!(html.matches("routeSplitVisible(").count() > 1);
+}
+
+#[test]
 fn split_navigation_omits_the_row_index_only_when_active() {
     let source = include_str!("../tests/routes/declared-split.contract")
         .replace(
@@ -946,4 +963,109 @@ component Dot(name: string, tone: string):
         ("Dot::toned", false, false),
     ];
     assert_eq!(found, expected);
+}
+
+#[test]
+fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
+    use crate::component_factories::component_dom;
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r##"component App:
+  state n = 0
+  state mark = 0
+  derive wide = n > 0
+  derive dark = mark > 0
+  action grow:
+    n = 1
+  action paint:
+    mark = 1
+  view:
+    column:
+      button "Grow" press=grow
+      button "Paint" press=paint
+      row height=(wide ? 36 : 28) width=(wide ? 88 : 70) color=(dark ? "#000000" : "#ff0000")
+"##,
+    );
+    let html = crate::tests::publish(&request.app, &request.out);
+    let js = component_dom::extract_scripts(&html);
+    assert_eq!(js.matches("kept(\"binding:").count(), 2);
+    component_dom::run(
+        &js,
+        r#"
+const css=()=>root.firstElementChild.children[2].getAttribute('style');
+buttons(root)[0].onclick(ev());
+if(!css().includes('width:88px;') || !css().includes('height:36px;'))throw Error(css());
+const before=css();
+buttons(root)[1].onclick(ev());
+if(css()===before || !css().includes('width:88px;'))throw Error(css());
+"#,
+    );
+}
+
+#[test]
+fn only_computed_touch_callout_needs_a_runtime_binding() {
+    let compiled = contract::compile(
+        r#"component App:
+  state on = false
+  view:
+    column -webkit-touch-callout="none":
+      text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let skipped: Vec<_> = plan
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::TouchCallout as u16
+        })
+        .map(|b| skipped_runtime_binding(&plan, &b))
+        .collect();
+    assert_eq!(skipped, [true, false]);
+}
+
+#[test]
+fn selection_keeps_unaffected_rows_without_hiding_other_reads() {
+    let compiled = contract::compile(
+        r#"type Station = { id: number }
+component App:
+  state picked = 0
+  state another = 1
+  derive next = picked + 1
+  state stations = [Station(id=0), Station(id=1)]
+  action selectStation(id: number):
+    picked = id
+  view:
+    column:
+      for station in stations key=station.id:
+        let active = station.id == picked
+        let upcoming = station.id == next || station.id == another
+        text (upcoming ? "Next" : "")
+        button press=selectStation(station.id) aria-pressed=active:
+          text (active ? "Playing" : "Listen")
+        text `Picked ${picked}`
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.release_single_session = true;
+    let arm = plan.derives.last().unwrap().owner;
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    let inputs_for = |codes| inputs(&plan, codes, &scope).unwrap();
+    let pressed = plan
+        .bindings
+        .iter()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::AccessibilityPressed as u16
+        })
+        .unwrap();
+    assert_eq!(inputs_for(vec![pressed.expr]), ["v[0]===s0"]);
+    let (mut all, _) = codes(&plan, None, arm);
+    let expected = ["s0", "s1", "v[0]===d0('')"];
+    assert_eq!(inputs_for(all.clone()), expected);
+    all.reverse();
+    assert_eq!(inputs_for(all), expected);
 }

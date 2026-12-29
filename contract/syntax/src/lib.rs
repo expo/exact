@@ -207,6 +207,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     "motion",
     "canOpenURL",
     "openURL",
+    "restartSession",
     "openWindow",
     // `showPane("library")`, `hidePane("library")`: the list of a declared
     // split, as its `minPane` and `maxPane` name it.
@@ -410,6 +411,7 @@ impl std::fmt::Display for TypeExpr {
 pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
         "selectionchange" if ast::edits_text(control) => "fieldselection",
+        "press" if control == Some("reader") => "selectionchange",
         "press" if control == Some("selection") => "selectionpress",
         "navigate" if matches!(control, Some("iframe" | "iframe origins")) => "framenavigate",
         "message" if control == Some("iframe origins") => "framemessage",

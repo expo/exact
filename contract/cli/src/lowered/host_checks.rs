@@ -13,7 +13,7 @@ pub(crate) fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option
 /// A host pairs a selection action with the editor before it, because the scene carries no authored
 /// ids (LLP 1253.001 D1).
 pub(super) fn selection_actions(
-    file: &File,
+    file: &mut File,
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::{Expr, Node};
@@ -28,7 +28,8 @@ pub(super) fn selection_actions(
                 .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
             && !(words.iter()).any(|word| contract_syntax::is_input_multiple(tag, word))
     };
-    for component in &file.components {
+    for component in &mut file.components {
+        reader_actions(&mut component.view, host)?;
         let mut lists = vec![(component.view.as_slice(), false)];
         while let Some((siblings, article)) = lists.pop() {
             let mut editor = None;
@@ -64,6 +65,10 @@ pub(super) fn selection_actions(
                         && has("command"));
                 let keyboard = word(attrs, "toolbarPlacement") == Some("keyboard");
                 let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
+                if menu.is_some() && contract_syntax::payload_control(tag, attrs) == Some("reader")
+                {
+                    continue;
+                }
                 let (attr, value) = if scan {
                     ("command", "capture-text-from-camera")
                 } else if keyboard {
@@ -140,6 +145,59 @@ pub(super) fn selection_actions(
                 });
             }
         }
+    }
+    Ok(())
+}
+
+/// A reader action has no page button. Its implied menu placement also tells the
+/// type checker that the press carries a document selection.
+pub(crate) fn reader_actions(
+    nodes: &mut [contract_syntax::Node],
+    host: Option<&str>,
+) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let mut reader: Option<(Option<&str>, bool)> = None;
+    for node in nodes {
+        for children in node.child_lists_mut() {
+            reader_actions(children, host)?;
+        }
+        let Node::Element { tag, attrs, .. } = node else {
+            reader = None;
+            continue;
+        };
+        if let Some((id, passive)) = reader {
+            if tag == "button"
+                && word(attrs, "-exact-menu").is_some_and(contract_syntax::selection_menu)
+            {
+                let valid = matches!(host, None | Some("ios"))
+                    && passive
+                    && id.is_some_and(|s: &str| !s.is_empty())
+                    && word(attrs, "aria-controls") == id
+                    && attrs.iter().any(|a| a.name == "press")
+                    && !attrs.iter().any(|a| {
+                        matches!(
+                            a.name.as_str(),
+                            "aria-keyshortcuts" | "toolbarPlacement" | "command" | "popovertarget"
+                        )
+                    });
+                let menu = attrs
+                    .iter_mut()
+                    .rev()
+                    .find(|a| a.name == "-exact-menu")
+                    .unwrap();
+                if !valid {
+                    return Err(contract_lower::LowerError {
+                        id: "lower-menu-placement",
+                        message: r#"`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button."#.into(),
+                        span: menu.span,
+                    });
+                }
+                menu.value = Expr::Str("selection only".into(), menu.span);
+                menu.written = false;
+                continue;
+            }
+        }
+        reader = (tag == "iframe").then(|| (word(attrs, "id"), word(attrs, "sandbox") == Some("")));
     }
     Ok(())
 }
@@ -471,6 +529,71 @@ fn compact_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::L
     Ok(())
 }
 
+fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let app = file.names.vnext().and_then(|v| v.app.as_ref());
+    let root = file
+        .components
+        .iter()
+        .find(|c| app.is_none_or(|a| c.name == a.root))
+        .and_then(|c| c.view.first());
+    let mut found = false;
+    for node in file.components.iter().flat_map(|c| Node::walk(&c.view)) {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
+            continue;
+        };
+        // Selection folds page.platform before the target check. The whole-file
+        // check still sees both arms of that expression.
+        let Some(attr) = attrs.iter().find(|a| {
+            a.name == "toolbarPlacement"
+                && (host.is_some() || matches!(a.value, Expr::Str(..)))
+                && a.value
+                    .walk()
+                    .any(|e| matches!(e, Expr::Str(s, _) if s == "window"))
+        }) else {
+            continue;
+        };
+        let mut ids = std::collections::BTreeSet::new();
+        let direct =
+            root.is_some_and(|root| root.child_lists().flatten().any(|n| std::ptr::eq(n, node)));
+        let fix = if !matches!(host, None | Some("macos")) {
+            "requires macOS. Put these buttons in a route header on this host."
+        } else if word(attrs, "toolbarPlacement") != Some("window") {
+            "needs a literal placement on macOS. Use page.platform to choose the placement for each host."
+        } else if found
+            || !direct
+            || tag != "row"
+            || word(attrs, "role") != Some("toolbar")
+            || word(attrs, "id").is_none_or(|s| s.trim().is_empty())
+        {
+            "needs one row with role=\"toolbar\" and a literal id directly under the window root."
+        } else if children.is_empty()
+            || !children.iter().all(|child| {
+                matches!(child, Node::Element {tag, attrs, ..} if tag == "button"
+                && attrs.iter().any(|a| a.name == "press")
+                && word(attrs, "id").is_some_and(|s| !s.trim().is_empty() && ids.insert(s)))
+            })
+        {
+            "needs direct button children with press handlers and distinct literal ids."
+        } else {
+            found = true;
+            continue;
+        };
+        return Err(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(r#"toolbarPlacement="window" {fix}"#),
+            span: attr.span,
+        });
+    }
+    Ok(())
+}
+
 /// A host without a native sidebar refuses the literal placement. A value that follows
 /// `page.platform` can name it for another host.
 pub(super) fn sidebar_tabs(
@@ -478,6 +601,7 @@ pub(super) fn sidebar_tabs(
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
     compact_tabs(file, host)?;
+    window_toolbar(file, host)?;
     use contract_syntax::Node;
     let mut editable = std::collections::BTreeSet::new();
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {

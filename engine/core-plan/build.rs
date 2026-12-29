@@ -357,6 +357,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     let confirm_leave = product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
+    product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
     product::fixed_boxes();
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked("exact_live_time", product::code_links::LIVE_TIME);
@@ -417,11 +418,15 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_show_file)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
+    if env::var_os("CARGO_FEATURE_MOTION_RESULTS").is_some() {
+        println!("cargo:rustc-cfg=exact_motion_results");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
     println!("cargo:rustc-check-cfg=cfg(exact_url_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_restart_session)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_point_reads)");
@@ -507,7 +512,7 @@ fn main() {
     // The scene's accessibility states a property authors: the property's ordinal, the
     // state's bit, and the word a string property holds for it (a boolean property holds
     // the state when it is true and the word is empty, or when it is false and the word is "false").
-    out.push_str("pub const STATES: &[(u16, u32, &str)] = &[\n");
+    let mut states = Vec::new();
     for (bit, state) in rows(&table["states"]).enumerate() {
         let Some(prop) = state["prop"].as_str() else {
             continue;
@@ -530,9 +535,10 @@ fn main() {
                 continue;
             }
         }
-        writeln!(out, "({id}, {}, {word:?}),", 1u32 << bit).unwrap();
+        states.push((id, 1u32 << bit, word));
     }
-    out.push_str("];\n");
+    states.sort_unstable();
+    writeln!(out, "pub const STATES: &[(u16, u32, &str)] = &{states:?};").unwrap();
     // The two properties a host reads as a node's flags.
     writeln!(
         out,

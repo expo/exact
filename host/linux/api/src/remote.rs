@@ -8,7 +8,7 @@ use exact_plan::{FetchesRow, Plan};
 
 pub const LOOPBACK_CLIENT_HEADER: &str = "X-Exact-Loopback-Client";
 
-pub const HEADERS_REPAIR: &str = "No custom headers are sent, except `X-Exact-Loopback-Client` to http://127.0.0.1 or http://[::1], with a value of up to 64 letters, digits, dots, hyphens or underscores.";
+pub const HEADERS_REPAIR: &str = "No custom headers are sent, except those of a source that answers an `Image`, without a secret, and `X-Exact-Loopback-Client` to http://127.0.0.1 or http://[::1], with a value of up to 64 letters, digits, dots, hyphens or underscores.";
 
 /// Whether `value` may name the app, in public, to the local service at `url`.
 pub fn loopback_client(url: &str, value: &str) -> bool {
@@ -50,6 +50,17 @@ pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
                 && !plan.str(request.body).is_empty()
         }
     })
+}
+
+/// Whether `request` asks for a picture and a desktop window can send its headers. A picture
+/// has a queue of its own, which sends each of them (LLP 1162.003).
+pub fn picture_headers(plan: &Plan, request: &FetchesRow) -> bool {
+    let sent = |(name, value): (&str, &str)| {
+        !value.contains("{secret:")
+            && (!name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER)
+                || loopback_client(plan.str(request.url), value))
+    };
+    plan.answers_picture(request) && plan.fetch_parts(request.headers).all(sent)
 }
 
 /// The compiler expands path arguments. An argument must never select an authority.
@@ -159,7 +170,12 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         let headers = request_headers(plan, &read);
         let valid = match method {
             _ if message => true,
-            "GET" => body.is_empty() && (headers || sends_headers(&app.streams, plan, &read)),
+            "GET" => {
+                body.is_empty()
+                    && (headers
+                        || picture_headers(plan, &read)
+                        || sends_headers(&app.streams, plan, &read))
+            }
             "POST" | "PATCH" => matches!(body, "" | "json" | "graphql") && headers,
             _ => false,
         };
@@ -276,6 +292,40 @@ component Inbox:
                     check(method, url, headers).expect_err(&format!("{method} {url} {headers:?}"));
                 assert!(refusal.contains(LOOPBACK_CLIENT_HEADER), "{refusal}");
             }
+        }
+    }
+
+    #[test]
+    fn a_picture_source_sends_its_headers_and_needs_a_presenter_that_keeps_pictures() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.photos","name":"Photos","dev":true}"#)
+                .unwrap();
+        let check = |shape: &str, name: &str, value: &str| {
+            let mut plan = contract::compile(&format!(
+                r#"source thumb(id: string, token: string) -> {shape}:
+  url "https://photos.example/{{id}}"
+  header "{name}" "{value}"
+component App:
+  resource picture = thumb("a", "t")
+  view:
+    text "Photo"
+"#
+            ))
+            .unwrap();
+            plan.app_id.clone_from(&app.id);
+            network(&app, &plan)
+                .map(|()| crate::presenter::package_protocol(&app, &plan).contains("-pictures"))
+        };
+        assert_eq!(check("Image", "Authorization", "Bearer {token}"), Ok(true));
+        assert_eq!(check("Image", "X-Key", "k"), Ok(true));
+        for (shape, name, value) in [
+            ("string", "Authorization", "Bearer {token}"),
+            ("Image", "Authorization", "Bearer {secret:token}"),
+            // This header names the app to a service on the same computer.
+            ("Image", LOOPBACK_CLIENT_HEADER, "photos"),
+        ] {
+            let refusal = check(shape, name, value).unwrap_err();
+            assert!(refusal.contains(HEADERS_REPAIR), "{name}: {refusal}");
         }
     }
 }

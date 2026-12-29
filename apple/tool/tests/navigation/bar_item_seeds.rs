@@ -246,17 +246,17 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "scoped update lost a trailing menu",
         ),
         (
-            "replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems)",
-            "(projecting ? replacingProjectedButtons(bar.leftBarButtonItems, with: leftItems) : nil)",
+            "replacingProjectedButtons(left, with: leftItems, grouped: grouped)",
+            "(projecting ? replacingProjectedButtons(left, with: leftItems, grouped: grouped) : nil)",
             "withdrawing a header must leave module items in place",
         ),
         (
-            "bar.rightBarButtonItems, with: sig.trailing.reversed()",
+            "right, with: sig.trailing.reversed()",
             "nil, with: sig.trailing.reversed()",
             "scoped update lost a trailing menu",
         ),
         (
-            "bar.leftBarButtonItems, with: leftItems",
+            "left, with: leftItems",
             "nil, with: leftItems",
             "scoped update lost a leading menu",
         ),
