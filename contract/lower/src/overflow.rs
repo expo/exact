@@ -36,10 +36,21 @@ fn requests_scroll((name, tag): (&str, &crate::tags::Tag), attrs: &[Attr]) -> bo
     let scrolls = |value| matches!(value, Some("auto" | "scroll"));
     let plain = crate::warnings::BOXES.contains(&name)
         || matches!(name, "blockquote" | "fieldset" | "ul" | "ol" | "li");
+    // A browser scrolls every popover that says nothing else (HTML §15.3.4), and a box that scrolls
+    // keeps its ratio however tall its content is (CSS Box Sizing 4 §5.1).
+    let last = |name: &str| {
+        let attr = attrs.iter().rev().find(|a| a.name == name);
+        attr.map(|a| style_input(&a.value))
+    };
+    let ratio_popover = matches!(last("popover"), Some(Expr::Str(..)))
+        && last("aspect-ratio").is_some_and(
+            |e| !matches!(e, Expr::Str(s, _) if matches!(s.trim(), "" | "auto" | "unset")),
+        );
+    let initial = if ratio_popover { "auto" } else { "visible" };
     tag.node_type == NodeType::View
         && plain
-        && attrs.iter().any(|a| a.name.starts_with("overflow"))
-        && Overflow::declared(attrs, ("visible", "visible"), style_input)
+        && (ratio_popover || attrs.iter().any(|a| a.name.starts_with("overflow")))
+        && Overflow::declared(attrs, (initial, initial), style_input)
             .into_iter()
             .all(|(x, y)| scrolls(x) || scrolls(y))
 }

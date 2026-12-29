@@ -942,6 +942,8 @@ A [hint that `interestfor` names](../../@main/web/INTERACTIONS.md#show-a-tooltip
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
+For content that can be taller than the panel, set `overflow="auto"` and a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout.
+
 An action opens and closes one too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. On the web, iOS and macOS, `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
 
 **Point at a word in an image or a native view.** On iOS, iPadOS and macOS, pass `sourceRect` to `showPopover` or `togglePopover` with the ID of the view in `source`. Measure the rectangle in points from the view's top left, with y increasing downwards. A web page in an `iframe` works too.

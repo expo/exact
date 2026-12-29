@@ -326,7 +326,7 @@ impl super::LayoutRow {
             Some([super::LayoutInterior::Scroll(_)])
         );
         let mut flags = u8::from(present) << 1;
-        if self.kind == LayoutKind::Scroll {
+        if self.kind.is_scroll() {
             if style.horizontal_scroll() {
                 flags |= super::HORIZONTAL_SCROLL;
             }
