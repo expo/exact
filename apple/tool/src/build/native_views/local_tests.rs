@@ -1166,13 +1166,16 @@ fn only_exit_readers_link_metric_kit() {
     .unwrap();
     fs::write(
         both.path().join("app.contract"),
-        r#"use exitReasons, ExitReason, networkChanges, NetworkState from "@exact/device"
+        format!(
+            r#"use exitReasons, ExitReason, networkChanges, NetworkState from "{}"
 component App:
   resource exits = exitReasons() as shape ExitReason[] else empty()
   resource link = networkChanges() as shape NetworkState
   view:
-    text `${exits.length} ${link.connection}`
+    text `${{exits.length}} ${{link.connection}}`
 "#,
+            local::device::PACKAGE_ID,
+        ),
     )
     .unwrap();
     for host in ["ios", "macos"] {
