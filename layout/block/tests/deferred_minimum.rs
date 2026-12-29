@@ -536,6 +536,43 @@ fn a_box_that_shrinks_to_fit_asks_no_text_that_fits_its_room() {
     }
 }
 
+/// A positioned text in a room of 50px. One that fits its box's own least width unwrapped makes the
+/// box that wide whatever its longest word is.
+#[test]
+fn a_text_that_fits_the_least_width_of_its_box_is_not_asked_for_its_minimum() {
+    let px = LengthValue::Px;
+    let asked = |natural, least, limit: fn(&mut BoxStyle)| {
+        let mut style = text();
+        (style.position, style.min_size[0]) = (Position::Absolute, least);
+        limit(&mut style);
+        let mut around = row(Some(50));
+        around.position = Position::Relative;
+        let badge = Node::Text(style, natural);
+        minimums_asked(&Node::Box(around, vec![badge]), 400)
+    };
+    let padded = |s: &mut BoxStyle| s.padding = [LengthValue::Px(10.); 4];
+    let bordered = |s: &mut BoxStyle| {
+        s.padding = [LengthValue::Px(10.); 4];
+        s.box_sizing = BoxSizing::BorderBox;
+    };
+    let cases: [(i32, LengthValue, fn(&mut BoxStyle), usize); 9] = [
+        (90, LengthValue::Auto, |_| (), 1),
+        (90, px(60.), |_| (), 1),
+        (90, px(90.), |_| (), 0),
+        (120, px(100.), |_| (), 1),
+        (90, LengthValue::Percent(2.), |_| (), 0),
+        (90, px(90.), padded, 0),
+        // The padding leaves 80px of the least width.
+        (90, px(100.), bordered, 1),
+        (60, px(100.), bordered, 0),
+        // A minimum is over a maximum.
+        (90, px(90.), |s| s.max_size[0] = LengthValue::Px(40.), 0),
+    ];
+    for (natural, least, limit, count) in cases {
+        assert_eq!(asked(natural, least, limit), count, "{natural} {least:?}");
+    }
+}
+
 /// Only the first row of a grid that does not fit is asked a second time, and none where one
 /// column takes the room.
 #[test]

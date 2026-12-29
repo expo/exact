@@ -819,7 +819,7 @@ async function buildPage(argv, game, place) {
   await rename(claim + '.next', claim);
   const limit = tierLimit(game.ceiling, { tierAllowance });
   if (recording && !records[recordKind] && total.brotli > limit)
-    throw Error(`the first ${recordKind} record is ${total.brotli} Brotli bytes, above the limit of ${limit} (ceiling ${game.ceiling}, allowance ${tierAllowance?.bytes ?? 0}, path slack ${SLACK}). See ${claim} for files and ${dist}/ledger.json for raw Wasm sizes. fix: remove ${total.brotli - limit} Brotli bytes${game.own ? '' : `, or pass --record-allowance ${Math.ceil((total.brotli - game.ceiling - SLACK) / 1024) * 1024} "what exceeds the tier"`}`);
+    throw Error(`the first ${recordKind} record is ${total.brotli} Brotli bytes, above the limit of ${limit} (ceiling ${game.ceiling}, allowance ${tierAllowance?.bytes ?? 0}, path slack ${SLACK}). See ${claim} for files and ${dist}/ledger.json for raw Wasm sizes. fix: remove ${total.brotli - limit} Brotli bytes${game.own ? '' : `, or pass --record-allowance ${Math.ceil((total.brotli - game.ceiling) / 1024) * 1024} "what exceeds the tier"`}`);
   if (argv.includes('--check') && game.check?.example) {
     const { example, wasm: probe, instrument: instrumented } = game.check, { instrument, probing, pictureCheck, soundCheck } = await import('./tests/inject.mjs');
     await mkdir(`${dist}/check`, { recursive: true });
