@@ -1308,7 +1308,9 @@ and the readings. The editor sends one document when conversion ends.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that
-replacement after any current conversion and clears its undo history.
+replacement after conversion and clears its undo history. If the user
+chooses Undo during conversion, the editor discards the draft and any
+queued replacement, then undoes the last committed edit.
 
 ## Select text in a photo
 

@@ -156,21 +156,20 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/process/lib.rs").into(),
             ),
         ],
-        "reading-editor" => {
-            macro_rules! source {
-                ($path:literal) => {
-                    ($path.into(), include_str!(concat!(
-                        "../../../../apple/tool/tests/native_views/widgets/modules/reading-editor/",
-                        $path
-                    )).into())
-                };
-            }
-            vec![
-                source!("module.contract"),
-                source!("ios/ReadingDocument.swift"),
-                source!("ios/ReadingEditor.swift"),
-            ]
-        }
+        "reading-editor" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/reading-editor/module.contract").into(),
+            ),
+            (
+                "ios/ReadingDocument.swift".into(),
+                include_str!("install/reading-editor/ios/ReadingDocument.swift").into(),
+            ),
+            (
+                "ios/ReadingEditor.swift".into(),
+                include_str!("install/reading-editor/ios/ReadingEditor.swift").into(),
+            ),
+        ],
         "reading-text" => vec![
             (
                 "apple/Reading.swift".into(),

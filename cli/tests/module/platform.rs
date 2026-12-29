@@ -239,7 +239,7 @@ fn reading_editor_links_only_when_selected() {
     fs::write(&manifest, installed).unwrap();
     fs::write(
         &path,
-        include_str!("../../../apple/tool/tests/native_views/widgets/readings.contract"),
+        include_str!("../../../modules/schema/src/local/install/reading-editor/readings.contract"),
     )
     .unwrap();
     let selected = release(app, "ios");

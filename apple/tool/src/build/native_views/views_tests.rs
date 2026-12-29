@@ -324,30 +324,3 @@ fn answer_field_follows_appkit_geometry() -> crate::Result<()> {
     crate::run(bin.to_str().unwrap(), &[])?;
     Ok(())
 }
-
-#[test]
-fn readings_follow_the_original_replacement_range() -> crate::Result<()> {
-    let app = crate::root().join("apple/tool/tests/native_views/widgets");
-    let schema = exact_module_schema::local::interface(&app, "local/reading-editor").unwrap();
-    let generated =
-        exact_module_schema::codegen::generate_swift6_package(&schema, &["core"], "Foundation")
-            .unwrap();
-    let temp = tempfile::tempdir()?;
-    let types = temp.path().join("Types.swift");
-    fs::write(&types, &generated[0].content)?;
-    let bin = temp.path().join("check");
-    crate::run(
-        "xcrun",
-        &crate::strings(&[
-            "swiftc",
-            "-parse-as-library",
-            types.to_str().unwrap(),
-            "apple/tool/tests/native_views/widgets/modules/reading-editor/ios/ReadingDocument.swift",
-            "apple/tool/tests/native_views/DocumentEdits.swift",
-            "-o",
-            bin.to_str().unwrap(),
-        ]),
-    )?;
-    crate::run(bin.to_str().unwrap(), &[])?;
-    Ok(())
-}

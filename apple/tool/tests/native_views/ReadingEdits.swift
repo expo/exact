@@ -31,6 +31,7 @@ import UIKit
       module: provider.init(context: ExactModuleContext()), props: props(initial),
       events: events)
     let field = widget.view as! UITextView
+    field.traitOverrides.preferredContentSizeCategory = .large
     field.frame = CGRect(x: 0, y: 100, width: 320, height: 180)
     root.view.addSubview(field)
     defer { widget.destroy() }
@@ -89,6 +90,64 @@ import UIKit
     precondition(edits.count == 11 && !field.undoManager!.canUndo)
     precondition(field.text == inserted.text && !annotated(3) && annotated(7))
     precondition(field.textStorage.attribute(.font, at: 3, effectiveRange: nil) != nil)
+
+    // Undo during conversion abandons its range and any queued app update.
+    try widget.setProps(
+      props(ReadingDocument(text: initial.text, readings: initial.readings, revision: 13)))
+    let pending = ReadingDocument(text: "別", readings: [], revision: 20)
+    func insertNow() {
+      field.selectedRange = NSRange(2..<2)
+      field.insertText("今")
+      precondition(field.text == inserted.text && edits.last!.readings == inserted.readings)
+      precondition(annotated(3) && annotated(7))
+    }
+    insertNow()
+    for update in [nil, pending] {
+      field.selectedRange = NSRange(7..<8)
+      field.setMarkedText("い", selectedRange: NSRange(1..<1))
+      if let update { try widget.setProps(props(update)) }
+      precondition(field.markedTextRange != nil)
+      field.undoManager!.undo()
+      precondition(field.markedTextRange == nil && field.text == initial.text)
+      precondition(edits.last!.readings == initial.readings)
+      if let update {
+        precondition(edits.last!.revision > update.revision)
+        try widget.setProps(props(update))
+      }
+      insertNow()
+    }
+
+    // Even if Undo restores the exact marked string, the mark must end.
+    field.selectedRange = NSRange(7..<8)
+    field.insertText("活")
+    field.selectedRange = NSRange(7..<8)
+    field.setMarkedText("生", selectedRange: NSRange(1..<1))
+    precondition(field.markedTextRange != nil)
+    field.undoManager!.undo()
+    precondition(field.markedTextRange == nil && annotated(7))
+
+    let count = edits.count
+    field.selectedRange = NSRange(2..<2)
+    field.setMarkedText("い", selectedRange: NSRange(1..<1))
+    precondition(field.markedTextRange != nil)
+    field.deleteBackward()
+    precondition(field.markedTextRange == nil && field.text == inserted.text)
+    precondition(edits.count == count)
+    field.undoManager!.undo()
+    precondition(field.text == initial.text && !field.undoManager!.canUndo)
+
+    field.selectedRange = NSRange(6..<7)
+    field.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+    field.updateTraitsIfNeeded()
+    let font = field.textStorage.attribute(.font, at: 2, effectiveRange: nil) as! UIFont
+    let style =
+      field.textStorage.attribute(.paragraphStyle, at: 2, effectiveRange: nil) as! NSParagraphStyle
+    let size = UIFont.preferredFont(forTextStyle: .body, compatibleWith: field.traitCollection)
+      .pointSize
+    precondition(font.pointSize == size && style.lineSpacing == ceil(size / 2))
+    precondition(field.textContainerInset.top == 8 + style.lineSpacing)
+    precondition(annotated(2) && annotated(6) && field.selectedRange == NSRange(6..<7))
+    precondition(edits.count == count + 1)
     print("passed")
   }
 }

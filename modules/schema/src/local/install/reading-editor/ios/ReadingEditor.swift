@@ -43,7 +43,11 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
   func prepare() {
     delegate = self
     textStorage.delegate = self
-    adjustsFontForContentSizeCategory = true
+    if #available(iOS 17, *) {
+      registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+        (field: ReadingView, _: UITraitCollection) in field.updateStyle()
+      }
+    }
     // UIKit's text-only registrations would split a conversion across undo steps.
     history.groupsByEvent = false
   }
@@ -70,18 +74,39 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     display(next, selection: selectedRange)
   }
 
+  @available(iOS, deprecated: 17)
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if #unavailable(iOS 17),
+      previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+    {
+      updateStyle()
+    }
+  }
+
+  private func updateStyle(replacingText text: String? = nil) {
+    let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+    let style = NSMutableParagraphStyle()
+    style.lineSpacing = ceil(font.pointSize / 2)
+    textContainerInset.top = 8 + style.lineSpacing
+    let base: [NSAttributedString.Key: Any] = [
+      .font: font, .paragraphStyle: style, .foregroundColor: UIColor.label,
+    ]
+    if let text {
+      textStorage.setAttributedString(NSAttributedString(string: text, attributes: base))
+    } else {
+      textStorage.addAttributes(base, range: NSRange(0..<textStorage.length))
+    }
+    typingAttributes = base
+  }
+
   private func display(_ next: ReadingDocument, selection: NSRange) {
+    original = nil
+    deferred = nil
     textStorage.delegate = nil
+    if markedTextRange != nil { super.unmarkText() }
     if document == nil || !textStorage.string.utf16.elementsEqual(next.text.utf16) {
-      let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
-      let style = NSMutableParagraphStyle()
-      style.lineSpacing = ceil(font.pointSize / 2)
-      textContainerInset.top = 8 + style.lineSpacing
-      let base: [NSAttributedString.Key: Any] = [
-        .font: font, .paragraphStyle: style, .foregroundColor: UIColor.label,
-      ]
-      textStorage.setAttributedString(NSAttributedString(string: next.text, attributes: base))
-      typingAttributes = base
+      updateStyle(replacingText: next.text)
     }
     let length = textStorage.length
     selectedRange = NSMaxRange(selection) <= length ? selection : NSRange(length..<length)
@@ -115,14 +140,13 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
 
   private func commit() {
     guard markedTextRange == nil, let before = document else { return }
-    let range = original
-    original = nil
     if let incoming = deferred {
-      deferred = nil
       reset(incoming)
       return
     }
-    guard let range else { return }
+    guard let range = original else { return }
+    original = nil
+    if range.length == 0 && textStorage.string.utf16.elementsEqual(before.text.utf16) { return }
     let next = before.applying(range, text: textStorage.string)
     remember(before, selection: range)
     document = next
@@ -137,7 +161,8 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
       guard let current = field.document else { return }
       field.remember(current, selection: field.selectedRange)
       let restored = ReadingDocument(
-        text: previous.text, readings: previous.readings, revision: current.revision + 1)
+        text: previous.text, readings: previous.readings,
+        revision: (field.deferred ?? current).revision + 1)
       field.display(restored, selection: selection)
       field.changed?(restored)
     }
