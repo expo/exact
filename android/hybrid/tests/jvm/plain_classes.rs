@@ -8,6 +8,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "AppSchemeStubKt.class",
         "AtomsStubKt.class",
         "BorderPatternStubKt.class",
+        "BoxListsStubKt.class",
         "BoxShadowStubKt.class",
         "ButtonValueStubKt.class",
         "UniformStubKt.class",
@@ -118,6 +119,8 @@ pub(super) fn check(android: &Path, compile_only: &str) {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("BoxListEntry.class").exists());
+    assert!(!android.join("RippleMatrices.class").exists());
     assert!(!android.join("MotionResults.class").exists());
     assert!(!android.join("TextureHolder.class").exists());
     assert!(!android.join("TextureHolderKt.class").exists());
@@ -134,6 +137,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
                 keyboard_callers.push(file.clone());
             }
             for name in [
+                "exact/android/BoxListsStubKt",
                 "motionTracks",
                 "readSceneCommands",
                 "applyFieldCommand",

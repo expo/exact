@@ -172,6 +172,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             show_picker: false,
             url_results: false,
             scroll_phase_and_flash: false,
+            vertical_text: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
