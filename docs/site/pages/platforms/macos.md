@@ -79,11 +79,13 @@ component App:
 
 ### What a relaunch opens
 
-A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+Relaunching the app without a file or link opens only the main window. It does so whether or not **Close windows when quitting an application** is on in System Settings.
 
 - A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
 - A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
 - The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+
+Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 
 ### Tell a quit from a closed window
 

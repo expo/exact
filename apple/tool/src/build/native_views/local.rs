@@ -45,7 +45,8 @@ pub struct Packages {
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
-    launch_file: bool,
+    pub launch_file: bool,
+    pub(super) mac_viewers: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
@@ -316,6 +317,7 @@ pub(crate) fn check_with_requests(
         // The macOS host accepts an app.json without an `app` and reports one it cannot parse.
         let json = fs::read(app.join("app.json")).ok();
         let json = json.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        result.mac_viewers = json.as_ref().is_some_and(local::permits_launch_file);
         if let Some(value) = json
             .as_ref()
             .and_then(|j| j.pointer("/host/macos/widgetBundle"))
@@ -964,7 +966,7 @@ impl Packages {
 
     fn can_register(&self) -> bool {
         !self.slots && self.mac_widgets.is_none() && !self.temporary_files
-            && !self.launch_file
+            && !self.mac_viewers && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
             && !self.reminder_paths && !self.notification_shows

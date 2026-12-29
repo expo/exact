@@ -1239,6 +1239,12 @@ Each action must be a local route path without a query or fragment. A Mac viewer
 register `application/pdf` with `.pdf`, `text/plain` with `.txt` and `text/markdown` with `.md`.
 A workspace already edits plain text and Markdown. Give each type one handler.
 
+In a standalone Mac app, opening two matching files from Finder opens two windows
+at the action route, even when the app starts with that selection. Finder can list
+the app under Open With. To use a double-click, choose it as the default viewer.
+The route gets no file path. A Swift provider reads a private snapshot for its
+window. Closing the window releases that snapshot and leaves the originals alone.
+
 In a Swift module with `requires fs.read`, a call can use
 `try await self.context.readLaunchFile(context, offset: 0, count: 4096)`.
 The result is `Data?`. A window without a launch file gets `nil`. Each read returns up to

@@ -2,6 +2,7 @@
   "app": {"id": "org.example.books", "name": "Books"},
   "host": {"macos": {}},
   "packages": ["local/book"],
+  "protocol_handlers": [{"protocol": "books-demo", "url": "/read?source=%s"}],
   "file_handlers": [{"action": "/read", "accept": {"application/epub+zip": [".epub"]}}],
   "launch_handler": {"client_mode": "navigate-new"},
   "grants": ["fs.read doc:/"]

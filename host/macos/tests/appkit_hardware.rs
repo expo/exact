@@ -722,6 +722,7 @@ private let macSendSplitWidth = ";
             .arg(app.join(format!("modules/apple/{name}.swift")));
     }
     if let Some(provider) = match name {
+        "Books" => Some("-lLocalBook"),
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
