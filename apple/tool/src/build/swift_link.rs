@@ -661,7 +661,9 @@ pub(super) fn select_opt_in_hosts(
     let menus = hooks.native_tab_bar
         && (reloadable || own.config.uikit.bar_menus && selection::tab_menus(plan));
     sources.swift(menus, "tabs/TabMenus");
-    sources.sidebar_delegate(menus);
+    let presentation = hooks.native_tab_bar && (reloadable || selection::tab_presentation(plan));
+    sources.swift(presentation, "tabs/TabPresentation");
+    sources.sidebar_delegate(menus || presentation);
     let context = hooks.native_tab_bar && (reloadable || selection::tab_contexts(plan));
     let drops = hooks.native_tab_bar
         && (reloadable

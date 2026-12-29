@@ -323,7 +323,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     }
     let joined = d.owner.is_some() && crate::routes::joined(plan);
     let args = if joined {
-        let offset = owner.shift();
+        let offset = owner.route_depth(0);
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         if crate::expr::indexed(plan) {
             format!("items{slice},indices{slice}")
