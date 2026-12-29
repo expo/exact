@@ -1269,10 +1269,14 @@ fn reordering_rows_borrows_their_keys() {
 }
 
 #[test]
-fn removing_a_single_site_needs_no_traversal_buffer() {
+fn binding_and_removing_a_site_need_no_temporary_buffers() {
     use exact_core::keyed::instances::{Context, Instances};
     let mut live = Instances::<u32>::default();
-    live.bind("/0/0".into(), 1, &Context::default());
+    let path = "/0/0";
+    REQUEST.set(Some((path.len(), usize::MAX)));
+    live.bind(path, 1, &Context::default());
+    let (_, left) = REQUEST.replace(None).unwrap();
+    assert_eq!(usize::MAX - left, 0, "copied the path before sharing it");
     let replaced = ["/0".into()];
     REQUEST.set(Some((0, usize::MAX)));
     live.patch(&replaced, &[], Instances::default());
