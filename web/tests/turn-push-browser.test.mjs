@@ -172,7 +172,7 @@ describe('routed push work', () => {
       const home = layout === 'covered'
         ? once(document.home, /each\(items\[0\]\[1\],j\d+,j\d+,\[k,\[\],\]\)/,
           match => match.replace('[k,[],]', '[k,items]'))
-        : once(document.home, /each\(items\[2\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,items\.map\(\(v,i\)=>i%2\?v:undefined\)\]\)/,
+        : once(document.home, /each\(items\[0\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,items\.map\(\(v,i\)=>i%2\?v:undefined\)\]\)/,
           match => match.replace('items.map((v,i)=>i%2?v:undefined)', 'items'));
       const row = await push(layout, sizes.at(-1), {...document, home});
       console.info('PUSH_SEED=' + JSON.stringify(row));
