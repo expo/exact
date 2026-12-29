@@ -1,0 +1,12 @@
+check = '''
+set -e
+RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http --cfg exact_android_open_url --cfg exact_app_code_dev' cargo build -p exact-android --lib --target-dir target
+EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact app_library::exact_platform_finds_app_class_from_library_native_thread
+'''
+builds = "Builds the host's JNI library with compiled app code."
+exclusive = ["build-directory"]
+gate = false
+package = "exact-android"
+paths = ["android/hybrid/app/src/main/java/exact/android/appcode", "android/hybrid/src/jni/app_library.rs", "android/hybrid/tests/jvm/app_library.rs", "android/hybrid/tests/jvm/app_library", "app-library/abi"]
+platform = "macos"
+reason = "A thread of the app's compiled code finds the app's own class through the Java machine and class loader that the host gives it, a host without a class loader is refused, and a development app takes the library of the last edit (LLP 1279 D1, D2)."

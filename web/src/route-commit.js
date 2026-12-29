@@ -4,26 +4,34 @@
 /*}else{*//*}recent-push*//*}owner-kept*/function routeTarget([id,,path]){
   const at=historyEntry().index,url=location.origin+path;
 /*owner-kept{*//*}else{*//*recent-push{*/  if(at>0&&recentPush?.visit===id&&recentPush.entry.index===at-1&&recentPush.entry.url?.split('#',1)[0]===url)
-    return recentPush.entry;
-/*}else{*//*}recent-push*//*}owner-kept*/  return navigation.entries().findLast(e=>{
+    return recentPush;
+/*}else{*//*}recent-push*//*}owner-kept*/  let target;
+  navigation.entries().findLast(e=>{
     const state=e.index<at&&/*shell-travel{*/e.url?.split(/[?#]/,1)[0]===url.split('?',1)[0]/*}else{*/e.url?.split('#',1)[0]===url/*}shell-travel*/&&(e.getState());
-    return state?.scope===routeScope&&state.router?.stack.at(-1)[0]===id;
+    return state?.scope===routeScope&&state.router?.stack.at(-1)[0]===id&&(target={key:e.key,state});
   });
+  return target;
 }/*}else{*//*}native-pop*/
 function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>1)return;/*}commit-blur*/
   /*saved-router{*/if(published&&nav.next<published.next){const next=published.next;nav=/*tabs{*/routeShape({tabs:nav.tabs,tab:nav.tab,next})/*}else{*/{...nav,next}/*}tabs*/;}/*}else{*//*}saved-router*/
   /*commit-blur{*/if(publishing>1)return;/*}else{*//*}commit-blur*/
   /*split-editor{*/let field;/*}else{*//*}split-editor*/
-  /*split-return{*/const held=r.getRootNode().activeElement;/*}else{*//*}split-return*/
+  /*split-return{*/const held=!traversing&&published&&nav.stack.length<published.stack.length/*tabs{*/&&nav.tab===published.tab/*}else{*//*}tabs*/&&r.getRootNode().activeElement;
+  const stays=held&&held.closest('[data-route-top/*field-blur{*/=false/*}else{*//*}field-blur*/]');/*}else{*//*}split-return*/
   if(published&&/*field-blur{*/(/*}else{*//*}field-blur*/published.stack.at(-1)!==routeTop()&&(traversing===true||nav.stack.length<published.stack.length/*tabs{*/&&nav.tab===published.tab/*}else{*//*}tabs*/)/*route.blur*/
-    /*field-blur{*/)/*split-blur{*/||routeBlur.retry/*}else{*//*}split-blur*//*}else{*//*}field-blur*//*page-dialog{*/&&!routeDialog()/*}else{*//*}page-dialog*/)/*split-editor{*/field=/*}else{*//*}split-editor*/routeFocus();
+    /*field-blur{*/)/*}else{*//*}field-blur*//*split-return{*/&&!stays/*}else{*//*}split-return*//*page-dialog{*/&&!routeDialog()/*}else{*//*}page-dialog*//*field-blur{*//*split-blur{*/||routeBlur.retry/*}else{*//*}split-blur*//*}else{*//*}field-blur*/)/*blur-handler{*//*split-editor{*/field=/*}else{*//*}split-editor*/routeFocus();/*}else{*/document.activeElement?.blur();/*}blur-handler*/
   /*field-blur{*/routePaint();/*}else{*//*}field-blur*/
   const old=published?.stack||[],now=nav.stack,top=now.at(-1),prev=old.at(-1),url=top[2]/*continuation{*//*}else{*//*route-scroll{*/,place=published||current()!==fresh/*}else{*//*}route-scroll*//*}continuation*/;
   const /*tabs{*/tabChanged=published?.tab!==nav.tab,/*}else{*//*}tabs*/moved=/*tabs{*/tabChanged||/*}else{*//*}tabs*/prev?.[0]!==top[0],changed=moved||prev[2]!==url/*stack-hash{*/||prev[5]!==top[5]/*}else{*//*}stack-hash*/;
-  /*native-pop{*/const target=!traversing&&/*tabs{*/!tabChanged&&/*}else{*//*}tabs*/changed&&now.length<old.length&&/*local-fence{*/!routeFenceNext&&/*}else{*//*}local-fence*/(routeTarget(top)||pending);
+  /*native-pop{*/const pop=now.length<old.length&&!traversing&&/*tabs{*/!tabChanged&&/*}else{*//*}tabs*/changed/*local-fence{*/&&!routeFenceNext/*}else{*//*}local-fence*/,
+    target=pop&&navigation.traverseTo&&(pending||routeTarget(top));
+  if(pop)queueMicrotask(()=>{
+    if(top!==routeTop()/*split-return{*/||stays&&routeVisible(held)/*}else{*//*}split-return*/)return;
+    const to=target&&!target.state?routeTarget(top):target;
+    routeRefocus(to?/*private-rows{*/{...to.state,...captures.get(to.key)}/*}else{*/to.state/*}private-rows*/:{focus:openers?.get(top)});
+  });
   if(target||pending&&!traversing&&!changed&&prev===top){
     if(!pending)routePop(target);
-    if(target.getState)queueMicrotask(()=>/*split-return{*/!stays&&/*}else{*//*}split-return*/top===routeTop()&&routeRefocus(/*private-rows{*/{...target.getState(),...captures.get(target.key)}/*}else{*/target.getState()/*}private-rows*/));
   }else /*}else{*//*}native-pop*/{/*continuation{*/
     if(traversing==='install')traversing='stamp';
     /*}else{*//*}continuation*/stamp(

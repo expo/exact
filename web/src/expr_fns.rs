@@ -535,7 +535,12 @@ const SHARED_LIST_BYTES: usize = 128;
 
 /// The list that the operation at `at` completes, if a `map` or `filter` reads it next and
 /// nothing in it depends on the page.
-fn constant_list(plan: &Plan, ops: &[Instruction], at: usize) -> Option<ConstantList> {
+fn constant_list(
+    plan: &Plan,
+    ops: &[Instruction],
+    at: usize,
+    checks: bool,
+) -> Option<ConstantList> {
     use Opcode::{Bool, Filter, List, Map, Number, Record, Some as Present, Str};
     if ops[at].op != List || !matches!(ops.get(at + 1)?.op, Map | Filter) {
         return None;
@@ -549,7 +554,10 @@ fn constant_list(plan: &Plan, ops: &[Instruction], at: usize) -> Option<Constant
             Number | Bool | Str | Opcode::None => 0,
             Present => 1,
             Record => plan.type_(TypesId(i.args[0] as u32)).fields.len as usize,
-            List => i.args[0] as usize,
+            // A checked inner list can become a local variable in the reader.
+            List if start == at || !checks || !super::printer::can_refuse(plan, i) => {
+                i.args[0] as usize
+            }
             _ => return None,
         };
         missing -= 1;
@@ -577,7 +585,7 @@ fn shared_lists<'a>(plan: &'a Plan) -> &'a [ConstantList] {
                 }
                 if let Some(call) = Call::at(plan, &mut calls, i.pc) {
                     called = call.end;
-                } else if let Some(list) = constant_list(plan, ops, at) {
+                } else if let Some(list) = constant_list(plan, ops, at, false) {
                     match found.iter_mut().find(|(known, _)| *known == list) {
                         Some((_, uses)) => *uses += 1,
                         None => found.push((list, 1)),
@@ -616,7 +624,11 @@ pub(super) fn shared_list(
     if js.len() < SHARED_LIST_BYTES || !shares(scope) {
         return js;
     }
-    let place = constant_list(plan, ops, at)
+    // Readers of the same table can disagree on whether to check its items.
+    // On a page without turns, every reader prints the literal.
+    let checks =
+        scope.turns || scope.inherits_steps || plan.facts.transactional.get() != Some(&false);
+    let place = constant_list(plan, ops, at, checks)
         .and_then(|list| shared_lists(plan).iter().position(|known| *known == list));
     let Some(place) = place else {
         return js;

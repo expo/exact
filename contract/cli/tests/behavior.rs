@@ -412,7 +412,7 @@ component App:
     let read = "fs.read app:/data";
     for host in ["ios", "macos"] {
         check(source, read, host).unwrap();
-        assert_eq!(check(&direct, read, host).unwrap_err().len(), 2);
+        check(&direct, read, host).unwrap();
         for other in [
             "fs.write app:/data",
             "fs.read app:/tmp",
@@ -435,6 +435,28 @@ component App:
         }
     }
     assert_eq!(check(&direct, read, "android").unwrap_err().len(), 2);
+    let preview = r#"type Page = { canShareFiles: bool, platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action open:
+    showFile("app:/data/a.pdf")
+    if page.canShareFiles:
+      showFile("app:/cache/b.pdf")
+  view:
+    button "Open" press=open
+"#;
+    check(preview, read, "ios").unwrap();
+    let sharing = preview.replace(
+        r#"showFile("app:/data/a.pdf")"#,
+        r#"share(files=["app:/data/words.csv"])"#,
+    );
+    let web = sharing.replace(
+        "    share(",
+        "    if page.platform == \"web\":\n      share(",
+    );
+    check(&web, read, "ios").unwrap();
+    let errors = check(&sharing, read, "ios").unwrap_err();
+    assert_eq!(errors[0].id, "command.showFile");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -456,8 +478,12 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
     let paths = ["\"app:/data/", "\"app:/cache/", "`app:/data/"];
-    let words = ["cannot share files yet", "canShareFiles", "`text=`"];
     for host in ["ios", "macos", "android"] {
+        let words = if host == "android" {
+            ["cannot share files yet", "canShareFiles", "`text=`"]
+        } else {
+            ["fs.read app:/data", "app.json", "`text=`"]
+        };
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
             .err()
@@ -485,7 +511,7 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
             .check_target(path, Some(host), &mut Default::default())
             .unwrap();
     }
-    // Only the web shares a file by its path, so a guarded call is for the web alone.
+    // Without an app read grant the native hosts leave the file branch off.
     for host in ["ios", "macos", "android"] {
         for (test, admitted) in [
             ("page.canShareFiles", true),

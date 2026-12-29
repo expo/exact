@@ -2,6 +2,7 @@
 use crate::{
     bitmap::Bitmap,
     letters::{Drawn, Font},
+    pace::Due,
     screen::Screen,
     surface::{Gpu, Look, Surface},
 };
@@ -456,12 +457,12 @@ impl View {
         scheme: Scheme,
         ground: [u8; 3],
         Acts { moves, pulled }: Acts,
-        due: i64,
+        due: Due,
     ) -> Option<bool> {
         if self.scene.header.revision == 0 || !self.gpu.has_window() {
             return None;
         }
-        if due != 0 && self.gpu.is_behind() {
+        if due.from != 0 && self.gpu.is_behind() {
             return Some(true);
         }
         if self.roots.insert(PAGE, moves).is_none() {

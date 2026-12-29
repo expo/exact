@@ -8,7 +8,7 @@
 //!
 //! Declare the presenters that you link. The emitter refuses a plan that needs one you
 //! did not declare, as well as `format` and route animations. Your host must exclude
-//! selects, sliders, switches, pickers, video and element animations. It also observes
+//! selects, sliders, switches, checkboxes, pickers, video and element animations. It also observes
 //! wall-clock changes if a plan reads the time and checks the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
@@ -218,6 +218,11 @@ impl Host {
             &mut sources,
             &own,
         )?;
+        if need.checkbox {
+            return Err(Failure::check(
+                "Use the standalone UIKit app builder for an input of type `checkbox`. The embedded host has no checkbox presenter.",
+            ));
+        }
         need.select_gestures(plan, &own, None);
         need.gesture_commits = plan
             .nodes
@@ -424,7 +429,7 @@ impl Host {
         hooks.image_fade = exact_core_plan::image_fade(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
-        hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
+        hooks.select_system_actions(plan, false);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
@@ -451,7 +456,7 @@ impl Host {
             .vector_data(plan, false, false)
             .map_err(Failure::check)?;
         hooks.vectors = vectors.is_some();
-        if commands.show_file {
+        if commands.show_file || commands.share_files {
             sources.push(crate::root().join("apple/image-pipeline/ExactAppFiles.swift"));
         }
         let number = hooks.field && selection::number_field(plan);
@@ -477,6 +482,7 @@ impl Host {
                 (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),
                 (commands.share_html, "exact_share_html"),
+                (commands.share_files, "exact_share_files"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.box_transforms, "exact_box_transforms"),

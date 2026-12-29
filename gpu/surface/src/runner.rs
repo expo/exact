@@ -246,7 +246,11 @@ impl<S: Surface> Runner<S> {
             gpu.finish()?;
             self.made = true;
         }
-        let start = *self.start.get_or_insert(now);
+        let start = *self.start.get_or_insert(if S::DISPLAY_CLOCK {
+            Duration::ZERO
+        } else {
+            now
+        });
         let time = now.saturating_sub(start);
         let asked = match self.next {
             Next::Rest => false,

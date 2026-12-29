@@ -133,12 +133,14 @@ func controlIbexHTTP(_ task: UnsafeMutableRawPointer?, _ resume: Bool) {
   }
 }
 
-// Both hosts transfer a newly started worker and retain it only on success.
-func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
-  installIbexUpload(worker)
-  installIbexDownload(worker)
-  let installed = exact_http_sender_install(worker, startIbexHTTP, controlIbexHTTP)
-  if installed { return worker }
-  exact_mac_calls_close(worker)
-  return nil
-}
+#if !EXACT_WIDGET_AUTH
+  // Both hosts transfer a newly started worker and retain it only on success.
+  func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    installIbexUpload(worker)
+    installIbexDownload(worker)
+    let installed = exact_http_sender_install(worker, startIbexHTTP, controlIbexHTTP)
+    if installed { return worker }
+    exact_mac_calls_close(worker)
+    return nil
+  }
+#endif

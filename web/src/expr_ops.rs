@@ -1,122 +1,8 @@
 use super::*;
 
-/// The operand stack or the local bindings. Both arms of a branch share the
-/// prefix that neither has popped or overwritten, so a branch copies only the
-/// slots that an arm changes.
-#[derive(Default)]
-struct Slots {
-    values: Vec<Entry>,
-    /// Each open branch, outermost first: the length of its shared prefix and
-    /// the slots after it, last slot first. Those slots are the branch's input
-    /// during the first arm and the first arm's result during the second.
-    branches: Vec<(usize, Vec<Entry>)>,
-}
-
-impl std::ops::Deref for Slots {
-    type Target = [Entry];
-
-    fn deref(&self) -> &[Entry] {
-        &self.values
-    }
-}
-
-impl Slots {
-    fn branch(&mut self) {
-        self.branches.push((self.values.len(), Vec::new()));
-    }
-
-    /// Ends the first arm: keeps its result and restores the branch's input.
-    /// Returns true when no changed slot survives the arm.
-    fn switch(&mut self) -> Checked<bool> {
-        let (shared, saved) = self.branches.last_mut().ok_or("missing resource branch")?;
-        let mut yes = self.values.split_off(*shared);
-        yes.reverse();
-        self.values.extend(saved.drain(..).rev());
-        *saved = yes;
-        Ok(saved.is_empty())
-    }
-
-    /// Ends the second arm: the shared length and the first arm's slots after it.
-    fn join(&mut self) -> Checked<(usize, Vec<Entry>)> {
-        let (shared, mut yes) = self.branches.pop().ok_or("missing resource join")?;
-        yes.reverse();
-        Ok((shared, yes))
-    }
-
-    /// Saves the slots from `start` for every open branch that still shares
-    /// them. In a second arm this extends the first arm's result, which left
-    /// those slots unchanged.
-    fn write_from(&mut self, start: usize) -> &mut Vec<Entry> {
-        for (shared, saved) in self.branches.iter_mut().rev() {
-            // No outer branch shares more slots than an inner one.
-            if *shared <= start {
-                break;
-            }
-            saved.extend(self.values[start..*shared].iter().rev().cloned());
-            *shared = start;
-        }
-        &mut self.values
-    }
-
-    /// The slots, with the last `count` free to change.
-    fn arguments(&mut self, count: usize) -> &mut Vec<Entry> {
-        self.write_from(self.len().saturating_sub(count))
-    }
-
-    fn push(&mut self, value: Entry) {
-        self.values.push(value);
-    }
-
-    fn pop(&mut self) -> Option<Entry> {
-        self.arguments(1).pop()
-    }
-
-    fn last_mut(&mut self) -> Option<&mut Entry> {
-        self.arguments(1).last_mut()
-    }
-
-    fn split_off(&mut self, at: usize) -> Vec<Entry> {
-        self.write_from(at).split_off(at)
-    }
-
-    fn truncate(&mut self, at: usize) {
-        self.write_from(at).truncate(at);
-    }
-}
-
-/// A check at the end of an arm can initialize the result directly. When the
-/// arm uses the check in a calculation, declare its name outside the choice
-/// and keep both the assignment and the calculation on the selected path.
-fn checked_arm(
-    statements: &mut String,
-    result: &mut String,
-    prefix: usize,
-    check: std::ops::Range<usize>,
-    names: &mut String,
-) {
-    if prefix + statements.len() != check.end || check.start < prefix || check.is_empty() {
-        return;
-    }
-    let start = check.start - prefix;
-    let declaration = &statements[start..];
-    let Some((name, value)) = declaration
-        .strip_prefix("var ")
-        .and_then(|s| s.strip_suffix(';'))
-        .and_then(|s| s.split_once('='))
-    else {
-        return;
-    };
-    if name == result {
-        *result = value.to_owned();
-    } else if start == 0 {
-        names.push_str(name);
-        names.push(',');
-        *result = format!("({name}={value},{result})");
-    } else {
-        return;
-    }
-    statements.truncate(start);
-}
+#[path = "expr_slots.rs"]
+mod slots;
+use slots::{checked_arm, list_budget, Slots};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_ops(
@@ -180,13 +66,8 @@ pub(super) fn lower_ops(
     let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
     // The loop that dispatches slot and operation pairs pays for itself
     // only when it replaces several closures.
-    let queued = defer_writes
-        && !straight_stores
-        && ops
-            .iter()
-            .filter(|i| i.op == Opcode::StoreSlot)
-            .nth(4)
-            .is_some();
+    let stores = ops.iter().filter(|i| i.op == Opcode::StoreSlot).count();
+    let queued = defer_writes && !straight_stores && stores > 4;
     let mut deferred_stores = String::new();
     // Both arms can use the same function-scoped variables. At a join reserve
     // the larger range so later assignments cannot overwrite a captured value.
@@ -1498,16 +1379,7 @@ pub(super) fn lower_ops(
             return Err("unclosed resource branch".into());
         }
         if counted && !scope.inherits_steps && printer::list_work(ops) {
-            if scope.page {
-                statements.insert_str(0, &printer::page_budget(ops));
-            } else if printer::list_uses(plan).actions < 2 {
-                let limit = exact_plan::bytecode::MAX_LIST_STEPS;
-                statements.insert_str(0, &format!("let $left={limit};const $step=n=>{{if(($left-=n)<0)throw Error('IterationLimit');}};"));
-            } else {
-                Helper::ListBudget.require(plan);
-                let limit = exact_plan::bytecode::MAX_LIST_STEPS;
-                statements.insert_str(0, &format!("const $step=$budget({limit});"));
-            }
+            statements.insert_str(0, &list_budget(plan, ops, scope.page));
         }
         if !callback_reads.is_empty() {
             let declarations = callback_reads
@@ -1549,7 +1421,3 @@ pub(super) fn lower_ops(
     };
     finish()
 }
-
-#[cfg(test)]
-#[path = "expr_slots_tests.rs"]
-mod slots_tests;

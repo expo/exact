@@ -531,6 +531,25 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
 }
 
 #[test]
+fn a_windows_display_moves_and_reads_a_scroller() {
+    use native_tables::NativeTables;
+    let plan = contract::compile(
+        "component App:\n  state read = false\n  action go:\n    scrollBy(\"feed\", 0, 200)\n    scrollBy(0, 200)\n    let m = scrollMetrics(\"feed\")\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n",
+    )
+    .unwrap();
+    for native in [
+        &const { NativeTables::DYNAMIC.with_windows_display(false) },
+        &const { NativeTables::DYNAMIC.with_windows_display(true) },
+    ] {
+        let links = Links {
+            native: Some(native),
+            ..DYNAMIC
+        };
+        assert_eq!(links.admit(&plan).unwrap().missing, Default::default());
+    }
+}
+
+#[test]
 fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
     let plan = contract::compile(
         "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",

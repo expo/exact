@@ -115,7 +115,7 @@ final class Wake {
       }
       if ran {
         wakes += 1
-        host.take()
+        if !finishWindowlessWake(host) { host.take() }
       } else if current {
         rearm(host)
       }
@@ -140,7 +140,7 @@ final class Wake {
       cancel()
       wakes += 1
       if !exact_session_wake(session, hostNow()) { host.refuse(host.sessionError()) }
-      host.take()
+      if !finishWindowlessWake(host) { host.take() }
     }
     func cancel() {
       timer?.cancel()
@@ -154,3 +154,5 @@ final class Wake {
     }
   #endif
 }
+
+@inline(__always) private func finishWindowlessWake<T>(_: T) -> Bool { false }

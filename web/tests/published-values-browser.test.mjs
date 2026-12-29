@@ -1,5 +1,6 @@
 import {expect, test} from 'bun:test';
 import {join, resolve} from 'node:path';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {publishedPage, withBrowserApp} from './support/browser.mjs';
 import {importMap, policyOf} from './route-loading/publication-host.mjs';
 import {
@@ -277,10 +278,10 @@ ${counter}`, async page => {
     expect(await text(page, 'north')).toBe('South');
   });
 
-for (const engine of ['chromium', 'firefox', 'webkit']) {
-  published(`a fragment opens the detail of a declared split (${engine})`, 'split-fragment', `routes nav:
-  home "/" split width=280 minWidth=600:
+const splitFragment = `routes nav:
+  tab home "/" split width=280 minWidth=600:
     detail "/detail"
+  tab other "/other" render=request
 component App:
   state picked = "none"
   action show:
@@ -291,35 +292,54 @@ component App:
     nav = back(nav)
   view:
     main navigationKey=\`\${top(nav).id}\`:
-      for visit in stack(nav) key=visit.id:
-        column navigationKey=\`\${visit.id}\`:
-          if visit.name == "home":
-            scroll height=100 testId="list":
-              text "Above" height=60
-              button "Show" press=show
-              text picked testId="picked"
-              text "Below" height=900
-          else:
-            h1 "Detail"
-            button "Pick" press=pick
-            button "Leave" press=leave
-`, null, async (page, mode, html) => {
-    const url = 'https://site.example/';
-    await page.route(url + '**', route => route.fulfill({contentType: 'text/html',
-      body: `<!doctype html><div id="mount">${html}</div>`}));
-    await page.goto(url);
-    const list = page.getByTestId('list');
-    await list.evaluate(node => { node.scrollTop = 50; });
-    await press(page, 'Show');
-    await heading(page, 'Detail');
-    await press(page, 'Pick');
-    await press(page, 'Leave');
-    await page.waitForFunction(() => location.pathname === '/');
-    expect(await text(page, 'picked')).toBe('one');
-    expect(await list.evaluate(node => node.scrollTop)).toBe(50);
-    await press(page, 'Show');
-    await heading(page, 'Detail');
-  }, ['--fragment', 'mount'], {}, engine);
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
+            if visit.name == "home":
+              scroll height=100 testId="list":
+                text "Above" height=60
+                button "Show" press=show
+                text picked testId="picked"
+                text "Below" height=900
+            elif visit.name == "detail":
+              h1 "Detail"
+              button "Pick" press=pick
+              button "Leave" press=leave
+`;
+
+for (const mode of ['release', 'development']) {
+  test(`a fragment opens the detail of a declared split (${mode})`, async () => {
+    const flags = mode === 'release' ? [] : ['--dev'];
+    const {site} = publish('split-fragment', splitFragment, '--fragment', 'mount', ...flags);
+    const html = await Bun.file(join(site, 'index.html')).text();
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const browser = await suiteBrowser(engine);
+      try {
+        const page = await browser.newPage(), errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        const url = 'https://site.example/';
+        await page.route(url + '**', route => route.fulfill({contentType: 'text/html',
+          body: `<!doctype html><div id="mount">${html}</div>`}));
+        await page.goto(url);
+        const list = page.getByTestId('list');
+        await list.evaluate(node => { node.scrollTop = 50; });
+        const open = async () => {
+          await press(page, 'Show');
+          await page.waitForFunction(() => document.activeElement.matches('h1'), null, {timeout: 5000});
+          expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Detail');
+        };
+        await open();
+        await press(page, 'Pick');
+        await press(page, 'Leave');
+        await page.waitForFunction(() => location.pathname === '/');
+        expect(await text(page, 'picked')).toBe('one');
+        expect(await list.evaluate(node => node.scrollTop)).toBe(50);
+        await open();
+        expect(errors).toEqual([]);
+      } finally { await browser.close(); }
+    }
+    expect(html).not.toContain('routeScrollConfirm');
+  }, 120000);
 }
 
 for (const engine of ['chromium', 'firefox', 'webkit']) {

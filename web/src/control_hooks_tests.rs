@@ -1059,6 +1059,10 @@ fn keeps_focus_in(fragment: Option<&str>, source: &str, development: bool) -> bo
             "stay(cursor?.nextElementSibling)",
         );
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let html = html.replace(
+        "placeRow(parent,node,cursor)",
+        "parent.insertBefore(node,cursor)",
+    );
     html.contains(&placement) || html.contains(&holds)
 }
 

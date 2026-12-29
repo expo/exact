@@ -197,6 +197,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
             .map_err(|e| e.to_string())
     }
 
+    #[cfg(any(feature = "ibex-carrier", test))]
     fn file_bodies(&self) -> Result<exact_js_ibex::upload::Read, &'static str> {
         #[cfg(any(exact_app_upload, test))]
         return Ok(exact_js_ibex::upload::read);
@@ -210,6 +211,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         exact_js_ibex::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
     }
 
+    #[cfg(any(feature = "ibex-carrier", test))]
     fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
         #[cfg(any(exact_app_download, test))]
         return Ok(exact_js_ibex::download::read);

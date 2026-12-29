@@ -1,0 +1,114 @@
+use Viewport from "./viewport.contract"
+use Flight, Pickup, Glucose, Delivery from "./journey.contract"
+use Rail, Espresso, Flyover, Workout from "./activity.contract"
+use Daylight, Pressure, Parking, Circuit, Direction from "./status.contract"
+use Boarding, Parcel, Intervals, Mountain, Drive, Reading, Cycling, Transit, Pulse, Dropoff, Car from "./compact.contract"
+
+type Sample = { phase: number }
+
+component Gallery:
+  state phase = 12
+  action advance:
+    phase = (phase + 1) % 30
+  action back:
+    phase = (phase + 29) % 30
+  view:
+    column background-color="gallery.ground" width="100%" height="100%":
+      row padding=20 align-items="center" gap=12:
+        column flex=1:
+          text "Widget Gallery" color="ink.white" font-size=22 font-weight=600
+          text `Sample ${phase + 1} of 30` color="ink.muted" font-size=13 testId="position"
+        button "Previous" press=back
+          testId="previous"
+          appearance="none"
+          display="flex"
+          justify-content="center"
+          align-items="center"
+          width=80
+          height=32
+          border-radius=8
+          font-size=14
+          font-weight=600
+          color="ink.white"
+          background-color="ride.track"
+        button "Next" press=advance
+          testId="next"
+          appearance="none"
+          display="flex"
+          justify-content="center"
+          align-items="center"
+          width=80
+          height=32
+          border-radius=8
+          font-size=14
+          font-weight=600
+          color="card.black"
+          background-color="ink.mint"
+      scroll flex=1:
+        row flex-wrap="wrap" justify-content="center" padding=16 gap=18:
+          MediumCards(phase=phase)
+          SmallCards(phase=phase)
+
+component MediumCards:
+  props:
+    phase: number
+  provide:
+    snapshot_viewport = Viewport(width=300, height=130)
+  view:
+    row flex-wrap="wrap" justify-content="center" gap=18:
+      column padding=16 background-color="card.black" border-radius=24:
+        Flight(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Pickup(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Glucose(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Delivery(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Rail(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Espresso(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Flyover(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Workout(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Daylight(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Pressure(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Parking(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Circuit(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Drive(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Dropoff(phase=phase)
+
+component SmallCards:
+  props:
+    phase: number
+  provide:
+    snapshot_viewport = Viewport(width=130, height=130)
+  view:
+    row flex-wrap="wrap" justify-content="center" gap=18:
+      column padding=16 background-color="card.black" border-radius=24:
+        Direction(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Boarding(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Parcel(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Intervals(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Mountain(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Reading(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Cycling(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Transit(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Pulse(phase=phase)
+      column padding=16 background-color="card.black" border-radius=24:
+        Car(phase=phase)
