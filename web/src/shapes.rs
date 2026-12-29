@@ -110,23 +110,13 @@ impl ViewFunctions {
             .push(format!("function {name}({params}){{{body}}}"));
     }
 
-    /// Keep site arguments in the event handler. Only the free row and event
-    /// names in the shared body need to cross the call.
+    /// Keep site arguments in the event handler or component callback. Only the
+    /// free row and event names in the shared body need to cross the call.
     pub fn hoist_action(
         &mut self,
         plan: &Plan,
         scope: &crate::expr::Scope,
-        handler: &exact_plan::HandlersRow,
-        body: String,
-    ) -> Result<String, String> {
-        self.hoist_action_id(plan, scope, handler.action, body)
-    }
-
-    pub fn hoist_action_id(
-        &mut self,
-        plan: &Plan,
-        scope: &crate::expr::Scope,
-        action_id: exact_plan::ActionsId,
+        action: exact_plan::ActionsId,
         body: String,
     ) -> Result<String, String> {
         // A page without regions has no outer row to capture.
@@ -135,16 +125,14 @@ impl ViewFunctions {
         if body.len() <= 64 || !(scope.flat || root) {
             return Ok(body);
         }
-        let action = plan.action(action_id);
+        let action = plan.action(action);
         let uses = self.action_uses.get_or_insert_with(|| {
             let mut uses = HashMap::new();
             for h in plan.view_handlers() {
                 *uses.entry(plan.action(h.action).body).or_default() += 1;
             }
-            for ua in &plan.component_use_actions {
-                if plan.component_action_prop(ua.target).is_none() {
-                    *uses.entry(plan.action(ua.target).body).or_default() += 1;
-                }
+            for passed in &plan.component_use_actions {
+                *uses.entry(plan.action(passed.target).body).or_default() += 1;
             }
             uses
         });
