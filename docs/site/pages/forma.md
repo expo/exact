@@ -343,7 +343,7 @@ exact set-style card --property padding --value 16
 exact set-token roundness --value 16px
 ```
 
-`set-style` adds or replaces a literal on the element with that test ID in `app.contract`. Omit the test ID to edit the held selection. Use `--remove` to delete an attribute or `--expect` to check its current spelling. To change a token, use `set-token`.
+`set-style` adds or replaces a literal on the element with that test ID, in the Contract file that declares it. Omit the test ID to edit the held selection. Use `--remove` to delete an attribute or `--expect` to check its current spelling. To change a token, use `set-token`.
 
 `set-token` writes a token's or a dial's new value in `app.forma`. A dial's value must fit its range. On the web, `--in low..high` (with optional `--step`) supplies a range when giving an `inherit` numeric dial its first value.
 
