@@ -21,18 +21,21 @@ import UIKit
     marked = input.textInputText
   }
 
-  func segment(in value: String) -> String {
+  func segment(in value: String, editor: TextInputView) -> String {
     let old = marked.utf16
     let new = value.utf16
     let left = new.starts(with: old.prefix(prefix))
     let right = new.suffix(suffix).elementsEqual(old.suffix(suffix))
     let candidate = old.dropFirst(prefix).dropLast(suffix)
-    if prefix > 0 && suffix > 0 && new.count > old.count,
-      new.starts(with: old) || new.suffix(old.count).elementsEqual(old)
-    {
-      return String(candidate) ?? ""
-    }
     if left && right {
+      // An outer insertion can look like a longer conversion that repeats an edge.
+      // UIKit advances the caret past the full conversion.
+      if prefix > 0 && suffix > 0 && new.count > old.count,
+        new.starts(with: old) || new.suffix(old.count).elementsEqual(old),
+        editor.textInputSelection?.location == old.count - suffix
+      {
+        return String(candidate) ?? ""
+      }
       return String(new.dropFirst(prefix).dropLast(suffix)) ?? ""
     }
     // A separate edit can shift the mark. Trust only a candidate next to an intact edge.
@@ -128,7 +131,7 @@ extension SessionView {
       if current.flags & (readers | SceneFlag.fieldComputed) == SceneFlag.fieldComputed {
         self.dirtyFields[id] = (value, .composition)
       }
-      let data = mark.segment(in: value)
+      let data = mark.segment(in: value, editor: input)
       let secure = mark.secure || input.textInputIsSecure
       let request = UInt64(data.utf8.count) << 1 | (secure ? 1 : 0)
       self.nativeInput(target, .compositionend, request: request, value: data + value)

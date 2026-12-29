@@ -227,10 +227,19 @@ extension TextAreaProbeMain {
         host.textInputDidChangeSelection(line)
         settleSelection()
         check(host.commits == ["0 "], "cleared mark \(host.commits)")
+        host.commits.removeAll()
+        line.text = "ab"
+        select(1, 1)
+        line.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        edit()
+        line.insertText("かbか")
+        host.textInputDidChangeSelection(line)
+        settleSelection()
+        check(host.commits == ["14 かbかaかbかb"], "shortened conversion \(host.commits)")
         for (value, data) in [
           ("a😀b", "8 😀"), ("😀b", "0 "), ("a😀", "0 "),
           ("xaかb", "6 か"), ("aかbx", "6 か"), ("aaかb", "6 か"), ("aかbb", "6 か"),
-          ("removed", "0 "),
+          ("aかbかb", "6 か"), ("removed", "0 "),
         ] {
           host.commits.removeAll()
           line.text = "ab"
