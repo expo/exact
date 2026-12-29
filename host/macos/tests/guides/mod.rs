@@ -117,3 +117,44 @@ fn one_settings_scene_serves_every_window() {
     let args = ["-NSOpen", note.to_str().unwrap()];
     run(app.path(), "settings-document", &args, None);
 }
+
+#[test]
+#[ignore = "opens an AppKit list and a Quick Look window"]
+fn show_file_follows_the_list() {
+    let app = tempfile::tempdir().unwrap();
+    let launch = app.path().join("modules/check/apple/launch");
+    fs::create_dir_all(&launch).unwrap();
+    fs::write(launch.join("Check.swift"), include_str!("ShowFile.swift")).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{
+      "app":{"id":"org.example.plans","name":"Plans"},
+      "grants":["fs.read app:/data/plans"],
+      "launch":["check"]
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state files = ["budget", "minutes"]
+  state selected: string? = some("budget")
+  state hold = true
+  action pressed(key: string):
+    if key == "ArrowUp" && hold:
+      preventDefault()
+      hold = false
+      showFile("app:/data/plans/minutes.txt")
+    if key == " ":
+      showFile(`app:/data/plans/${selected ?? ""}.txt`, title="Current")
+    if key == "ArrowDown":
+      showFile("app:/data/plans/minutes.txt", title="Minutes")
+  view:
+    list virtualized=true bind=selected keydown=pressed height=240 testId="plans":
+      for file in files key=file:
+        button file height=48 testId=file
+"#,
+    )
+    .unwrap();
+    run(app.path(), "show-file", &[], None);
+}

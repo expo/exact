@@ -51,6 +51,7 @@ mod declaration;
 mod dials;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;
+pub mod file_commands;
 pub mod functions;
 pub mod gallery;
 mod grants;

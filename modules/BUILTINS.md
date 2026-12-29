@@ -21,7 +21,7 @@ nothing.
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| [`showFile`](#show-a-file) | With an app module | No | Standalone only | No | No | No |
+| [`showFile`](#show-a-file) | With an app module | No | Standalone only | Standalone only | No | No |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -707,8 +707,7 @@ component App:
     button "Open the plan" press=open
 ```
 
-On Android, the file opens in the app that the person has for its type. If there is none,
-Android says so and your app stays open. Add a grant to `app.json` for the folder of the file:
+On macOS and Android, add a read grant to `app.json` for the folder of the file.
 
 ```json
 {
@@ -717,18 +716,48 @@ Android says so and your app stays open. Add a grant to `app.json` for the folde
 }
 ```
 
-`exact check android` refuses a path in the source that no grant covers, and one with `%`, `\` or
-an empty, `.` or `..` part. At run time, Exact also refuses such a computed path, a missing file,
-a symbolic link, a file that is still being written and a file over 16 MiB. Nothing opens then,
-and the log says why.
-`showFile` needs a standalone app, as `openURL` does. A copy stays in the app's private cache
-for at least a day, because Android does not report when the other app is done with it.
+Use a standalone app. `exact check macos` and `exact check android` refuse a literal path that
+no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
+paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
+
+On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
+same window. The arrow keys go to the control that had focus when the preview opened. Space
+and Escape close the preview and return focus to that control.
+
+For example, to preview each new selection, put `bind=selected keydown=pressed` on a
+[list](../docs/site/pages/interactions.md#long-and-grouped-lists) whose row keys are filenames.
+Space opens the current file. A change of selection also opens a preview, even if the last
+one was closed.
+
+```contract
+component App:
+  state files = ["plan.pdf", "budget.pdf"]
+  state selected: string? = none
+  derive name = selected ?? ""
+  task follow key=name:
+    change(preview)
+  action preview:
+    if name != "":
+      showFile(`app:/data/${name}`)
+  action pressed(key: string):
+    if key == " ":
+      preview()
+  view:
+    list virtualized=true bind=selected keydown=pressed height=240:
+      for file in files key=file:
+        button file height=48
+```
+
+On Android, the file opens in the app that the person has for its type. If there is none,
+Android says so and your app stays open. Exact refuses a file still being written or over
+16 MiB. The copy stays in the app's private cache for at least a day because Android does
+not report when the other app is done with it.
 
 On the web, [your `app.ts` answers with the file](../web/DATA.md#show-a-file). A PDF, a plain
 text, a picture, audio or video opens in a new tab. Other types are saved as a download.
 
-`exact check` refuses `showFile` on iOS, macOS, Linux and Windows. On iOS and macOS, a module of
-your app can [open Quick Look](../docs/site/pages/platforms/macos.md#preview-a-document).
+`exact check` refuses `showFile` on iOS, Linux and Windows. On iOS, a module of your app can
+[open Quick Look](../docs/site/pages/platforms/ios.md#preview-a-document).
 
 ## Copy text
 
