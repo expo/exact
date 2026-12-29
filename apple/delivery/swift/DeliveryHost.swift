@@ -124,7 +124,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     cancelGate: DeliveryCancelGate? = nil
   ) throws {
     guard FileManager.default.createFile(atPath: file.path, contents: nil) else {
-      throw Self.err("cannot create delivery download at \(file.path)")
+      throw Self.err("cannot create delivery download at \(file.path)", code: 4)
     }
     let handle = try FileHandle(forWritingTo: file)
     _ = try run(
@@ -211,7 +211,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
       return
     }
     if response.expectedContentLength > Int64(maxBytes) {
-      failure = Self.err("delivery response exceeds declared byte limit (\(maxBytes))")
+      failure = Self.err("delivery response exceeds declared byte limit (\(maxBytes))", code: 3)
       completionHandler(.cancel)
       return
     }
@@ -224,7 +224,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     guard failure == nil else { return }
     if received + data.count > maxBytes {
-      failure = Self.err("delivery response body exceeded byte limit (\(maxBytes))")
+      failure = Self.err("delivery response body exceeded byte limit (\(maxBytes))", code: 3)
       dataTask.cancel()
       return
     }
@@ -242,7 +242,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     do {
       try sink.write(contentsOf: data)
     } catch {
-      failure = Self.err("delivery download write failed: \(error.localizedDescription)")
+      failure = Self.err("delivery download write failed: \(error.localizedDescription)", code: 4)
       dataTask.cancel()
     }
   }
@@ -257,8 +257,8 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     }
   }
 
-  private static func err(_ msg: String) -> NSError {
-    NSError(domain: "ExactDelivery", code: 2, userInfo: [NSLocalizedDescriptionKey: msg])
+  private static func err(_ msg: String, code: Int = 2) -> NSError {
+    NSError(domain: "ExactDelivery", code: code, userInfo: [NSLocalizedDescriptionKey: msg])
   }
 }
 
@@ -281,7 +281,15 @@ public final class DeliveryHost: @unchecked Sendable {
   /// The configured update origin, checked once after first pixel.
   public let origin: URL?
   enum CheckStatus: Sendable { case idle, checking, current, selected, failed }
-  typealias Report = @MainActor @Sendable (CheckStatus, UInt64, Bool) -> Void
+  #if EXACT_UPDATE_REFUSALS
+    struct Snapshot: Sendable {
+      let status: CheckStatus
+      let refusal: (String, UInt64)
+    }
+    typealias Report = @MainActor @Sendable (Snapshot, UInt64, Bool) -> Void
+  #else
+    typealias Report = @MainActor @Sendable (CheckStatus, UInt64, Bool) -> Void
+  #endif
   private var observers: [ObjectIdentifier: Report] = [:]
   private var status = CheckStatus.idle
   private var staged = false
@@ -754,7 +762,12 @@ public final class DeliveryHost: @unchecked Sendable {
 
   private func publish(_ report: @escaping Report, _ h: UnsafeMutableRawPointer) {
     let sequence = exact_delivery_launch_sequence(h)
-    DispatchQueue.main.async { [status, staged] in report(status, sequence, staged) }
+    #if EXACT_UPDATE_REFUSALS
+      let snapshot = Snapshot(status: status, refusal: Self.refusal(h))
+    #else
+      let snapshot = status
+    #endif
+    DispatchQueue.main.async { [staged] in report(snapshot, sequence, staged) }
   }
 
   func checkForUpdate() {
@@ -833,10 +846,47 @@ public final class DeliveryHost: @unchecked Sendable {
     if let marker { exact_delivery_crash_marker_release(marker) }
   }
 
+  #if EXACT_UPDATE_REFUSALS
+    func refusal() -> (String, UInt64) {
+      queue.sync { raw.map(Self.refusal) ?? ("", 0) }
+    }
+
+    private static func refusal(_ raw: UnsafeMutableRawPointer) -> (String, UInt64) {
+      var seq: UInt64 = 0
+      var count = 0
+      guard let bytes = exact_delivery_refused(raw, &seq, &count) else { return ("", 0) }
+      return (String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self), seq)
+    }
+  #endif
+
   private func fetchAndApply(
     metadataURL: URL,
     blobsBaseURL: URL?,
     nowClock: () -> UInt64
+  ) throws -> UInt64 {
+    var verified: UInt64 = 0
+    do {
+      return try transfer(metadataURL, blobsBaseURL, nowClock, &verified)
+    } catch {
+      #if EXACT_UPDATE_REFUSALS
+        let failure = error as NSError
+        // The verifier has already recorded its own failures with the trusted sequence.
+        if !(error is BoundedDeliveryFetcher.NoMetadata)
+          && !(failure.domain == "ExactDelivery" && failure.code == 1)
+        {
+          queue.sync {
+            guard let raw else { return }
+            let storage = failure.domain != "ExactDelivery" || failure.code == 4
+            exact_delivery_transfer_failed(raw, verified, storage, failure.code == 3)
+          }
+        }
+      #endif
+      throw error
+    }
+  }
+
+  private func transfer(
+    _ metadataURL: URL, _ blobsBaseURL: URL?, _ nowClock: () -> UInt64, _ verified: inout UInt64
   ) throws -> UInt64 {
     guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
     let metaBytes = try BoundedDeliveryFetcher.fetch(
@@ -852,6 +902,7 @@ public final class DeliveryHost: @unchecked Sendable {
     else {
       throw Self.err("malformed stage_metadata reply")
     }
+    verified = seq
     if !missing.isEmpty {
       let base =
         blobsBaseURL ?? metadataURL.deletingLastPathComponent().appendingPathComponent("blobs")

@@ -143,6 +143,7 @@ unsafe extern "system" fn world_open<'local, P: Product>(
         let drawn = super::app_surface::drawn(env, &host)?;
         #[cfg(feature = "surfaces")]
         let boot_drawn = Some(drawn.clone());
+        let shake = super::shake_to(env, &host)?;
         let haptics_notify = haptics_available_to(env, &host)?;
         let os_text = os_text_to(env, &host)?;
         let report = report_to(env, host)?;
@@ -170,6 +171,7 @@ unsafe extern "system" fn world_open<'local, P: Product>(
                 posts: boot_posts,
                 record: Some(record),
                 haptics: Some(boot_haptics),
+                shake,
                 os_text: Some(os_text),
                 #[cfg(feature = "surfaces")]
                 drawn: boot_drawn,

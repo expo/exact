@@ -273,6 +273,7 @@ selection_flags! {
         field_length: true from selection::field_length(plan),
         field_graphemes: true from selection::field_graphemes(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
+        page_scroll: true from exact_core_link::plan_uses_page_scroll(plan),
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true [input] from presentation::has_swipe_toggles(plan),
         text_language: true from exact_core_plan::text_language(plan),
@@ -307,6 +308,7 @@ selection_flags! {
         paint_order: true,
         ibex_carrier: true from (!config.store || !config.store_sources.is_empty())
             && exact_core_plan::has_app_sources(plan),
+        app_code: true from config.app_code,
         app_http: true,
         app_upload: true,
         app_download: true,
@@ -377,6 +379,7 @@ selection_flags! {
         share_results: true [input] from exact_core_plan::share_results_required(plan),
         share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
+        forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
         // The scene's entry is for iOS; this host publishes its window itself.

@@ -310,12 +310,16 @@ private enum WaitingLibrary {
 }
 
 @_cdecl("exact_library_careless_swift")
-public func exactLibraryCarelessSwift() -> UnsafePointer<exact_library> {
+public func exactLibraryCarelessSwift(_: UnsafePointer<exact_platform>?) -> UnsafePointer<
+  exact_library
+> {
   CarelessLibrary.table.pointer
 }
 
 @_cdecl("exact_library_waiting_swift")
-public func exactLibraryWaitingSwift() -> UnsafePointer<exact_library> {
+public func exactLibraryWaitingSwift(_: UnsafePointer<exact_platform>?) -> UnsafePointer<
+  exact_library
+> {
   WaitingLibrary.table.pointer
 }
 

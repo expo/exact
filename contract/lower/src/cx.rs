@@ -163,6 +163,7 @@ pub(crate) struct LowerCx {
     pub reserved_routes: Option<exact_route::Table>,
     /// The alerts whose first text is their name on this target.
     pub titled_alerts: std::collections::BTreeSet<Span>,
+    pub ios_hints: crate::menu_rows::IosHints,
     pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.

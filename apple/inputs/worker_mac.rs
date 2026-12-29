@@ -719,14 +719,14 @@ impl Recovery {
 
 // Both operations hold the projection lock. A frame with no commands reaches
 // AppKit before its acknowledgement, so it needs a wake only for waiting input.
-#[cfg(any(exact_native, test))]
+#[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
 #[derive(Default)]
 pub(super) struct KeyCompletion {
     ready: Option<u64>,
     waiting: Option<u64>,
 }
 
-#[cfg(any(exact_native, test))]
+#[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
 impl KeyCompletion {
     pub(super) fn needs_wake(&mut self, request: u64) -> bool {
         return_if!(self.ready == Some(request) => false);
@@ -770,7 +770,10 @@ pub(super) struct Projection {
     dropped_presses: u32,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
-    #[cfg(all(exact_mac_calls, any(exact_app_http, exact_live_queries)))]
+    #[cfg(all(
+        exact_mac_calls,
+        any(exact_app_http, exact_app_library, exact_live_queries)
+    ))]
     pub(super) retired: Vec<Ticket>,
     /// The queries that main took and the engine still waits for.
     #[cfg(all(exact_mac_calls, exact_live_queries))]
@@ -815,6 +818,7 @@ pub(super) struct Frame {
 }
 
 // The ordered set of live scroll nodes supplies both the list and quiet rows.
+#[cfg(any(exact_host_appkit, all(test, not(feature = "shown-archive"))))]
 pub(super) fn lookup<T>(rows: &[(u32, T)], node: u32) -> Option<&T> {
     let index = rows.binary_search_by_key(&node, |r| r.0).ok()?;
     Some(&rows[index].1)
@@ -846,7 +850,7 @@ pub(super) fn project<T: Copy + PartialEq>(
 }
 
 impl Frame {
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "shown-archive")))]
     pub(super) fn shares_identifiers(&self, other: &Self) -> bool {
         self.stamp == other.stamp
             && Arc::ptr_eq(self.rows.as_ref().unwrap(), other.rows.as_ref().unwrap())
@@ -892,7 +896,7 @@ impl Projection {
         (old, reveals)
     }
 
-    #[cfg(any(exact_native, test))]
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     pub(super) fn stage_reveals(
         &mut self,
         ack: Acknowledgement,
@@ -904,7 +908,7 @@ impl Projection {
         )
     }
 
-    #[cfg(any(exact_native, test))]
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     pub(super) fn take_reveals(&mut self, ack: Acknowledgement) -> Vec<(u32, u32)> {
         self.shown_reveals
             .take_if(|(shown, _)| *shown == ack)
@@ -1115,11 +1119,11 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     }) {
         worker.mailbox().request_revision();
     }
-    #[cfg(any(exact_app_http, exact_live_queries))]
+    #[cfg(any(exact_app_http, exact_app_library, exact_live_queries))]
     let retired = std::mem::take(&mut s.meta.0.lock().unwrap().appkit.retired);
     let result = exact_apple_session::mac_calls::exchange_worker_calls(
         raw,
-        #[cfg(any(exact_app_http, exact_live_queries))]
+        #[cfg(any(exact_app_http, exact_app_library, exact_live_queries))]
         &retired,
         |answers| {
             for (cap, reply) in answers {

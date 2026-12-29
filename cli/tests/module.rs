@@ -159,6 +159,34 @@ test "two":
     let said = run();
     assert!(said[0].contains("TS2322"), "{}", said[0]);
     assert!(!said[0].contains("browser run"), "{}", said[0]);
+
+    // Plain app.ts cannot read location or construct a function at run time.
+    words(r#""""#);
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.near","name":"Near"}}"#,
+    );
+    let plain = run();
+    assert!(plain[0].contains("new Function"), "{plain:?}");
+    assert!(!plain[0].contains("browser run"), "{plain:?}");
+
+    // The hint must use the Contract that produced the refusal, even after an edit.
+    write(
+        "app.ts",
+        r#"export function readSaid(): { words: string } { return { words: "hi" } }"#,
+    );
+    let (plan, map) = contract::compile_path_mapped(&tmp.path().join("app.contract")).unwrap();
+    write(
+        "app.contract",
+        "component App:\n  view:\n    nonexistent_widget said.words\n",
+    );
+    let refused = run();
+    assert!(!refused.is_empty());
+    assert!(
+        refused.iter().all(|m| !m.contains("browser run")),
+        "{refused:?}"
+    );
+    assert!((exact_cli::APP_BUILDER.web)(tmp.path(), &plan, &map));
 }
 
 /// The web and every other host take an import that ends in `.ts`.
@@ -848,7 +876,7 @@ component App:
 }
 
 #[test]
-fn inspect_shows_background_audio_only_when_requested() {
+fn inspect_shows_background_modes_only_when_requested() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let run = |args: &[&str]| {
@@ -873,10 +901,18 @@ fn inspect_shows_background_audio_only_when_requested() {
     let mut config: serde_json::Value =
         serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     config["host"] = serde_json::json!({"ios":{"backgroundModes":["audio"]}});
-    fs::write(manifest, config.to_string()).unwrap();
+    fs::write(&manifest, config.to_string()).unwrap();
     let audio = inspect();
     assert_eq!(audio.result["surface"]["background_audio"], true);
     assert!(audio.text.contains("UIBackgroundModes includes audio"));
+    config["grants"] = serde_json::json!(["notifications.push"]);
+    config["host"]["ios"]["backgroundModes"] = serde_json::json!(["remote-notification"]);
+    fs::write(manifest, config.to_string()).unwrap();
+    let push = inspect();
+    assert_eq!(push.result["surface"]["remote_notification"], true);
+    assert!(push
+        .text
+        .contains("UIBackgroundModes includes remote-notification"));
 }
 
 #[test]
