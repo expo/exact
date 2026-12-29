@@ -666,3 +666,43 @@ fn flexible_rows_around_the_minimum_height_of_their_grid() {
         }
     }
 }
+
+/// Chromium's boxes. The first column gets its width only when the rows have their heights, and
+/// moves the item in the fixed column behind it. In Firefox the first column has no width.
+#[test]
+fn an_item_moves_with_a_column_that_follows_the_rows() {
+    use GridTrackSize::{Auto, Fr, Length};
+    let least = GridTrackSize::MinMax(Box::new((Length(px(100.)), Fr(1.))));
+    let half = Length(LengthValue::Percent(0.5));
+    let forms = [
+        (vec![least, Fr(1.)], 0., [200., 50.]),
+        (vec![half.clone()], 0., [110., 40.]),
+        (vec![half], 300., [300., 87.5]),
+    ];
+    for (rows, least, [height, width]) in forms {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(200.);
+        grid.flex_shrink = 0.;
+        grid.min_size[1] = px(least);
+        grid.justify_content = JustifyContent::FlexStart;
+        grid.grid.columns = vec![Auto, Length(px(20.))];
+        grid.grid.rows = rows;
+        let mut ratio = style(Display::Block);
+        ratio.aspect_ratio = Some(AspectRatio::new(1., 2.));
+        let high = |height| {
+            let mut s = style(Display::Block);
+            s.size[1] = px(height);
+            node(s, vec![])
+        };
+        let grid = node(grid, vec![node(ratio, vec![]), high(80.), high(30.)]);
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let page = node(style(Display::Block), vec![node(column, vec![grid])]);
+        for layout in LAYOUTS {
+            let got = boxes(&layout(&page));
+            assert_eq!(got[2], [0., 0., 200., height]);
+            assert_eq!(got[3], [0., 0., width, 2. * width]);
+            assert_eq!(got[4], [width, 0., 20., 80.]);
+        }
+    }
+}
