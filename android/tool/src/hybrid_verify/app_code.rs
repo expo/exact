@@ -179,4 +179,18 @@ mod tests {
                 .contains("expected")
         );
     }
+
+    #[test]
+    fn an_app_is_debuggable_exactly_when_it_takes_edited_code() {
+        let debuggable = "package: name='dev.exact.x'\napplication-debuggable\n";
+        let ordinary = "package: name='dev.exact.x'\n";
+        for (badge, takes_edits, passes) in [
+            (debuggable, true, true),
+            (ordinary, false, true),
+            (debuggable, false, false),
+            (ordinary, true, false),
+        ] {
+            assert_eq!(verify::debuggable(badge, takes_edits).is_ok(), passes);
+        }
+    }
 }

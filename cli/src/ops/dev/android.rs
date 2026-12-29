@@ -2,7 +2,7 @@
 //! library into the installed app and starts the app again at its page. Any other edit builds and
 //! installs the app.
 
-use super::{dev_cache, refused};
+use super::{dev_cache, refused, InputWatch, SourceTarget};
 use contract::Manifest;
 use exact_android_tool::app_code;
 use exact_diag::Diagnostic;
@@ -38,7 +38,7 @@ pub(super) struct AndroidRunner {
     device: Option<Device>,
     installed: Option<Installed>,
     /// What `app.rs` was compiled from.
-    pub(super) code_files: Vec<PathBuf>,
+    code_files: Vec<PathBuf>,
 }
 
 impl AndroidRunner {
@@ -53,10 +53,23 @@ impl AndroidRunner {
         }
     }
 
-    pub(super) fn launch(&mut self) -> Result<(), Refusals> {
+    pub(super) fn launch(&mut self, inputs: &mut InputWatch) -> Result<(), Refusals> {
         self.active = true;
+        // An edit during the first build starts another.
+        self.observe(inputs);
         self.device = Some(find_device(&self.app).map_err(refusal)?);
-        self.install(false)
+        let launched = self.install(false);
+        self.observe(inputs);
+        launched
+    }
+
+    fn observe(&self, inputs: &mut InputWatch) {
+        let entry = self.app.join("app.contract");
+        let (built, mut paths) = contract::CompileSession::new().observe_source_paths(|session| {
+            session.compile_path_ported_for_target(&entry, "android")
+        });
+        paths.extend_from_slice(&self.code_files);
+        inputs.observe(SourceTarget::Android, paths, built.is_ok());
     }
 
     pub(super) fn build_once(&self) -> Result<PathBuf, Refusals> {
@@ -65,11 +78,17 @@ impl AndroidRunner {
         self.build(abi, &work)
     }
 
-    /// `changed` is what a save touched, or `None` when a person asked for a build.
-    pub(super) fn reload(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> Result<(), Refusals> {
+    pub(super) fn reload(&mut self, inputs: &mut InputWatch) -> Result<(), Refusals> {
         if !self.active {
             return Ok(());
         }
+        let reloaded = self.build_again(inputs.changed());
+        self.observe(inputs);
+        reloaded
+    }
+
+    /// `changed` is what a save touched, or `None` when a person asked for a build.
+    fn build_again(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> Result<(), Refusals> {
         let only_code = changed.is_some_and(|changed| {
             !changed.is_empty() && changed.iter().all(|path| self.code_files.contains(path))
         });

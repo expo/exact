@@ -1,0 +1,7 @@
+check = "cargo test -p exact-library-session"
+measured_ms = 196
+budget_ms = 500
+readings_ms = [169, 210, 198, 196, 189]
+gate = true
+package = "exact-library-session"
+reason = "The session that every native host shares compiles by itself. The tests of the hosts run it."

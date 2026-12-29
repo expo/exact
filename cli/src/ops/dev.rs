@@ -167,12 +167,7 @@ pub fn run(request: &Request) -> Outcome {
         Some("macos") => macos
             .launch(&mut inputs)
             .map_err(|err| macos_refusals(request, err)),
-        Some("android") => {
-            observe_android(&mut inputs, &app, &[]);
-            let launched = android.launch();
-            observe_android(&mut inputs, &app, &android.code_files);
-            launched
-        }
+        Some("android") => android.launch(&mut inputs),
         _ => Ok(()),
     };
     if let Err(refusals) = launch {
@@ -274,13 +269,8 @@ pub fn run(request: &Request) -> Outcome {
                 if let Err(err) = macos.reload(inputs) {
                     report_macos_error(request, err);
                 }
-                if android.active {
-                    if let Err(refusals) = android.reload(inputs.changed()) {
-                        for refusal in refusals {
-                            eprint!("{}", exact_diag::render(&refusal));
-                        }
-                    }
-                    observe_android(inputs, &app, &android.code_files);
+                for refusal in android.reload(inputs).err().into_iter().flatten() {
+                    eprint!("{}", exact_diag::render(&refusal));
                 }
                 scan = Instant::now();
             });
@@ -1459,14 +1449,6 @@ fn observe_ios(inputs: &mut InputWatch, app: &Path, code: &[PathBuf]) {
         ));
     }
     inputs.observe(SourceTarget::Ios, paths, built.is_ok());
-}
-
-fn observe_android(inputs: &mut InputWatch, app: &Path, code: &[PathBuf]) {
-    let entry = app.join("app.contract");
-    let (built, mut paths) = contract::CompileSession::new()
-        .observe_source_paths(|session| session.compile_path_ported_for_target(&entry, "android"));
-    paths.extend_from_slice(code);
-    inputs.observe(SourceTarget::Android, paths, built.is_ok());
 }
 
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {

@@ -109,3 +109,8 @@ reason = "The compiler is the check: the crate only declares the types of the C 
 file = "loop/tables/units/app-library-fixtures.toml"
 check = "cargo test -p exact-library-fixtures"
 reason = "The compilers are the check: the small library builds in Rust and in C, where a warning is an error. The tests of app-library call it."
+
+[[exemption]]
+file = "loop/tables/units/app-library-session.toml"
+check = "cargo test -p exact-library-session"
+reason = "The compiler is the check here. The tests need a host's engine, so apple-app-library and android-app-library run them against this crate."

@@ -1225,6 +1225,7 @@ fn verify_folder(
         TARGET_SDK,
         activity,
     )?;
+    verify::debuggable(&badge, dex_classes.contains(crate::app_code::DEV_CLASS))?;
     if let Some(manifest) = &expected.manifest {
         options.apk_version(manifest)?.verify(&tree)?;
     }
