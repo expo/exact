@@ -780,12 +780,12 @@ pub(super) fn lower_ops(
                     if record.failure && id == 1 && !crate::resource::sources::has_messages(plan) {
                         return Err("the page has no message for this failure".into());
                     }
+                    let known = (record.value.is_some() || scope.credential_alternatives.is_some())
+                        .then(|| alternatives::field(&record, id as usize));
                     let printed = record.project(plan, id);
-                    let project = record.value.is_some() || scope.credential_alternatives.is_some();
-                    Some(if project {
-                        alternatives::attach(printed, alternatives::field(&record, id as usize))
-                    } else {
-                        printed
+                    Some(match known {
+                        Some(value) => alternatives::attach(printed, value),
+                        None => printed,
                     })
                 }
                 Opcode::CallFn => {

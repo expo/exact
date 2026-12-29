@@ -141,6 +141,12 @@ pub(super) fn hooks(
         }
     }
     if split {
+        // A pane's inline style also holds its measured widths. Skip the write only while both
+        // the authored style and that result are unchanged.
+        // The development and SDUI writers manage their own styles.
+        if !development && !census.sdui_document && crate::routes::split::has_resizable(plan) {
+            row_hooks.attrs.push_str("if(name==='style'&&node._split?.[0]===value&&node._split[1]===node.getAttribute('style'))continue;");
+        }
         row_hooks.record.push_str("routeSplitRemember(node,row);");
         let runtime = crate::routes::split::runtime_for(
             plan,

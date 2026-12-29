@@ -35,7 +35,7 @@ component App
       button "Resize" press=resize testId="resize"
       button "Open" press=open testId="open"
       button "Next" press=next testId="next"
-      button "Show" press=show testId="show"
+      button "Show" press=show testId="show" disabled=(inertNow && disabledNow)
       button "Hide" press=hide testId="hide"
       dialog id="sheet"
         text "Edit"
@@ -157,6 +157,13 @@ fn scroll_checks_follow_the_live_projection_across_edits_and_receipts() {
         compare(&h, button, port);
     }
     assert!(h.apply(&Op::Present).starts_with("taken"));
+    // Changes in two subtrees leave neither one to the published scene.
+    let show = target(&mut h, "show");
+    for op in ["block", "disable", "block", "disable"] {
+        assert_eq!(h.apply(&Op::Press(op)), "(Queued, Accepted)", "{op}");
+        compare(&h, show, port);
+        compare(&h, button, port);
+    }
     assert_eq!(h.apply(&Op::Press("toggle")), "(Queued, Accepted)");
     assert!(h.apply(&Op::Present).starts_with("taken"));
     let rebound = target(&mut h, "target");
@@ -223,6 +230,7 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
     let mut h = boot();
     let port = target(&mut h, "feed");
     let button = target(&mut h, "target");
+    let other = target(&mut h, "resize");
     let before = h.engine.table_work().unwrap();
     for tick in 1..=96 {
         let y = tick * 128 + tick % 2;
@@ -251,6 +259,11 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
 
     assert_eq!(h.apply(&Op::Press("block")), "(Queued, Accepted)");
     let before_block = h.engine.table_work().unwrap().pending_projected;
+    compare(&h, other, port);
+    assert_eq!(
+        h.engine.table_work().unwrap().pending_projected,
+        before_block
+    );
     assert!(h.engine.navigable(button, NativeEvent::Activate).is_none());
     assert!(h.engine.table_work().unwrap().pending_projected > before_block);
     compare(&h, button, port);
@@ -260,6 +273,11 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
 
     assert_eq!(h.apply(&Op::Press("disable")), "(Queued, Accepted)");
     let before_disable = h.engine.table_work().unwrap().pending_projected;
+    compare(&h, other, port);
+    assert_eq!(
+        h.engine.table_work().unwrap().pending_projected,
+        before_disable
+    );
     assert!(h.engine.navigable(button, NativeEvent::Activate).is_none());
     assert!(h.engine.table_work().unwrap().pending_projected > before_disable);
     compare(&h, button, port);

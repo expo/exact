@@ -170,7 +170,7 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - A grid item keeps the width that it had before its row was sized, without its percentage `min-height`, also
   where it has a height and a ratio. In Chromium one tree of 400,000 differs: a grid 80px high at 1:2 with
   `min-height: 100%` and `repeat(auto-fit, minmax(30px, 1fr))` columns is 60px wide there, and 40px here and
-  in Firefox.
+  in Firefox. With `min-height: 80px`, the same size, it is 40px wide in Chromium too.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
 - An image keeps its natural size where no limit changes it (CSS 2.2 §§10.3.2, 10.6.2), also when that
   is a fraction of a pixel, as in some SVG files. Chromium takes the width back from the rounded height,
@@ -214,20 +214,37 @@ flex container:
 ```
 
 With an image of 40 by 20px the grid is 40px wide in both browsers and 200px here. Of 9,000 random pages made for
-such heights 9 differ through this. A cure was built and not kept:
+such heights 12 differ from both browsers, all through this. A cure was built and not kept:
 
 - The question for an item's layout must say that the height came late, in the general solver, and the fast path
   must leave such an item to it. If any item with a percentage height and an image or a ratio counts, pages leave
   the fast path, `chat-mac` of the benchmark trees among them. A count of the grids in question in `SubtreeHints`
   prevents that: none of 204 pages leaves it.
-- With that count a resize costs 0.4 to 0.64% more on 5 of the 204 pages.
+- With that count a resize costs 0.4 to 0.7% more on 5 of the 204 pages.
 - The fast path must decline items of rows too, not only of columns. A row of `min-height: 60px` around a flex
   container of `width: 120px` stayed on it and came out too wide.
 - No test was found that fails if an edit does not tell the boxes above that such a grid came or went.
 
-Wrapping columns around a grid with a percentage `min-height` can have another width than in both browsers
-too: 5 of the same 9,000 pages. A column of `height: 60px` around a block and in it a grid, both with `min-height: 100%`, around a square,
-beside a box 50px high, gives the block 160px in both browsers and 190px here.
+A wrapping column with a height of its own is another gap. A column of `height: 60px` holds a box 50px high and
+a block with `min-height: 100%`, and in the block is a grid with `min-height: 100%` around a square. The block
+is 160px wide in both browsers and 190px here. None of the 9,000 pages has this shape.
+
+A third gap is a wrapping column with a ratio, in a row that shrinks it, where the row stands in a column of a
+definite height:
+
+```html
+<div style="display: flex">
+  <div style="display: flex; flex-direction: column; width: 8px">
+    <div style="display: flex">
+      <div style="display: flex; flex-flow: column wrap; aspect-ratio: 3/1; min-width: 2px">
+        <div style="width: 8px; height: 16px"></div>
+        <div></div>
+```
+
+Both browsers break the lines in the height that the ratio gives, 2.67px, and then make the box 16px high, so the
+empty box starts a second line at 8px. Here the row's height of 16px counts as definite, the lines are broken in
+it, and the empty box is below the first. 10 of 60 pages made for this differ from both browsers. With
+`width: 40px` Chromium has one line, as here, and Firefox two. No cure was tried.
 
 Not settled, since all three differ and the specification leaves it open, one tree each unless it says
 otherwise:

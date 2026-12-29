@@ -289,6 +289,30 @@ pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
         .flat_map(str::split_whitespace)
 }
 
+pub(crate) fn runs_programs(schema: &ModuleSchema) -> bool {
+    schema
+        .slices
+        .iter()
+        .flat_map(|slice| &slice.grants)
+        .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN))
+}
+
+pub(crate) fn check_program_arguments(schema: &ModuleSchema) -> Result<(), String> {
+    let id = &schema.package_id;
+    let operations = schema.operations.iter().map(|op| (&op.name, &op.args));
+    let streams = schema.streams.iter().map(|st| (&st.name, &st.args));
+    for (name, args) in operations.chain(streams) {
+        let names =
+            |arg: &FieldDecl| arg.name == PROGRAM && matches!(arg.ty, TypeRef::String { .. });
+        if !args.iter().any(names) {
+            return Err(format!(
+                "`{name}` of {id} requires {PROCESS_RUN}. Give it the argument `{PROGRAM}: string` so the host can check the grant."
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
     let lines = manifest["grants"].as_array().into_iter().flatten();
     lines.filter_map(Value::as_str)
@@ -393,12 +417,52 @@ pub fn interface(app: &Path, package_id: &str) -> Result<ModuleSchema, String> {
     Workspace::read_inputs(app, package_id, &[]).map(|(unit, _)| unit.schema)
 }
 
+/// A reader supplies the last argument. The normal options map loses declaration order.
+fn illustration(schema: &ModuleSchema, op: &OperationDecl) -> bool {
+    let TypeRef::Named { name } = &op.result else {
+        return false;
+    };
+    let Some(shape) = schema.shapes.iter().find(|s| s.name == *name) else {
+        return false;
+    };
+    !op.read_only
+        && !op.requires_user_activation
+        && op
+            .args
+            .last()
+            .is_some_and(|f| matches!(f.ty, TypeRef::String { .. }) && !f.optional)
+        && shape.fields.len() == 2
+        && shape.fields.iter().all(|f| {
+            !f.optional
+                && matches!(
+                    (f.name.as_str(), &f.ty),
+                    ("type", TypeRef::String { .. }) | ("body", TypeRef::Bytes { .. })
+                )
+        })
+}
+
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
     let (mut unit, _) = Workspace::read(app, package_id)?;
     install::document_declaration(&mut unit.schema);
     let mut doc: Value = serde_json::from_str(&export::export_declaration_json(&unit.schema)?)
         .map_err(|e| e.to_string())?;
+    if let Some(rows) = doc["operations"].as_array_mut() {
+        for op in unit
+            .schema
+            .operations
+            .iter()
+            .filter(|op| illustration(&unit.schema, op))
+        {
+            if let Some(row) = rows.iter_mut().find(|v| v["name"] == op.name) {
+                row["readerArguments"] = op
+                    .args
+                    .iter()
+                    .map(|f| Value::from(f.name.as_str()))
+                    .collect();
+            }
+        }
+    }
     doc["shapeOrigins"] = serde_json::json!(unit.origins);
     if let Some(line) = unit.push_line {
         doc["pushRequirementLine"] = line.into();

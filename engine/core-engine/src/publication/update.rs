@@ -102,9 +102,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         self.add_parents(core, numbers, last, updates);
         #[cfg(exact_native)]
-        if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
+        let Some(nav_updates) = self.stage_bars(core, numbers, last, updates, pushed, scene) else {
             return Ok(None);
-        }
+        };
         let Some(stacking_updates) =
             self.check_stacking_updates(core, Some(numbers), last, updates)
         else {
@@ -112,6 +112,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let reader = core.reader();
         let mut staged = Staged {
+            #[cfg(exact_native)]
+            nav_updates,
             stacking_updates,
             ..Staged::default()
         };
@@ -130,7 +132,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return Ok(None);
             }
         }
-        // `keeps_bars` has refused every visit and every node around one.
+        // `stage_bars` has refused every visit and every node around one.
         #[cfg(exact_native)]
         let visits_refused = crate::native::with_bar::<SELECT, _>(last.nav.as_ref()).is_some();
         #[cfg(not(exact_native))]

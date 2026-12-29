@@ -62,6 +62,19 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     }
 }
 
+/// The arguments are part of the document identity. JSON occupies one line,
+/// even when an argument or the source contains a newline.
+#[cfg(exact_reader_fetch)]
+pub(super) fn reader_source(set: &dyn Set, src: &Text) -> Result<String, exact_core::CoreFault> {
+    let Some(args) = column_text(set, PropId::NativeViewProps) else {
+        return src.try_string();
+    };
+    let mut text = args.try_string()?;
+    text.push('\n');
+    text += &src.try_string()?;
+    Ok(text)
+}
+
 /// The finite number that a property holds.
 #[cfg(any(
     test,

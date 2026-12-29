@@ -35,6 +35,14 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   private var proposed: TimeInterval? = 0
   private var collapse: NSKeyValueObservation?
 
+  func visibleOutlet(_ scene: Snapshot) -> UInt32? {
+    guard !side.isCollapsed, let node = tabs.first?.node,
+      let item: ExactSceneTabBarItem = scene.row(node, .tabbaritem),
+      let bar: ExactSceneTabBar = scene.row(item.bar, .tabbar), bar.hidden == 0
+    else { return nil }
+    return bar.outlet
+  }
+
   init(_ page: SessionView, minimumHeight: CGFloat) {
     self.minimumHeight = minimumHeight
     host = page
@@ -71,7 +79,11 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     addSplitViewItem(NSSplitViewItem(viewController: content))
     // A hidden list is no stop of the Tab key.
     collapse = side.observe(\.isCollapsed) { [weak page] _, _ in
-      MainActor.assumeIsolated { page?.keyViewLoopDirty = true }
+      MainActor.assumeIsolated {
+        guard let page else { return }
+        page.keyViewLoopDirty = true
+        sampleTabPresentation(page)
+      }
     }
   }
 
@@ -403,7 +415,10 @@ func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) 
   }
 }
 
+@inline(__always) private func sampleTabPresentation<T: NSView>(_: T) {}
+
 @MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
+  sampleTabPresentation(host)
   let (bar, label) = (SceneTable.tabbar.rawValue, SceneTable.label.rawValue)
   let isTab = { (id: UInt32) in
     (snapshot.row(id, .tabbaritem) as ExactSceneTabBarItem?) != nil

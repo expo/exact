@@ -304,10 +304,18 @@ fn emit_action_prop_arg(
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {
         inner = format!("((p{ci})=>{{{inner}}})({val});");
     }
-    let params: Vec<_> = rem_params.into_iter().chain(event).collect();
-    let callback = format!("({})=>{{{inner}}}", params.join(","));
+    let params = crate::resource::comma(rem_params.into_iter().chain(event));
+    let callback = format!("({params})=>{{{inner}}}");
     if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
         format!("Object.assign({callback},{{within:{test}}})")
+    } else if scope.flat
+        && !census.development
+        && plan.facts.binding_graph.get()
+        && curried_count == 0
+        && crate::shapes::action_inputs(plan, scope, target, &callback).is_ok_and(|v| v.is_empty())
+    {
+        // A fresh closure would invalidate bindings even when the row has not changed.
+        census.view_functions.declare(&params, &inner)
     } else {
         callback
     }
@@ -415,19 +423,18 @@ pub(crate) fn emit_use_call(
             .view_functions
             .declare_named(&factory, &params, &body);
     }
+    let id = use_id.0;
     let key_expr = if !scope.qualified_keys {
-        format!("k+':u{}'", use_id.0)
+        format!("k+':u{id}'")
     } else if !census.development
         && plan.router.is_none()
         && plan.caller_arm(u).is_none()
         && plan.keyed_fills().is_empty()
     {
-        format!(r#"'[["u",{}]]'"#, use_id.0)
+        format!(r#"'[["u",{id}]]'"#)
     } else {
-        format!(
-            "JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])",
-            use_id.0
-        )
+        // Qualified keys are JSON arrays. Only the first step omits the comma.
+        format!(r#"(k?.length>2?k.slice(0,-1)+',':'[')+'["u",{id}]]'"#)
     };
     let mut call_args = vec![key_expr];
     if has_props {

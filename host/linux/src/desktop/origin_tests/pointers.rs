@@ -149,6 +149,7 @@ fn seeded_collection_range_ends_a_press_that_disables_it() {
                     pointer: PointerType::Touch,
                     pressure: 0.,
                     moved: [0.; 2],
+                    aim: None,
                 };
                 input.send(Action::Contact(t, Box::new(contact))).unwrap();
             }
@@ -197,6 +198,7 @@ fn seeded_collection_elements_hear_the_pointer() {
                     pointer: PointerType::Mouse,
                     pressure: 0.5,
                     moved: [way, 0.],
+                    aim: None,
                 };
                 input.send(Action::Contact(t, Box::new(contact))).unwrap();
             }
