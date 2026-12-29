@@ -697,6 +697,145 @@ fn with_style_reaches_a_component_used_under_it() {
     }
 }
 
+#[test]
+fn aria_bools_and_literal_choices_share_a_body() {
+    // Each element and whether its component's calls can share a body.
+    for (element, shared) in [
+        (r#"button "x" aria-pressed=(on ? "true" : "mixed")"#, true),
+        (r#"button "x" aria-current=(on ? "page" : "")"#, true),
+        (r#"button "x" aria-sort=(on ? "ascending" : "none")"#, true),
+        (
+            r#"button "x" aria-pressed=(on ? "mixed" : spoken(on))"#,
+            true,
+        ),
+        (r#"button "x" aria-hidden=(count > 1)"#, true),
+        (r#"button "x" aria-expanded=opened"#, true),
+        (
+            r#"button "x" aria-expanded=(match open { case some(v) => v, case none => false })"#,
+            true,
+        ),
+        (
+            r#"button "x" aria-pressed=(match kind { case On => "true", case Off => "false" })"#,
+            true,
+        ),
+        (r#"button "x" aria-live=(on ? "polite" : "off")"#, true),
+        (r#"button "x" aria-live=word"#, false),
+        (r#"button "x" tabindex=(on ? 0 : -1)"#, true),
+        (
+            r##"view background-color=(match kind { case On => "#112233", case Off => "#445566" })"##,
+            true,
+        ),
+        (
+            r#"button "x" backgroundMaterial=(on ? "glass" : "none")"#,
+            true,
+        ),
+        (
+            r#"image "/a.png" alt="" decoding=(on ? "SYNC" : "async")"#,
+            true,
+        ),
+        (
+            r#"image "/a.png" alt="" loading=(on ? "lazy" : "eager")"#,
+            true,
+        ),
+        (r#"button "x" outline-style=(on ? "none" : "unset")"#, false),
+    ] {
+        let src = format!(
+            r#"enum Kind = On | Off
+fn spoken(on: bool) -> string:
+  on ? "true" : "false"
+component App:
+  view:
+    column:
+      Item(on=true, open=some(true), word="polite", count=1, kind=Kind.On)
+      Item(on=false, open=none, word="off", count=2, kind=Kind.Off)
+component Item(on: bool, open: bool?, word: string, count: number, kind: Kind):
+  state opened = false
+  view:
+    column:
+      {element}
+"#
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(element), inline.expect(element));
+        assert_eq!(!framed.component_defs.is_empty(), shared, "{element}");
+        let tree = |plan: Plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap());
+        assert_eq!(tree(framed), tree(inline), "{element}");
+    }
+}
+
+/// An authored test runs without a presenter and does not read the outline.
+#[test]
+fn a_computed_outline_style_starts_in_an_authored_test() {
+    use exact_core_plan::{native_tables::NativeTables, StyleColumn};
+    let src = r#"component App:
+  view:
+    column:
+      Item(on=true)
+      Item(on=false)
+component Item(on: bool):
+  view:
+    column:
+      button "x" outline-style=(on ? "none" : "unset")
+"#;
+    let (framed, inline) = lower_frames_and_inline(src, None);
+    for plan in [framed.unwrap(), inline.unwrap()] {
+        let plan = plan.redecode().unwrap();
+        let links = exact_core_link::development(&plan, StyleColumn::Ios, false);
+        let mut links = exact_core_link::lenient(links);
+        links.native = Some(&NativeTables::UNPAINTED);
+        exact_core_plan::boot_selected(plan, 1, Default::default(), "/", 0., links).unwrap();
+    }
+}
+
+#[test]
+fn a_word_from_the_caller_keeps_the_inline_refusal() {
+    for element in [
+        "image \"/a.png\" alt=\"\" loading=word",
+        "button \"x\" aria-pressed=word",
+        "button \"x\" aria-live=word",
+        "button \"x\" backgroundMaterial=word",
+    ] {
+        let src = format!(
+            r#"component App:
+  view:
+    column:
+      Item(on=true, word="bogus")
+      Item(on=false, word="bogus")
+component Item(on: bool, word: string):
+  view:
+    {element}
+"#
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let refusal = inline.expect_err(element);
+        assert_eq!(refusal.id, "lower-attr-value", "{element}");
+        assert_eq!(framed.expect_err(element), refusal, "{element}");
+    }
+}
+
+#[test]
+fn a_view_binding_does_not_read_as_the_bool_prop_it_hides() {
+    let src = r#"component App:
+  view:
+    column:
+      Row(flag=true, label=some("true"))
+      Row(flag=false, label=some("mixed"))
+component Row(flag: bool, label: string?):
+  view:
+    column:
+      match label:
+        case some(flag):
+          button "x" aria-pressed=flag
+        case none:
+          text "none"
+"#;
+    let (framed, inline) = lower_frames_and_inline(src, None);
+    let (framed, inline) = (framed.unwrap(), inline.unwrap());
+    assert!(framed.component_defs.is_empty());
+    let tree = |plan: Plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap());
+    assert_eq!(tree(framed), tree(inline));
+}
+
 /// A shared page refuses a bad size as it starts, and an expanded page can ignore it. A body
 /// is shared when each value of the `bool`s and enums that its number reads is a good one.
 #[test]
