@@ -1203,8 +1203,10 @@ offline delivery.
 
 Put the controls in `watch.contract`. Start requests permission to read heart
 rate and begins a [HealthKit workout](https://developer.apple.com/documentation/healthkit/running-workout-sessions)
-of type `other`. Stop ends the session and discards the workout without saving
-it. To use another activity type, edit `modules/watch-workout/watchos/Workout.swift`.
+of type `other`. Stop cancels a pending start or ends the session without
+saving a workout. If the permission sheet is still open, another Start uses
+the same sheet. To change the activity type, edit
+`modules/watch-workout/watchos/Workout.swift`.
 
 ```contract
 use startWorkout, stopWorkout, workoutPulse, PulseReading from "local/watch-workout"
@@ -1267,13 +1269,15 @@ sensor readings on a physical pair with HealthKit in the watch profile.
    watch shows `waiting` until HealthKit supplies a sample. If it stays there,
    check heart rate access in Health. The app cannot tell a denied read from
    an empty result.
-2. Check that both show the latest beats per minute. Age in whole seconds
+2. Check that both show the latest beats per minute. A sample replaces the
+   last one only if its measurement time is later. Age in whole seconds
    starts at measurement on the watch. At 10 seconds the state becomes
    `stale` even if no new sample arrives. Show the age beside that last value.
-3. Lower your wrist or move out of reach. On loss of contact, or after 12
-   seconds without a reply, the phone clears the number and ends the stream
-   with `disconnected`. Bring both apps back to the foreground and tap
-   Reconnect to read the current workout.
+3. Lower your wrist or move out of reach. The phone clears the number and
+   ends the stream with `disconnected` when it loses contact or goes 12
+   seconds without a reply. The 12 seconds start when the page opens the
+   stream and restart with each reply. Bring both apps back to the foreground
+   and tap Reconnect to read the current workout.
 4. Tap Stop on the watch. The connected phone clears the number and ends
    with `stopped`. A workout error ends it with `failed`. To try again, start
    on the watch and tap Reconnect on the phone.

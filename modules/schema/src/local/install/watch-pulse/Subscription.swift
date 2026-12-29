@@ -2,32 +2,53 @@ import Foundation
 
 @MainActor
 final class PulseSubscription {
-  let display = PulseDisplay(.connecting)
+  private let display = PulseDisplay(.connecting)
+  private let timeout: Duration
   private var deadline: Task<Void, Never>?
-  private var ended = false
-  var started: Bool { deadline != nil }
+  private var pending = false
 
-  func follow(_ send: @escaping (Data, @escaping @MainActor (Data) -> Void) -> Void) {
-    guard !ended, deadline == nil else { return }
+  init(timeout: Duration = .seconds(12)) { self.timeout = timeout }
+
+  func open(onClose: @escaping @MainActor () -> Void = {}) -> AsyncStream<PulseReading> {
+    renewDeadline()
+    return display.open(onClose: onClose)
+  }
+
+  private func renewDeadline() {
+    deadline?.cancel()
+    let expires = ContinuousClock.now + timeout
     deadline = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(12)) } catch { return }
-      self?.end()
+      do { try await Task.sleep(until: expires, clock: .continuous) } catch { return }
+      if !Task.isCancelled { self?.end() }
     }
+  }
+
+  func follow(
+    active: @escaping () -> Bool, reachable: @escaping () -> Bool,
+    send: @escaping (Data, @escaping @MainActor (Data) -> Void) -> Void
+  ) {
+    guard deadline != nil else { return }
+    guard reachable() else {
+      if pending || display.latest.phase != .connecting { end() }
+      return
+    }
+    guard active(), !pending else { return }
+    pending = true
     send(display.latest.request) { [weak self] data in
-      guard let self, !ended else { return }
+      guard let self, deadline != nil else { return }
       guard let pulse = try? JSONDecoder().decode(Pulse.self, from: data) else { return end() }
-      deadline?.cancel()
-      deadline = nil
       if pulse.phase == .stopped || pulse.phase == .failed { return end(pulse) }
       if pulse.revision != display.latest.revision { display.show(pulse) }
-      follow(send)
+      pending = false
+      renewDeadline()
+      follow(active: active, reachable: reachable, send: send)
     }
   }
 
   func end(_ final: Pulse = Pulse(.disconnected)) {
-    guard !ended else { return }
-    ended = true
-    deadline?.cancel()
+    guard let deadline else { return }
+    deadline.cancel()
+    self.deadline = nil
     display.show(final)
     display.close()
   }

@@ -3,18 +3,19 @@ import HealthKit
 
 @MainActor
 final class Workout: NSObject, HKWorkoutSessionDelegate {
-  private let store = HKHealthStore()
+  private lazy var store = HKHealthStore()
   private var session: HKWorkoutSession?
   private var query: HKAnchoredObjectQuery?
   private var publish: ((Pulse) -> Void)?
-  private var ended = false
+  private var finishing: CheckedContinuation<Void, Never>?
+  private var stopping = false
 
-  func start(_ publish: @escaping (Pulse) -> Void) async throws {
-    let heart = HKQuantityType(.heartRate)
-    try await store.requestAuthorization(toShare: [], read: [heart])
-    try Task.checkCancellation()
-    guard !ended else { throw CancellationError() }
+  func authorize() async throws {
+    guard HKHealthStore.isHealthDataAvailable() else { throw HKError(.errorHealthDataUnavailable) }
+    try await store.requestAuthorization(toShare: [], read: [HKQuantityType(.heartRate)])
+  }
 
+  func start(_ publish: @escaping (Pulse) -> Void) throws {
     let config = HKWorkoutConfiguration()
     config.activityType = .other
     let session = try HKWorkoutSession(healthStore: store, configuration: config)
@@ -25,7 +26,8 @@ final class Workout: NSObject, HKWorkoutSessionDelegate {
     let predicate = HKQuery.predicateForSamples(
       withStart: start, end: nil, options: .strictStartDate)
     let query = HKAnchoredObjectQuery(
-      type: heart, predicate: predicate, anchor: nil, limit: HKObjectQueryNoLimit,
+      type: HKQuantityType(.heartRate), predicate: predicate, anchor: nil,
+      limit: HKObjectQueryNoLimit,
       resultsHandler: receive)
     query.updateHandler = receive
     self.query = query
@@ -34,7 +36,7 @@ final class Workout: NSObject, HKWorkoutSessionDelegate {
     store.execute(query)
   }
 
-  private nonisolated func receive(
+  @Sendable private nonisolated func receive(
     _ query: HKAnchoredObjectQuery, samples: [HKSample]?, deleted: [HKDeletedObject]?,
     anchor: HKQueryAnchor?, error: Error?
   ) {
@@ -49,21 +51,48 @@ final class Workout: NSObject, HKWorkoutSessionDelegate {
     DispatchQueue.main.async { self.publish?(pulse) }
   }
 
-  func end() {
-    ended = true
+  func end() -> Task<Void, Never>? {
     publish = nil
     if let query { store.stop(query) }
     query = nil
-    session?.end()
-    session = nil
+    guard let session else { return nil }
+    return Task {
+      await withCheckedContinuation { continuation in
+        finishing = continuation
+        finish(session)
+      }
+    }
+  }
+
+  private func finish(_ session: HKWorkoutSession) {
+    switch session.state {
+    case .notStarted, .prepared:
+      // startActivity is asynchronous. Wait until it can be stopped.
+      return
+    case .running, .paused:
+      if !stopping {
+        stopping = true
+        session.stopActivity(with: Date())
+      }
+      return
+    case .stopped: session.end()
+    case .ended: break
+    @unknown default: session.end()
+    }
+    finishing?.resume()
+    finishing = nil
   }
 
   nonisolated func workoutSession(
     _ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
     from fromState: HKWorkoutSessionState, date: Date
   ) {
-    if toState == .ended {
-      DispatchQueue.main.async { self.publish?(Pulse(.stopped)) }
+    DispatchQueue.main.async {
+      if self.finishing != nil {
+        self.finish(workoutSession)
+      } else if toState == .ended || toState == .stopped {
+        self.publish?(Pulse(.stopped))
+      }
     }
   }
 

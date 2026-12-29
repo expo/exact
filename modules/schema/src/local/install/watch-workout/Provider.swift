@@ -7,6 +7,7 @@ import WatchKit
 final class WatchWorkoutModule: ExactModule {
   private let link = WorkoutLink()
   private var workout: Workout?
+  private var finishing: Task<Void, Never>?
 
   func workoutPulse(context: CallContext) -> AsyncStream<PulseReading> {
     link.feed.display.open()
@@ -16,18 +17,23 @@ final class WatchWorkoutModule: ExactModule {
     guard workout == nil else { throw ModuleCallError.busy(resource: "workout") }
     let next = Workout()
     workout = next
-    link.feed.update(Pulse(.starting))
     do {
-      try await next.start { [weak self, weak next] pulse in
-        guard let self, let next, workout === next else { return }
-        if pulse.phase == .failed || pulse.phase == .stopped {
-          stop(pulse)
-        } else {
-          link.feed.update(pulse)
+      try await link.feed.start { [finishing] in
+        await finishing?.value
+        try await next.authorize()
+      } begin: {
+        try next.start { [weak self, weak next] pulse in
+          guard let self, let next, workout === next else { return }
+          if pulse.phase == .failed || pulse.phase == .stopped {
+            stop(pulse)
+          } else {
+            link.feed.update(pulse)
+          }
         }
       }
     } catch {
-      if workout === next { stop(Pulse(.failed)) }
+      guard workout === next else { return }
+      stop(Pulse(.failed))
       throw error
     }
   }
@@ -39,7 +45,7 @@ final class WatchWorkoutModule: ExactModule {
   private func stop(_ pulse: Pulse) {
     let previous = workout
     workout = nil
-    previous?.end()
+    if let task = previous?.end() { finishing = task }
     link.feed.update(pulse)
   }
 
@@ -51,7 +57,7 @@ final class WatchWorkoutModule: ExactModule {
 
 @MainActor
 private final class WorkoutLink: NSObject, WCSessionDelegate {
-  let feed = WorkoutFeed()
+  let feed = WorkoutFeed(visible: WKApplication.shared().applicationState == .active)
 
   override init() {
     super.init()

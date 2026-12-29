@@ -6,6 +6,28 @@ final class WorkoutFeed {
   private var pending: ((Data) -> Void)?
   private var timeout: Task<Void, Never>?
 
+  private var authorization: Task<Void, Error>?
+
+  init(visible: Bool) { display.visible = visible }
+
+  func start(authorize: @escaping () async throws -> Void, begin: () throws -> Void) async throws {
+    let starting = Pulse(.starting)
+    update(starting)
+    // Stop cannot dismiss the system sheet. A restart can use its answer.
+    let request =
+      authorization
+      ?? Task {
+        defer { authorization = nil }
+        try await authorize()
+      }
+    authorization = request
+    let result = await request.result
+    guard display.latest.revision == starting.revision else { return }
+    try result.get()
+    try Task.checkCancellation()
+    try begin()
+  }
+
   func update(_ pulse: Pulse) {
     if let date = pulse.measured {
       guard pulse.bpm.isFinite, pulse.bpm > 0, date > (display.latest.measured ?? .distantPast)

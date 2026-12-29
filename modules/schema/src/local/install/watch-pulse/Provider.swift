@@ -21,18 +21,26 @@ private final class PhoneLink: NSObject, WCSessionDelegate {
   private let subscription = PulseSubscription()
 
   func open() -> AsyncStream<PulseReading> {
-    let stream = subscription.display.open { [weak self] in self?.close() }
+    let stream = subscription.open { [weak self] in self?.close() }
     guard WCSession.isSupported(), WCSession.default.delegate == nil else {
       subscription.end()
       return stream
     }
     let session = WCSession.default
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification,
+      object: nil)
     session.delegate = self
     if session.activationState == .activated { connect() } else { session.activate() }
     return stream
   }
 
+  @objc private func resume() {
+    if WCSession.default.activationState == .activated { connect() }
+  }
+
   func close() {
+    NotificationCenter.default.removeObserver(self)
     subscription.end()
     if WCSession.isSupported(), WCSession.default.delegate === self {
       WCSession.default.delegate = nil
@@ -43,20 +51,16 @@ private final class PhoneLink: NSObject, WCSessionDelegate {
     let session = WCSession.default
     guard session.delegate === self, session.activationState == .activated else { return close() }
     guard session.isPaired, session.isWatchAppInstalled else { return close() }
-    guard session.isReachable else {
-      if subscription.started { close() }
-      return
-    }
-    subscription.follow { request, reply in
-      guard UIApplication.shared.applicationState == .active, session.isReachable else {
-        return reply(Data())
-      }
-      session.sendMessageData(request) { data in
-        DispatchQueue.main.async { reply(data) }
-      } errorHandler: { _ in
-        DispatchQueue.main.async { reply(Data()) }
-      }
-    }
+    subscription.follow(
+      active: { UIApplication.shared.applicationState == .active },
+      reachable: { session.isReachable },
+      send: { request, reply in
+        session.sendMessageData(request) { data in
+          DispatchQueue.main.async { reply(data) }
+        } errorHandler: { _ in
+          DispatchQueue.main.async { reply(Data()) }
+        }
+      })
   }
 
   nonisolated func session(
