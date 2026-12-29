@@ -16,10 +16,14 @@ pub fn calls_command(plan: &Plan, name: &str) -> bool {
     command_with(plan, name, |_| true)
 }
 
+// A command always names a pooled string. If even the number of strings
+// exceeds the bytecode length, prefer reading the code directly.
+fn possible_name(plan: &Plan, matches: impl Fn(&str) -> bool) -> bool {
+    plan.strings.len() > plan.code_len() || plan.strings.iter().any(matches)
+}
+
 fn command_with(plan: &Plan, wanted: &str, arity: impl Fn(u64) -> bool) -> bool {
-    // Commands name a pooled string. An absent name rules out the command
-    // without reading any code. A literal with the same name proves nothing.
-    plan.strings.iter().any(|word| word == wanted)
+    possible_name(plan, |word| word == wanted)
         && any_command(plan, |name, n| name == wanted && arity(n))
 }
 
@@ -46,7 +50,7 @@ pub fn uses_motion_transaction(plan: &Plan) -> bool {
 /// Whether an action awaits the motion of a named element.
 pub fn uses_motion_results(plan: &Plan) -> bool {
     let result = |name: &str| name.starts_with(exact_plan::MOTION_THEN);
-    plan.strings.iter().any(result) && any_command(plan, |name, _| result(name))
+    possible_name(plan, result) && any_command(plan, |name, _| result(name))
 }
 
 /// Whether an Android host links the key route and the elements that take keys.
