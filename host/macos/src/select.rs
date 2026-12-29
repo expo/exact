@@ -372,7 +372,7 @@ selection_flags! {
         color_well: true from exact_core_plan::needs_color_well(plan),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
-        search_tokens: false,
+        search_tokens: true from exact_core_plan::search_tokens(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
         switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
@@ -485,6 +485,7 @@ selection_flags! {
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
         symbol_value: true from selection::symbol_value(plan),
+        symbol_scale: true from selection::symbol_scale(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
         symbol_variants: true from selection::symbol_variants(plan),
@@ -799,6 +800,10 @@ impl SelectedPlan {
 
     pub(crate) fn session_prefix(&self) -> &'static str {
         CapturedInputs::session_prefix(self.captured, self.worker_engine)
+    }
+
+    pub(crate) fn search_tokens(&self) -> bool {
+        self.archive_plan.search_tokens && self.field && self.native_hints
     }
 
     pub(crate) fn has_window_registry(&self) -> bool {

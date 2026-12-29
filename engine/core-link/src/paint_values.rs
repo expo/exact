@@ -747,6 +747,9 @@ fn parse_row(
         (F::SymbolRendering, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_rendering(patch.symbol_rendering as u32))
         }
+        (F::SymbolScale, RowValue::Enum(_)) => {
+            Some(PaintOp::symbol_scale(patch.symbol_scale as u32))
+        }
         (F::ObjectFit, RowValue::Enum(_)) => Some(PaintOp::fit(patch.object_fit as u32 + 1)),
         (F::Corner(i), RowValue::Dimension(d)) => match d {
             Dimension::Points(n) if n.is_finite() && n >= 0. => {

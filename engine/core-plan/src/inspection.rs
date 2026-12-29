@@ -1273,6 +1273,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         StyleId::SymbolRendering
                             | StyleId::SymbolPalette
                             | StyleId::SymbolEffect
+                            | StyleId::SymbolScale
                             | StyleId::SymbolValue
                     )
                 )

@@ -79,10 +79,14 @@ impl Quad {
 }
 
 impl Image {
+    /// What enlarges it is in place of a hole's corners.
     fn quad(&self) -> Quad {
         Quad {
             outer: self.shape,
-            hole: Shape::default(),
+            hole: Shape {
+                edges: [0.; 4],
+                corners: self.enlarged.map(|it| it.corners()).unwrap_or_default(),
+            },
             group: self.group,
             colour: [255; 4],
         }

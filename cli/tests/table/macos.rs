@@ -107,6 +107,16 @@ component App:
             );
         }
     }
+    let (store, _) = run(
+        "exact build macos --release --plan --profile app-store",
+        files,
+    );
+    assert_eq!(store.result["state"], "blocked");
+    let blockers = store.result["blockers"].to_string();
+    assert!(
+        blockers.contains("--installer-identity") && !blockers.contains("--unsigned"),
+        "{blockers}"
+    );
     let (plan, _) = run("exact build macos --release --plan --sign-identity Example --provisioning-profile Probe.provisionprofile", files);
     assert_eq!(plan.result["state"], "prepared", "{plan:?}");
     assert!(plan.result["entitlements"]

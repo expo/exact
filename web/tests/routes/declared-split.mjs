@@ -565,6 +565,18 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   });
 
+  for (const role of ['link', 'button']) regressionTest('split-' + role, 800,
+    `refreshes a revealed list after opening a detail with a ${role}`, async (page, url) => {
+      await page.goto(url.href);
+      await page.getByRole(role).click();
+      await page.getByTestId('detail').waitFor();
+      await resizeAndPaint(page, 599);
+      assert.deepEqual(await columns(page), [[0, 599]]);
+      await resizeAndPaint(page, 600);
+      assert.deepEqual(await columns(page), [[0, 320], [320, 280]]);
+      assert.equal(await page.getByTestId('list').textContent(), 'Open 600');
+    }, engines);
+
   regressionTest('split-widths', 900, 'reads splitCollapsed for independent split routes', async (page, url, engine) => {
     const layout = page.getByTestId('layout');
     await page.goto(new URL('/book?cold', url).href);

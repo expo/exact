@@ -716,6 +716,62 @@ impl AxisSizing {
                 }
                 self.phase = Phase::BaselineContributions;
             }
+            _ => {
+                return self.step_sizes(
+                    #[cfg(debug_assertions)]
+                    budget,
+                )
+            }
+        }
+        Progress::Continue
+    }
+
+    /// Raises `tracks`, automatic ones and lengths that have their items over one track, for
+    /// `items` over several (CSS Grid 2 §12.5), and empties the list. Each has a least and a content
+    /// size, with margins.
+    pub fn raise_for_spans(
+        tracks: &mut [Track],
+        gap: LayoutUnit,
+        items: &mut Vec<(Range<usize>, [LayoutUnit; 2])>,
+        #[cfg(debug_assertions)] budget: &mut Budget,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let mut sizing = Self {
+            count: tracks.len(),
+            tracks: tracks.to_vec(),
+            // These tell flexible tracks and capped minimums, of which there are none.
+            counts: vec![TrackPrefix::default(); tracks.len() + 1],
+            track_flags: FLAG_MIN_AUTO | FLAG_MAX_AUTO_FIT_MAX,
+            phase: Phase::BeginGroup,
+            ..Default::default()
+        };
+        sizing.fit.gap = gap;
+        for (span, [minimum, content]) in items.drain(..) {
+            let contribution = Contribution {
+                minimum,
+                min_content: content,
+                max_content: content,
+                ..Default::default()
+            };
+            sizing.contribution(span, contribution);
+        }
+        while !matches!(sizing.phase, Phase::Fit) {
+            sizing.step_sizes(
+                #[cfg(debug_assertions)]
+                budget,
+            );
+        }
+        tracks.copy_from_slice(&sizing.tracks);
+    }
+
+    /// The steps after the items are collected. Inlined for `step`, which the general solver calls
+    /// for each of them.
+    #[inline(always)]
+    fn step_sizes(&mut self, #[cfg(debug_assertions)] budget: &mut Budget) -> Progress {
+        match self.phase {
+            Phase::Initialize | Phase::Collect => unreachable!(),
             Phase::BaselineContributions => {
                 if let Some((span, mut item)) = self.baselines.pop() {
                     // CSS Grid 2 §12.5 applies the baseline adjustment before

@@ -295,6 +295,7 @@ typealias UniformFont =
       more = more || again == 1
       later = later || again == 2
     }
+    exact_uniform_draw(view)
     if later, !more { tidy() }
     let rests = !more && left == 0
     if link?.isPaused != rests { link?.isPaused = rests }

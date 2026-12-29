@@ -79,7 +79,7 @@ extension SessionView {
       return true
     }
     guard let (id, source, style) = buttonSymbolEntry(snapshot, &ids) else { return clear() }
-    let symbolConfig: UIImage.SymbolConfiguration?
+    var symbolConfig: UIImage.SymbolConfiguration?
     if snapshot.font(id) != nil {
       symbolConfig = UIImage.SymbolConfiguration(font: platformFont(id))
     } else {
@@ -93,6 +93,7 @@ extension SessionView {
         symbolConfig = nil
       #endif
     }
+    symbolConfig = scaledSymbol(symbolConfig, symbolScale(style))
     let generation = snapshot.node(id)?.generation ?? 0
     let next = ButtonSymbolKey(id, generation, source, style, symbolConfig, traitCollection)
     let key = AnyHashable(next)
@@ -116,6 +117,9 @@ extension SessionView {
     return (key.node, key.generation, key.source)
   }
 }
+
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
+@inline(__always) private func symbolScale<T>(_: T?) -> UInt32 { 0 }
 
 /// An app whose buttons can show a spinner links the concrete overload.
 @inline(__always) private func buttonSpinnerImage<T>(_: T) -> (

@@ -64,7 +64,7 @@ impl Placer {
         let [(column, span), (row, rows)] =
             [0, 1].map(|axis| placement(item.placement[axis], self.explicit[axis]));
         let first = column.unwrap_or(0);
-        let far = |row: i64| row < 0 || row > self.explicit[1] + self.items as i64;
+        let far = |row: i64| row < 0 || row > self.explicit[1] + most_added(self.items) as i64;
         if first < 0 || first + span > self.columns || row.is_some_and(far) {
             return self.next_implicit(span, rows);
         }
@@ -116,7 +116,7 @@ impl Placer {
         self.names_rows = Some(named);
         self.searches |= !named || column.is_none() && self.items != 1;
         let row = row.unwrap_or(0);
-        if row + rows - 1 > self.explicit[1] + self.items as i64 {
+        if row + rows - 1 > self.explicit[1] + most_added(self.items) as i64 {
             return None;
         }
         if self.searches {
@@ -126,6 +126,11 @@ impl Placer {
         let start = column.unwrap_or(0) as usize;
         Some(Cell::At(row as usize, start, start + span as usize))
     }
+}
+
+/// The most rows after those of the template that `items` may need: few enough to size each.
+fn most_added(items: usize) -> usize {
+    4 * items
 }
 
 /// Whether a grid has no template and at most one size for the tracks that it adds in an axis, so
@@ -164,7 +169,7 @@ pub(super) fn search_cells(
     let count = [0, 1].map(|axis| (cells.end[axis] - cells.first[axis]) as usize);
     let implicit = is_implicit(tree.style(grid)) && count[0] <= MAX_SIMPLE_COLS;
     if count[0] != columns && !implicit
-        || count[1] > rows + items.len()
+        || count[1] > rows + most_added(items.len())
         || cells.items.len() != items.len()
     {
         return None;
