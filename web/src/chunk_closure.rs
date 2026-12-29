@@ -219,7 +219,8 @@ pub(crate) fn action_call(
                 }
                 let span = match (position, call.arguments.get(position)) {
                     (0, Some(Argument::NumericLiteral(n))) => n.span,
-                    (1, Some(Argument::StringLiteral(s))) => s.span,
+                    // Shared state has one label. Lifted locals have names such as count#2.
+                    (1, Some(Argument::StringLiteral(s))) if s.value.contains('#') => s.span,
                     _ => continue,
                 };
                 sites.push((span.start as usize, span.end as usize));
