@@ -447,17 +447,20 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(format!("-Xfriend-paths={}", surface_classes.display()))
             .arg(tests.join("surface/Surface.kt"))
             .arg(tests.join("SurfaceTouchTest.kt"))
+            .arg(tests.join("NativeSlotsTest.kt"))
             .arg("-d")
             .arg(&touch_classes),
-        "kotlinc SurfaceTouchTest",
+        "kotlinc SurfaceTouchTest and NativeSlotsTest",
     );
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths(touch_cp).unwrap())
-            .arg("exact.android.SurfaceTouchTest"),
-        "java SurfaceTouchTest",
-    );
+    for test in ["SurfaceTouchTest", "NativeSlotsTest"] {
+        run_checked(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(std::env::join_paths(touch_cp).unwrap())
+                .arg(format!("exact.android.{test}")),
+            test,
+        );
+    }
     run_checked(
         // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
         jdk.command("java")
@@ -627,6 +630,21 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         r#"package exact.android
 
 import android.view.View
+
+object PlainEditorLines {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val edit = android.widget.TextView(null)
+        val field = SceneNode(1)
+        val natural = edit.lineHeight
+        for (line in listOf(20f, 60f, 0f)) {
+            field.lineHeight = line
+            syncFontLines(field, edit, 1.5f, 0)
+            val expected = if (line == 0f) natural else (line * 1.5f).toInt()
+            check(edit.lineHeight == expected) { "line height ${edit.lineHeight}, expected $expected" }
+        }
+    }
+}
 
 object PlainStubParityTest {
     @JvmStatic
@@ -905,6 +923,8 @@ object PlainStubParityTest {
         "OpenUrlStubKt.class",
         "PageKeyframesStubKt.class",
         "PointerInputStubKt.class",
+        "NativeSlotsStubKt.class",
+        "SlottedChildStub.class",
         "PressDetailStubKt.class",
         "PressFeedbackStubKt.class",
         "ProgressStubKt.class",
@@ -1030,6 +1050,8 @@ object PlainStubParityTest {
                 "SharedElementsStub",
                 "ExitMotionStub",
                 "NodeViewsStubKt",
+                "\0\x1fexact/android/NativeSlotsStubKt",
+                "\0\x1eexact/android/SlottedChildStub",
                 "SpinbuttonStubKt",
                 "StateWordsStubKt",
                 "android/widget/CompoundButton",
@@ -1304,6 +1326,22 @@ object PlainStubParityTest {
             .arg(&plain_gesture_cp)
             .arg("exact.android.CanvasHandoffTest$PlainFling"),
         "java CanvasHandoffTest without list placement",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([
+                    &gesture_classes,
+                    &plain_test_classes,
+                    &stub_classes,
+                    &android_jar,
+                    &stdlib,
+                ])
+                .unwrap(),
+            )
+            .arg("exact.android.PlainEditorLines"),
+        "java fixed editor without app fonts",
     );
     host_classes::panel(&jdk, &java, &stub_kt, &gesture_classes, &android_jar);
     let press_classes = stage.0.join("press-classes");

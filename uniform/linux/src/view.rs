@@ -234,7 +234,7 @@ impl<P: Encoded> View<P> {
 
     /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
     pub fn rest(&mut self) {
-        for surface in self.surfaces.values_mut() {
+        for surface in self.surfaces.values_mut().chain(&mut self.spare) {
             let frame = surface.tiles.forget();
             if !frame.commands.is_empty() {
                 self.gpu.give(frame, Targets::default());

@@ -77,6 +77,23 @@ impl BoxGeometry {
         only_flexible_row(style, row).then_some(row)
     }
 
+    /// A row as the style has it, and whether it is a percentage of a height that depends on it.
+    fn written_row(&self, style: &BoxStyle, row: usize, calc: &CalcTable) -> Option<(Track, bool)> {
+        let explicit = (style.grid.rows.len(), style.grid.rows.get(row));
+        let implicit = &style.grid_container.auto_tracks[1];
+        Track::new(row as i64, explicit, implicit, self.basis[1], calc).ok()
+    }
+
+    /// Whether a row can be lower than the content of the items in it. `row_track` does not say so.
+    fn has_automatic_minimum(
+        &self,
+        style: &BoxStyle,
+        row: usize,
+        calc: &CalcTable,
+    ) -> Option<bool> {
+        Some(self.written_row(style, row, calc)?.0.min == Breadth::Auto)
+    }
+
     /// `limited`: the rows may share a height, or a limit of it.
     fn row_track(
         &self,
@@ -86,14 +103,7 @@ impl BoxGeometry {
         calc: &CalcTable,
     ) -> Option<Track> {
         use Breadth::{Auto, Fixed, Flex, MaxContent, MinContent};
-        let (mut track, cyclic) = Track::new(
-            row as i64,
-            (style.grid.rows.len(), style.grid.rows.get(row)),
-            &style.grid_container.auto_tracks[1],
-            self.basis[1],
-            calc,
-        )
-        .ok()?;
+        let (mut track, cyclic) = self.written_row(style, row, calc)?;
         // Rows stretch and share space only in a grid with a height or a limit of it (CSS Grid 2
         // §12.7.1, §12.8). Elsewhere every row that is as high as its content is an `auto` row.
         if self.basis[1].is_none() && !limited {
@@ -119,9 +129,7 @@ impl BoxGeometry {
     #[cold]
     fn flexible_row(&self, style: &BoxStyle, row: usize, calc: &CalcTable) -> Option<Track> {
         self.basis[1]?;
-        let explicit = (style.grid.rows.len(), style.grid.rows.get(row));
-        let implicit = &style.grid_container.auto_tracks[1];
-        let (track, _) = Track::new(row as i64, explicit, implicit, self.basis[1], calc).ok()?;
+        let (track, _) = self.written_row(style, row, calc)?;
         (matches!(track.min, Breadth::Auto | Breadth::Fixed(_))
             && matches!(track.max, Breadth::Flex(_)))
         .then_some(track)
@@ -898,14 +906,16 @@ pub(crate) fn try_answer_cold_grid(
             };
         }
         let mb = mgeo.margin[1][0].unwrap_or_default() + mgeo.margin[1][1].unwrap_or_default();
-        let contrib_h = it.nat_size[1] + mb - others[1];
+        let content_h = it.nat_size[1] + mb;
+        let contrib_h = content_h - others[1];
         if row_track.min == Breadth::Auto {
             // Items over several rows, one of them flexible, have an automatic minimum of 0 (§6.6).
             // What they add depends on the exact minimums of the other rows.
-            let min_h = if after || grows.is_some() && !cs.automatic_content_minimum(1) {
+            let exact = after || grows.is_some() && !cs.automatic_content_minimum(1);
+            let min_h = if exact && geom.has_automatic_minimum(s, row, calc)? {
                 least_height(cs, col_w, calc)? - others[0]
             } else if nat_suffices {
-                contrib_h
+                content_h - others[0]
             } else {
                 let edges_y = box_edges(cs, Some(col_w), calc).ok()?[1];
                 let min_b = resolve_minimum(cs.min_size[1], None, calc)
@@ -938,7 +948,7 @@ pub(crate) fn try_answer_cold_grid(
         let [least, most] = geom.limits[1].map(|limit| i64::from(limit.raw()));
         let height = i64::from(rows[row].limit().raw()) + content.clamp(least, most) - content;
         if content > most {
-            if rows[row].min == Breadth::Auto {
+            if geom.has_automatic_minimum(s, row, calc)? {
                 rows[row].base = least_row_height(tree, items, row, (cols, geom.start[0]))?;
             }
             if height < i64::from(rows[row].base.raw()) {
