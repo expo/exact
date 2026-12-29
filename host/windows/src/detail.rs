@@ -24,14 +24,18 @@ impl Drawn {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Detail(Arc<Mutex<HashMap<String, Drawn>>>);
+pub(crate) struct Detail {
+    drawn: Arc<Mutex<HashMap<String, Drawn>>>,
+    #[cfg(all(windows, feature = "uniform"))]
+    pub files: crate::uniform::Files,
+}
 
 impl Detail {
     /// The page draws `source` in a box of `size`. Whether the page has to be woken to ask
     /// for a larger picture.
     #[cfg(any(feature = "artwork", test))]
     pub(crate) fn drawn(&self, source: &str, size: (u32, u32)) -> bool {
-        let mut all = self.0.lock().unwrap();
+        let mut all = self.drawn.lock().unwrap();
         if !all.contains_key(source) {
             if all.len() >= MOST {
                 all.clear();
@@ -45,23 +49,36 @@ impl Detail {
 
     /// The box to decode for, once the page has drawn it.
     pub(crate) fn cover(&self, source: &str) -> Option<(u32, u32)> {
-        let all = self.0.lock().unwrap();
+        let all = self.drawn.lock().unwrap();
         all.get(source).map(|drawn| drawn.size)
     }
 
     /// Whether the page holds a picture of `source` that is too small for its box.
     pub(crate) fn wants(&self, source: &str) -> bool {
-        self.0.lock().unwrap().get(source).is_some_and(Drawn::wants)
+        self.drawn
+            .lock()
+            .unwrap()
+            .get(source)
+            .is_some_and(Drawn::wants)
     }
 
     /// No page draws `source` again.
     pub(crate) fn forget(&self, source: &str) {
-        self.0.lock().unwrap().remove(source);
+        self.drawn.lock().unwrap().remove(source);
+    }
+
+    /// The page takes a picture of `source`.
+    pub(crate) fn gives(&self, source: &str, shown: &crate::picture::Shown) {
+        self.holds(source, shown.held);
+        #[cfg(all(windows, feature = "uniform"))]
+        if let Some(file) = &shown.file {
+            self.files.give(source, file);
+        }
     }
 
     /// The page now holds `size` pixels of `source`. `None` for all that it can get.
     pub(crate) fn holds(&self, source: &str, size: Option<(u32, u32)>) {
-        let mut all = self.0.lock().unwrap();
+        let mut all = self.drawn.lock().unwrap();
         if let Some(size) = size {
             let drawn = all.entry(source.to_owned()).or_default();
             (drawn.held, drawn.woken) = (Some(size), false);

@@ -10,6 +10,7 @@ pub mod layers;
 mod view;
 
 use encoded::Encoded;
+pub use encoded::Lease;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
 use exact_uniform::Scheme;

@@ -1,4 +1,5 @@
 use super::*;
+use exact_library_build::FILE;
 
 const APP: &str = r#"use exact_app::{Answering, App, Table, Value};
 use std::rc::Rc;
@@ -22,20 +23,6 @@ fn app(text: &str) -> tempfile::TempDir {
     let app = tempfile::tempdir().unwrap();
     fs::write(app.path().join(FILE), text).unwrap();
     app
-}
-
-#[test]
-fn the_export_line_names_the_sources_of_app_rs() {
-    assert_eq!(sources(app(APP).path()).unwrap(), ["notes", "addNote"]);
-    let wrapped = APP.replace("notes, addNote", "\n    notes,\n    addNote,\n");
-    assert_eq!(sources(app(&wrapped).path()).unwrap(), ["notes", "addNote"]);
-    let first = "exact_app::export!(crate::Notes: notes);";
-    assert_eq!(sources(app(first).path()).unwrap(), ["notes"]);
-    let commented = APP.replace("\nexact_app::export!", "\n// exact_app::export!");
-    let refusal = sources(app(&commented).path()).unwrap_err();
-    assert!(refusal.contains("exact_app::export!(Notes: notes, addNote);"));
-    let empty = tempfile::tempdir().unwrap();
-    assert!(sources(empty.path()).unwrap().is_empty());
 }
 
 /// Links the objects of a release into a C program, which calls the library as Exact does.
@@ -100,7 +87,7 @@ fn an_error_in_app_rs_is_the_compilers_own() {
         target: &format!("{}-apple-darwin", std::env::consts::ARCH),
         minimum: "14.0",
     };
-    let error = build.cargo(false).unwrap_err();
+    let error = build.cargo(false).err().unwrap();
     assert!(
         error.starts_with("compile app.rs:\nerror[E0425]"),
         "{error}"

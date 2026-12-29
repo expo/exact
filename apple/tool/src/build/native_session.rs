@@ -407,10 +407,12 @@ impl Host {
         hooks.numerals = selection::numerals(plan);
         hooks.face_options = selection::face_options(plan);
         hooks.scroll_zoom = exact_core_plan::max_zoom(plan);
+        hooks.image_fade = exact_core_plan::image_fade(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
         hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
+        hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
@@ -467,15 +469,18 @@ impl Host {
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
+                (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (number, "exact_number_field"),
+                (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
                     "exact_layout_pan",
@@ -548,6 +553,7 @@ impl Host {
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
         files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
+        files.swift(hooks.text_line_ink, "fonts/TextLineInk");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
@@ -555,10 +561,14 @@ impl Host {
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
         files.swift(hooks.list_rotors, "accessibility/ListRotors");
-        let scroll_policy = hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards;
-        files.swift(scroll_policy, "swift/GestureScroll");
+        // A later plan can restrict scrolling above a nested scroll view.
+        let scroll = flags.back_guards || (hooks.transform && hooks.scroll);
+        hooks.scroll_policy(plan, scroll, files, swift);
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
+        if hooks.image_fade {
+            super::images::emit_image_fade(false, header, swift);
+        }
         if hooks.scroll_zoom {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");

@@ -262,8 +262,9 @@ than the beta still needs that reason answered.
   builds, with the same limits. The owner also released computed package
   keys in confined actors on iOS and macOS and in `exact test` under the
   waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
-  Other new globals, durable state, streaming source results and heap migration
-  remain deferred.
+  Under that waiver the owner also released streaming source results.
+  Web actor resources can return async iterators (LLP 1209.001 D1).
+  Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
@@ -668,7 +669,8 @@ than the beta still needs that reason answered.
   Android apps. The same waiver covers these times on standalone iOS `audio`.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
-  `currentTime`. The same waiver covers `seeked` for video in standalone iOS and macOS apps.
+  `currentTime`. The same waiver covers `seeked` and a resolution limit
+  based on the displayed picture for HLS video in standalone iOS and macOS apps.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
