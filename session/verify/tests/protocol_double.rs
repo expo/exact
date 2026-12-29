@@ -314,7 +314,62 @@ fn independent_recordings_of_one_double_can_show_both_outcomes() {
             door
         },
     );
-    assert!(mixed.unwrap_err().contains("session 1 changed the target"));
+    assert!(mixed.unwrap_err().starts_with("session 1, bind `"));
+}
+
+#[test]
+fn separate_recordings_and_a_mount_qualify_one_double() {
+    use exact_module_doubles::{qualify_sessions_with_views, RecordedMount};
+    use exact_module_schema::local;
+
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/web/index.mjs", "export function mount() {}");
+    write(
+        "modules/desk/module.contract",
+        "module:\n  async writeUrl(url: string) -> unit\n  view desk-gauge:\n    prop level: number\n",
+    );
+    let mut schema = local::load(dir.path(), "local/desk", Target::Web).unwrap();
+    schema.operations[0].errors.push("INVALID_URL".into());
+    let provider = &schema.providers[0].name;
+    let mount = |received| RecordedMount {
+        view: "desk-gauge".into(),
+        sent: BTreeMap::from([("level".into(), json!(2))]),
+        received: BTreeMap::from([("level".into(), json!(received))]),
+    };
+    let qualify = |sessions: &[&[RecordedCall]], received| {
+        let open = |binding| {
+            let grants = SessionGrants::default();
+            let mut door =
+                ModuleDoor::new(1, 1, Target::Web, vec![schema.clone()], grants, false).unwrap();
+            let slices = BTreeSet::from(["core".into()]);
+            door.bind_package(
+                &schema.package_id,
+                provider,
+                binding,
+                slices,
+                true,
+                PermissionState::Granted,
+            )
+            .unwrap();
+            door
+        };
+        let mounts = [mount(received)];
+        qualify_sessions_with_views(&schema, provider, ClipboardReducer, sessions, &mounts, open)
+    };
+    let calls = recorded();
+    let sessions = [&calls[1..2], &calls[2..3]];
+    let tag = local::view_tag("local/desk", "desk-gauge");
+    let covered = |double: QualifiedDouble| [double.covers(WRITE_URL), double.covers(&tag)];
+    assert_eq!(covered(qualify(&sessions, 2).unwrap()), [true, true]);
+    assert_eq!(covered(qualify(&sessions[..1], 2).unwrap()), [false, true]);
+    assert_eq!(covered(qualify(&[], 2).unwrap()), [false, true]);
+    assert!(qualify(&sessions, 3).unwrap_err().contains("mismatched properties"));
 }
 
 #[test]

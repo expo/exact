@@ -85,9 +85,9 @@ pub fn qualify_double_with_views<R: L1Reducer>(
     qualify_sessions_with_views(schema, provider, reducer, &[fixture], mounts, open)
 }
 
-/// Replay independent recordings of one reducer on one target. Each starts at the
-/// reducer's initial state with fresh doors. A success and a declared refusal may
-/// come from different sessions, but every reply and trace must match.
+/// Replays independent recordings of one reducer on one target. Each starts at the
+/// reducer's initial state with fresh doors. The success and the declared refusal of an
+/// operation may come from different sessions, but every reply and trace must match.
 pub fn qualify_sessions<R: L1Reducer>(
     schema: &ModuleSchema,
     provider: &str,
@@ -98,8 +98,8 @@ pub fn qualify_sessions<R: L1Reducer>(
     qualify_sessions_with_views(schema, provider, reducer, sessions, &[], open)
 }
 
-/// Check independent call recordings and passive mounts together. The first
-/// session supplies the doors for the mounts. All sessions share one target.
+/// Checks calls as [`qualify_sessions`] does and mounts as [`qualify_double_with_views`]
+/// does. The mounts have their own pair of doors, on the target that all sessions share.
 pub fn qualify_sessions_with_views<R: L1Reducer>(
     schema: &ModuleSchema,
     provider: &str,
@@ -109,43 +109,46 @@ pub fn qualify_sessions_with_views<R: L1Reducer>(
     open: impl Fn(Binding) -> ModuleDoor,
 ) -> Result<QualifiedDouble, String> {
     let package = &schema.package_id;
-    let mut evidence = Evidence::default();
     let mut target = None;
-    let mut operations = BTreeSet::new();
-    let mut mounted = None;
-    for (index, fixture) in sessions.iter().enumerate() {
-        let double = open(Binding::Double);
-        let reference = open(Binding::Fixture);
+    let mut open_pair = || {
+        let (double, reference) = (open(Binding::Double), open(Binding::Fixture));
         let expected = *target.get_or_insert(double.target);
         for (door, binding) in [(&double, Binding::Double), (&reference, Binding::Fixture)] {
-            if door.target != expected
-                || !door
-                    .binding_of(package)
-                    .is_some_and(|b| b.provider == provider && b.binding == binding)
-            {
+            let bound = door
+                .binding_of(package)
+                .is_some_and(|b| b.provider == provider && b.binding == binding);
+            if door.target != expected || !bound {
                 return Err(format!(
-                    "session {index} changed the target, provider or binding of `{package}`"
+                    "bind `{package}` to {binding:?} of `{provider}` on {}",
+                    expected.as_str()
                 ));
             }
         }
-        if index == 0 && !mounts.is_empty() {
-            mounted = Some(Box::new(MountedSlices::qualify(
-                schema,
-                provider,
-                mounts,
-                &double,
-                &reference,
-                &mut operations,
-            )?));
-        }
+        Ok((double, reference))
+    };
+    let mut operations = BTreeSet::new();
+    let mounts = if mounts.is_empty() {
+        None
+    } else {
+        let (double, reference) = open_pair()?;
+        Some(Box::new(MountedSlices::qualify(
+            schema,
+            provider,
+            mounts,
+            &double,
+            &reference,
+            &mut operations,
+        )?))
+    };
+    let mut evidence = Evidence::default();
+    for (index, fixture) in sessions.iter().enumerate() {
+        let in_session = |why: String| match sessions.len() {
+            1 => why,
+            _ => format!("session {index}, {why}"),
+        };
+        let (double, reference) = open_pair().map_err(in_session)?;
         let mut host = L1SessionHost::new(package, provider, Binding::Double, reducer);
-        replay(schema, &mut host, fixture, double, reference, &mut evidence).map_err(|why| {
-            if sessions.len() == 1 {
-                why
-            } else {
-                format!("session {index}, {why}")
-            }
-        })?;
+        replay(schema, &mut host, fixture, double, reference, &mut evidence).map_err(in_session)?;
         reducer = host.reducer;
     }
     let Evidence { succeeded, refused } = evidence;
@@ -167,7 +170,7 @@ pub fn qualify_sessions_with_views<R: L1Reducer>(
             binding: Binding::Double,
         },
         operations,
-        mounts: mounted,
+        mounts,
     })
 }
 
@@ -291,14 +294,9 @@ impl MountedSlices {
             }
             if !digests.contains_key(slice) {
                 for (door, binding) in [(double, Binding::Double), (fixture, Binding::Fixture)] {
-                    let bound = door
-                        .binding_of(package)
-                        .is_some_and(|b| b.provider == provider && b.binding == binding);
-                    if door.target != target
-                        || !bound
-                        || !door
-                            .availability(package, slice, &BTreeMap::new())
-                            .is_callable()
+                    if !door
+                        .availability(package, slice, &BTreeMap::new())
+                        .is_callable()
                     {
                         return Err(format!(
                             "bind `{package}` to {binding:?} on {} with `{slice}` available",
