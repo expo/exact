@@ -287,6 +287,30 @@ pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
         .flat_map(str::split_whitespace)
 }
 
+pub(crate) fn runs_programs(schema: &ModuleSchema) -> bool {
+    schema
+        .slices
+        .iter()
+        .flat_map(|slice| &slice.grants)
+        .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN))
+}
+
+pub(crate) fn check_program_arguments(schema: &ModuleSchema) -> Result<(), String> {
+    let id = &schema.package_id;
+    let operations = schema.operations.iter().map(|op| (&op.name, &op.args));
+    let streams = schema.streams.iter().map(|st| (&st.name, &st.args));
+    for (name, args) in operations.chain(streams) {
+        let names =
+            |arg: &FieldDecl| arg.name == PROGRAM && matches!(arg.ty, TypeRef::String { .. });
+        if !args.iter().any(names) {
+            return Err(format!(
+                "`{name}` of {id} requires {PROCESS_RUN}. Give it the argument `{PROGRAM}: string` so the host can check the grant."
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
     let lines = manifest["grants"].as_array().into_iter().flatten();
     lines.filter_map(Value::as_str)

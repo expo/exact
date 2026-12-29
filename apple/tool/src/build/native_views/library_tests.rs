@@ -206,7 +206,7 @@ module:
     fs::write(dir.join("rust/lib.rs"), provider).unwrap();
     let schema = local::interface(app, &format!("local/{name}")).unwrap();
     let inputs = local::rust::inputs(&dir).unwrap();
-    Library::new(&schema, Target::Ios, dir.join("rust"), inputs).unwrap()
+    Library::new(&schema, Target::Ios, dir.join("rust"), inputs, &[]).unwrap()
 }
 
 #[test]
@@ -221,7 +221,8 @@ fn an_unsupported_declaration_points_to_a_swift_provider_of_the_host() {
     .unwrap();
     let schema = local::interface(app.path(), "local/meter").unwrap();
     for (host, folder) in [(Target::Ios, "ios/"), (Target::Macos, "macos/")] {
-        let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new()) else {
+        let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new(), &[])
+        else {
             panic!("a Rust provider accepted a published value");
         };
         for part in ["published values", "local/meter", "Swift", folder] {
@@ -847,6 +848,85 @@ component App:
 "#,
     )
     .unwrap();
+    build_probe(app, host, SWIFT_HOST)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links and runs the installed process module through Swift"]
+fn mac_process_checks_the_program_before_calls_and_streams() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    for (name, text) in local::install::files("process").unwrap() {
+        let path = app.join("modules/process").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    write(
+        app,
+        &[
+            (
+                "app.json",
+                r#"{"app":{"id":"org.example.site","name":"Site"},"packages":["local/process"],"grants":["process.run git node echo"]}"#,
+            ),
+            (
+                "app.contract",
+                include_str!(
+                    "../../../../../modules/schema/src/local/install/process/build.contract"
+                ),
+            ),
+        ],
+    );
+    let source = r##"
+import Foundation
+import ExactModules
+import ExactAppModules
+
+extension ExactSDKHost: ModuleServiceLifetime {}
+
+@main @MainActor struct Host {
+  static func main() async throws {
+    alarm(30)
+    let owner = NSObject()
+    let host = AppModuleHost.owned(by: owner)
+    var lines = [String]()
+    @MainActor func invoke(_ id: UInt64, _ method: String, _ command: String) async throws -> Data {
+      let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
+        origin: .app, userActivation: false, foreground: true)
+      let input = Data(#"{"args":["one","two"],"command":"\#(command)","cwd":null,"env":null,"input":null}"#.utf8)
+      return try await invokeAppModule(host, "local/process." + method, context, input) { data in
+        let line = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        lines.append(line["text"] as! String)
+        return true
+      }
+    }
+    for (index, method) in ["run", "start"].enumerated() {
+      do {
+        _ = try await invoke(UInt64(index + 1), method, "/bin/echo")
+        fatalError("ungranted path ran")
+      } catch ModuleCallError.declaredRefusal(let reason) {
+        precondition(reason.contains("process.run"), reason)
+      }
+    }
+    let output = try await invoke(3, "run", "echo")
+    let result = try JSONSerialization.jsonObject(with: output) as! [String: Any]
+    precondition(result["stdout"] as? String == "one two\n")
+    _ = try await invoke(4, "start", "echo")
+    precondition(lines == ["one two", "0"])
+    print("passed")
+  }
+}
+"##;
+    let probe = build_probe(app, Target::Macos, source);
+    assert_eq!(
+        crate::run(probe.to_str().unwrap(), &[]).unwrap().trim(),
+        "passed"
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn build_probe(app: &Path, host: Target, source: &str) -> PathBuf {
+    let entry = app.join("app.contract");
     let plan = contract::compile_path(&entry).unwrap();
     let mac = host == Target::Macos;
     let packages = super::super::local::check(&plan, app, host).ok().unwrap();
@@ -889,7 +969,7 @@ component App:
     }
     let probe = public.join("Probe");
     let main = public.join("Host.swift");
-    let mut source = SWIFT_HOST.to_owned();
+    let mut source = source.to_owned();
     if mac && packages.rust_streams() {
         source.push_str(super::super::calls::FINISH_MAC_STREAMS);
     }

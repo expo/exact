@@ -459,7 +459,7 @@ fn a_rust_provider_answers_calls_and_streams() {
         }
     }
     let lists = "  async decode(texts: string[], at: number?) -> string\n";
-    for target in [Target::Linux, Target::Windows] {
+    for target in [Target::Linux, Target::Windows, Target::Macos] {
         let api = generate(lists, target).unwrap();
         assert!(api.contains("pub texts: Vec<String>,") && api.contains("pub at: Option<f64>,"));
     }

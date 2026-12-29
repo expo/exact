@@ -1108,7 +1108,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     );
     out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
     service::results(HOST, schema, &mut out)?;
-    service::operations(HOST, &schema.enums, &operations, streams, &mut out)?;
+    service::operations(HOST, &schema.enums, &operations, streams, &[], &mut out)?;
     Ok(out)
 }
 
@@ -1125,6 +1125,27 @@ fn split_streams(schema: &ModuleSchema) -> (ModuleSchema, Vec<StreamDecl>) {
 /// Emit the Rust interface of a provider in `rust/` for `target` (LLP 1172.008.003 D3).
 /// The build puts it beside the provider and the `module` that runs it.
 pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<String, String> {
+    generate_rust_provider_with_programs(schema, target, &[])
+}
+
+/// Bind the app's approved programs to the Mac provider before any call reaches it.
+pub fn generate_rust_provider_with_programs(
+    schema: &ModuleSchema,
+    target: Target,
+    programs: &[&str],
+) -> Result<String, String> {
+    let checks_program = target == Target::Macos && crate::local::runs_programs(schema);
+    let programs = if checks_program {
+        if programs.is_empty() {
+            return Err(
+                "Name the programs in app.json grants, as in `process.run git node`".into(),
+            );
+        }
+        crate::local::check_program_arguments(schema)?;
+        programs
+    } else {
+        &[]
+    };
     let (id, system) = (&schema.package_id, target.as_str());
     let sends = matches!(
         target,
@@ -1150,7 +1171,7 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     let host = service::Host {
         name: "Rust",
         bytes: matches!(target, Target::Ios | Target::Macos | Target::Android),
-        nested: matches!(target, Target::Linux | Target::Windows),
+        nested: matches!(target, Target::Linux | Target::Windows | Target::Macos),
     };
     let operations = worker_operations(host, schema)?;
     if operations.is_empty() {
@@ -1169,7 +1190,14 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     if !streams.is_empty() {
         out.push_str("pub use super::stream::Sender;\n");
     }
-    service::operations(host, &schema.enums, &operations, streams, &mut out)?;
+    service::operations(
+        host,
+        &schema.enums,
+        &operations,
+        streams,
+        programs,
+        &mut out,
+    )?;
     // The encoding of the plan has the values of a record in the order of their names.
     out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
     for op in operations {

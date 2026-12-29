@@ -432,6 +432,15 @@ fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppCon
         BuildError::from(refusal)
     };
     let mut config = MacosAppConfig::load_mapped(app_dir, None).map_err(refused)?;
+    if options.profile == Some(exact_toolchain_api::DistributionProfile::AppStore) {
+        let manifest = contract::Manifest::read(app_dir).map_err(BuildError::Admission)?;
+        if exact_module_schema::local::approves(
+            &manifest.json,
+            exact_module_schema::local::PROCESS_RUN,
+        ) {
+            return Err(BuildError::Admission("The Mac App Store sandbox restricts child programs. Remove process.run or build with --profile direct.".into()));
+        }
+    }
     if let Some(id) = &options.bundle_id_override {
         config.bundle_id = id.clone();
     }

@@ -164,7 +164,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
-| [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`process`](#run-a-command-line-tool) | macOS, Linux | `process.run` and the programs, as in `process.run git node` | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
@@ -917,7 +917,7 @@ that connection.
 
 ## Run a command-line tool
 
-Run `exact module install process` for a Linux app. In the `grants` of
+Run `exact module install process` for a Mac or Linux app. In the `grants` of
 `app.json`, name the programs that the app may start, as in
 `"process.run git node"`. A name there matches the same name in a call, and an
 absolute path matches that path. Spaces separate the names, so a path with a
@@ -964,7 +964,9 @@ component App:
 ```
 
 `run` answers once, when the program has ended. `start` streams the lines while
-the program goes on. Several calls of both can run together. They take these
+the program goes on. On macOS, `run` holds up the module’s next call until the
+program ends. Use `start` for overlapping commands. On Linux, calls of either
+kind can run together. They take these
 arguments:
 
 | Argument | Value |
@@ -999,7 +1001,7 @@ closes, its call is cancelled or the app ends, even in a crash. After two
 seconds, those that still run get `SIGKILL`. A program that moved to a process
 group of its own goes on.
 
-`exact check linux` refuses a `command` in quotes that the grant does not name. A
+Both `exact check macos` and `exact check linux` refuse a `command` in quotes that the grant does not name. A
 computed one fails when the call runs. Granting a program that runs others, such
 as `sh`, `env` or `node`, grants those too.
 
@@ -1047,8 +1049,9 @@ need two names. A mutation with `parallel`, as above, lets each write finish
 when the page sends the next one.
 
 The program has no terminal, and some programs then hold their output back until
-they end. Other hosts refuse the module by name. On macOS, start the program from Swift in a module of your own, with
-[`Process`](https://developer.apple.com/documentation/foundation/process).
+they end. On macOS, use direct distribution. A Mac App Store build refuses
+`process.run` because the sandbox restricts child programs. Other hosts refuse
+the module by name.
 
 ## Highlight the spoken text
 
@@ -2732,7 +2735,7 @@ directory first. On Windows, `context.app_window()` is the app’s window, for
 
 Arguments and results are those of a Linux operation, as in
 `type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
-`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux and Windows take lists
+`"read-only"` of `Mode` is `Mode::ReadOnly`. Only macOS, Linux and Windows take lists
 and optional values as arguments.
 
 On iOS, macOS and Android, `bytes` can also be an argument, a result, or part
