@@ -181,11 +181,14 @@ pub struct Uneven(&'static [i32]);
 pub const UNEVEN: [i32; 2] = [998, 999];
 /// As wide as each other on one line. The first cannot break.
 pub const UNBROKEN: [i32; 2] = [996, 997];
+/// One word of 10px, which is higher than it is wide.
+pub const NARROW: i32 = 993;
 /// One word of 160, 40 and 120px.
 pub const ONE_WORD: [i32; 3] = [994, 995, 996];
 impl Uneven {
     pub fn of(n: i32) -> Option<Self> {
-        let words: [&[i32]; 6] = [
+        let words: [&[i32]; 7] = [
+            &[10],
             &[160],
             &[40],
             &[120],
@@ -193,7 +196,7 @@ impl Uneven {
             &[60, 40, 40, 40],
             &[60, 60, 60],
         ];
-        let at = usize::try_from(n - ONE_WORD[0]).ok()?;
+        let at = usize::try_from(n - NARROW).ok()?;
         words.get(at).copied().map(Self)
     }
 }

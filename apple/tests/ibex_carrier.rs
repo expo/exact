@@ -1325,3 +1325,86 @@ export async function bgExpire() {
         exact_ibex_carrier_free(handle);
     }
 }
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn identical_activations_reach_only_the_bound_session() {
+    use exact_apple_session::app_modules::exact_app_module_activation;
+    use exact_engine_api::Engine;
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/clicks/app.contract");
+    let contract::PortCompiled::Ordinary(mut plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let package = std::ffi::CString::new(plan.str(plan.module_events[0].package)).unwrap();
+    let bytes = plan.encode();
+    let mut session = worker_session(&bytes);
+    let mut peer = worker_session(&bytes);
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(
+        session.acknowledge_revision(exact_engine_api::Acknowledgement {
+            session: revision.header.session,
+            revision: revision.header.revision,
+            generation: revision.header.generation,
+        })
+    );
+    let null = std::ptr::null();
+    let click = c"notificationclick".as_ptr();
+    for (pkg, name, len) in [
+        (null, click, 0),
+        (package.as_ptr(), null, 0),
+        (package.as_ptr(), click, 0),
+        (package.as_ptr(), click, 1),
+    ] {
+        assert!(!unsafe {
+            exact_app_module_activation(native::raw(&mut session), pkg, name, null.cast(), len)
+        });
+    }
+    let mut send = |name: &std::ffi::CStr, body: &str| unsafe {
+        exact_app_module_activation(
+            native::raw(&mut session),
+            package.as_ptr(),
+            name.as_ptr(),
+            body.as_ptr(),
+            body.len(),
+        )
+    };
+    let answer = r#"{"id":"gate","action":"reply","reply":"yes","data":"{}"}"#;
+    assert!(!send(c"other", answer));
+    assert!(!send(
+        c"notificationclick",
+        r#"{"id":"gate","action":5,"reply":"yes","data":"{}"}"#
+    ));
+    assert!(send(c"notificationclick", answer));
+    assert!(send(c"notificationclick", answer));
+    scene.apply(&session.take().unwrap()).unwrap();
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gatereplyyes{}gatereplyyes{}"));
+    assert!(peer.engine().unwrap().next_turn_index() < session.engine().unwrap().next_turn_index());
+
+    // A handler that ignores the event needs no payload.
+    let post = plan
+        .actions
+        .iter()
+        .position(|a| plan.str(a.name) == "post")
+        .unwrap();
+    plan.module_events[0].action = exact_plan::ActionsId(post as u32);
+    let mut no_arg = worker_session(&plan.encode());
+    assert!(unsafe {
+        exact_app_module_activation(
+            native::raw(&mut no_arg),
+            package.as_ptr(),
+            click,
+            null.cast(),
+            0,
+        )
+    });
+}
