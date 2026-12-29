@@ -463,6 +463,7 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
     }
     methods! { out;
+        activity, "disposeWindowHost()" => "(windowHost as? WindowHost)?.withdraw()";
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
         activity || scenes, "drainWindowIntents()" =>
             if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
