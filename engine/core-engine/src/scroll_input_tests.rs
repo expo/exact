@@ -223,6 +223,7 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
     let mut h = boot();
     let port = target(&mut h, "feed");
     let button = target(&mut h, "target");
+    let other = target(&mut h, "resize");
     let before = h.engine.table_work().unwrap();
     for tick in 1..=96 {
         let y = tick * 128 + tick % 2;
@@ -251,6 +252,11 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
 
     assert_eq!(h.apply(&Op::Press("block")), "(Queued, Accepted)");
     let before_block = h.engine.table_work().unwrap().pending_projected;
+    assert!(h.engine.navigable(other, NativeEvent::Activate).is_some());
+    assert_eq!(
+        h.engine.table_work().unwrap().pending_projected,
+        before_block
+    );
     assert!(h.engine.navigable(button, NativeEvent::Activate).is_none());
     assert!(h.engine.table_work().unwrap().pending_projected > before_block);
     compare(&h, button, port);
@@ -260,6 +266,11 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
 
     assert_eq!(h.apply(&Op::Press("disable")), "(Queued, Accepted)");
     let before_disable = h.engine.table_work().unwrap().pending_projected;
+    assert!(h.engine.navigable(other, NativeEvent::Activate).is_some());
+    assert_eq!(
+        h.engine.table_work().unwrap().pending_projected,
+        before_disable
+    );
     assert!(h.engine.navigable(button, NativeEvent::Activate).is_none());
     assert!(h.engine.table_work().unwrap().pending_projected > before_disable);
     compare(&h, button, port);

@@ -188,7 +188,7 @@ component App
             for n in range(ROWS) key=n
               text `Note ${n}`
             text reply
-          button "Open" press=open testId=`open-${e.name}`
+          button "Open" press=open disabled=(reply != "a") testId=`open-${e.name}`
           button "Type" press=type testId=`type-${e.name}`
           button "Rename" press=rename testId=`rename-${e.name}`
           button "Unname" press=unname testId=`unname-${e.name}`
