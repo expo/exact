@@ -131,7 +131,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "pan-y" => Some(2),
             // The canvas around the surface knows the direction.
             action if cfg!(exact_android_canvas) => {
-                let open = exact_core_plan::presentation::open_pans(action)?;
+                let open = exact_core_plan::presentation::open_pans(action).filter(|&o| o != 0)?;
                 Some(u32::from(open & 3 != 0) | u32::from(open & 12 != 0) << 1)
             }
             _ => None,
