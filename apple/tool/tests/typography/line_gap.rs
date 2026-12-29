@@ -114,7 +114,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "if line == nil { content = strutted(content, label.font, white) }",
+            "if line == nil && !section { content = strutted(content, label.font, white) }",
             "",
             "FAIL: mixed line",
         ),

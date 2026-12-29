@@ -4689,8 +4689,8 @@ reason = "Changed in place against its oracle (copied/kernel.toml)."
 
 [[piece]]
 path = "editors"
-check = "cargo test -p contract-lower --test editor_grammars"
-seeded = "cargo test -p contract-lower --test editor_grammars seeded_"
+check = "cargo test -p contract-lower --test all editor_grammars::"
+seeded = "cargo test -p contract-lower --test all editor_grammars::seeded_"
 interface = "editors/vscode/package.json"
 ceiling = 400
 

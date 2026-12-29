@@ -17,7 +17,7 @@ nothing.
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
-| [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
+| [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
@@ -31,7 +31,7 @@ nothing.
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
-| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | No | Yes | No | No | No |
+| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
@@ -366,8 +366,11 @@ component App:
 
 ## Count late screen updates
 
-An Android app can count how many updates its window drew and how many
-finished late. This works in distribution builds.
+On iOS 18 or later and Android 12 or later, an app can count how many
+updates its window drew and how many finished late. This works in
+distribution builds. Earlier versions, the web, macOS, Linux and Windows
+return 0 for both counts. `exact check linux` refuses the resource in a
+game.
 
 ```contract
 type Frames = { updates: number, late: number }
@@ -389,7 +392,7 @@ component App:
 ```
 
 - `updates` counts what the window drew since the app opened it, and `late`
-  counts those that finished after Android's deadline. Several changes can
+  counts those that finished after the platform's deadline. Several changes can
   appear in one update. To measure part of a visit, tap **Read** and then
   **Start here** at the start. Tap **Read** again at the end.
 - The app gets new counts when an action runs `refresh frames`, when the person
@@ -400,22 +403,25 @@ component App:
   task that runs when [`visibilityState`](#page-fields) changes to `"hidden"`
   reads the new counts. They hold no content, screen names or times.
 
-An update is late when its
-[total duration](https://developer.android.com/reference/android/view/FrameMetrics#TOTAL_DURATION)
-exceeds its
-[deadline](https://developer.android.com/reference/android/view/FrameMetrics#DEADLINE).
-Each platform sets its own deadline, so do not compare these counts with the
-[report of an iOS app](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios).
+Each platform sets its own deadline. Keep the two sets of counts separate.
 
-- Both counts stay 0 before Android 12 (API 31), which has no deadline to read.
-- App actions run on a separate thread. A slow action can delay its result
-  without making a screen update late.
-- When the phone is too busy to report every update, Android gives the number
-  that it left out. They count in `updates`, never in `late`.
-- A sheet, a popover or a picker with a window of its own is not counted.
+- On iOS, [UIUpdateLink](https://developer.apple.com/documentation/uikit/uiupdatelink)
+  reports each update. An update is late if its last commit finishes after
+  UIKit’s completion deadline. Build the app from source so Exact can link
+  the counter. The local collection host cannot supply `exactFrames()`.
+  A signed update can read the counts if the installed binary already
+  links the counter. The [four-finger report](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios)
+  is a separate development option. Clearing it leaves the app’s counts intact.
+- On Android, an update is late when its
+  [total duration](https://developer.android.com/reference/android/view/FrameMetrics#TOTAL_DURATION)
+  exceeds its [deadline](https://developer.android.com/reference/android/view/FrameMetrics#DEADLINE).
+  If the phone is too busy to report every update, Android gives the number
+  it left out. Those count in `updates` only. App actions run on a separate
+  thread, so a slow action can delay its result without making an update late.
 
-Declare the resource in the app's root component. `exact check` refuses it for
-the other hosts. An app without it has no counter.
+Declare the resource in the app's root component. A separate window, such as
+a picker’s, has its own updates. An app without the resource links no counter
+unless it requests the development report.
 
 ## Read the app's release
 
@@ -1039,14 +1045,33 @@ text. The magnifier shows some of that text.
 
 The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
 them too keeps it under `if page.platform == "android":`. There, show the
-private value only after a press.
+private value only after a press. On macOS, the window's sharing setting
+cannot guarantee that a recording leaves the window out.
+
+In a standalone iOS app, hide a private value while the scene is being
+recorded or mirrored. On iOS 17 and later, `screenCaptured` is true when
+the scene reports an active capture. It is false without a reading.
+This cannot prevent a screenshot or hide the first frame of a recording.
+
+```contract
+type Page = { screenCaptured: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.screenCaptured:
+        text "Hidden"
+      else:
+        text "Card number"
+```
 
 ## Set the brightness of the screen
 
-On Android, set `screenbrightness` on an element to show the window at that
-brightness while the element is displayed on a visible route. Use it for a
-barcode or a ticket that a scanner reads. `0` is the dimmest and `1` the
-brightest.
+On Android and in a standalone iOS app, set `screenbrightness` on an
+element to request a brightness while it is displayed on a visible route.
+Use it for a barcode or a ticket that a scanner reads. `0` is the dimmest
+and `1` the brightest.
 
 ```contract
 type Page = { platform: string }
@@ -1058,6 +1083,8 @@ component App:
       text "TICKET 4821"
       if page.platform == "android":
         column screenbrightness=1
+      if page.platform == "ios":
+        column screenbrightness=1
 ```
 
 If several displayed elements ask, the brightest wins. Android sets the
@@ -1067,8 +1094,13 @@ and leaves the person's own setting alone. The screen returns to that
 setting when the last such element leaves or is hidden, or when another app
 is in front. No permission is needed.
 
-The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
-them too keeps it under `if page.platform == "android":`, as here.
+On iOS the setting changes the device’s main display. Exact restores the
+previous brightness when the last request ends, when the app enters the
+background or when it quits normally. If the person moved the brightness
+slider, their choice stays. Returning to the ticket asks again.
+
+The web, macOS, Linux and Windows refuse the attribute. Keep it inside
+the platform checks above when building for them too.
 
 ## Lock the screen orientation
 

@@ -1,11 +1,16 @@
 //! `exactBodyTo`: the body of a 2xx reply, which the carrier writes to an app file as it arrives
 //! (LLP 1185.002 D4). Only [`read`] leads to the code that writes a file, so an app whose
 //! transport does not name it links none of that code.
+#[cfg(feature = "vm")]
 use crate::capsec::js_str;
 use crate::capsec_carriers::{CarrierError, ExactHttpCarrier, Save};
+#[cfg(feature = "vm")]
 use exact_grants::HttpMethod;
+#[cfg(feature = "vm")]
 use ibex_value::Value;
+#[cfg(feature = "vm")]
 use ibex_vm::Vm;
+#[cfg(feature = "vm")]
 use std::borrow::Cow;
 
 pub(crate) const NO_REPLY_FILES: &str =
@@ -26,6 +31,7 @@ pub struct Written {
 }
 
 /// Reads the option of a call that has one, given the call's method.
+#[cfg(feature = "vm")]
 pub type Read = fn(&mut Vm, Value, &str) -> Result<Download, Value>;
 
 type Stage = for<'a> fn(&'a ExactHttpCarrier, &str, String, u64) -> Result<Save<'a>, CarrierError>;
@@ -51,6 +57,7 @@ impl Download {
 }
 
 /// The [`Read`] of a transport that writes files.
+#[cfg(feature = "vm")]
 pub fn read(vm: &mut Vm, option: Value, method: &str) -> Result<Download, Value> {
     if HttpMethod::parse(method) == Some(HttpMethod::Head) {
         return Err(vm.make_type_error("exactBodyTo: a HEAD reply has no body to write"));

@@ -380,7 +380,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     "maxPane" => max_pane = Some((parse_pos_u32("maxPane", field)?, field.span)),
                     "empty" => {
                         check_pure_component(
-                            "empty",
+                            if field.written { "empty" } else { "default" },
                             "route-split-empty",
                             &format!("split route `{}`", row.name),
                             field,

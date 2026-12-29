@@ -434,7 +434,6 @@ impl Lowerer<'_> {
                 };
                 sites.slots.push(site());
                 sites.actions.push(site());
-                sites.list_menu.get_or_insert(span);
             }
             for site in [site, (*row_span, *row_instance)] {
                 self.list_actions.captures.insert(site, action);
