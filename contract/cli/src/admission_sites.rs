@@ -244,6 +244,9 @@ fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     .into()
 }
 
+pub const WRITING_MODE_REPAIR: &str =
+    "Remove `writing-mode` for horizontal text or target the web, iOS or macOS.";
+
 fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
     let rows = [StyleId::WritingMode];
     if target == "web"
@@ -255,7 +258,7 @@ fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
     {
         return Vec::new();
     }
-    let message = format!("`{target}` does not support `writing-mode`. Remove `writing-mode` for horizontal text or target web.");
+    let message = format!("`{target}` does not support `writing-mode`. {WRITING_MODE_REPAIR}");
     style_refusals(plan, map, &rows, message, "This `text` uses the style.")
 }
 

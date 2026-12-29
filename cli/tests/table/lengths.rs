@@ -275,6 +275,11 @@ component App:
             .findings
             .iter()
             .filter(|f| f.message.contains("writing-mode") && f.message.contains("horizontal"))
+            .inspect(|f| {
+                for word in ["web", "iOS", "macOS"] {
+                    assert!(f.message.contains(word), "{}", f.message);
+                }
+            })
             .map(|f| {
                 let uses: Vec<_> = f.related.iter().map(|r| r.range.line).collect();
                 (f.range.as_ref().unwrap().line, uses)
