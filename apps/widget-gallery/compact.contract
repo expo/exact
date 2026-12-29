@@ -1,0 +1,199 @@
+use Viewport from "./viewport.contract"
+
+component Gauge:
+  props:
+    label: string
+    value: string
+    symbol: string
+    ink: string
+    level: number
+  inject:
+    snapshot_viewport: Viewport
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" justify-content="center" gap=11:
+      row align-items="center" gap=8:
+        image `symbol:${symbol}` width=22
+          height=22
+          color=(ink == "ink.sky" ? "ink.sky" : ink == "ink.violet" ? "ink.violet" : ink == "ink.pink" ? "ink.pink" : ink == "ink.yellow" ? "ink.yellow" : ink == "ink.mint" ? "ink.mint" : ink == "ink.red" ? "ink.red" : "ink.blue")
+          aria-hidden=true
+        text label font-size=13
+          font-weight=500
+          color=(ink == "ink.sky" ? "ink.sky" : ink == "ink.violet" ? "ink.violet" : ink == "ink.pink" ? "ink.pink" : ink == "ink.yellow" ? "ink.yellow" : ink == "ink.mint" ? "ink.mint" : ink == "ink.red" ? "ink.red" : "ink.blue")
+          line-clamp=1
+      text value color="ink.white"
+        font-size=24
+        font-weight=500
+        font-variant-numeric="tabular-nums"
+        line-clamp=1
+      row gap=3:
+        for i in range(12) key=i:
+          view flex=1
+            height=7
+            border-radius=4
+            background-color=(i < level ? (ink == "ink.sky" ? "ink.sky" : ink == "ink.violet" ? "ink.violet" : ink == "ink.pink" ? "ink.pink" : ink == "ink.yellow" ? "ink.yellow" : ink == "ink.mint" ? "ink.mint" : ink == "ink.red" ? "ink.red" : "ink.blue") : "gauge.empty")
+
+component Boarding:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="Boarding",
+      value=`Gate ${4 + floor(phase / 10)}`,
+      symbol="sf/airplane",
+      ink="ink.sky",
+      level=phase * 0.4
+    )
+
+component Parcel:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="Parcel",
+      value=(phase < 10 ? "Packed" : phase < 24 ? "On route" : "Arrived"),
+      symbol="sf/shippingbox.fill",
+      ink="ink.violet",
+      level=phase * 0.5
+    )
+
+component Intervals:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="Intervals",
+      value=`${1 + floor(phase / 5)} of 6`,
+      symbol="sf/chart.bar.fill",
+      ink="ink.pink",
+      level=2 + floor(phase / 5) * 2
+    )
+
+component Mountain:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="Denver",
+      value=`5:${30 + phase} MT`,
+      symbol="sf/clock",
+      ink="ink.blue",
+      level=6 + phase * 0.2
+    )
+
+component Reading:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="mmol/L",
+      value=`7.${floor(phase / 5)}`,
+      symbol="sf/drop",
+      ink="ink.blue",
+      level=7 + floor(phase / 10)
+    )
+
+component Cycling:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="Cycling",
+      value=`2.${floor(phase / 3)} mi`,
+      symbol="sf/bicycle",
+      ink="ink.yellow",
+      level=8 + phase / 7
+    )
+
+component Transit:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="Train",
+      value=`${10 - floor(phase / 3)} min`,
+      symbol="sf/tram.fill",
+      ink="ink.mint",
+      level=phase * 0.4
+    )
+
+component Pulse:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="Pulse",
+      value=`${86 + floor(phase / 4) % 3} bpm`,
+      symbol="heart-fill",
+      ink="ink.pink",
+      level=6 + floor(phase / 4) % 3
+    )
+
+component Car:
+  props:
+    phase: number
+  view:
+    Gauge(
+      label="Parked",
+      value=`${180 - phase * 5} m`,
+      symbol="sf/car.fill",
+      ink="ink.red",
+      level=12 - phase * 0.4
+    )
+
+component Drive:
+  inject:
+    snapshot_viewport: Viewport
+  props:
+    phase: number
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" justify-content="center" gap=12:
+      row align-items="center":
+        text "Driving" color="ink.mint" flex=1 font-size=17
+        text `${50 - phase}m left` color="ink.white" font-size=15
+      view position="relative" width=snapshot_viewport.width height=42 background-color="drive.track":
+        view width=(6 + (snapshot_viewport.width - 6) * phase / 29)
+          height=42
+          background-color="ink.mint"
+        image "assets/drive-route.png" position="absolute"
+          left=0
+          top=0
+          width=snapshot_viewport.width
+          height=42
+          object-fit="fill"
+          aria-hidden=true
+      row align-items="center" gap=8:
+        image "symbol:sf/car.fill" width=20 height=16 color="ink.white" aria-hidden=true
+        text "Airport" color="ink.white" font-size=14
+
+component Dropoff:
+  inject:
+    snapshot_viewport: Viewport
+  props:
+    phase: number
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" justify-content="center" gap=20:
+      row align-items="center":
+        text "Drop off in" flex=1 color="ink.muted" font-size=15
+        text `${15 - floor(phase / 2)} min` color="ink.white" font-size=18
+      view position="relative" height=10 background-color="ride.track" border-radius=5:
+        view width=((snapshot_viewport.width - 24) * phase / 30 + 12)
+          height=10
+          background-color="ink.blue"
+          border-radius=5
+        row position="absolute"
+          left=((snapshot_viewport.width - 24) * phase / 30)
+          top=-7
+          width=24
+          height=24
+          background-color="ink.white"
+          border-radius=12
+          align-items="center"
+          justify-content="center"
+          gap=3
+          aria-label="Ride progress"
+          view width=3 height=10 border-radius=1 background-color="ride.track"
+          view width=3 height=10 border-radius=1 background-color="ride.track"
+      row gap=10 align-items="center":
+        image "symbol:person-fill" width=23 height=23 color="ink.muted" aria-hidden=true
+        text "Driver" flex=1 font-size=15 color="ink.white"
+        image "symbol:sf/car.fill" width=24 height=18 color="ink.blue" aria-hidden=true

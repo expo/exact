@@ -74,7 +74,7 @@ fn what_the_bar_places_or_the_compiler_cannot_see_is_not_warned() {
     for header in [
         // The heading, its subtitle, a search field, a tablist, a button
         // that presses and one that opens a popover, a spacer between.
-        "  text \"List\" role=\"heading\" aria-level=1\n  text \"3 left\"\n  view flex=1\n  input type=\"search\" value=q aria-label=\"Q\"\n  row role=\"tablist\"\n    button role=\"tab\" aria-selected=true press=go\n      text \"A\"\n  button press=go testId=\"add\"\n    text \"Add\"\n  button popovertarget=\"menu\"\n    text \"More\"",
+        "  text \"List\" role=\"heading\" aria-level=1\n  text \"3 left\"\n  view flex=1\n  input type=\"search\" value=q aria-label=\"Q\"\n  row role=\"tablist\"\n    button role=\"tab\" aria-selected=true press=go\n      text \"A\"\n  button press=go testId=\"add\"\n    text \"Add\"\n  button popovertarget=\"menu\"\n    text \"More\"\n  column id=\"menu\" popover=\"auto\" role=\"menu\"\n    text \"Sort\"",
         // A heading's group: an avatar before it, a line of glyphs after.
         "  row\n    box background-color=\"-exact-system-blue\"\n      text \"AL\"\n    text \"One\" role=\"heading\" aria-level=1\n    row\n      image \"symbol:sf/bell.slash\" alt=\"\"\n      text \"Muted\"",
         // A pressable group around the heading is the title, tapped.
