@@ -37,6 +37,7 @@ mod inline;
 mod job;
 mod leaf;
 pub mod math;
+mod members;
 mod modal;
 system_spacing! { mod spacing; }
 #[cfg(exact_native_slots)]
@@ -59,6 +60,7 @@ use leaf::CoreLeaf;
 use leaf::{auto_ratio, field_padding};
 pub use leaf::{with_text_fit, with_typography};
 pub use math::{with_lines, with_math, MathResolver};
+use members::{set_member, slot_key};
 use modal::refused;
 #[cfg(exact_native_slots)]
 use modal::viewport_style;
@@ -67,21 +69,6 @@ pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
 pub use text_root::driver_text_root;
 use undo::{DriverUndo, UndoLog};
-
-fn set_member(set: &mut BTreeSet<SlotId>, slot: SlotId, present: bool) -> bool {
-    if present {
-        set.insert(slot)
-    } else {
-        set.remove(&slot)
-    }
-}
-
-fn slot_key(slot: SlotId) -> NodeKey {
-    NodeKey {
-        index: slot.slot,
-        generation: slot.generation,
-    }
-}
 
 // A repeated row can evict its first style before the next row starts.
 // Keep a small group of styles between turns.

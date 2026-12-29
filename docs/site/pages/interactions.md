@@ -175,7 +175,7 @@ On macOS, such a chord also does not press its button in these cases:
 
 On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover, unless a dialog without that popover is open.
 
-On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
+On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A dialog on Linux does the same. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
 
 On Android, the shortcuts work with a hardware keyboard:
 
@@ -241,7 +241,7 @@ Opening a sheet keeps the release with the original button. Disconnecting the co
 - A name takes no modifier. If the value is computed, write each name in full in the source.
 - On iOS and macOS, a small controller without sticks or triggers works with the buttons that it has. A controller in its keyboard mode sends keys, so name those keys.
 - On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser may hide a controller until someone uses it on the page. Only a controller with the standard layout works. Release a button held when the controller appears before pressing it again.
-- On Linux, no shortcut works while a dialog is open, so a controller cannot press a button in the dialog. The face buttons of Sony and Nintendo controllers go by their place, so `GamepadA` is the lowest one. The app reads the controller from `/dev/input`, which a sandbox can close to it.
+- On Linux, the face buttons of Sony and Nintendo controllers go by their place, so `GamepadA` is the lowest one. The app reads the controller from `/dev/input`, which a sandbox can close to it.
 - A world in a `canvas` hears the controller as well.
 - `exact check` refuses these names for Android, Windows and terminal apps when they stand in the attribute itself. A computed value does nothing there. Put the button in a file [for one platform](contract.md#use-another-file-on-one-platform).
 - `formatShortcut` gives `""` for a controller button. The shortcuts do not read stick movement.
@@ -308,7 +308,7 @@ A page listening for `keydown` hears only finished characters. The canvas has no
 
 ## Dialogs, menus and sheets
 
-A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id")` action, and closes with `command="close"` or the `close("id")` action. Its `close` event calls an action, and `closedby="any"` lets a click outside or Escape close it. An action can close a dialog and also leave the screen that holds it. Every host draws a dialog.
+A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id")` action, and closes with `command="close"` or the `close("id")` action. Escape closes it too. `closedby="any"` lets a click outside close it as well. With `closedby="none"`, for example during a save, only the app's own buttons and actions close it. Its `close` event calls an action. An action can close a dialog and also leave the screen that holds it. Every host draws a dialog.
 
 An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
 
@@ -941,6 +941,8 @@ A [hint that `interestfor` names](../../@main/web/INTERACTIONS.md#show-a-tooltip
 | --- | --- | --- |
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
+
+For content that can be taller than the panel, set `overflow="auto"` and a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout.
 
 An action opens and closes one too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. On the web, iOS and macOS, `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
 

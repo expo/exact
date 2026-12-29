@@ -76,7 +76,7 @@ open class ExactActivity : SourcePictureActivity() {
     internal lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
-    private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
+    internal val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
     private var nativeViewHost: NativeViewHostSlot? = null
     internal lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer

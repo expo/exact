@@ -861,7 +861,7 @@ impl Display {
         name: &str,
         release: Option<exact_engine_api::MouseRelease>,
     ) -> Result<(), String> {
-        let Some(dialog) = crate::paint::dialog(&self.companion, name) else {
+        let Some(dialog) = self.companion.dialog(name) else {
             return Ok(());
         };
         let generation = self
