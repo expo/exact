@@ -164,10 +164,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             "exact_update_script",
         ),
         (plan.app_code, "exact_app_library"),
-        (
-            plan.app_code && plan.ibex_carrier && plan.appkit_host,
-            "exact_app_direct",
-        ),
+        (plan.app_code && plan.ibex_carrier, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.app_upload, "exact_app_upload"),

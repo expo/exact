@@ -506,8 +506,22 @@ struct InstalledAppCode {
     identifier: String,
     manifest: serde_json::Value,
     sources: Vec<String>,
+    direct: Vec<(String, String)>,
     /// The digest of its library.
     code: String,
+}
+
+fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut sigs: Vec<_> = app_code::direct::inspect(app)?
+        .functions
+        .into_iter()
+        .map(|f| {
+            let digest = f.digest();
+            (f.name, digest)
+        })
+        .collect();
+    sigs.sort();
+    Ok(sigs)
 }
 
 fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
@@ -677,6 +691,11 @@ impl IosRunner {
             Ok(_) => return None,
             Err(why) => return refused(why),
         }
+        match direct_fingerprint(&self.app) {
+            Ok(direct) if direct == installed.direct => {}
+            Ok(_) => return None,
+            Err(why) => return refused(why),
+        }
         let work = self.run_root.join("app-code");
         let built = app_code::Build::for_simulator(&self.app, &installed.manifest, work);
         let built = match built.compile_bundle() {
@@ -738,10 +757,9 @@ impl IosRunner {
         host: Option<InteractiveHost>,
         saving: bool,
     ) -> exact_apple_tool::Result<()> {
-        let (Some(sim), Some(host)) = (self.active_sim.clone(), host) else {
+        let Some((sim, host)) = self.active_sim.clone().zip(host) else {
             return Ok(());
         };
-        let installed = self.installed.take();
         prune_stale_runs(self.run_root.parent().unwrap());
         fs::create_dir_all(&self.run_root)
             .map_err(|e| format!("create {}: {e}", self.run_root.display()))?;
@@ -768,7 +786,6 @@ impl IosRunner {
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         if open.is_some() && built.is_some() && built == self.running {
             eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
-            self.installed = installed;
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
@@ -830,12 +847,14 @@ impl IosRunner {
             .and_then(|pub_| {
                 let container = interactive::app_container(&sim, &identifier).ok()?;
                 let sources = app_code::sources(&self.app).ok()?;
+                let direct = direct_fingerprint(&self.app).ok()?;
                 let code = fs::read(bundle.join(app_code::IOS_BUNDLED)).ok()?;
                 Some(InstalledAppCode {
                     container,
                     identifier: identifier.clone(),
                     manifest: pub_.manifest().json.clone(),
                     sources,
+                    direct,
                     code: exact_toolchain::digest(&code),
                 })
             });

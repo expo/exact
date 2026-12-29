@@ -290,6 +290,7 @@ impl Recipe {
             (app.delivery_check, "exact_delivery_check"),
             (app.update_script, "exact_update_script"),
             (self.live, "exact_app_library"),
+            (self.live, "exact_app_direct"),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),

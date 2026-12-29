@@ -84,9 +84,6 @@ pub(super) fn resolve(
     };
     sources.retain(|source| !own.contains(source));
     let authored = !resident && dir.join("app.ts").is_file();
-    if authored && calls::imports_direct(dir) {
-        return Err(super::app_code::NO_DIRECT_IOS.into());
-    }
     let manifest = map.admitted_manifest().map(|(m, _)| m);
     let actor = manifest.map_or_else(Vec::new, |m| m.data_actor());
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.
@@ -113,7 +110,16 @@ pub(super) fn resolve(
                 .map_err(|e| format!("share.ts: {e}"))?;
         }
         let reserved = reserved()?;
-        let bytes = calls::compile_app_keeping_secrets(
+        let direct_surface = if super::app_code::file(dir).is_some() {
+            let inspected = super::app_code::direct::inspect(dir)?;
+            Some(exact_js_ts_build::direct::DirectSurface {
+                tables: inspected.tables,
+                functions: inspected.functions,
+            })
+        } else {
+            None
+        };
+        let bytes = calls::compile_app_with_direct(
             dir,
             &declarations.text,
             &expected,
@@ -121,6 +127,7 @@ pub(super) fn resolve(
             &env,
             &actor,
             &reserved,
+            direct_surface.as_ref(),
         )?;
         admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
         return Ok(Some(bytes));

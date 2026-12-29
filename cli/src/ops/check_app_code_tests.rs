@@ -238,10 +238,6 @@ export function score(): number {
 
     for (target, expected) in [
         (
-            "ios",
-            "Direct functions in app.rs are not supported on iOS yet.",
-        ),
-        (
             "android",
             "Direct functions in app.rs are not supported on Android yet.",
         ),
@@ -262,11 +258,13 @@ export function score(): number {
         );
     }
 
-    // macOS accepts the exact same app cleanly.
-    let mac = crate::run(&["check".into(), "macos".into()], root);
-    assert_eq!(
-        mac.exit_code, 0,
-        "exact check macos failed: {:?}",
-        mac.findings
-    );
+    // macOS and iOS accept the exact same app cleanly.
+    for target in ["macos", "ios"] {
+        let ok = crate::run(&["check".into(), target.into()], root);
+        assert_eq!(
+            ok.exit_code, 0,
+            "exact check {target} failed: {:?}",
+            ok.findings
+        );
+    }
 }

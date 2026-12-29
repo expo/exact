@@ -21,7 +21,6 @@ pub const NO_DATA_ACTOR: &str = "Remove dataActor from app.json when using app.r
 pub const NO_CANVAS: &str = "Use app.rs without a Canvas drawer or Rust world.";
 pub const NO_PRESS: &str = "Export the source that `press` in live_activities names from app.ts. app.rs cannot answer it yet.";
 pub const NO_BACKGROUND_TASKS: &str = "Remove background_tasks from app.json when using app.rs.";
-pub const NO_DIRECT_IOS: &str = "Direct functions in app.rs are not supported on iOS yet.";
 
 pub const HEADER: &str =
     "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
@@ -58,11 +57,9 @@ pub fn check_ios(
     origin: bool,
     canvas: bool,
 ) -> Result<Vec<String>, String> {
-    reject_if!(exact_js_ts_build::calls::imports_direct(app) => NO_DIRECT_IOS.into());
     if file(app).is_none() {
         return Ok(Vec::new());
     }
-    reject_if!(direct::has_direct_functions(app)? => NO_DIRECT_IOS.into());
     reject_if!(origin => NO_COLLECTIONS.into());
     reject_if!(app.join("delivery.json").exists() => NO_DELIVERY.into());
     reject_if!(manifest.json.pointer("/rust/module/package").and_then(|v| v.as_str()).is_some() => NO_QUERIES.into());
