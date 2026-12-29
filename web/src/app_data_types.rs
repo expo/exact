@@ -54,6 +54,7 @@ pub(crate) fn check(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     inputs: &Inputs,
+    expected_sources: Option<&[String]>,
 ) -> Result<Option<Diagnostic>, Box<Diagnostic>> {
     let installed = pinned(app).map_err(tools_unavailable)?;
     let tools = match installed.map(Ok).unwrap_or_else(Tools::resolve) {
@@ -64,8 +65,10 @@ pub(crate) fn check(
             ))))
         }
     };
-    let (text, names) = signatures(plan, map).map_err(input_error("Check the Contract sources"))?;
-    check_collected(&tools, inputs, &text, &names).map_err(|error| {
+    let (text, all_names) =
+        signatures(plan, map).map_err(input_error("Check the Contract sources"))?;
+    let names = expected_sources.unwrap_or(&all_names);
+    check_collected(&tools, inputs, &text, names).map_err(|error| {
         if error.code.starts_with("toolchain.") {
             return tools_unavailable(error);
         }

@@ -19,7 +19,9 @@ pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::S
     let Some((manifest, _)) = map.admitted_manifest() else {
         return false;
     };
-    if !manifest.declared || !app.join("app.ts").is_file() {
+    if !manifest.declared
+        || (!app.join("app.ts").is_file() && !crate::app_data::code::has_app_rs(app))
+    {
         return false;
     }
     let Ok(root) = app.canonicalize() else {
@@ -34,13 +36,32 @@ pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::S
         &root,
         manifest,
         true,
+        true,
+        true,
+        None,
         &mut resolve,
         None,
     ) {
         Ok(Some(Input::TypeScript(inputs, module))) => {
             // Local imports have already been checked against their generated interfaces.
             module.local_imports
-                || matches!(app_data::types::check(&root, plan, map, &inputs), Ok(None))
+                || matches!(
+                    app_data::types::check(&root, plan, map, &inputs, None),
+                    Ok(None)
+                )
+        }
+        Ok(Some(Input::AppCode {
+            ts_inputs,
+            ts_sources,
+            module,
+            ..
+        })) => {
+            ts_inputs.is_empty()
+                || module.local_imports
+                || matches!(
+                    app_data::types::check(&root, plan, map, &ts_inputs, Some(&ts_sources)),
+                    Ok(None)
+                )
         }
         Ok(Some(Input::Owned(_))) => crate::modules::Modules::init(
             manifest,
@@ -76,10 +97,11 @@ pub fn check_session_with_jobs(
     jobs: &crate::CheckJobs,
 ) -> Vec<Diagnostic> {
     let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
-    let mut findings = check_build(entry, session, false, jobs);
+    let mut app_code = crate::app_data::code::Cache::default();
+    let mut findings = check_build(entry, session, false, jobs, &mut app_code);
     if !findings.iter().any(refused) {
         findings.extend(
-            check_build(entry, session, true, jobs)
+            check_build(entry, session, true, jobs, &mut app_code)
                 .into_iter()
                 .filter(refused),
         );
@@ -92,6 +114,7 @@ fn check_build(
     session: &mut contract::CompileSession,
     development: bool,
     jobs: &crate::CheckJobs,
+    app_code: &mut crate::app_data::code::Cache,
 ) -> Vec<Diagnostic> {
     let app = entry.parent().unwrap_or(Path::new("."));
     // The publisher uses a canonical root. The overlay itself may not exist on disk.
@@ -116,7 +139,10 @@ fn check_build(
     let mut census = crate::census::Census::default();
     census.check_only = true;
     census.jobs = jobs.clone();
-    let mut findings = match crate::prepare_checked(&options, &mut census, Some(&compiled)) {
+    census.app_code = Some(std::mem::take(app_code));
+    let prepared = crate::prepare_checked(&options, &mut census, Some(&compiled));
+    *app_code = census.app_code.unwrap_or_default();
+    let mut findings = match prepared {
         Err(errors) => errors,
         Ok(prepared) => prepared
             .warnings
