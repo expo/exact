@@ -2,9 +2,9 @@
 
 **Type:** RFC
 **Status:** Implemented in part, 2026-12-28
-**Systems:** Windowed lists, layout, the web window, UIKit, the test runner
+**Systems:** Windowed lists, layout, the web window, UIKit, AppKit, the test runner
 **Related:** LLP 1172.002, LLP 1172.002.001, LLP 1070.000
-**Scope:** A virtualized list that runs from left to right builds only the items near its port. The public text for a virtualized list inside another list's row (N1 to N6) is pending.
+**Scope:** A virtualized list that scrolls horizontally builds only the items near its port. The public text for a virtualized list inside another list's row (N1 to N6) is pending.
 
 ## Properties
 
@@ -28,17 +28,27 @@ is a number of points, literal or computed: the tallest mounted item cannot give
 it, because the mounted items change with every scroll. `estimated-item-width`
 stands for the width of an item that has not been measured.
 
-A window does not take a wrapping or reversed row, right-to-left flow or
-`reorderdrop`. An item's own width can be `100%` of the port, and no other share
-of it, because an item stands in a wrapper that fits it.
+A window takes one unwrapped row in key order. A strip with `reorderdrop`
+on iOS and macOS can start at either edge (LLP 1215.004 D4). The window
+measures from the first key. For a strip starting at the right, subtract
+the native clip offset from its maximum and reverse the sign of corrections.
+An item can take `100%` of the port width. Other percentages have no fixed
+basis because the wrapper fits the item.
 
 ## H3. One window for both axes
 
 The size index is a list of extents along the scroll, whichever axis that is.
-Only two places know the axis. `Session::list_port` gives the window a port with
+`Session::list_port` gives the horizontal window a port with
 its sides exchanged, and `Options::size_edge` names the side of a row's frame
 that the index records. The window, the anchor, both reached edges, pinned rows,
-reveals and the placement at the end have no second path.
+reveals and the placement at the end share one path. To report visible keys,
+compare row boxes with the physical clip and return the interval in which
+those keys stay visible as distances from the first key. Use the same
+distance to find the first visible key and its offset in a `ScrollEvent`.
+Only `scrollLeft` and the handler’s x argument take the CSS sign.
+To restore a key and offset in a strip starting at the right, subtract the
+distance from the document's right edge to the clip's right edge and the
+saved offset from the maximum travel.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
 names the edge of a vertical list. On the web, a reveal first builds the item and
@@ -54,7 +64,7 @@ one with `display="none"` takes none. The index records which items have no box,
 since a width of zero does not tell. A change of the gap keeps the measured
 widths and the item under the finger.
 
-Standalone iOS release apps link the gap field only when they use a strip.
+Standalone iOS and macOS release apps link the gap field only when they use a strip.
 A strip evaluates its width estimate before it builds the index and chooses
 the first window. Unless the app sets `initial-item-count`, that window covers
 512 estimated points, rounded up to a whole card and limited to 16 cards.
@@ -83,18 +93,21 @@ those out of view:
 ## H6. The hosts
 
 The web, the test runner, and standalone UIKit and Android apps window a
-horizontal list. UIKit and Android use the axis of the published scroll extent
+horizontal list. Standalone AppKit apps window a strip only when that
+list handles `reorderdrop`. Other strips on macOS report `list.window-axis`.
+The native hosts use the axis of the published scroll extent
 for placement, and UIKit includes the leading and trailing insets. Only list
 placement restores that axis after an edit. On iOS a status bar tap leaves a
 strip alone. An `x` snap port with aligned cards describes even unmounted
 targets as runs of equal strides. The stride includes the gap, which the snap
-area excludes.
+area excludes. Runs advance from left to right. For a strip starting on the
+right, emit the last key first and exchange start and end alignment.
 
 An Android build compiles the horizontal axis into its scroll code
 (`placement/ListStrip.kt`) only for a plan with a horizontal window. Other
 builds get `ListStripStub.kt`, whose constant removes it.
 
-macOS and Linux refuse the strip in `exact check` as
+Linux refuses the strip in `exact check` as
 `list.window-axis`. Windows refuses the property `estimated-item-width`.
 
 ## H7. Snapping strips and pagers on the web

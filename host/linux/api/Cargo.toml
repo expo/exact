@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+picture-cache = []
 # Reduce a large JPEG while it decodes. Only a program that reads photos links it.
 local-photos = ["dep:jpeg-decoder"]
 commands = []
