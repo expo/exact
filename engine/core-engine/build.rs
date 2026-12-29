@@ -20,6 +20,7 @@ fn enabled(name: &str) -> bool {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
@@ -64,6 +65,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_folders)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_photos)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_link_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_drag_results)");
@@ -166,6 +169,7 @@ fn main() {
     product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     product::marked("exact_vertical_text", ".with_vertical_text()");
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
+    product::marked("exact_translate_math", product::code_links::TRANSLATE_MATH);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
         println!("cargo:rustc-cfg=exact_family_headings");

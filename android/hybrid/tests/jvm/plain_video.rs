@@ -1,5 +1,38 @@
 use super::tools;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The stub host with the real video host, and the sources of `VideoCanvasTest`.
+pub fn sources(java: &Path, stubs: &[PathBuf]) -> Vec<PathBuf> {
+    const REPLACED: [&str; 4] = [
+        "ExactVideoHostStub.kt",
+        "GestureControllerStub.kt",
+        "ExactTransformsStub.kt",
+        "MaterialBackdropStub.kt",
+    ];
+    const ADDED: [&str; 11] = [
+        "video/ExactVideoControlsStub.kt",
+        "video/VideoGeometry.kt",
+        "video/VideoPositions.kt",
+        "video/ExactVideoHost.kt",
+        "media/PlaybackServiceStub.kt",
+        "media/MediaSource.kt",
+        "images/AppFiles.kt",
+        "GestureController.kt",
+        "GestureStyles.kt",
+        "transforms/ExactTransforms.kt",
+        "glass/MaterialBackdrop.kt",
+    ];
+    let hybrid = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut sources: Vec<PathBuf> = stubs
+        .iter()
+        .filter(|path| !REPLACED.iter().any(|name| path.ends_with(name)))
+        .cloned()
+        .chain(ADDED.map(|name| java.join(name)))
+        .chain([hybrid.join("tests/jvm/VideoCanvasTest.kt")])
+        .collect();
+    sources.sort();
+    sources
+}
 
 /// Check the host without optional features and remove compile-only facades before playback.
 pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
@@ -15,6 +48,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     fs::remove_file(stub_video_classes.join("exact/android/ShowPickerStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ListStripStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/RevealResultsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();

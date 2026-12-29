@@ -387,7 +387,9 @@ color-profile = "color-profile" "--" NAME row ;
   Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`. On iOS, a `canvas` drawer also rules out sounds.
   The prebuilt hosts that `exact build ios` stamps lack a sound player. `exact dev ios` plays sounds. An app that also uses a Swift or Rust provider needs a CLI [built from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). On a Mac with Xcode, that CLI [links the whole app](platforms/ios.md#build-the-app) with its sounds. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device app separately. Leave out `--host-pack` and `--profile app-drop`.
   Installed Android toolchains refuse sounds too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
-- `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. Every host refuses that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, use [`animation-timeline="view()"`](motion.md#follow-one-scroller-or-one-element) to follow the animated view through its nearest scroller. To follow the scroller’s offset, give it a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view. To [follow a drag](motion.md#follow-a-drag) instead, on the web, iOS and Android, put `-exact-drag-timeline="--grade x"` on an element that its own `gesture` moves along that axis. Then set `animation-timeline="--grade"` and an `animation-range` of two lengths, such as `"0px 64px"`, on another element.
+- `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. Every host refuses that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`.
+  - On iOS, use [`animation-timeline="view()"`](motion.md#follow-one-scroller-or-one-element) to follow the animated view through its nearest scroller. To animate a child as its card moves through the scroller, set `view-timeline="--card y"` on the card and `animation-timeline="--card"` on the child. To follow the scroller’s offset, give it a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
+  - To [follow a drag](motion.md#follow-a-drag) on the web, iOS, Android, macOS and Linux, put `-exact-drag-timeline="--grade x"` on an element that its own `gesture` moves along that axis. Then set `animation-timeline="--grade"` and an `animation-range` of two lengths, such as `"0px 64px"`, on another element.
 - `decoration` [colours a range](#decorations) of the text in a field on the web, Android, iOS and macOS.
 - `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a plain `textarea` or a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
@@ -416,7 +418,7 @@ Use `color` and `background-color` for the text and its background. On Android, 
 
 Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-through"` to add lines. Overlapping lines combine. A span with `"none"` adds no line and leaves the others in place. Omit `text-shadow` or set it to `"none"`.
 
-On the web, `font-style` and `font-weight` also change the letters of a range in a `textarea`, for example to set the comments of a source text in italics. Write a weight as its number.
+On the web and in standalone iOS, macOS and Android apps, `font-style` and `font-weight` change the letters of a range in a `textarea`, for example to set the comments of a source text in italics. Write a weight as its number.
 
 ```contract
 decoration comment color="#15803d" font-style="italic"
@@ -432,7 +434,9 @@ component App:
     textarea value=source input=typed aria-label="Source" font-family="monospace" decorations=TextDecorations(value=source, spans=[TextDecorationSpan(name="comment", start=start, end=end)])
 ```
 
-The text wraps with the letters it shows, and the caret follows them. The value stays a string, and its offsets, undo and copied text are those of the plain source. A browser without [`contenteditable="plaintext-only"`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/contenteditable) keeps the ordinary `textarea` and its one font. An `input` refuses both properties, and so do iOS, macOS and Android. Remove them there to keep the colours.
+The text wraps with the letters it shows, and the caret follows them. The value stays a string, and its offsets, undo and copied text are those of the plain source. A browser without [`contenteditable="plaintext-only"`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/contenteditable) keeps the ordinary `textarea` and its one font. An `input` refuses both properties. Remove them to keep the colours in a single-line field.
+
+For a bundled font, declare the italic and bold files in the same family as the field. Native text areas choose a matching face at the field's size. If the family lacks that face, the host uses the closest available face. The system may simulate bold or italic, or the letters may look unchanged.
 
 The paint leaves the text, the caret, undo and the clipboard unchanged. Until your handler returns new ranges, each range stays on its characters. A keyboard can temporarily hide the paint during composition. The web and Android keep it visible. On Android, a selection hides the backgrounds under it.
 
@@ -1165,11 +1169,17 @@ On iOS, macOS, Android and Linux, call `showPicker("docs")` from a button to ope
 
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. The compiler checks a literal list. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. When Android knows no MIME type for an extension, its picker offers every file, and choosing one that `accept` does not take is a failed import. Check the contents before importing.
 
-On the web and Linux, `accept` also takes an expression, such as `accept=kinds`. The host reads it each time the picker opens. A list that only joins literals, such as `accept=("." + "zip")`, counts as a literal on every host. It ignores an entry that it cannot read and names it in the development log. Prefer a literal where the list never changes, because the compiler then finds a mistake in it.
+On the web, Linux, iOS and macOS, `accept` also takes a string expression. For example, `accept=kinds` reads the current value of `kinds` each time the picker opens. The host ignores an entry it cannot read and names it in the development log. A list that only joins literals, such as `accept=("." + "zip")`, counts as a literal on every host.
 
-On the web and Linux, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it, also from the folders inside, in the order of their paths. The order is by code unit, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the name of the file and `relativePath` is its path from the chosen folder, such as `"photos/2026/a.jpg"`. For any other file `relativePath` is empty. `accept` filters the files, and the list is empty when none match. A folder can hold at most 10,000 matching files. With more, the `error` action receives `"too-many-files"` and the app gets none of them. A phone browser that cannot choose a folder lets the person choose files instead. On the web, your module's `pickFiles` [fills in `relativePath`](../../@main/web/DATA.md). On Linux, `accept` judges each file by its name, as in a browser. Links, names that are not UTF-8, and folders and files that the person may not read are left out. The log names all of these but the links. Choosing the root folder `/` fails with `"copy-failed"`. The copies in one window hold at most 512 MiB.
+On iOS and macOS a computed list links the document picker. If a branch written directly in `accept` returns the literal `image/*` or `video/*`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`, it also links the system photo picker for that choice. A literal list or a reference such as `accept=kinds` uses only the document picker, even when `kinds` evaluates to `"image/*"`.
 
-`exact check` refuses a computed `accept` and `webkitdirectory` on the other hosts. On Android, iOS and macOS, write a literal `accept` in each branch of an `if`, and use `multiple` in place of a folder. Windows has no file input.
+On the web, Linux, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
+
+The folder picker applies the `accept` list it opened with. No match gives an empty list. With more than 10,000 matches the `error` action receives `"too-many-files"` and the app gets none. On the web, your module's `pickFiles` [fills in `relativePath`](../../@main/web/DATA.md). A phone browser without folder support offers files instead.
+
+On Linux, iOS and macOS the host matches files by name and skips symbolic links and unreadable entries. Choosing the root folder `/` fails with `"copy-failed"`. Linux also skips names that are not UTF-8 and logs unreadable entries and names. The copies in one Linux window hold at most 512 MiB.
+
+Android requires a literal `accept`. Put an input with its own list in each branch of an `if` and use `multiple` to choose individual files. Windows has no file input.
 
 On macOS, a file input is a button with the title from `aria-label`, or "Choose File" without one. It opens the file panel as a sheet on its own window, so two windows can pick files at the same time. The app gets copies, which last until the window closes. The macOS view of an Origin app refuses the input.
 
@@ -1458,11 +1468,11 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All five. `placeholder` on the web, Android and Linux. `fadeDuration` on the web and Android. |
+| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All five. Linux swaps pictures without a fade. On iOS, macOS and Android, `placeholder` and `fadeDuration` need the default renderer. On Linux, `placeholder` does. |
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. On iOS and macOS, `poster` needs a standalone app. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
-| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web and Android draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
+| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. The web and Android draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`, and standalone iOS and macOS apps draw a still one. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL, on iOS with `sandbox=""` only. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
@@ -1719,7 +1729,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 | --- | --- | --- | --- |
 | `::placeholder` | `input`, `textarea` | `color` | All five |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
-| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Linux and Windows (colour only) |
+| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
@@ -1947,7 +1957,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. Web, iOS and macOS also take [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS and macOS need `pan` or a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`, or `pan(x)` with `pan(y)`. The record needs a matching `gesture`. |
-| `pinch`, `pinchrelease` | Any element | `scale: number`, `x: number`, `y: number` | | Web, Android, with a [`pinch(...)`](motion.md#pinch-a-grid-or-a-map) in the `gesture` |
+| `pinch`, `pinchrelease` | Any element | `scale: number`, `x: number`, `y: number` | | Web, Android, iOS, macOS, with a [`pinch(...)`](motion.md#pinch-a-grid-or-a-map) in the `gesture` |
 
 On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
 
@@ -2017,7 +2027,7 @@ These events end a drag that resizes or moves an element:
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
 
-On macOS the button can also stand in the menu of a list. Give the list `bind=selected contextPopover="actions"`, and write the button in a `column id="actions" role="menu" popover="auto"` outside the list. A context click on a selected row gives the action all the selected keys, and a click on another row gives it that key. With `-exact-menu="edit"` or `aria-keyshortcuts` on the button, the command acts on the selection of the focused list.
+On iOS and macOS the button can also stand in the [menu of a list](interactions.md#long-and-grouped-lists). Give the list `bind=selected contextPopover="actions"`, and write the button in a `column id="actions" role="menu" popover="auto"` outside the list. On iOS give the button `popovertarget="actions" popovertargetaction="hide"`. A long press on iOS or a context click on macOS captures all selected keys on a selected row and one key on any other row. On macOS, with `-exact-menu="edit"` or `aria-keyshortcuts` on the button, the command acts on the selection of the focused list.
 
 On macOS and standalone iOS without Canvas, put `dropAccept="files"` and a `drop` action on a view to receive regular files from Finder or Files. Use [a list of extensions and MIME types](interactions.md#drag-and-drop) to restrict the selection. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
 
@@ -2079,7 +2089,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. iOS, Linux and macOS on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS on a [Finder drop target](#drag-drop-and-reorder). |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux and macOS on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS on a [Finder drop target](#drag-drop-and-reorder). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
 | `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. |
@@ -2164,9 +2174,27 @@ component App
 | `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
 | `navigatesuccess` | When the document has loaded. |
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
-| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page goes there without waiting for the action, and `exact check` refuses `preventDefault()` in the action. |
+| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page follows the link without waiting for the action unless the Android reader below stops it. |
 
 Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On Windows and Linux, `exact check` refuses these events on a document of the app. All three platforms leave the other fields empty.
+
+To keep a message visible on Android, use a `data:text/html` source with `sandbox=""` and call `preventDefault()` before any branch in the `navigate=` action. Android reads that decision before showing the message. The action can then choose which links to open in the browser.
+
+```contract
+component App
+  action follow(e: FrameNavigation)
+    preventDefault()
+    if e.destination == "https://example.com/"
+      openURL(e.destination)
+  view
+    iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" height=200 navigate=follow
+```
+
+The reader reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a path relative to the reader’s private address has no public destination. The reader blocks those links, automatic refreshes, forms and embedded frames without a report.
+
+No external page loads in the frame, so there is no server redirect to report. A `navigate(id, url)` command fails with `NotSupportedError`. Use `openURL` to leave the app or change `src` to show another message.
+
+Android refuses a conditional veto or a veto on a web page or scripted frame. Windows and Linux refuse a veto. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 
@@ -2722,7 +2750,7 @@ one press opens one picker:
 | `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS |
 | `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if iOS accepted the handoff or `"failed"` otherwise. | Standalone iOS |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
-| `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | iOS with UIKit, macOS, standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
+| `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Standalone iOS and macOS (without a collection, `surfaces`, `worlds` or, on iOS, a Canvas drawer), standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
 | `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. macOS for files. Web for files with a module that picks them. |

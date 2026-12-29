@@ -140,6 +140,29 @@ shared folder changes. A link that leads out of the workspace is an error.
 Install the npm packages that the web provider imports in the module's own
 folder. A module with a provider in `rust/` cannot be a link.
 
+On iOS and macOS, the module can also link just a Swift library. For
+example, put `{"workspaces":["Apps/*"]}` in the root `package.json`.
+Give `Packages/TypingCore/Package.swift` a library product named
+`TypingCore`. From the workspace root, run
+
+```sh
+mkdir -p Apps/Editor/modules/kana/apple/SDK
+ln -s ../../../../../../Packages/TypingCore Apps/Editor/modules/kana/apple/SDK/TypingCore
+```
+
+Use `import TypingCore` in the provider. For iOS alone, use `ios/SDK`
+in place of `apple/SDK`. For macOS alone, use `macos/SDK`. The Simulator
+builder relinks the app on each build when a library is linked this way.
+In `Extensions/Keyboard/Package.swift`, use
+`.package(path: "../../Packages/TypingCore")` to build against the same
+files. The keyboard still builds separately.
+
+Keep the link, package folder and library product names identical.
+Exact tracks the files under the linked package, including resources.
+Changing either a source or a resource requires a new binary. A path
+dependency in a wrapper's manifest alone does not add files outside
+the wrapper to the receipt. Link the library directly.
+
 ## Install a device module
 
 Run `exact module install camera` from the app directory. Replace `camera`
@@ -159,6 +182,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`documents`](#edit-documents-in-place-on-android) | Android, iOS, macOS | `storage.documents` | None |
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
+| [`global-pointer`](#record-clicks-in-other-apps) | Standalone macOS | `device.global-pointer` | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
@@ -324,6 +348,149 @@ the selection. Both `selectionLength` and the limit of 32 on `prefix` count
 UTF-16 code units. The prefix ends where the selection starts and drops
 a split surrogate at either edge. Secure or unverifiable fields give no
 context. Avoid logging or saving the prefix.
+
+### Choose a menu command or dictate into another app
+
+On macOS, install and grant `desktop-accessibility` as above. Choose a
+different Control-Shift-function key for each stream. Keep the destination
+app in front. Opening a stream registers its key. Only a fresh press
+starts a read or authorizes a recording.
+
+This example proposes File → Export as PDF on Control-Shift-F9.
+Control-Shift-F10 replaces the selection with a sample transcript.
+Choose **Use shortcut** before returning to the editor to try
+Command+Shift+N instead.
+
+```contract
+use MenuReading, menuCommands, invokeMenuCommand from "local/desktop-accessibility"
+use DictationTarget, dictateHere, insertDictatedText, dispatchShortcut from "local/desktop-accessibility"
+
+component App:
+  resource menu = menuCommands(functionKey=9) as shape MenuReading else empty()
+  resource target = dictateHere(functionKey=10) as shape DictationTarget else empty()
+  state shortcut = false
+  mutation result as shape string
+  task offer when current(menu) && menu.commands.length > 0 key=(menu.commands.at(0)?.choice ?? ""):
+    change(exportPDF)
+  action exportPDF:
+    let matches = menu.commands.slice(0, 512).filter(item => item.path == "File → Export as PDF" && item.enabled)
+    if matches.length == 1:
+      send result = invokeMenuCommand(choice=(matches.at(0)?.choice ?? ""))
+  task complete when current(target) && target.recording != "" key=target.recording:
+    change(deliver)
+  action deliver:
+    if shortcut:
+      send result = dispatchShortcut(recording=target.recording, keys="Command+Shift+N")
+    else:
+      send result = insertDictatedText(recording=target.recording, text="Tea 🍵")
+  action toggle:
+    shortcut = !shortcut
+  view:
+    scroll width="100%" height="100%":
+      button (shortcut ? "Use text" : "Use shortcut") press=toggle
+      text target.reason
+      text menu.reason
+      text (result ?? "")
+      for command in menu.commands key=command.choice:
+        if command.enabled:
+          text command.path
+```
+
+**Menus.** Read `menu.commands` for the closed menu. Each row carries
+`path`, `enabled`, `shortcut` and a single-use `choice`. A shortcut can
+be empty or use a numeric glyph or virtual key when macOS supplies no
+character. Disabled ancestors disable their descendants. A partial read,
+more than eight path components or more than 512 accessibility nodes
+(including containers and separators) gives an empty list and a reason.
+
+The provider skips separators, empty menus and items with an empty title
+or a title containing the path separator ` → `. Read `menu.omitted` for
+the number skipped. A skipped submenu counts once, including its contents.
+
+Pass the matching choice to `invokeMenuCommand` while the same app is
+frontmost. Clicking a button in your own window can change the frontmost
+app. Use a voice selection or a task as above. The confirmation names
+the bundle and path. After **Allow Once**, the provider scans again and
+presses only a unique enabled match with the same shortcut. Every attempt
+consumes that reading, including cancellation. Escape, closing the panel
+or pressing the same hotkey again cancels either confirmation. If macOS
+cannot reserve Escape for the panel, the provider refuses the action.
+
+**Dictation.** Start recording when `dictateHere` supplies a nonempty
+`recording`. Keep that ID with the audio and pass it to
+`insertDictatedText` with the final transcript, even if recording took
+more than five seconds. The provider does not record audio. It sets the
+selected text directly and leaves the clipboard alone. The field must
+support selection replacement and focus notifications. Secure fields,
+leaving the editor even briefly, a new press on that key or stopping
+the stream invalidate the target. Start a new recording after a refusal.
+
+For a voice command, spend the same ID on `dispatchShortcut` instead.
+It requires its own confirmation of the bundle and keys. Use `Command+`
+or `Command+Shift+` followed by one uppercase A–Z letter. The current
+keyboard layout must map it to exactly one key. Success means the key
+events were posted to the editor. The editor decides how to handle them.
+
+All three actions return an empty string on success or a reason to show
+the user. A failed accessibility action can have an uncertain outcome.
+Check the destination before trying again.
+
+### Record clicks in other apps
+
+On macOS, run `exact module install global-pointer` and add
+`"device.global-pointer"` to `grants` in `app.json`. No system permission
+prompt is needed. This recorder counts one step per press, even when its
+window is hidden. Clicks in the recorder itself, including Stop, stay out.
+
+```contract
+use GlobalPointerEvent, presses, startListening, stopListening from "local/global-pointer"
+
+component App:
+  state recording = false
+  state steps = 0
+  mutation started as shape bool then listen
+  mutation stopped as shape bool
+  resource edge = presses() when recording as shape GlobalPointerEvent else empty()
+  action start:
+    send started = startListening()
+  action listen:
+    recording = started ?? false
+  task step when current(edge) && edge.kind == "down" key=`${edge.time}-${edge.button}`:
+    change(count)
+  action count:
+    steps = steps + 1
+  action stop:
+    recording = false
+    send stopped = stopListening()
+  view:
+    column:
+      button "Record" press=start testId="record" disabled=(recording || pending(started) || pending(stopped))
+      button "Stop" press=stop testId="stop" disabled=!recording
+      text `Steps: ${steps}`
+      if failed(edge):
+        text "Recording interrupted. Stop and try again."
+```
+
+The task key includes the button because two buttons can go down at
+the same time.
+
+Call `startListening()` from a button, menu item or shortcut. A timer
+cannot start recording. The monitor runs only while the session has a
+reader. Closing the last read ends the recording. Reopening it takes a
+fresh start. You can call `stopListening()` even without a press.
+
+Each `edge` has a `kind` of `"down"` or `"up"`. Read `screenX` and `screenY`
+in points from the top left of the primary display, as in
+`local/desktop-window`. The `button` is 0 for left, 1 for middle and 2
+for right. The flags are `shiftKey`, `ctrlKey`, `altKey` (Option) and
+`metaKey` (Command). The event's `time` is Unix milliseconds, on the
+same clock as `exactTime()`'s `epochAtZero` plus `performanceNow()`.
+
+The monitor cannot change or consume a click. It receives no movement,
+scrolls or keystrokes. Each reader can queue 64 events. If another
+arrives while the queue is full, the monitor stops serving that reader
+immediately. The reader gets its queued events in order and then fails.
+Check `failed(edge)` before saving a recording.
 
 ### Schedule short sounds
 
@@ -771,7 +938,7 @@ Make these edits in the same file.
 - In `WindowSession`, add this property.
 
 ```swift
-private lazy var audio = WindowAudio(active: { [frames] in !frames.ended }, receive: receiveAudio)
+private(set) lazy var audio = WindowAudio(active: { [frames] in !frames.ended }, receive: receiveAudio)
 ```
 
 - Before `try await stream.startCapture()`, attach the audio output.
@@ -785,6 +952,15 @@ guard audio.attach(to: stream, filter: filter) else { return stop("audio-unavail
 ```swift
 if code == .failedToStartAudioCapture { return "audio-unavailable" }
 ```
+
+If you write HEVC and audio to the same file, add
+`audio = capture.audio.delivery` to the capture list of
+`reader.onTermination`. Replace `finish(nil)` with
+`audio.async { finish(nil) }` and `finish(error)` with
+`audio.async { finish(error) }`. The encoder waits for `receive` to return.
+Queuing `finish` behind `receiveAudio` lets the last audio callback return
+before you close the file, even if the encoder fails. Return from both
+callbacks before waiting for `finish`.
 
 Watch the existing `windowCapture` stream for both outputs. They start
 and stop together. If the selected window has no app or the stream cannot
@@ -1679,7 +1855,9 @@ and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
 authorizing the group for each App ID, including for Developer ID distribution.
-For Mac apps without a profile, use your Team ID in place of `group` in
+If `host.macos.widgetBundle` shares a `group.` identifier, build with
+`--unsigned` and sign the widget and app externally with separate profiles.
+To share a group without a profile grant, use your Team ID in place of `group` in
 both strings, such as `ABC1234567.org.example.shared` and
 `group:ABC1234567.org.example.shared/`. Sign both apps with the same team.
 See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps).
@@ -2899,8 +3077,12 @@ and `FMWK` package type. Give the binary an install name such as
 `@rpath/Reader.framework/Reader`. A versioned macOS framework can use
 `@rpath/Reader.framework/Versions/A/Reader` with the normal relative
 aliases. Include each non-system framework dependency separately on
-the same platform. Keep nested executable code out of the bundle.
-The simulator and macOS builders sign the embedded code before the app.
+the same platform. Keep nested executable code out of iOS frameworks.
+On macOS a framework can include command-line tools, apps and XPC
+services. Use only relative aliases to matching entries under
+`Versions/Current`. Exact signs the helpers with their own entitlements
+before signing the framework and then the app.
+The iOS simulator builder also signs embedded frameworks before the app.
 A device build needs a provisioning profile and a signature before installation.
 
 A Swift package in `ios/SDK/<Product>/` or `macos/SDK/<Product>/` can supply
@@ -2925,15 +3107,103 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
-The product that [`host.ios.widgetBundle`](../contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+The product that [`host.ios.widgetBundle`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
+
+**Update a Mac app distributed outside the store**
+
+For a direct release, put Sparkle’s `Sparkle.xcframework` under
+`modules/updater/macos/SDK/Updates/`. Use the package above with `Updates`
+in place of `Maps` and `Sparkle` in place of `Tiles`. Set your package’s
+minimum system version, for example `platforms: [.macOS(.v13)]`. In
+`Sources/Updates/Updates.swift`, keep the controller alive and let the
+`present` call return before Sparkle opens a window.
+
+```swift
+import Foundation
+import Sparkle
+
+@MainActor public final class Updates {
+  public init() {}
+  private let controller = SPUStandardUpdaterController(
+    startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+  public var ready: Bool { controller.updater.canCheckForUpdates }
+  public func check() {
+    DispatchQueue.main.async { [controller] in
+      if controller.updater.canCheckForUpdates { controller.checkForUpdates(nil) }
+    }
+  }
+}
+```
+
+In `modules/updater/module.contract`, declare the value and the operation.
+
+```text
+module:
+  value canCheckForUpdates: bool
+  present checkForUpdates() -> bool
+```
+
+In `modules/updater/macos/Updater.swift`, report whether the request was
+scheduled. Sparkle handles the result.
+
+```swift
+import ExactAppModules
+import ExactModules
+import Updates
+
+final class UpdaterModule: ExactModule {
+  private let updates = Updates()
+  var canCheckForUpdates: Bool { updates.ready }
+
+  func checkForUpdates(context: CallContext, args: LocalUpdater_CheckForUpdatesArgs) async throws -> Bool {
+    guard canCheckForUpdates else { return false }
+    updates.check()
+    return true
+  }
+}
+```
+
+Use the value to enable the command below About in the app menu.
+
+```contract
+use canCheckForUpdates, checkForUpdates from "local/updater"
+component App:
+  resource ready = canCheckForUpdates() as shape bool
+  mutation requested as shape bool
+  action check:
+    send requested = checkForUpdates()
+  view:
+    button "Check for Updates…" -exact-menu="about" disabled=(!ready) press=check
+```
+
+Include the module, menu command and feed only in the direct build. Merge
+these settings into `app.json` with your feed URL and the public key from
+`generate_keys`. Set `SUEnableAutomaticChecks` explicitly so other checks
+do not wait for an answer to the first automatic-check prompt.
+
+```json
+{
+  "packages": ["local/updater"],
+  "host": {"macos": {"infoPlist": {
+    "SUFeedURL": "https://example.com/appcast.xml",
+    "SUPublicEDKey": "your public key",
+    "SUEnableAutomaticChecks": true
+  }}}
+}
+```
+
+Use `exact build macos --release --profile direct --sign-identity "<Developer ID Application identity>"`
+to sign each helper, the framework and the app with the hardened runtime.
+Add `--notary-profile "<keychain profile>"` to submit the app for notarization.
 
 An Android AAR can supply compiled classes, resources and native libraries.
 Approve the permissions it requests in `app.json` under `android.permissions`
 and [its native code](#approve-native-code-in-an-android-library) under
 `android.contributions`. The builder compiles resources with `aapt2`. Check
-resource names for conflicts across packages. Libraries can declare a
+resource names for conflicts across packages. Libraries can repeat a value, such
+as a string, if their declarations are the same. They can also declare a
 `declare-styleable` of the same name, and the app gets one with the attributes
 of all.
 Files in `res/raw` and its qualified variants can also have no extension or end in `.binarypb` or `.glsl`.
@@ -3328,7 +3598,7 @@ and the entry to add. Native code runs with every permission of the app.
 An app with native code from a library or a
 [Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
-[`host.android.abis`](../contract/reference/APP-JSON.md#identity-and-install),
+[`host.android.abis`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
 
 The builder skips a library's files for other processors, and `prefab/`,
@@ -4079,15 +4349,15 @@ type WordReply = { id: string, spelling: string, reading: string? }
 type LeftResult = { items: WordReply[] }
 ```
 
-Put the initializer alongside the provider. Swift checks each property
-access, so renaming `spelling` in the library breaks the build here.
+In the Swift provider, declare that the package row supplies the fields
+of the reply. List `WordReply.Fields` directly on the row or its extension.
+On iOS and macOS, Exact generates the protocol and initializer under
+the same `#if` conditions as the conformance. If your provider already
+declares a type named `Fields` in an extension of `WordReply`, Exact
+leaves that type and your initializer in place.
 
 ```swift
-extension WordReply {
-  init(_ row: Lexicon.WordSummary) {
-    self.init(id: row.id, spelling: row.spelling, reading: row.reading)
-  }
-}
+extension Lexicon.WordSummary: WordReply.Fields {}
 
 func page(_ rows: [Lexicon.WordSummary]) -> LeftResult {
   let items = rows.map(WordReply.init)
@@ -4095,10 +4365,39 @@ func page(_ rows: [Lexicon.WordSummary]) -> LeftResult {
 }
 ```
 
-This skips the intermediate JSON conversion. The generated encoder sends
-`null` for an absent reading and leaves private columns in the library.
-For an `Int64` ID declared as `id: int`, it rejects values outside
-±9,007,199,254,740,991.
+Swift checks every name and type, even if you add a nullable field to
+the reply. The initializer reads only the declared fields and skips the
+intermediate JSON conversion. Private columns stay in the library.
+The generated encoder sends `null` for a `nil` reading. For an `Int64` ID
+declared as `id: int`, the encoder rejects values outside ±9,007,199,254,740,991.
+
+If the row calls the spelling `headword`, supply the missing property in
+the same extension. For a nested record or enum, return the generated
+type. For example, suppose the reply also declares `detail: Detail`
+and `status: Status`, with these types.
+
+```text
+type Detail = { meaning: string }
+enum Status = "active" | "archived"
+```
+
+If the row stores a definition and an archive flag, use this extension
+instead. The computed properties must be public because the package row
+and the protocol are public.
+
+```swift
+extension Lexicon.WordSummary: WordReply.Fields {
+  public var spelling: String { headword }
+  public var detail: Detail { Detail(meaning: definition) }
+  public var status: Status { archived ? .archived : .active }
+}
+```
+
+You can still use the labeled initializer for a custom conversion.
+
+If the reply also has a string property named `Fields`, use a typed key
+path after opting in. Write `let key: KeyPath<WordReply, String> = \.Fields`
+so Swift resolves the property even when it sees the nested protocol.
 
 If a package schema adds an **omittable** `tag`, the same call to
 `LeftResult(items: items)` rebuilds with `tag` set to `nil`. The initializer
@@ -4368,7 +4667,7 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
-On iOS and macOS, a view can place Contract children. Declare one unnamed
+On iOS, macOS and Android, a view can place Contract children. Declare one unnamed
 `slot` in `modules/card/module.contract` and add `"local/card"` to `packages`
 in `app.json`.
 
@@ -4387,8 +4686,10 @@ glass-card title="Total" width="100%" height=220:
   button "Add one" press=add width="100%" height=44
 ```
 
-In the [card provider](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/apple/Card.swift),
-override `slotChange(_ assigned: [ExactSlotted])`. Exact calls it after the
+In the provider for [Apple](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/apple/Card.swift)
+or [Android](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/modules/card/android/Card.kt),
+override `slotChange(_ assigned: [ExactSlotted])` or
+`slotChange(assigned: List<ExactSlotted>)`. Exact calls it after the
 first props and when children enter, move or leave. Each keyed row keeps
 its `id` and its `view` across moves. Place each view once in the order
 received. Exact detaches a departing view even if the provider retains it.
@@ -4400,14 +4701,39 @@ add `child.view` as a subview. During layout, call
 `child.view.sizeThatFits(CGSize(width: available, height: 0))` and place
 the view at the returned size. The first fit uses the last known height.
 Exact lays out the child at the offered width and requests layout again
-if its size changes. Until the card places them, children stack at the
-card’s width, even while the provider is loading.
+if its size changes.
 
-The web, Android and Linux can use the same declaration with their own
-provider if the card has no children there. If it has children,
-`exact check` refuses it for those hosts. There, put the view and its
-children in a `column` instead. Windows refuses app-owned views with or
-without children.
+In [Compose](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/modules/card/android/SDK/src/main/kotlin/CardFace.kt),
+keep the assigned children in state and give each its own key:
+
+```kotlin
+for (child in children) key(child.id) {
+    AndroidView(factory = { child.view }, modifier = Modifier.fillMaxWidth())
+}
+```
+
+In a `ViewGroup`, add `child.view` with a width of `MATCH_PARENT` and a height
+of `WRAP_CONTENT`. Read `view` only where you add it, because a child whose view
+you never read stays in Exact’s column over the card. The first measure uses the
+last known height. Do not place the children in a container that recycles its
+rows, such as `LazyColumn`.
+
+Compose looks for a lifecycle owner in its window, and Exact’s activity has
+none. Install one as the card’s
+[`WindowOwner`](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/modules/card/android/SDK/src/main/kotlin/WindowOwner.kt)
+does before the view is attached. Compose code also needs its own compiler
+plugin, so keep it in the module’s [Gradle library](#lock-a-gradle-library).
+The app approves what the libraries of Compose declare, as this
+[manifest](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/android/AndroidManifest.xml) and
+[`app.json`](https://github.com/expo/exact/blob/main/android/hybrid/tests/fixtures/slots/app.json) do.
+
+Until the card places them, children stack at the card’s width, even while the
+provider is loading.
+
+The web and Linux can use the same declaration with their own provider if the
+card has no children there. If it has children, `exact check` refuses it for
+those hosts. There, put the view and its children in a `column` instead.
+Windows refuses app-owned views with or without children.
 
 For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
@@ -5675,6 +6001,32 @@ If two views compete, use `navigationScroll` to name a Contract scroller.
 That choice takes precedence. See
 [Duo Lab’s hosted page](https://github.com/expo/exact/blob/main/apps/duo-lab/modules/guide-list/ios/GuideList.swift).
 
+To go back through links before leaving a pushed page, set
+`navigationBack="back"` on the navigation root. Put one `hosted-page`
+directly under the pushed route, beside its `header`. In the iOS provider,
+make the instance conform to `ExactNavigationHistory` and add this property.
+
+```swift
+var navigationBack: ExactNavigationBack {
+  .init(webView, canGoBack: \.canGoBack) { $0.goBack() }
+}
+```
+
+Keep the same web view mounted. Leave `allowsBackForwardNavigationGestures`
+off so only one recognizer handles the leading edge. While WebKit has a
+previous page, Back and a completed edge swipe each go back one page.
+The arrow follows the drag. To cancel, drag a short way, pause and lift.
+Both histories stay intact. A drag from inside the page stays in the page. When
+`canGoBack` becomes false, the button and swipe return to the route.
+
+This works in a standalone iOS app with a native bar. A route or inspector
+guard takes precedence. Only visible, interactive widgets with nonempty
+bounds count. If two such widgets offer history, Back belongs to the route
+even if only one has a previous page. For a custom view, change the observed
+flag on the main actor. This hook does not add WebKit’s page preview or
+forward gesture, and does not apply to an `iframe` or to other hosts.
+See the [working widget and stack](../apple/tool/tests/native_views/hosted/).
+
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
 [navigation delegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate)
@@ -6043,11 +6395,32 @@ Authorize the same capability in the app's `grants`. A declaration and a
 platform prompt serve different purposes. The person using the device
 can still deny access.
 
-On iOS, macOS and Android, check, module inspection and build preflight
-refuse `requires notifications.push` in a selected app-owned module.
-Registration events for these modules are deferred to 1.0. For one
-registration result on iOS or Android, remove the requirement, keep the app grant and call
-`subscribePush()` from [`@exact/notifications`](PACKAGES.md#exactnotifications).
+To hear when APNs replaces a token while the app is running, add
+`requires notifications.push` under `module:` and `"notifications.push"` to
+`grants` in `app.json`. Implement this method on the module’s `ExactModule`
+subclass in `ios/`.
+
+```swift
+func pushRegistration(_ result: Result<Data, Error>) {
+  switch result {
+  case .success(let token): updateRegistration(token)
+  case .failure(let error): registrationFailed(error)
+  }
+}
+```
+
+Supply the two handlers in your module. Check which account is signed in
+before sending the new token to your server. The host calls the method on
+the main actor in each live session, in the order UIKit reports results.
+An error leaves the module listening. There is no replay when a session opens.
+
+The requirement selects the callback and the APNs entitlement in a
+standalone iOS build from source. It does not prompt or start registration.
+After opt-in, call `UIApplication.shared.registerForRemoteNotifications()`
+or use [`subscribePush()`](PACKAGES.md#register-for-push) for one result per
+call. For live registration, enable push on the app identifier and sign
+with a matching profile. Prebuilt hosts, other platforms and Rust providers
+cannot use this callback. Remove the requirement there.
 
 Local reminders need no push grant. In a standalone iOS, macOS or Android app
 without collections, use `scheduleLocal` with `notifications.deliver` to show a
@@ -6131,9 +6504,19 @@ in `app.json`. When the app links that provider, Exact requests the
 with the value `["Default"]`. Enable the capability for the app ID. When
 signing for an iOS device, use a provisioning profile that includes it.
 
-On macOS, Exact cannot embed the provisioning profile this provider
-needs. It refuses ad hoc signing, any `--sign-identity` and `exact dev macos`.
-Run `exact build macos --unsigned`, adding `--release` for a release.
+For a Mac release, use a Mac development profile and its signing identity.
+
+```sh
+exact build macos --release --profile direct --sign-identity "$IDENTITY" \
+  --provisioning-profile Probe.provisionprofile
+```
+
+Exact checks the profile against the app ID, team, certificate and restricted
+entitlements, then embeds it in `Contents/embedded.provisionprofile`.
+The profile must authorize `com.apple.developer.applesignin = ["Default"]`.
+The provider cannot run with ad hoc signing or `exact dev macos`.
+
+To sign externally, run `exact build macos --unsigned`, adding `--release` for a release.
 For example, the builder writes `Probe.entitlements.plist` beside
 `Probe.app`. It prints the plist path (`result.entitlements_path` with
 `--json`).
@@ -6207,10 +6590,10 @@ An app has one CloudKit container. The
 is `Production` in a distribution signature and `Development` in any other.
 Deploy the schema to production in the CloudKit Console before you ship.
 Turn on iCloud for the App ID, assign it the container and
-regenerate the provisioning profile. On iOS, signing refuses a profile that
-does not allow the service, the container and the environment. On macOS, run
-`exact build macos --unsigned` and sign externally with a matching embedded
-profile. Add `--release` for `Production`. The grant adds no push
+regenerate the provisioning profile. On iOS and macOS, signing checks that
+the profile allows the service, container and environment. For a direct Mac
+release, run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile Notes.provisionprofile`.
+For external signing, use `--unsigned`. The grant adds no push
 notifications. On other hosts, select
 a module without the grant, which can reach the container through
 [CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
@@ -6259,7 +6642,8 @@ on iCloud for the App ID, assign it the container and regenerate the
 provisioning profile. Signing refuses a profile that lacks a value, and names
 the container.
 
-On the Mac, inspect `entitlements` in `exact build macos --unsigned --plan --json`.
+For a direct Mac release, use the same signing options as for CloudKit.
+For external signing, inspect `entitlements` in `exact build macos --unsigned --plan --json`.
 Run the same command without `--plan` to write the app and the plist at
 `entitlements_path`. The plist requests `Development` by default and
 `Production` with `--release`. Have your signer verify that the profile allows

@@ -73,6 +73,7 @@ read_plan_features() {
         has_pinch:--has-pinch \
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
+        has_list_strip:--has-list-strip \
         has_live_options:--has-live-options \
         has_markdown:--has-markdown \
         has_markdown_field:--has-markdown-field \
@@ -80,6 +81,7 @@ read_plan_features() {
         has_media_seek:--has-media-seek \
         has_motion_results:--has-motion-results \
         has_motion_transaction:--has-motion-transaction \
+        has_native_slots:--has-native-slots \
         has_option_groups:--has-option-groups \
         has_option_lines:--has-option-lines \
         has_orientationlock:--has-orientationlock \

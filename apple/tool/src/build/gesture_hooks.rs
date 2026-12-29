@@ -15,7 +15,7 @@ typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);\n\
 void *exact_gesture_session_create(void);\n\
 void exact_gesture_set_still(void *, bool);\n\
 void exact_gesture_session_free(void *);\n\
-typedef struct { uint32_t primary; bool photo; bool pressOnly; bool handoff; double minimum; } ExactGestureRegistration;\n\
+typedef struct { uint32_t primary; bool photo; bool pinch; bool pressOnly; bool handoff; double minimum; } ExactGestureRegistration;\n\
 ExactGestureRegistration exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
 bool exact_gesture_retune(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t);\n\
 uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\
@@ -49,6 +49,30 @@ pub(in crate::build) fn needs_gesture_cues(plan: &exact_plan::Plan) -> bool {
 }
 
 impl super::SwiftHooks {
+    pub(in crate::build) fn scroll_policy(
+        &self,
+        plan: &exact_plan::Plan,
+        other: bool,
+        files: &mut Vec<std::path::PathBuf>,
+        swift: &mut String,
+    ) {
+        use super::SwiftFiles;
+        use exact_core_plan::BindingKey;
+        files.swift(self.transform, "transform/PanDirections");
+        let scroll = other
+            || self.gestures
+            || self.layout_pan.is_some()
+            || self.transform
+                && plan.bindings.iter().any(|b| {
+                    b.is_style(exact_schema::StyleId::TouchAction)
+                        && b.direct_text(plan)
+                            .and_then(exact_core_plan::presentation::open_pans)
+                            .is_some_and(|open| !matches!(open, 0 | 3 | 12 | 15))
+                });
+        files.swift(scroll, "swift/GestureScroll");
+        swift.when(self.transform && !scroll, "@inline(__always) func hasInnerScroll(_: UIView?, _: UIView?, _: UInt32) -> Bool { false }\n");
+    }
+
     pub(in crate::build) fn select_gestures(
         &mut self,
         plan: &exact_plan::Plan,
@@ -62,7 +86,7 @@ impl super::SwiftHooks {
         self.gesture_commits = shared_input || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();
         self.gesture_cues = shared_input || needs_gesture_cues(plan);
-        self.swipe_haptics = template || exact_core_plan::presentation::changes_swipe_cues(plan);
+        self.changes_swipes = template || exact_core_plan::presentation::changes_swipes(plan);
         self.percent_knees = template || exact_core_plan::presentation::percent_knees(plan);
         self.layout_pan = if shared_input {
             Some(LayoutPan {
@@ -94,6 +118,8 @@ pub fn is_gesture_commit(event: exact_plan::EventKind) -> bool {
             | EventKind::Longpress
             | EventKind::Dblclick
             | EventKind::Pancancel
+            | EventKind::Pinch
+            | EventKind::Pinchrelease
             | EventKind::Panrelease
             | EventKind::Reorderdrop
     )
@@ -140,7 +166,7 @@ pub(super) fn emit_host_hooks(out: &mut String, hooks: &super::SwiftHooks) {
   if let cue = HapticCue(gesture: kind) { HapticFeedback.forSession(view).play(cue, in: view) }
 }
 "#] else "@inline(__always) func playGestureHaptic(_: UInt32, in _: SessionView) {}\n";
-        hooks.swipe_haptics => ["let changesSwipeCues = true\n"] else "let changesSwipeCues = false\n";
+        hooks.changes_swipes => ["let changesSwipes = true\n"] else "let changesSwipes = false\n";
         hooks.tap_positions => [r#"@MainActor func tapPositions(_ owner: ExactGestureBridge, _ touch: UITouch) -> [UInt64] {
   var rows: [UInt64] = []
   owner.forEachBridge { bridge in

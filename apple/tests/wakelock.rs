@@ -12,6 +12,26 @@ const COORDINATOR: &str = include_str!("../wakelock/Wakelock.swift");
 const SCENE: &str = include_str!("../wakelock/SceneVisibility.swift");
 
 /// The UIKit names the coordinator reads, as plain types a macOS `swiftc` compiles.
+const SCENES: &str = r#"
+import Foundation
+typealias UIWindowScene = UIScene
+final class UIScreen: NSObject {
+  static let brightnessDidChangeNotification = Notification.Name("brightness")
+  var writes = 0
+  var brightness: CGFloat = 0.4 { didSet { writes += 1 } }
+}
+final class UIScene {
+  var screen = UIScreen()
+  static let willEnterForegroundNotification = Notification.Name("willEnterForeground")
+  static let didActivateNotification = Notification.Name("didActivate")
+  static let didEnterBackgroundNotification = Notification.Name("didEnterBackground")
+  static let didDisconnectNotification = Notification.Name("didDisconnect")
+  enum State { case foregroundActive, foregroundInactive, background, unattached }
+  var activationState: State = .foregroundActive
+}
+final class Window { var windowScene: UIScene? = UIScene() }
+"#;
+
 const UIKIT: &str = r#"
 import Foundation
 
@@ -24,15 +44,6 @@ import Foundation
     set { writes += 1; value = newValue }
   }
 }
-final class UIScene {
-  static let willEnterForegroundNotification = Notification.Name("willEnterForeground")
-  static let didActivateNotification = Notification.Name("didActivate")
-  static let didEnterBackgroundNotification = Notification.Name("didEnterBackground")
-  static let didDisconnectNotification = Notification.Name("didDisconnect")
-  enum State { case foregroundActive, foregroundInactive, background, unattached }
-  var activationState: State = .foregroundActive
-}
-final class Window { var windowScene: UIScene? = UIScene() }
 final class Modals { var presentedWindow: Window? }
 struct Snapshot {
   struct Header { var session: UInt64 = 3 }
@@ -362,6 +373,7 @@ fn the_coordinator_follows_attachment_and_a_presented_modal() {
                 ("WindowVisibility.swift", windows),
                 ("Wakelock.swift", &coordinator(source)),
                 ("SceneVisibility.swift", &coordinator(scene)),
+                ("Scenes.swift", SCENES),
                 ("Check.swift", UIKIT),
             ],
             &["-parse-as-library", "-D", "NAVIGATION"],
@@ -407,6 +419,126 @@ fn the_coordinator_follows_attachment_and_a_presented_modal() {
         let failed = check(COORDINATOR, scene, windows, tag);
         assert!(
             !failed.status.success() && String::from_utf8_lossy(&failed.stdout).contains(reason)
+        );
+    }
+}
+
+#[test]
+fn brightness_follows_visible_windows_and_respects_a_slider_change() {
+    let harness = r#"
+import Foundation
+@MainActor final class UIApplication: NSObject {
+  static let shared = UIApplication()
+  nonisolated static let willTerminateNotification = Notification.Name("end")
+}
+final class SessionView {
+  var window: Window? = Window()
+  var session: Double? = 1
+}
+func readBrightness(_ session: Double) -> Double { session }
+@main struct Check {
+  @MainActor static func main() {
+    func check(_ ok: Bool, _ reason: String) {
+      if !ok {
+        print(reason)
+        exit(1)
+      }
+    }
+    let a = SessionView()
+    let b = SessionView()
+    let scene = a.window!.windowScene!
+    let screen = scene.screen
+    b.window!.windowScene!.screen = screen
+    b.session = 0.75
+    syncBrightness(a)
+    syncBrightness(b)
+    syncBrightness(a)
+    NotificationCenter.default.post(name: UIScreen.brightnessDidChangeNotification, object: screen)
+    check(screen.brightness == 1 && screen.writes == 1, "brightest")
+    scene.activationState = .background
+    NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
+    check(screen.brightness == 0.75, "background")
+    closeBrightness(b)
+    check(screen.brightness == 0.4, "close")
+    screen.brightness = 0.3
+    scene.activationState = .foregroundActive
+    NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+    precondition(screen.brightness == 1)
+    a.session = -1
+    syncBrightness(a)
+    precondition(screen.brightness == 0.3)
+    a.session = 0
+    syncBrightness(a)
+    precondition(screen.brightness == 0)
+    screen.brightness = 0.6
+    syncBrightness(a)
+    closeBrightness(a)
+    check(screen.brightness == 0.6, "slider")
+    for notified in [false, true] {
+      screen.brightness = 0.6
+      a.session = 1
+      syncBrightness(a)
+      screen.brightness = 0.5
+      if notified {
+        NotificationCenter.default.post(name: UIScreen.brightnessDidChangeNotification, object: screen)
+      } else {
+        a.session = 0.75
+        syncBrightness(a)
+      }
+      screen.brightness = 1
+      closeBrightness(a)
+      check(screen.brightness == 1, notified ? "notification" : "override")
+    }
+    screen.brightness = 0.6
+    syncBrightness(b)
+    precondition(screen.brightness == 0.75)
+    NotificationCenter.default.post(name: UIApplication.willTerminateNotification, object: nil)
+    check(screen.brightness == 0.6, "termination")
+  }
+}
+"#;
+    let source =
+        include_str!("../wakelock/Brightness.swift").replace("import UIKit", "import Foundation");
+    let run = |tag: &str, brightness: &str| {
+        compile_and_run(
+            &format!("brightness-{tag}"),
+            &[
+                (
+                    "WindowVisibility.swift",
+                    include_str!("../wakelock/WindowVisibility.swift"),
+                ),
+                ("SceneVisibility.swift", &coordinator(SCENE)),
+                ("Brightness.swift", brightness),
+                ("Scenes.swift", SCENES),
+                ("Check.swift", harness),
+            ],
+            &["-parse-as-library"],
+        )
+    };
+    let pass = run("clean", &source);
+    assert!(pass.status.success(), "{pass:?}");
+    for (reason, from, to) in [
+        (
+            "brightest",
+            "max(levels[request.screen] ?? 0",
+            "min(levels[request.screen] ?? 1",
+        ),
+        ("background", "guard visible,", "guard true,"),
+        ("close", "?.windows.close(view)", "?.windows.sync(view)"),
+        ("termination", "requests.removeAll()", ""),
+        ("slider", "screen.brightness == hold.applied && ", ""),
+        ("override", "holds[screen]?.applied = nil", ""),
+        (
+            "notification",
+            "name: UIScreen.brightnessDidChangeNotification",
+            r#"name: Notification.Name("ignored")"#,
+        ),
+    ] {
+        assert!(source.contains(from), "{from}");
+        let failed = run(reason, &source.replace(from, to));
+        assert!(
+            !failed.status.success() && String::from_utf8_lossy(&failed.stdout).contains(reason),
+            "{failed:?}"
         );
     }
 }

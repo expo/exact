@@ -270,6 +270,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         if !cfg!(exact_transitions) && needs_transitions(|k| key == k) {
             emit("transitions.unlinked");
         }
+        if !cfg!(exact_out_of_flow) && out_of_flow_binding(&b) {
+            emit("layout.position.unlinked");
+        }
         // A product for one app draws what its build has admitted.
         #[cfg(not(exact_core_no_std))]
         if styled && native && crate::fixed_position(p, &b) {
@@ -493,6 +496,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                                 || chosen_transition
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
+                                || (links.carries_visibility() && visibility::declaration(&b))
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -1173,11 +1177,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 #[cfg(exact_text_fit)]
                 Some(StyleId::Fit) if apple || host == AdmissionHost::Gtk => {
                     let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
-                    !sites::shrinks_lines(p, node_id, &b, runs)
+                    !sites::shrinks_lines(&opt_outs.mounts, node_id, &b, runs)
                         && !(apple && sites::shrinks_title(p, node_id))
                 }
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
+                Some(StyleId::Fit) => !sites::shrinks_one_line(&opt_outs.mounts, node_id, &b, leaf),
                 _ => false,
             };
             if refused && rule.is_some() {
@@ -1395,6 +1399,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
+                && !links.carries_visibility()
                 && !hidden_content(node_id)
             {
                 mark(
@@ -1410,9 +1415,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     }
     a.count_str("nodes.arm", arm_nodes, true);
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-    if host == AdmissionHost::Gtk {
-        events::swipe_haptics(p, &mut a, &mut site);
-    }
+    events::swipe_haptics(p, host, &mut a, &mut site);
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }
@@ -1428,16 +1431,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         layout_parent,
         |key| a.count_str(key, 1, true),
     );
-    // The rank of a fixed box among the children of the box that holds it is always published.
-    #[cfg(not(exact_core_no_std))]
-    let missing_stacking = missing_stacking || fixed;
-    if missing_stacking {
-        a.count_str(style_selection::paint_order_key::<SELECT>(links), 1, true);
-    }
-    #[cfg(exact_fixed_boxes)]
-    if fixed && crate::fixed::in_window(p) {
-        a.count_str("list.window-fixed", 1, true);
-    }
+    #[cfg(exact_core_no_std)]
+    let fixed = false;
+    unlinked::paint_order::<SELECT>(p, links, missing_stacking, fixed, &mut a);
     style_selection::solver_gaps(
         |i| choices.get(i).copied().flatten().map(|c| c.mask),
         p,

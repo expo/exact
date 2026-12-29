@@ -340,7 +340,7 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     };
     hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
+        axis: resolve(plan).iter().any(|(_, row)| row.touch & 0x306 == 6),
         selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }
@@ -422,6 +422,7 @@ pub(super) struct SwiftHooks {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub popover_range: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -495,6 +496,7 @@ pub(super) struct SwiftHooks {
     pub image_data: bool,
     pub source_pictures: bool,
     pub image_cache_only: bool,
+    pub image_fade: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
@@ -504,6 +506,7 @@ pub(super) struct SwiftHooks {
     pub playback: crate::admit::Playback,
     pub native_views: bool,
     pub native_controllers: bool,
+    pub widget_back: bool,
     pub hatches: bool,
     pub app_modules: bool,
     pub background_calls: bool,
@@ -530,6 +533,8 @@ pub(super) struct SwiftHooks {
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
+    pub file_folders: bool,
+    pub file_photos: bool,
     pub picked_files: bool,
     pub file_cancel: bool,
     pub file_error: bool,
@@ -562,6 +567,7 @@ pub(super) struct SwiftHooks {
     pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
@@ -618,6 +624,7 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub surface_colours: bool,
     pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
@@ -648,6 +655,8 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub app_code: bool,
+    pub app_code_loaded: bool,
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
@@ -665,10 +674,11 @@ pub(super) struct SwiftHooks {
     pub gesture_commits: bool,
     pub tap_positions: bool,
     pub percent_knees: bool,
-    pub swipe_haptics: bool,
+    pub changes_swipes: bool,
     pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub state_only_scene: bool,
     pub handoff: bool,
     pub restoration_lookup: bool,
     pub back_history: bool,
@@ -770,6 +780,24 @@ pub(super) fn launch_hooks(
 }
 
 impl SwiftHooks {
+    /// The hooks of a host that has no plan of its own. A resident host opens every app, so it
+    /// keeps each feature that an app can turn on.
+    pub(super) fn without_a_plan(typography: bool, native_hints: bool, resident: bool) -> Self {
+        Self {
+            typography,
+            native_hints,
+            document_head: resident,
+            colour_scopes: resident,
+            alerts: resident,
+            visual_effects: resident,
+            snap: resident,
+            scrolls_left: resident,
+            hrefs: resident,
+            viewport: resident,
+            ..Self::default()
+        }
+    }
+
     fn acceptance_suites(&self) -> impl Iterator<Item = &'static str> {
         macro_rules! suites {
             ($($flag:ident, $name:literal, $class:literal;)+) => {

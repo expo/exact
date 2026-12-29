@@ -134,10 +134,6 @@ enum FoldHost {
   return 0
 }
 
-extension UITextField {
-  var textInputText: String { text ?? "" }
-}
-
 @MainActor func nativeViewsShown(_ host: SessionView) {
   if let sketch = host.sketch { host.paused = searchCovers(host, sketch) }
 }
@@ -350,8 +346,8 @@ func checkSearchPlacement() {
   window.rootViewController = host.navigation[1]
   window.isHidden = false
   let item = source.navigationItem
-  func request(stacked: Bool) {
-    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0)
+  func request(stacked: Bool, keepBar: Bool = false) {
+    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0) | (keepBar ? 1 << 27 : 0)
     var touched = Set<UInt32>()
     var gates = Set<UInt32>()
     var geometry = [UInt32]()
@@ -374,19 +370,23 @@ func checkSearchPlacement() {
     precondition(host.views[12] === editor, "the search lost its editor on the way")
     precondition(editor.accessibilityLabel == scene.name(12) && editor.text == "query")
   }
-  request(stacked: false)
+  request(stacked: false, keepBar: true)
   let search = item.searchController!
+  precondition(!search.hidesNavigationBarDuringPresentation, "search ignored the visible bar")
   search.searchBar.searchTextField.text = "query"
   for stacked in [false, true, false] {
     request(stacked: stacked)
+    precondition(search.hidesNavigationBarDuringPresentation, "search kept the previous setting")
     settle(stacked: stacked, "the search kept its old place")
   }
   _ = open(search)
-  request(stacked: true)
+  request(stacked: true, keepBar: true)
   precondition(item.preferredSearchBarPlacement == .automatic, "an open search moved")
+  precondition(search.hidesNavigationBarDuringPresentation, "an open search changed its bar")
   search.isActive = false
   search.delegate?.didDismissSearchController?(search)
   settle(stacked: true, "a closed search kept its old place")
+  precondition(!search.hidesNavigationBarDuringPresentation, "dismissal lost the bar request")
   precondition(item.searchController === search)
 }
 

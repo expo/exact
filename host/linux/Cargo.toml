@@ -1,6 +1,8 @@
 # The Win32 trial shares the CPU display. Only Linux links Wayland (LLPs 1197, 1231).
 [package]
 name = "exact-linux"
+# Add new suites to tests/all.rs. Keep desktop and feature-gated suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -139,6 +141,9 @@ app-surfaces = []
 # The uniform renderer draws the page (LLP 1172.023.007 D18). The build sets `--cfg exact_tier2_text` and
 # the switches of the scene that it reads.
 uniform = ["desktop", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
+# A window that paints its controls itself has its page's boxes, texts and pictures drawn elsewhere
+# (LLP 1172.023.007 D19).
+drawn-elsewhere = ["artwork", "drawn-tiles", "pointing", "text-links"]
 headless = ["bitmap-wrap", "dep:contract", "dep:exact-painted"]
 # Scroll bars, hover, cursors and sideways travel for a window that paints itself (LLP 1271.005).
 pointing = []
@@ -570,3 +575,11 @@ name = "exact-linux-updates"
 test = false
 path = "src/updates_main.rs"
 required-features = ["signed-live", "signed-network"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "desktop"
+path = "tests/desktop.rs"

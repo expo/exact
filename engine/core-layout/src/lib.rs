@@ -34,6 +34,7 @@ mod captions;
 mod convert;
 mod drivers;
 mod inline;
+mod job;
 mod leaf;
 pub mod math;
 mod modal;
@@ -52,12 +53,15 @@ pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
     driver_block_with_inline,
 };
+use job::DriverJob;
 #[cfg(test)]
 use leaf::CoreLeaf;
 use leaf::{auto_ratio, field_padding};
 pub use leaf::{with_text_fit, with_typography};
 pub use math::{with_lines, with_math, MathResolver};
-use modal::{refused, viewport_style};
+use modal::refused;
+#[cfg(exact_native_slots)]
+use modal::viewport_style;
 use state::{FlushMarks, PublishedDelta, RootMeta};
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
@@ -126,18 +130,6 @@ const _: () = assert!(core::mem::size_of::<NodeMeta>() <= 176);
 /// A slot's box, optional root viewport and shared style.
 type NewBox = (NodeKey, Option<NodeKey>, Rc<ComputedStyle>);
 
-struct DriverJob(Option<LayoutSession>);
-impl core::ops::Deref for DriverJob {
-    type Target = LayoutSession;
-    fn deref(&self) -> &Self::Target {
-        self.0.as_ref().expect("open layout session")
-    }
-}
-impl core::ops::DerefMut for DriverJob {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.0.as_mut().expect("open layout session")
-    }
-}
 pub struct CoreLayoutDriver {
     job: DriverJob,
     key_to_slot: Pages<SlotId>,
@@ -158,6 +150,9 @@ pub struct CoreLayoutDriver {
     /// Recheck these boxes even without a solver receipt. A new leaf can move
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
+    /// Whether a box has begun or ceased to be fixed or to contain fixed boxes. It can stay where
+    /// it is in the layout and still be published elsewhere (`moved_right`).
+    refixed: bool,
     /// The list of roots a flush lays out, empty between flushes.
     root_specs: Vec<(NodeKey, ConstraintSpace, Solver)>,
     undo: UndoLog,
@@ -505,6 +500,7 @@ impl CoreLayoutDriver {
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
+            refixed: false,
             root_specs: Vec::new(),
             undo: UndoLog::default(),
             text_edit: None,
@@ -618,16 +614,6 @@ impl CoreLayoutDriver {
         }
     }
 
-    pub(crate) fn viewport_box_style(&mut self, space: Constraints) -> Rc<BoxStyle> {
-        if space == Constraints::default() {
-            self.default_viewport
-                .get_or_insert_with(|| Rc::new(viewport_style(space)))
-                .clone()
-        } else {
-            Rc::new(viewport_style(space))
-        }
-    }
-
     fn solve_uncached(
         &mut self,
         id: SlotId,
@@ -655,7 +641,7 @@ impl CoreLayoutDriver {
             || style.reads_controller_margins()
             || style.reads_list_margins()
             || is_math
-            || self.asides.iter().any(|held| held.id == id))
+            || exact_layout::OUT_OF_FLOW && self.asides.iter().any(|held| held.id == id))
         {
             return Ok(None);
         }
@@ -679,7 +665,9 @@ impl CoreLayoutDriver {
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }
-        self.stand_aside(id, &mut solved);
+        if exact_layout::OUT_OF_FLOW {
+            self.stand_aside(id, &mut solved);
+        }
         solved.overflow = Overflow::computed_pair(solved.overflow);
         Ok(Some(solved))
     }
@@ -813,6 +801,7 @@ impl LayoutDriver for CoreLayoutDriver {
         self.job.begin_txn();
         self.txn_active = true;
         self.releafed.clear();
+        self.refixed = false;
         debug_assert!(self.undo.is_empty());
         debug_assert!(self.meta_saved.is_empty());
         debug_assert!(self.text_saved.is_empty());
@@ -840,6 +829,9 @@ impl LayoutDriver for CoreLayoutDriver {
         root_space: Option<Constraints>,
     ) -> Result<bool, CoreFault> {
         unmounted!(self, "mount");
+        if !cfg!(exact_grid_solver) && kind.is_table_part() {
+            return Err(CoreFault::InvalidPlan);
+        }
         #[cfg(debug_assertions)]
         if let Some(edit) = &self.text_edit {
             let held = edit.mount.as_ref().unwrap();
@@ -849,23 +841,20 @@ impl LayoutDriver for CoreLayoutDriver {
                 "pending mount arguments changed"
             );
         }
+        let parent_meta = parent.and_then(|p| self.nodes.find(&slot_key(p)));
         let slotted = cfg!(exact_native_slots)
             && !kind.is_top_layer()
-            && parent
-                .and_then(|p| self.nodes.find(&slot_key(p)))
-                .is_some_and(|p| p.kind == LayoutKind::NativeView);
+            && parent_meta.is_some_and(|p| p.kind == LayoutKind::NativeView);
         let is_caption = kind == LayoutKind::Metadata
-            || parent
-                .and_then(|p| self.nodes.find(&slot_key(p)))
-                .is_some_and(|p| {
-                    captions_children(p.kind)
-                        || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
-                            && matches!(
-                                kind,
-                                LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::Image
-                            ))
-                        || p.is_caption
-                });
+            || parent_meta.is_some_and(|p| {
+                captions_children(p.kind)
+                    || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
+                        && matches!(
+                            kind,
+                            LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::Image
+                        ))
+                    || p.is_caption
+            });
         let grid = !is_caption && self.keeps_line_lengths(kind, style);
         let core::task::Poll::Ready(text) =
             TextEdit::poll(&mut self.text_edit, "mount", id, text, None, grid)?
@@ -890,7 +879,7 @@ impl LayoutDriver for CoreLayoutDriver {
             (None, None, Rc::new(style.clone()), root_space)
         } else {
             let parent_key = parent
-                .map(|p| self.key_of(p).ok_or(CoreFault::StaleSlot))
+                .map(|_| parent_meta.and_then(|p| p.key).ok_or(CoreFault::StaleSlot))
                 .transpose()?;
             let meta_space = match parent {
                 Some(p) if kind.is_top_layer() => {
@@ -1023,7 +1012,7 @@ impl LayoutDriver for CoreLayoutDriver {
             }
             return Ok(());
         }
-        if self.table_place_before(id, parent, before) {
+        if cfg!(exact_grid_solver) && self.table_place_before(id, parent, before) {
             return Ok(());
         }
         let parent_key = self.key_of(parent).ok_or(CoreFault::StaleSlot)?;
@@ -1096,6 +1085,7 @@ impl LayoutDriver for CoreLayoutDriver {
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let kind = meta.kind;
         let was_baseline = meta.style.align == exact_core::style_ir::Align::Baseline;
+        let turned = meta.style.scrolls_left() != style.scrolls_left();
         let switched = self.is_tier2_text(kind, &meta.style) != self.is_tier2_text(kind, style);
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
@@ -1128,8 +1118,11 @@ impl LayoutDriver for CoreLayoutDriver {
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
         let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
-        let renested = redisplayed || contained(&old) != contained(&box_style);
+        let refixed = contained(&old) != contained(&box_style);
+        self.refixed |= refixed;
+        let renested = redisplayed || refixed;
         self.set_solver_style(key, box_style);
+        self.releafed.extend(turned.then_some(id));
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
         }
@@ -1143,9 +1136,11 @@ impl LayoutDriver for CoreLayoutDriver {
         if kind == LayoutKind::Button {
             self.mark_button_dirty(id);
         }
-        self.table_on_style(id, kind);
-        if renested {
-            self.mark_nested_tables();
+        if cfg!(exact_grid_solver) {
+            self.table_on_style(id, kind);
+            if renested {
+                self.mark_nested_tables();
+            }
         }
         Ok(Some(shared))
     }
@@ -1164,7 +1159,9 @@ impl LayoutDriver for CoreLayoutDriver {
         self.nodes.find_mut(&slot_key(id)).unwrap().style = to.clone();
         system_spacing! { self.mark_spacing(id); }
         self.set_solver_style(key, Rc::new(solved));
-        self.table_on_style(id, LayoutKind::Container);
+        if cfg!(exact_grid_solver) {
+            self.table_on_style(id, LayoutKind::Container);
+        }
         Ok(true)
     }
 
@@ -1221,6 +1218,9 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault> {
         unmounted!(self, "set_kind");
+        if !cfg!(exact_grid_solver) && kind.is_table_part() {
+            return Err(CoreFault::InvalidPlan);
+        }
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
             return Ok(());
         };
@@ -1256,7 +1256,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
         meta.leaf_stale = false;
         self.releafed.push(id);
-        self.table_on_kind(id, old_kind, kind);
+        if cfg!(exact_grid_solver) {
+            self.table_on_kind(id, old_kind, kind);
+        }
         system_spacing! { self.mark_spacing(id); }
         Ok(())
     }
@@ -1327,6 +1329,9 @@ impl LayoutDriver for CoreLayoutDriver {
         span: Option<u32>,
     ) -> Result<(), CoreFault> {
         unmounted!(self, "set_table_span");
+        if !cfg!(exact_grid_solver) {
+            return Err(CoreFault::InvalidPlan);
+        }
         self.table_set_span(id, row, span);
         Ok(())
     }

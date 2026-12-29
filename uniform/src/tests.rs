@@ -128,7 +128,7 @@ pub(crate) fn written(text: &str, style: &FontStyle) -> Drawing {
     };
     Drawing {
         text: Some(text.into()),
-        glyphs: Some(Box::new(ExglDocument {
+        glyphs: Some(Arc::new(ExglDocument {
             source_text: text.into(),
             lines: vec![ExglLine {
                 runs: vec![run],
@@ -141,7 +141,7 @@ pub(crate) fn written(text: &str, style: &FontStyle) -> Drawing {
 }
 
 pub(crate) fn run(drawing: &mut Drawing) -> &mut ExglRun {
-    &mut drawing.glyphs.as_mut().unwrap().lines[0].runs[0]
+    &mut Arc::make_mut(drawing.glyphs.as_mut().unwrap()).lines[0].runs[0]
 }
 
 fn glyphs(drawing: Drawing, scheme: Scheme, scale: f32) -> Vec<Glyph> {
@@ -431,6 +431,7 @@ fn page(items: Vec<Item>) -> Page {
         fades,
         apart: vec![],
         lacks: vec![],
+        changes: vec![],
     }
 }
 
@@ -935,7 +936,7 @@ fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
 }
 
 /// A translucent node in the page's own group.
-fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
+pub(crate) fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
     Some(Arc::new(Faded {
         node,
         opacity,
@@ -988,12 +989,16 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         })
     };
     let (page, refused) = lower_rest(
-        vec![boxed(filled()), control, shadow, dashed],
+        &[boxed(filled()), control, shadow, dashed],
         &[],
         &Pictures::default(),
         &Vectors::default(),
-        Scheme::Light,
-        1.,
+        Manner {
+            scheme: Scheme::Light,
+            scale: 1.,
+            by: [0.; 2],
+            looks: &[],
+        },
     );
     assert_eq!((page.items.len(), page.fades.len()), (2, 0));
     assert!(matches!(&refused[..], [why] if why.starts_with("node 10:")));

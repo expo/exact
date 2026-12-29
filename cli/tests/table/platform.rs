@@ -382,20 +382,6 @@ fn a_check_says_where_a_shared_element_does_not_move() {
         };
         assert_eq!(found, expected, "{host}: {:?}", out.findings);
         if host != "android" {
-            let label = source.replace(
-                "box shared",
-                r#"text "Find" -exact-layout-transition="300ms ease" shared"#,
-            );
-            let checked = run_app(&format!("exact check {host}"), &label);
-            assert_eq!(checked.exit_code, 0);
-            assert!(checked.findings.is_empty(), "{:?}", checked.findings);
-            for timing in ["none", "0s"] {
-                let still = label.replace("300ms ease", timing);
-                let out = run_app(&format!("exact check {host}"), &still);
-                assert_eq!(out.exit_code, 0);
-                assert_eq!(out.findings.len(), 1, "{host} {timing}: {:?}", out.findings);
-                assert_eq!(out.findings[0].id, "check.warning");
-            }
             for (element, instead) in [
                 (
                     "text \"Find\"",
@@ -403,9 +389,23 @@ fn a_check_says_where_a_shared_element_does_not_move() {
                 ),
                 (
                     "image \"https://example.com/p.png\" aria-label=\"Photo\" width=100",
-                    "keep one `image` mounted with `-exact-layout-transition`",
+                    "give both images the same name and an `-exact-layout-transition`",
                 ),
             ] {
+                let moving = source.replace(
+                    "box shared",
+                    &format!(r#"{element} -exact-layout-transition="300ms ease" shared"#),
+                );
+                let checked = run_app(&format!("exact check {host}"), &moving);
+                assert_eq!(checked.exit_code, 0);
+                assert!(checked.findings.is_empty(), "{:?}", checked.findings);
+                for timing in ["none", "0s"] {
+                    let still = moving.replace("300ms ease", timing);
+                    let out = run_app(&format!("exact check {host}"), &still);
+                    assert_eq!(out.exit_code, 0);
+                    assert_eq!(out.findings.len(), 1, "{host} {timing}: {:?}", out.findings);
+                    assert_eq!(out.findings[0].id, "check.warning");
+                }
                 let source = source.replace("box shared", &format!("{element} shared"));
                 let told = run_app(&format!("exact check {host}"), &source).findings;
                 assert!(format!("{told:?}").contains(instead), "{told:?}");
@@ -1381,6 +1381,37 @@ component Notes:
             "{host} {:?}",
             out.findings
         );
+    }
+}
+
+#[test]
+fn hides_navigation_bar_is_a_boolean_on_a_header_search_on_every_host() {
+    let view = r#"component App:
+  state hide = false
+  view:
+    column:
+      header:
+        input type="search" aria-label="Find" hidesNavigationBar=hide
+"#;
+    for invalid in [
+        view.replace("header:", "row:"),
+        view.replace("        input", "        row:\n          input"),
+        view.replace("\"search\"", "\"text\""),
+        view.replace("=hide", "=1"),
+    ] {
+        let out = run_app("exact check ios", &invalid);
+        assert_ne!(out.exit_code, 0);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("hidesNavigationBar")),
+            "{:?}",
+            out.findings
+        );
+    }
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let out = run_app(&format!("exact check {host}"), view);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 

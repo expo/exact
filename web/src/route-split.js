@@ -290,9 +290,15 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
 }
 /*split-field{*/function routeSplitKeepsField(field){
   if(nav.stack.length<=published.stack.length||!published.stack.every((v,i)=>v===nav.stack[i]))return false;
-  let row={children:prepared};
+  /*field-ranges{*/function findRow(rows,key){
+    if(rows)for(const child of rows){
+      const match=child.group?findRow(child.children,key):child.key===key?child:null;
+      if(match)return match;
+    }
+  }
+  /*}else{*//*}field-ranges*/let row={children:prepared};
   for(const key of routePath(field)){
-    row=row.children?.find(child=>child.key===key);
+    row=/*field-ranges{*/findRow(row.children,key)/*}else{*/row.children?.find(child=>child.key===key)/*}field-ranges*/;
     if(!row||row.attrs&&(row.attrs.disabled!=null||routeSplitExcluded(row.attrs)))return false;
   }
   if(row.attrs?.autofocus==null||row.attrs.readonly!=null)return false;
@@ -366,7 +372,7 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
       delete node.dataset.routeList;
       delete node.dataset.routeMin;
     }
-    const folded=list&&fold&&cols.at(-1)>=2&&c===0;
+    const folded=list&&fold&&cols.at(-1)+widths.has(cols.length-1)>=2&&c===0;
     if(folded)node.dataset.routeSplitFoldHide='';
     else delete node.dataset.routeSplitFoldHide;
     /*split-resize{*/if(isTop&&!list&&offset&&!fold)node.dataset.routeSplitDetail=String(detailMin);

@@ -88,7 +88,7 @@ test('update may ask where a place is through a camera it names', () => {
 
 test('dev serves a game that makes a path beside its export, and names the line of one that fails', async () => {
   const served = async parts => {
-    const [dir] = write(parts), child = Bun.spawn(['bun', join(import.meta.dir, '../tool.mjs'), 'dev', '0', '--dir', dir], { stdout: 'pipe' });
+    const [dir] = write(parts), child = Bun.spawn([process.execPath, join(import.meta.dir, '../tool.mjs'), 'dev', '0', '--dir', dir], { stdout: 'pipe' });
     try {
       const { value } = await child.stdout.getReader().read();
       return await (await fetch(/http\S+/.exec(new TextDecoder().decode(value))[0])).text();
@@ -232,7 +232,7 @@ test('the kit of a made game builds the page of one with a shake', async () => {
   const stage = join(dir, 'stage'); mkdirSync(stage);
   for (const name of STAGE) writeFileSync(join(stage, name), '');
   await kit(join(dir, '.engine'), stage);
-  const run = Bun.spawnSync(['bun', join(dir, '.engine/tool.mjs'), 'check', '--dir', dir]);
+  const run = Bun.spawnSync([process.execPath, join(dir, '.engine/tool.mjs'), 'check', '--dir', dir]);
   expect(`${run.stdout}${run.stderr}`).toContain('dist/index.html');
   expect(readFileSync(join(dir, 'dist/index.html'), 'utf8')).toContain('devicemotion');
 }, 60_000);

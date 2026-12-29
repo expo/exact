@@ -276,6 +276,7 @@ final class SessionView: SessionViewBase {
       return event
     }
     // The menu bar would hear a chord before the window of a sheet does.
+    if event.type == .keyDown && macEditorFind(self, event) { return nil }
     if dispatchAppChord(self, event) { return nil }
     // Only AppKit-supplied windows lack our sendEvent override.
     if owner !== routeSheets.front, owner === macInputWindow(self),
@@ -312,7 +313,7 @@ final class SessionView: SessionViewBase {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     editorIdle.activity()
     flushPendingFocusOut()
-    if dispatchAppMenuKeyEquivalent(self, event) { return true }
+    if macEditorFind(self, event) || dispatchAppMenuKeyEquivalent(self, event) { return true }
     // Standard macOS Back shortcut `⌘[` when router is active.
     if macosHasRouter,
       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -941,7 +942,12 @@ final class SessionView: SessionViewBase {
     }
     if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
       // Ending the app as usual saves its state first. AppKit then exits with 0.
-      if !missed.isEmpty { atexit { _exit(1) } }
+      if !missed.isEmpty {
+        atexit {
+          fflush(nil)
+          _exit(1)
+        }
+      }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
         // Dismiss any active foreground modal sheet before terminating so NSApp.terminate cannot stall.
         if let win = self.window { for sheet in win.sheets { win.endSheet(sheet) } }
@@ -1068,6 +1074,11 @@ final class SessionView: SessionViewBase {
     return anyWorldFound && allWorldsCaptured && macWorldSnapshotSupported()
   }
 
+  /// AppKit can leave the key window empty while the person works in another app.
+  var commandWindow: ExactWindow? {
+    (NSApp.keyWindow ?? NSApp.mainWindow ?? window) as? ExactWindow
+  }
+
   /// The mounted element with this testId. The page of another tab and the page under the top one
   /// stay mounted, so the element that is easiest to reach comes first.
   func nodeByTestId(_ tid: String) -> UInt32? {
@@ -1081,7 +1092,7 @@ final class SessionView: SessionViewBase {
 
   /// 0 for an element in the open, 1 behind an open dialog or in a closed one, and 2 in another
   /// tab, under another page or not displayed.
-  private func reach(_ id: UInt32) -> Int {
+  func reach(_ id: UInt32) -> Int {
     guard let snapshot, let node = snapshot.node(id) else { return 2 }
     var reach = snapshot.inert(id) ? 1 : 0
     var at = Int64(id)

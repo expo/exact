@@ -13,6 +13,7 @@ const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) control_size: Option<Box<Attr>>,
     pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
     pub(super) tag: &'n str,
@@ -357,6 +358,9 @@ impl Lowerer<'_> {
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
+        let mut class_len = class_len;
+        let control_size =
+            self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
@@ -1237,6 +1241,7 @@ impl Lowerer<'_> {
         }
         crate::attrs::check_owner_clearance(expanded)?;
         crate::attrs::check_layout_pan(expanded)?;
+        crate::attrs::check_gesture_offset(expanded)?;
         self.check_gesture_handlers(expanded, span, &handlers);
         // @ref LLP 1069.001 D8 — rows a control derives.
         if control.is_some() && controls::derived_rows(&mut bindings) {
@@ -1298,7 +1303,14 @@ impl Lowerer<'_> {
             );
         }
         if t.node_type.is_text_leaf() {
-            text_children::check(tag, positional, expanded, vertical, children)?;
+            text_children::check(
+                tag,
+                positional,
+                expanded,
+                vertical,
+                children,
+                &self.components,
+            )?;
         }
         self.record_text_style(tag, native_font, expanded, *span, *instance);
         // Before the node is made: a refusal leaves no node behind.
@@ -1435,6 +1447,7 @@ impl Lowerer<'_> {
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
+            control_size,
             group,
             children,
             tag,

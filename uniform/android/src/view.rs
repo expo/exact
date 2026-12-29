@@ -10,11 +10,13 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
 use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Scheme, Stand, Stood, Vectors, Whole, Workers, again, lower_rest,
+    Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
+    QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
+    lower_rest,
 };
 use exact_vector::shapes;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     ffi::{CString, c_char, c_int},
     path::PathBuf,
@@ -113,6 +115,7 @@ pub struct View {
     scene: Snapshot,
     vectors: Vectors,
     pictures: Pictures,
+    texts: Texts,
     workers: Workers<Kept>,
     /// The sources of the pictures that the host can give again, by their numbers.
     given: QuickMap<u32, String>,
@@ -159,6 +162,7 @@ impl View {
             scene: Snapshot::default(),
             vectors: Vectors::default(),
             pictures: Pictures::default(),
+            texts: Texts::default(),
             workers: Workers::start(|| ()),
             given: QuickMap::default(),
             faces: vec![],
@@ -831,8 +835,9 @@ impl View {
             let part = Part {
                 top: (node != PAGE).then_some(node),
                 apart: &others.collect::<Vec<_>>(),
+                ..Part::default()
             };
-            match exact_painted::read_part(&self.scene, part) {
+            match self.texts.read(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }
@@ -853,32 +858,38 @@ impl View {
         let Some(read) = &surface.read else {
             return;
         };
-        let (mut display, mut clippers) = (read.display.clone(), read.clippers.clone());
-        for drawing in &mut display {
-            drawing.rectangle.0 += look.by[0];
-            drawing.rectangle.1 += look.by[1];
-            if let Some(fill) = look.fill.filter(|_| drawing.node == node) {
-                let paint = drawing.paint.get_or_insert_default();
-                (paint.background_light, paint.background_dark) = (fill, fill);
-            }
+        let mut clippers = read.clippers.clone();
+        for clipper in &mut clippers {
+            clipper.clip.0 += look.by[0];
+            clipper.clip.1 += look.by[1];
+        }
+        for drawing in &read.display {
             if drawing.unread == Some(APART) {
                 let around = drawing.faded.as_deref();
                 let faded = std::iter::successors(around, |faded| faded.around.as_deref());
                 self.faded.extend(faded.map(|faded| faded.node));
             }
         }
-        for clipper in &mut clippers {
-            clipper.clip.0 += look.by[0];
-            clipper.clip.1 += look.by[1];
-        }
         let (pictures, vectors) = (&self.pictures, &self.vectors);
+        let mut display = Cow::Borrowed(&read.display);
+        if let Some(fill) = look.fill {
+            let own = display.to_mut().iter_mut().filter(|it| it.node == node);
+            for drawing in own {
+                let paint = drawing.paint.get_or_insert_default();
+                (paint.background_light, paint.background_dark) = (fill, fill);
+            }
+        }
         let (page, refused) = lower_rest(
-            display,
+            &display,
             &clippers,
             pictures,
             vectors,
-            look.scheme,
-            look.scale,
+            Manner {
+                scheme: look.scheme,
+                scale: look.scale,
+                by: look.by,
+                looks: &[],
+            },
         );
         refused.into_iter().for_each(|why| self.say(why));
         if let Err(why) = surface.tiles.show(&page) {

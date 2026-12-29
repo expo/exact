@@ -450,3 +450,29 @@ fn an_edit_after_another_size_of_a_column_as_wide_as_its_texts() {
         assert_fresh(node(page(MaxContent, width), texts.into()), &edits);
     }
 }
+
+/// The first word is as wide as the lines after it, so their longest words are not known. They
+/// decide the width once that word is shorter, hidden or gone.
+#[test]
+fn an_edit_of_the_widest_word_shows_the_words_beside_it() {
+    let [_, short, long] = wrapping_columns::ONE_WORD;
+    let [_, lines] = wrapping_columns::UNBROKEN;
+    let [_, wider] = wrapping_columns::UNEVEN;
+    let words = |n| text(style(Display::Block), n);
+    let edits = [
+        Edit::Text(3, short),
+        Edit::Text(3, long),
+        Edit::Text(5, lines),
+        Edit::Style(3, style(Display::None)),
+        Edit::Style(3, style(Display::Block)),
+        Edit::Text(4, wider),
+        Edit::Text(4, lines),
+        Edit::Remove(3),
+    ];
+    for column in [column(), style(Display::Block)] {
+        let texts = [long, lines, wider].map(words);
+        let narrow = sized(px(20.), LengthValue::Auto);
+        let root = node(narrow, vec![row(vec![node(column, texts.into())])]);
+        assert_fresh(root, &edits);
+    }
+}

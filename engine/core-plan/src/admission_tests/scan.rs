@@ -464,10 +464,21 @@ fn fixed_reader_look_only() {
     assert!(admission.missing.is_empty(), "{:?}", admission.missing);
 }
 
-#[cfg(all(not(exact_live_time), not(exact_transitions)))]
+#[cfg(not(any(
+    exact_live_time,
+    exact_transitions,
+    exact_out_of_flow,
+    exact_dialog_rows
+)))]
 #[test]
 fn fixed_reader_refusals() {
     for (element, key) in [
+        #[cfg(not(exact_native))]
+        (
+            r#"dialog id="sheet" navigationDetent="large""#,
+            "dialog.sheet-unlinked",
+        ),
+        (r#"view position="absolute""#, "layout.position.unlinked"),
         ("time datetime=0 format=\"relative\"", "live-time.unlinked"),
         ("progress start=0 end=1000", "live-time.unlinked"),
         (
@@ -491,4 +502,23 @@ fn fixed_reader_refusals() {
         .unwrap()
         .missing
         .contains_key("fetches.body-unlinked"));
+}
+
+#[cfg(not(exact_layout_reads))]
+#[test]
+fn fixed_reader_frame_action() {
+    let plan = contract::compile(
+        r#"component App:
+  state top = 0
+  action read:
+    top = frame("item").y
+  view:
+    button "Read" press=read id="item"
+"#,
+    )
+    .unwrap();
+    let error = crate::tests::boot(&plan, 1, Default::default())
+        .err()
+        .expect("boot accepted an action without its frame reader");
+    assert!(error.contains("Actions read layout"), "{error}");
 }

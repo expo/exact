@@ -27,7 +27,7 @@ a host that cannot link these providers.
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. The same Android and Linux apps, and Windows
+  with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
   apps, can copy a picture with `writeImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
@@ -145,14 +145,16 @@ view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the `shader` surface from `@exact/shader` on the web and Android
 and for still pictures on iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and
-`playbackLevel` streams from `@exact/media`, the `networkChanges` stream from
-`@exact/device`, the `hingeChanges` stream from `@exact/sensors`, the `state`,
+`playbackLevel` streams from `@exact/media`, the `networkChanges` stream and
+the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
+`hingeChanges` stream from `@exact/sensors`, the `state`,
 `scan` and `notifications` streams from `@exact/bluetooth`, the iOS
 `callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
-the iOS, macOS and Android `promptStreaming` stream from
-`@exact/language-model` and, on Android and the web, the `pushEvents` stream
-from `@exact/notifications`.
+the macOS `loginItem` stream from `@exact/login-item`, the iOS, macOS and
+Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
+and web `notificationshow` stream from `@exact/notifications` and, on Android
+and the web, the `pushEvents` stream from the same package.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -175,9 +177,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -291,6 +293,13 @@ component App:
 
 - The comparison is `==` or `!=` with a platform's name. `&&`, `||` and `!`
   can join it to other conditions.
+- A function can make the comparison, also one imported from another file. With
+  `fn onApple(p: Page) -> bool = p.platform == "ios" || p.platform == "macos"`,
+  write `if onApple(page):`. Write the platform names in the function, and pass
+  it the page. Any other argument must be a literal, such as `true`. If an
+  argument reads state, `exact check` judges the call for every platform, even
+  if the function ignores that argument. Put a condition that reads state
+  beside the call, as in `if onApple(page) && on:`.
 - An action that only such a condition starts is left out with it.
 - Call the package from Contract. A build includes each package that `app.ts`
   imports, whatever condition a function there tests.
@@ -737,9 +746,8 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-Android, Linux, Windows and the web support `writeImage`.
-On the other hosts, `exact check` refuses each of these calls and says what
-to use instead. On iOS and Android, an app with collections can use
+All six hosts support `writeImage`.
+When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
 [clipboard limits by host](#clipboard-limits-by-host).
@@ -824,7 +832,7 @@ To copy a mounted element on iOS or macOS, use the built-in
 [`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
 The host takes the picture and writes the PNG.
 
-To copy a picture by its address on Android, Linux, Windows or the web, use
+To copy a picture by its address, use
 [`writeImage`](#copy-a-picture-by-its-address).
 
 All six targets refuse a Contract import of `writePng` with
@@ -853,7 +861,7 @@ then keeps what it had.
 
 #### Copy a picture by its address
 
-On Android, Linux, Windows and the web, `writeImage` copies a picture file of the app:
+`writeImage` copies a picture file of the app.
 
 ```contract
 use writeImage from "@exact/clipboard"
@@ -869,7 +877,7 @@ component App:
 
 | Host | What `source` can name |
 |---|---|
-| Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
+| iOS, macOS, Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
 | Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
 | Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, or one below `app:/data/` |
 | Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
@@ -891,11 +899,10 @@ package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
 link and names it in a warning. It stops if Contract names the picture. A Windows package can hold 64 MiB
 of pictures used only for copying. A picture shown on the page must also
-meet the display limits. On Windows, leaving the window or copying something
-else while a picture loads cancels the copy.
+meet the display limits. On iOS, macOS and Windows, the copy is canceled if the app is in the background when the picture finishes loading or the clipboard has changed.
 
 `writeImage` has no reply in Contract. On Windows, call it only from a
-Contract action. On Android and the web, `await` it in `app.ts` to learn
+Contract action. On iOS, macOS, Android and the web, `await` it in `app.ts` to learn
 whether the copy failed. A failed copy leaves the clipboard unchanged
 and reports one of these values in the error's `code`.
 
@@ -960,7 +967,7 @@ window.
 |---|---|---|---|---|
 | `expiresIn: number?` | The system removes the copy after this many milliseconds | Refused | Refused | Refused |
 | `localOnly: boolean?` | The copy stays off the person's other devices | The same | No effect | No effect |
-| `sensitive: boolean?` | Refused | Refused | The system hides the content in its preview | No effect |
+| `sensitive: boolean?` | The copy stays on this device | Marks the copy as concealed for clipboard managers | The system hides the content in its preview | No effect |
 
 `exact check` refuses an option where the table says so. Use
 [a platform condition](#call-a-package-on-some-platforms-only) in an app for
@@ -974,11 +981,9 @@ component App:
   resource page = exactPage() as shape Page
   action copy:
     if page.platform == "ios":
-      writeText(text="314159", expiresIn=60000, localOnly=true)
-    elif page.platform == "android":
-      writeText(text="314159", sensitive=true)
+      writeText(text="314159", expiresIn=60000, sensitive=true)
     else:
-      writeText(text="314159", localOnly=true)
+      writeText(text="314159", sensitive=true, localOnly=true)
   view:
     button "Copy the code" press=copy
 ```
@@ -993,11 +998,14 @@ remove what the person copied since.
 Linux and the web have no such setting, and a keyboard or clipboard manager
 there may still copy the text elsewhere.
 
-Pass `sensitive=true` when a person copies a password or code in a
-standalone Android app without collections. Android 13 and later
+Pass `sensitive=true` when a person copies a password or code.
+On iOS this turns on `localOnly` even if the call sets it to false.
+On macOS it adds `org.nspasteboard.ConcealedType` to the item. Clipboard
+managers can ignore this hint. Also set `localOnly=true` to keep the
+copy on this Mac. Android 13 and later
 [hide the content in the copy preview](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent).
-Other apps can still read it and a keyboard may keep it. Earlier versions
-have no system preview.
+Earlier versions have no system preview. Other apps can still paste
+a sensitive copy and a keyboard may keep it.
 
 Android limits the text and HTML together to 1,000,000 bytes per copy. On
 Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
@@ -1076,7 +1084,7 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `writeItems`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
+  `readText`, `writeItems`, `writeHtml`, `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a
@@ -1174,18 +1182,18 @@ follows its network connection. Add `"@exact/device"` to `packages` in
 `app.json`. On Android, an app with `getInfo`, `getNetwork` or
 `networkChanges` also needs
 `permissions["android.permission.ACCESS_NETWORK_STATE"]`, which Android
-grants without asking the person. `exitReasons` and `requestPinWidget` work
-on Android only.
+grants without asking the person. `exitReasons` works on Android, iOS and macOS.
+`requestPinWidget` works on Android only.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `getInfo` | none | `DeviceInfo` | none |
 | `getNetwork` | none | `NetworkState` | none |
-| `exitReasons` | none | `ExitReason[]` | none |
 | `requestPinWidget` | `kind`, optional `configuration` | `bool` | none |
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
-`NetworkState`. It needs no grant.
+`NetworkState`, and the [`exitReasons` stream](#read-how-the-app-ended-before)
+gives `ExitReason[]`. Neither needs a grant.
 
 `DeviceInfo` is `{ os: string, arch: string, logicalCpus: number }`. On
 the web, `os` is `"web"`. `NetworkState` has these fields:
@@ -1283,23 +1291,23 @@ component App:
     scroll width="100%" height="100%":
       text `New crashes: ${crashes.length}` testId="crashes"
       button "Done" press=done disabled=(crashes.length == 0) testId="done"
-      for exit in exits.slice(0, 16) key=exit.at:
+      for exit, i in exits.slice(0, 16) key=i:
         text `${exit.reason}, ${exit.detail}, version ${exit.version == "" ? "unknown" : exit.version}`
 ```
 
 | Field | Value |
 |---|---|
-| `at` | When the process ended, in milliseconds since 1970 |
+| `at` | Milliseconds since 1970 at process exit on Android or at the end of the report interval on Apple platforms |
 | `reason` | One of the reasons below |
 | `foreground` | Whether the app was in the foreground, or none if the system does not say |
 | `version` | The app's version name, or `""` if it is not known. Android does not record it, so a process that ended before the installed version was installed has none. Before Android 14, a process with the reason `"user"` has none. |
-| `detail` | Android's own code, such as `"REASON_ANR"`, or the signal that ended the process, such as `"SIGABRT"`. It never holds a stack or a path. |
+| `detail` | A system code, such as `"REASON_ANR"`, or the signal that ended the process, such as `"SIGABRT"`. It never holds a stack or a path. |
 
-| `reason` | The process ended because |
+| `reason` | What the system recorded |
 |---|---|
 | `"crash"` | Kotlin or Java code threw an exception that nothing caught |
 | `"native-crash"` | Native code crashed |
-| `"not-responding"` | The app did not respond, and the system or the person closed it |
+| `"not-responding"` | Android ended an unresponsive process or MetricKit reported a hang |
 | `"memory"` | The device ran out of memory, or the app used too much |
 | `"system"` | Android changed a permission, stopped the user account running the app (`REASON_USER_STOPPED`) or ended the process for another system reason |
 | `"user"` | Android recorded `REASON_USER_REQUESTED`, for example when a swipe removed the task or a force stop ended the app. Before Android 14, an update or a component state change can also count here. |
@@ -1310,18 +1318,30 @@ cannot distinguish a force stop in Settings from `am force-stop`. A swipe
 that leaves the process running produces no exit record. Some devices
 cannot report a lack of memory. They give `"system"` with the detail `"SIGKILL"`.
 
-An app that also runs on other platforms reads the records in a component
-that [only Android shows](#call-a-package-on-some-platforms-only). `exact
-check` refuses `exitReasons` elsewhere. On iOS and macOS, an [app-owned
-module](AUTHORING.md) in Swift can read
-[MetricKit](https://developer.apple.com/documentation/metrickit/mxmetricmanager).
-A browser, Linux and Windows keep no such record for an app.
+On iOS and macOS, `exitReasons()` reads past
+[MetricKit reports](https://developer.apple.com/documentation/metrickit/mxdiagnosticpayload)
+and refreshes as the system delivers more. It keeps the newest 16 diagnostics,
+newest first. A crash gives `"native-crash"` with a signal such as `"SIGABRT"`
+when available. A hang gives `"not-responding"` with `"MXHangDiagnostic"`.
+The app may have recovered from a hang. Both have `foreground == none`.
 
-In `app.test.contract`, `answer call` gives the records:
+A report can arrive a day later. Several diagnostics can share its end
+time, so use a row index as the key. The example above counts new reports
+by that time and can miss late arrivals from an older interval. MetricKit
+counts memory kills by day on iOS without identifying individual exits.
+A missing record proves nothing about a swipe, a memory kill or a crash.
+
+[Limit the component](#call-a-package-on-some-platforms-only) to Android,
+iOS and macOS. A browser, Linux and Windows keep no such record for an app.
+
+In `app.test.contract`, use `answer events` to deliver a report after launch.
 
 ```contract
 test "A crash is new until it is read":
-  answer call "exitReasons" with [{"at":2000,"reason":"crash","foreground":true,"version":"1.2.0","detail":"REASON_CRASH"}]
+  answer events "exits" with [at 0 [], at 100 [{"at":2000,"reason":"native-crash","foreground":null,"version":"1.2.0","detail":"SIGABRT"}]]
+  clock +50
+  expect text "crashes" == "New crashes: 0"
+  clock +100
   expect text "crashes" == "New crashes: 1"
   tap "done"
   expect text "crashes" == "New crashes: 0"
@@ -3014,6 +3034,10 @@ and use a matching provisioning profile. On Android, add Firebase, and on the
 web, set the public key, as described below. Request registration from a button
 press.
 
+Each `subscribePush()` call answers once. To receive replacement tokens and
+registration failures during the session, a [local iOS module](AUTHORING.md#ask-for-access)
+can declare `requires notifications.push`.
+
 In a standalone iOS app that calls `subscribePush`, a visible push requests a
 banner, list entry, sound and badge even while the app is open. The system
 applies the person's notification settings. To open a conversation on a tap,
@@ -3584,17 +3608,27 @@ and app ID.
 
 Enable
 [Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
-for the app ID. The iOS build writes `webcredentials:example.com` into the
-app's entitlements. Changing `passkeys.rpId` needs a new build.
+for the app ID. The iOS and macOS builds write `webcredentials:example.com`
+into the app's entitlements. Changing `passkeys.rpId` needs a new build.
 
 Try `create` and `get` in an app signed by your team. The file names an app
 by its team, which a Simulator build does not have, so the Simulator answers
 `"refused"`.
 
-A Mac app needs a provisioning profile for this entitlement. Run
-`exact build macos --unsigned`, embed the profile and sign with the
-entitlements file that the build writes beside the app. Without the
-entitlement, as in `exact dev macos`, `isSupported` answers false and
+A Mac app needs a provisioning profile that allows its app ID and Associated
+Domains. For a direct release, the profile must also include the certificate
+that `--sign-identity` names. Exact checks the profile, embeds it and signs the
+app:
+
+```sh
+exact build macos --release --profile direct \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+To sign externally, run `exact build macos --unsigned`, embed the profile and
+sign with the entitlements file that the build writes beside the app. Without
+the entitlement, as in `exact dev macos`, `isSupported` answers false and
 `create` and `get` answer `"unsupported"`.
 
 For Android, serve this file at

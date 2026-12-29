@@ -4,7 +4,9 @@ use exact_core_engine::{CoreEngine, ImageNodeRow};
 use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
 use std::{sync::Arc, time::Duration};
-use uniform::{Layer, LayerMemory, Memory, Picture, Scheme, Shows, Size};
+use uniform::{
+    hovered, Layer, LayerMemory, Lines, Look, Memory, Picture, Scheme, Shows, Size, State,
+};
 
 mod fonts;
 #[cfg(all(test, feature = "context-menus"))]
@@ -114,6 +116,8 @@ impl Painter {
         let known = uniform::Known {
             layers: &layers,
             links: &links.collect::<Vec<_>>(),
+            faded: &[],
+            looks: &looks(scene, companion, palette),
         };
         let pops = |c: &&Control| {
             let popover = c.meta.popover.as_ref();
@@ -132,6 +136,34 @@ impl Painter {
         });
         read.collect()
     }
+}
+
+/// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
+fn looks(
+    scene: &exact_scene::Snapshot,
+    companion: &exact_core_engine::TerminalCompanion,
+    palette: crate::paint::Palette,
+) -> Vec<Look> {
+    let held = companion.nodes.iter();
+    let held = held.filter_map(|(node, meta)| Some((*node, meta.held.as_deref()?)));
+    let held = held.flat_map(|(node, held)| {
+        [
+            (State::Keyed, node, held.focus),
+            (State::Held, node, held.press),
+        ]
+    });
+    let role = |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    };
+    let mut looks = hovered(scene, role);
+    looks.extend(held.flat_map(|(state, node, row)| Look::of(scene, state, node, &row, role)));
+    if palette.contrast().is_some() {
+        // The system's colours replace the app's in each state too.
+        looks.retain(|look| look.fades().is_some());
+    }
+    looks.sort_by_key(|look| look.node);
+    looks
 }
 
 #[cfg(not(exact_tier2_text))]
@@ -285,6 +317,65 @@ pub(super) struct StageData {
     place: Cell<[f32; 2]>,
     /// The scrollers in the page by their nodes.
     scrollers: RefCell<HashMap<u32, glib::WeakRef<ScrolledWindow>>>,
+    /// The elements whose states change the page.
+    elements: RefCell<HashMap<u32, Element>>,
+    /// Whether one of them can have another state than the page was drawn for.
+    turned: Cell<bool>,
+}
+
+/// A widget that has an element's states, and what tells of them.
+struct Element {
+    widget: glib::WeakRef<Widget>,
+    told: [glib::SignalHandlerId; 2],
+}
+
+impl Element {
+    fn of(widget: &Widget, stage: &Stage) -> Self {
+        let turn = {
+            let stage = stage.downgrade();
+            move || {
+                if let Some(stage) = stage.upgrade() {
+                    stage.imp().turned.set(true);
+                    stage.queue_draw();
+                }
+            }
+        };
+        let too = turn.clone();
+        Self {
+            widget: widget.downgrade(),
+            told: [
+                widget.connect_state_flags_changed(move |_, _| turn()),
+                widget.connect_css_classes_notify(move |_| too()),
+            ],
+        }
+    }
+
+    fn states(&self) -> impl Iterator<Item = State> {
+        let widget = self.widget.upgrade();
+        let has = |flag| {
+            let widget = widget.as_ref();
+            widget.is_some_and(|widget| widget.state_flags().contains(flag))
+        };
+        let states = [
+            (State::Over, has(gtk4::StateFlags::PRELIGHT)),
+            (
+                State::Keyed,
+                widget.as_ref().is_some_and(native::hover::keyed),
+            ),
+            (State::Held, has(gtk4::StateFlags::ACTIVE)),
+        ];
+        states
+            .into_iter()
+            .filter_map(|(state, on)| on.then_some(state))
+    }
+
+    fn close(self) {
+        if let Some(widget) = self.widget.upgrade() {
+            self.told
+                .into_iter()
+                .for_each(|told| widget.disconnect(told));
+        }
+    }
 }
 
 #[glib::object_subclass]
@@ -302,6 +393,8 @@ impl ObjectSubclass for StageData {
             page: glib::WeakRef::new(),
             place: Cell::default(),
             scrollers: RefCell::default(),
+            elements: RefCell::default(),
+            turned: Cell::default(),
         }
     }
 }
@@ -377,6 +470,13 @@ impl StageData {
             if let Some(port) = port.upgrade() {
                 shared.view.scroll(surface, *node, at(&port).map(|by| -by));
             }
+        }
+        if self.turned.take() {
+            let elements = self.elements.borrow();
+            let states = elements
+                .iter()
+                .flat_map(|(node, element)| element.states().map(|state| (state, *node)));
+            shared.view.turn(surface, states.collect())?;
         }
         let place = self.place.get();
         let place = place.map(|side| (f64::from(side) * scale).round() as i32);
@@ -547,8 +647,36 @@ impl Stage {
         }
     }
 
+    /// Takes the widgets of the elements whose states change the page.
+    fn elements(&self, sheet: &Sheet, widget: impl Fn(u32) -> Option<Widget>) {
+        let mut elements = self.imp().elements.borrow_mut();
+        let mut before = std::mem::take(&mut *elements);
+        for change in &sheet.sheet.page.changes {
+            if elements.contains_key(&change.element) {
+                continue;
+            }
+            let Some(widget) = widget(change.element) else {
+                continue;
+            };
+            let old = before.remove(&change.element);
+            let element = match old {
+                Some(old) if old.widget.upgrade().as_ref() == Some(&widget) => old,
+                old => {
+                    old.into_iter().for_each(Element::close);
+                    Element::of(&widget, self)
+                }
+            };
+            elements.insert(change.element, element);
+        }
+        before.into_values().for_each(Element::close);
+        self.imp().turned.set(!elements.is_empty());
+    }
+
     fn close(&self) {
         let stage = self.imp();
+        for (_, element) in stage.elements.borrow_mut().drain() {
+            element.close();
+        }
         if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {
             shared.view.close(stage.surface.get());
             shared.forget();
@@ -575,9 +703,11 @@ impl Stages {
     }
 
     /// Shows each sheet, those over the page in the widgets that `around` gives for their boxes.
+    /// `widget` gives those of the elements.
     pub fn present<'a>(
         &self,
         sheets: Vec<Sheet>,
+        widget: impl Fn(u32) -> Option<Widget>,
         around: impl Fn(u32) -> Option<Fixed>,
         ports: impl Iterator<Item = (u32, &'a ScrolledWindow)> + Clone,
     ) {
@@ -606,6 +736,7 @@ impl Stages {
                 }
             };
             stage.scrollers(ports.clone());
+            stage.elements(&sheet, &widget);
             stage.show(sheet);
         }
     }

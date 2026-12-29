@@ -1,0 +1,792 @@
+// Open library session, turn loop, batching with `EXACT_AGAIN`, and `close` (LLP 1279 D1,
+// LLP 1279.000 D3, D5).
+
+import CExactLibrary
+import Darwin
+
+/// Maximum job waves per `exact_turn`, bounding a task that yields forever while letting normal
+/// calls with multiple structured hops settle in one turn.
+private let maxWavesPerTurn = 16
+
+/// Maximum drain turns in `close` for tasks that ignore cancellation.
+private let maxCloseTurns = 64
+
+/// Task-local context binding a running task to its open library and call id.
+internal enum CurrentContext {
+  @TaskLocal static var runtime: Runtime?
+  @TaskLocal static var callID: UInt64 = 0
+}
+
+internal func currentRuntimeOnTurnThread() -> Runtime? {
+  guard let runtime = CurrentContext.runtime, runtime.shared.isOnTurnThread() else {
+    return nil
+  }
+  return runtime
+}
+
+/// An outgoing answer, failure, or HTTP send waiting for a batch with room for it.
+private struct WorkItem {
+  let call: UInt64
+  let request: UInt64?
+  var fields: [Value]
+  let body: [UInt8]?
+}
+
+/// O(1) amortized FIFO deque with front push-back for batch overflow.
+private struct WorkQueue {
+  private var front: [WorkItem] = []
+  private var back: [WorkItem] = []
+  private var backHead = 0
+
+  mutating func pushBack(_ item: WorkItem) {
+    back.append(item)
+  }
+
+  mutating func pushFront(_ item: WorkItem) {
+    front.append(item)
+  }
+
+  mutating func popFront() -> WorkItem? {
+    if let item = front.popLast() {
+      return item
+    }
+    guard backHead < back.count else { return nil }
+    let item = back[backHead]
+    backHead += 1
+    if backHead == back.count {
+      back.removeAll(keepingCapacity: true)
+      backHead = 0
+    } else if backHead > 64 && backHead * 2 >= back.count {
+      back.removeFirst(backHead)
+      backHead = 0
+    }
+    return item
+  }
+
+  mutating func removeAll(where shouldRemove: (WorkItem) -> Bool) {
+    front.removeAll(where: shouldRemove)
+    if backHead > 0 {
+      back.removeFirst(backHead)
+      backHead = 0
+    }
+    back.removeAll(where: shouldRemove)
+  }
+
+  mutating func removeAll() {
+    front.removeAll()
+    back.removeAll()
+    backHead = 0
+  }
+}
+
+/// Pins C buffers returned from `exact_turn` until `exact_release` or `exact_close`.
+private final class OutBuffer {
+  private var recordsData: UnsafeMutablePointer<UInt8>?
+  private var recordsCapacity = 0
+  private var viewsData: UnsafeMutablePointer<exact_view>?
+  private var viewsCapacity = 0
+  private var bodies: [UnsafeMutableBufferPointer<UInt8>] = []
+
+  deinit {
+    freeAll()
+  }
+
+  func prepare(records: [UInt8], bodies inputBodies: [[UInt8]]) -> exact_batch {
+    releaseBodies()
+
+    if records.count > recordsCapacity {
+      recordsData?.deallocate()
+      let newCap = max(records.count, 256)
+      recordsData = UnsafeMutablePointer<UInt8>.allocate(capacity: newCap)
+      recordsCapacity = newCap
+    }
+    if !records.isEmpty, let dest = recordsData {
+      records.withUnsafeBytes { src in
+        if let base = src.baseAddress {
+          UnsafeMutableRawPointer(dest).copyMemory(from: base, byteCount: records.count)
+        }
+      }
+    }
+
+    if inputBodies.count > viewsCapacity {
+      viewsData?.deallocate()
+      let newCap = max(inputBodies.count, 8)
+      viewsData = UnsafeMutablePointer<exact_view>.allocate(capacity: newCap)
+      viewsCapacity = newCap
+    }
+
+    if !inputBodies.isEmpty, let viewsPtr = viewsData {
+      bodies.reserveCapacity(inputBodies.count)
+      for (index, body) in inputBodies.enumerated() {
+        if body.isEmpty {
+          bodies.append(UnsafeMutableBufferPointer(start: nil, count: 0))
+          viewsPtr[index] = exact_view(handle: 0, bytes: exact_bytes(data: nil, length: 0))
+        } else {
+          let buf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: body.count)
+          _ = buf.initialize(from: body)
+          bodies.append(buf)
+          viewsPtr[index] = exact_view(
+            handle: 0,
+            bytes: exact_bytes(data: UnsafePointer(buf.baseAddress), length: body.count)
+          )
+        }
+      }
+    }
+
+    return exact_batch(
+      records: exact_bytes(
+        data: records.isEmpty ? nil : UnsafePointer(recordsData),
+        length: records.count
+      ),
+      views: inputBodies.isEmpty ? nil : UnsafePointer(viewsData),
+      view_count: inputBodies.count
+    )
+  }
+
+  func release() {
+    releaseBodies()
+    // Shrink huge buffers so a single multi-megabyte batch does not stay resident.
+    if recordsCapacity > 65_536 {
+      recordsData?.deallocate()
+      recordsData = nil
+      recordsCapacity = 0
+    }
+    if viewsCapacity > 64 {
+      viewsData?.deallocate()
+      viewsData = nil
+      viewsCapacity = 0
+    }
+  }
+
+  func freeAll() {
+    releaseBodies()
+    recordsData?.deallocate()
+    recordsData = nil
+    recordsCapacity = 0
+    viewsData?.deallocate()
+    viewsData = nil
+    viewsCapacity = 0
+  }
+
+  private func releaseBodies() {
+    for body in bodies {
+      body.deallocate()
+    }
+    bodies.removeAll(keepingCapacity: true)
+  }
+}
+
+/// Safe wrapper for passing `any App` into call tasks that strictly execute on the single turn
+/// thread owned by `LibraryExecutor`.
+private struct AppBox: @unchecked Sendable {
+  let app: any App
+}
+
+private struct ReplyEntry {
+  let call: UInt64
+  let waiter: Waiter<HTTP.Reply>
+}
+
+private struct KeepEntry {
+  let bytes: exact_bytes
+  var waiters: [Waiter<Kept>]
+}
+
+/// Turn-thread runtime state of one open library.
+internal final class Runtime: @unchecked Sendable {
+  let shared: SharedState
+  let executor: LibraryExecutor
+
+  var turn: UInt64 = 0
+  var lastTurnJobCount = 0
+  var reopenRequested = false
+  var turnFailed = false
+
+  fileprivate var calls: [UInt64: Task<Void, Never>] = [:]
+  fileprivate var work = WorkQueue()
+  fileprivate var keeps: [UInt64] = []
+  fileprivate var nextRequest: UInt64 = 0
+  fileprivate var replies: [UInt64: ReplyEntry] = [:]
+  fileprivate var keeping: [UInt64: KeepEntry] = [:]
+  fileprivate var threads: [TrackedThread] = []
+
+  var opening: UInt64 {
+    shared.host.opening
+  }
+
+  init(host: exact_host) {
+    let shared = SharedState(host: host)
+    self.shared = shared
+    self.executor = LibraryExecutor(shared: shared)
+  }
+
+  func requestReopen() {
+    reopenRequested = true
+  }
+
+  func registerThread(_ tracked: TrackedThread) {
+    threads.append(tracked)
+  }
+
+  func reapFinishedThreads() {
+    var index = 0
+    while index < threads.count {
+      if threads[index].isFinished {
+        let tracked = threads.remove(at: index)
+        if let handle = tracked.handle {
+          pthread_join(handle, nil)
+        }
+      } else {
+        index += 1
+      }
+    }
+  }
+
+  func joinAllThreads() {
+    let all = threads
+    threads.removeAll()
+    for tracked in all {
+      if let handle = tracked.handle {
+        pthread_join(handle, nil)
+      }
+    }
+  }
+
+  func send(method: String, url: String, headers: [HTTP.Header], body: [UInt8]?) async throws
+    -> HTTP.Reply
+  {
+    let call = CurrentContext.callID
+    guard calls[call] != nil else {
+      throw ExactError.code("E_NETWORK", "the call that sent it was dropped")
+    }
+    nextRequest += 1
+    let number = nextRequest
+    let waiter = Waiter<HTTP.Reply>()
+    replies[number] = ReplyEntry(call: call, waiter: waiter)
+    let encodedHeaders = Value.list(headers.map { .list([.text($0.name), .text($0.value)]) })
+    work.pushBack(
+      WorkItem(
+        call: call,
+        request: number,
+        fields: [
+          .number(Double(EXACT_SEND)),
+          .number(Double(call)),
+          .number(Double(number)),
+          .text(method),
+          .text(url),
+          encodedHeaders,
+        ],
+        body: body
+      )
+    )
+    return try await waiter.wait()
+  }
+
+  func keep(handle: UInt64, bytes: exact_bytes) async throws -> Kept {
+    let waiter = Waiter<Kept>()
+    if keeping[handle] != nil {
+      keeping[handle]?.waiters.append(waiter)
+    } else if keeps.count < Int(EXACT_RECORDS) / 2 {
+      keeps.append(handle)
+      keeping[handle] = KeepEntry(bytes: bytes, waiters: [waiter])
+    } else {
+      throw ExactError.code("E_MEMORY", "Exact cannot keep another table")
+    }
+    return try await waiter.wait()
+  }
+
+  fileprivate func refuse(
+    call: UInt64,
+    request: UInt64?,
+    code: String = "E_TOO_LARGE",
+    why: String = "it is larger than Exact takes from a library at once"
+  ) {
+    if let request {
+      reply(request: request, result: .failure(ExactError.code("E_NETWORK", why)))
+    } else {
+      work.pushFront(
+        WorkItem(
+          call: call,
+          request: nil,
+          fields: [
+            .number(Double(EXACT_FAIL)),
+            .number(Double(call)),
+            .text(code),
+            .text(why),
+          ],
+          body: nil
+        )
+      )
+    }
+  }
+
+  fileprivate func reply(request: UInt64, result: Result<HTTP.Reply, any Error>) {
+    if let entry = replies.removeValue(forKey: request) {
+      entry.waiter.resolve(result)
+    }
+  }
+
+  fileprivate func startCall(
+    id: UInt64,
+    app: AppBox,
+    source: String,
+    args: [Value],
+    tables: [Table]
+  ) {
+    let runtime = self
+    let executor = self.executor
+    let task = CurrentContext.$runtime.withValue(runtime) {
+      CurrentContext.$callID.withValue(id) {
+        Task(executorPreference: executor) {
+          // Retain `executor` for the full life of this task.
+          _ = executor
+          await runtime.runCall(
+            id: id,
+            app: app,
+            source: source,
+            args: args,
+            tables: tables
+          )
+        }
+      }
+    }
+    calls[id] = task
+  }
+
+  private func runCall(
+    id: UInt64,
+    app: AppBox,
+    source: String,
+    args: [Value],
+    tables: [Table]
+  ) async {
+    defer {
+      calls.removeValue(forKey: id)
+    }
+    guard calls[id] != nil && !Task.isCancelled else { return }
+    do {
+      let value = try await app.app.call(source: source, args: args, tables: tables)
+      guard calls[id] != nil else { return }
+      work.pushBack(
+        WorkItem(
+          call: id,
+          request: nil,
+          fields: [
+            .number(Double(EXACT_ANSWER)),
+            .number(Double(id)),
+            value,
+          ],
+          body: nil
+        )
+      )
+    } catch let error as ExactError {
+      guard calls[id] != nil else { return }
+      work.pushBack(
+        WorkItem(
+          call: id,
+          request: nil,
+          fields: [
+            .number(Double(EXACT_FAIL)),
+            .number(Double(id)),
+            .text(error.code),
+            .text(error.message),
+          ],
+          body: nil
+        )
+      )
+    } catch is CancellationError {
+      // Dropped calls and closing libraries cancel tasks without failing the turn.
+      guard calls[id] != nil else { return }
+      work.pushBack(
+        WorkItem(
+          call: id,
+          request: nil,
+          fields: [
+            .number(Double(EXACT_FAIL)),
+            .number(Double(id)),
+            .text("E_CANCELLED"),
+            .text("the call was cancelled"),
+          ],
+          body: nil
+        )
+      )
+    } catch {
+      // A Swift trap ends the process, so any non-ExactError ends only this library's turn.
+      guard calls[id] != nil else { return }
+      turnFailed = true
+    }
+  }
+
+  fileprivate func dropCall(id: UInt64) {
+    let task = calls.removeValue(forKey: id)
+    work.removeAll { $0.call == id }
+
+    var stopped: [Waiter<HTTP.Reply>] = []
+    for (request, entry) in replies where entry.call == id {
+      stopped.append(entry.waiter)
+      replies.removeValue(forKey: request)
+    }
+    for waiter in stopped {
+      waiter.resolve(.failure(ExactError.code("E_NETWORK", "the call that sent it was dropped")))
+    }
+    task?.cancel()
+  }
+}
+
+/// One open library instance owned by Exact between `open` and `close`.
+internal final class OpenSession {
+  private let makeApp: (Bool) -> any App
+  private var app: (any App)?
+  private let runtime: Runtime
+  private let outBuffer = OutBuffer()
+  private var recordsScratch: [UInt8] = []
+
+  init(host: exact_host, makeApp: @escaping (Bool) -> any App) {
+    self.makeApp = makeApp
+    self.runtime = Runtime(host: host)
+  }
+
+  func turn(events: UnsafePointer<exact_batch>, out: UnsafeMutablePointer<exact_batch>) -> Int32 {
+    let tid = currentThreadID()
+    runtime.shared.beginTurn(tid: tid)
+    defer {
+      // Invalidate this turn's Table handles before returning and before any later `close`.
+      runtime.turn &+= 1
+    }
+
+    let batch = events.pointee
+    let recordBytes =
+      batch.records.length == 0
+      ? UnsafeRawBufferPointer(start: nil, count: 0)
+      : UnsafeRawBufferPointer(start: batch.records.data, count: batch.records.length)
+    let views =
+      batch.view_count == 0
+      ? UnsafeBufferPointer<exact_view>(start: nil, count: 0)
+      : UnsafeBufferPointer(start: batch.views, count: batch.view_count)
+
+    guard case .list(let records) = Value.decode(recordBytes) else {
+      _ = runtime.shared.endTurn()
+      return 2
+    }
+
+    for record in records {
+      guard case .list(let fields) = record, hear(fields: fields, views: views) else {
+        _ = runtime.shared.endTurn()
+        return 2
+      }
+    }
+
+    let ran = runtime.executor.drain(maxWaves: maxWavesPerTurn, shouldStop: { runtime.turnFailed })
+    runtime.lastTurnJobCount = ran
+    runtime.reapFinishedThreads()
+
+    if runtime.turnFailed {
+      _ = runtime.shared.endTurn()
+      return 1
+    }
+
+    out.pointee = buildOutput()
+    return 0
+  }
+
+  func release() {
+    outBuffer.release()
+  }
+
+  func close() {
+    outBuffer.freeAll()
+    runtime.shared.beginClosing()
+
+    // Cancel every running call and fail all pending continuations so tasks can exit promptly.
+    do {
+      let activeCalls = runtime.calls
+      runtime.calls.removeAll()
+      for (_, task) in activeCalls {
+        task.cancel()
+      }
+    }
+
+    let pendingReplies = runtime.replies
+    runtime.replies.removeAll()
+    for (_, entry) in pendingReplies {
+      entry.waiter.resolve(.failure(CancellationError()))
+    }
+
+    let pendingKeeps = runtime.keeping
+    runtime.keeping.removeAll()
+    for (_, entry) in pendingKeeps {
+      for waiter in entry.waiters {
+        waiter.resolve(.failure(CancellationError()))
+      }
+    }
+    runtime.work.removeAll()
+    runtime.keeps.removeAll()
+
+    // Tell the app it is closing before draining so it can signal background threads and
+    // cancel any stored continuations.
+    app?.close()
+
+    // Run cancelled tasks until they exit or a bounded number of turns elapses.
+    let unowned = runtime.executor.asUnownedTaskExecutor()
+    for _ in 0..<maxCloseTurns {
+      let batch = runtime.shared.takeQueuedJobs()
+      if batch.isEmpty { break }
+      for job in batch {
+        job.runSynchronously(on: unowned)
+      }
+    }
+
+    // Drop `app` while `runtime.turn` is already invalidated so `deinit` cannot read a `Table`.
+    CurrentContext.$runtime.withValue(runtime) {
+      app = nil
+    }
+
+    // Wait for every thread spawned through `ExactApp.thread`, then wait until no thread holds
+    // any `Kept` table (draining continuations whose cleanup drops `Kept`).
+    runtime.joinAllThreads()
+    runtime.shared.waitForAllHoldsReleased { batch in
+      for job in batch {
+        job.runSynchronously(on: unowned)
+      }
+    }
+
+    runtime.shared.markClosed()
+  }
+
+  private func hear(fields: [Value], views: UnsafeBufferPointer<exact_view>) -> Bool {
+    guard let first = fields.first, let kind = first.whole, let kindCode = Int32(exactly: kind)
+    else { return false }
+    switch kindCode {
+    case Int32(EXACT_OPENED):
+      guard fields.count == 2, let afterFailure = fields[1].bool else { return false }
+      app = CurrentContext.$runtime.withValue(runtime) {
+        makeApp(afterFailure)
+      }
+      return true
+
+    case Int32(EXACT_CALL):
+      guard fields.count == 5,
+        let id = fields[1].whole,
+        let source = fields[2].text,
+        case .list(let args) = fields[3],
+        case .list(let places) = fields[4],
+        let app
+      else { return false }
+      var tables: [Table] = []
+      tables.reserveCapacity(places.count)
+      for placeValue in places {
+        guard let place = placeValue.whole, place < UInt64(views.count) else {
+          return false
+        }
+        let view = views[Int(place)]
+        tables.append(
+          Table(
+            opening: runtime.opening,
+            turn: runtime.turn,
+            handle: view.handle,
+            bytes: view.bytes
+          )
+        )
+      }
+      runtime.startCall(
+        id: id,
+        app: AppBox(app: app),
+        source: source,
+        args: args,
+        tables: tables
+      )
+      return true
+
+    case Int32(EXACT_DROPPED):
+      guard fields.count == 2, let id = fields[1].whole else { return false }
+      runtime.dropCall(id: id)
+      return true
+
+    case Int32(EXACT_REPLY):
+      guard fields.count == 5,
+        let request = fields[1].whole,
+        let status = fields[2].whole,
+        status <= UInt64(UInt16.max),
+        case .list(let rawHeaders) = fields[3],
+        let place = fields[4].whole,
+        place < UInt64(views.count)
+      else { return false }
+      var headers: [HTTP.Header] = []
+      headers.reserveCapacity(rawHeaders.count)
+      for pair in rawHeaders {
+        guard case .list(let items) = pair,
+          items.count == 2,
+          let name = items[0].text,
+          let value = items[1].text
+        else { return false }
+        headers.append(HTTP.Header(name: name, value: value))
+      }
+      let viewBytes = views[Int(place)].bytes
+      let body: [UInt8]
+      if viewBytes.length == 0 {
+        body = []
+      } else if let data = viewBytes.data {
+        body = Array(UnsafeBufferPointer(start: data, count: viewBytes.length))
+      } else {
+        return false
+      }
+      runtime.reply(
+        request: request,
+        result: .success(HTTP.Reply(status: UInt16(status), headers: headers, body: body)))
+      return true
+
+    case Int32(EXACT_REPLY_FAILED):
+      guard fields.count == 3,
+        let request = fields[1].whole,
+        let reason = fields[2].text
+      else { return false }
+      runtime.reply(request: request, result: .failure(ExactError.code("E_NETWORK", reason)))
+      return true
+
+    case Int32(EXACT_KEPT):
+      guard fields.count == 3,
+        let handle = fields[1].whole,
+        let ok = fields[2].bool,
+        let entry = runtime.keeping.removeValue(forKey: handle)
+      else { return false }
+      if ok {
+        runtime.shared.addHolds(handle: handle, count: entry.waiters.count)
+        for waiter in entry.waiters {
+          let hold = Hold(shared: runtime.shared, handle: handle, bytes: entry.bytes)
+          // If the waiter was already cancelled, `hold` drops immediately and decrements
+          // the hold count (emitting one `EXACT_RELEASE` if no waiter remained live).
+          waiter.resolve(.success(Kept(hold: hold)))
+        }
+      } else {
+        let error = ExactError.code("E_MEMORY", "Exact cannot keep another table")
+        for waiter in entry.waiters {
+          waiter.resolve(.failure(error))
+        }
+      }
+      return true
+
+    default:
+      return false
+    }
+  }
+
+  /// Encodes as much work as one batch may hold, splitting the rest across turns with
+  /// `EXACT_AGAIN`.
+  private func buildOutput() -> exact_batch {
+    recordsScratch.removeAll(keepingCapacity: true)
+    recordsScratch.append(UInt8(EXACT_LIST))
+    appendLittleEndian(UInt32(0), to: &recordsScratch)
+
+    var count = 0
+    var bodies: [[UInt8]] = []
+    // Reserve one slot for trailing `EXACT_AGAIN` or `EXACT_REOPEN`.
+    let room = Int(EXACT_RECORDS) - 1
+    let maxBytes = Int(EXACT_BYTES)
+    let spare = 64
+
+    if !runtime.keeps.isEmpty {
+      let keeps = runtime.keeps
+      runtime.keeps.removeAll(keepingCapacity: true)
+      for handle in keeps {
+        appendControlRecord(UInt8(EXACT_KEEP), handle: handle, to: &recordsScratch)
+        count += 1
+      }
+    }
+
+    let freed = runtime.shared.drainFree(limit: room - count)
+    for handle in freed {
+      appendControlRecord(UInt8(EXACT_RELEASE), handle: handle, to: &recordsScratch)
+      count += 1
+    }
+
+    var more = false
+    var bodyBytesTotal = 0
+    while var item = runtime.work.popFront() {
+      let start = recordsScratch.count
+      if item.request != nil {
+        let place: Value =
+          item.body != nil ? .option(.number(Double(bodies.count))) : .option(nil)
+        item.fields.append(place)
+      }
+      if !Value.list(item.fields).tryEncode(into: &recordsScratch, depth: 1) {
+        recordsScratch.removeSubrange(start..<recordsScratch.count)
+        runtime.refuse(
+          call: item.call,
+          request: item.request,
+          code: "E_TOO_DEEP",
+          why: "value exceeds maximum nesting depth"
+        )
+        continue
+      }
+      let bodyLength = item.body?.count ?? 0
+      let itemBytes = recordsScratch.count - start + bodyLength
+
+      // Include the 5-byte outer list header so items near the limit fail instead of spinning.
+      if 5 + itemBytes + spare > maxBytes {
+        recordsScratch.removeSubrange(start..<recordsScratch.count)
+        runtime.refuse(call: item.call, request: item.request)
+        continue
+      }
+      if count == room || recordsScratch.count + bodyBytesTotal + bodyLength + spare > maxBytes {
+        recordsScratch.removeSubrange(start..<recordsScratch.count)
+        if item.request != nil {
+          item.fields.removeLast()
+        }
+        runtime.work.pushFront(item)
+        more = true
+        break
+      }
+      count += 1
+      bodyBytesTotal += bodyLength
+      if let body = item.body {
+        bodies.append(body)
+      }
+    }
+
+    let ready = runtime.shared.endTurn()
+    let reopen = !more && runtime.reopenRequested
+    if more || ready || reopen {
+      let tag = reopen ? UInt8(EXACT_REOPEN) : UInt8(EXACT_AGAIN)
+      appendControlRecord(tag, handle: nil, to: &recordsScratch)
+      count += 1
+    }
+
+    var leCount = UInt32(count).littleEndian
+    withUnsafeBytes(of: &leCount) { bytes in
+      for i in 0..<4 {
+        recordsScratch[1 + i] = bytes[i]
+      }
+    }
+
+    return outBuffer.prepare(records: recordsScratch, bodies: bodies)
+  }
+}
+
+private func appendControlRecord(_ kind: UInt8, handle: UInt64?, to out: inout [UInt8]) {
+  var fields: [Value] = [.number(Double(kind))]
+  if let handle {
+    fields.append(.number(Double(handle)))
+  }
+  _ = Value.list(fields).tryEncode(into: &out, depth: 1)
+}
+
+internal let exactTurnCallback:
+  @convention(c) (
+    UnsafeMutableRawPointer?, UnsafePointer<exact_batch>?, UnsafeMutablePointer<exact_batch>?
+  ) -> Int32 = { app, events, work in
+    guard let app, let events, let work else { return 2 }
+    let session = Unmanaged<OpenSession>.fromOpaque(app).takeUnretainedValue()
+    return session.turn(events: events, out: work)
+  }
+
+internal let exactReleaseCallback: @convention(c) (UnsafeMutableRawPointer?) -> Void = { app in
+  guard let app else { return }
+  let session = Unmanaged<OpenSession>.fromOpaque(app).takeUnretainedValue()
+  session.release()
+}
+
+internal let exactCloseCallback: @convention(c) (UnsafeMutableRawPointer?) -> Void = { app in
+  guard let app else { return }
+  let session = Unmanaged<OpenSession>.fromOpaque(app).takeRetainedValue()
+  session.close()
+}

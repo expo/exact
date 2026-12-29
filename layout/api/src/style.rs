@@ -1029,6 +1029,11 @@ pub trait LayoutTree {
     fn natural_gen(&self) -> Option<u64> {
         None
     }
+    /// Whether some picture that [`SubtreeHints::intrinsic_depends_on_block`] may leave out can have
+    /// a height that follows the one of a box around it.
+    fn holds_row_pictures(&self) -> bool {
+        true
+    }
     /// Whether no box reads the baseline of the measured box, or how far its lines reach where they
     /// can reach past it. A tree that cannot tell says no.
     fn is_unread(&self, _node: NodeKey) -> bool {
@@ -1244,6 +1249,8 @@ pub struct SimpleTree {
     natural_gen: u64,
     /// Changes with what a box can read of the boxes in it, or of which boxes.
     readers_gen: u64,
+    /// Never taken back.
+    holds_row_pictures: bool,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// Box-local summaries only. A weak key cannot alias a later style at the same address.

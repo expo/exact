@@ -2607,8 +2607,8 @@
         [
           "editor_events",
           "u32",
-          [0, 127],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad."
+          [0, 255],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area."
         ],
         [
           "content_sizing",
@@ -3603,6 +3603,12 @@
     },
     {
       "name": "Transform",
+      "list_fields": [
+        ["has_list", "u32"],
+        ["matrix", "f32", {"repeat": 6}],
+        ["pivot_x", "f32"],
+        ["pivot_y", "f32"]
+      ],
       "rows": "transforms",
       "exclusive_arena": "positions",
       "feature": "native",
@@ -5774,6 +5780,7 @@
       "allows_tightening",
       "max_text_size",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "box_shadow",
       "clip_path",
@@ -5808,6 +5815,7 @@
       "font_variant_caps",
       "allows_tightening",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "direction"
     ],
@@ -5836,6 +5844,7 @@
       "font_variant_caps",
       "allows_tightening",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "direction"
     ]
@@ -6196,7 +6205,7 @@
       "fields": [
         ["start", "u32", "Inclusive UTF-16 offset."],
         ["end", "u32", "Exclusive UTF-16 offset."],
-        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3."],
+        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3. Bits 8 and 9 encode normal (1) or italic (2). Bits 10 and above hold the CSS font weight. Zero inherits the corresponding font property."],
         ["light", "u32"],
         ["dark", "u32"],
         ["background_light", "u32"],
@@ -7084,6 +7093,7 @@
     "box_shadow": "shadows",
     "text_shadow": "shadows",
     "background_image": "gradients",
+    "transform": "transforms",
     "translate": "transforms",
     "translate_percent": "transforms",
     "translate_z": "transforms",

@@ -394,7 +394,7 @@
     "edits": [
       {
         "to": "",
-        "from": "if(n.value===end)return"
+        "from": "if(end!=null&&n.value===end)return"
       }
     ]
   },

@@ -1,7 +1,7 @@
 //! What a host that moves or fades boxes itself reads from one mounted node.
 use exact_core_plan::{
-    lists, node_bindings, paint::PaintInputs, presentation, vocab::NodeType, vocab::StyleId,
-    BindingKey, Session,
+    lists, node_bindings, paint::Calculation, paint::PaintInputs, presentation, vocab::NodeType,
+    vocab::StyleId, BindingKey, Session,
 };
 use exact_plan::{NodesId, NodesRow, Plan};
 
@@ -12,10 +12,15 @@ pub struct MotionStyle {
     pub scale: [f32; 2],
     /// Pixels across and down, then percentages of the box.
     pub translate: [f32; 4],
+    /// What gives the pixels. While it stays, new pixels follow the viewport or the box and play
+    /// no transition.
+    pub calculation: Calculation,
     pub degrees: f32,
+    /// Its own `visibility`, `None` when it takes that of the element around it.
+    pub visible: Option<bool>,
     /// The text of its `transform` list, `"none"` while the declaration has no value, and
     /// `None` when the node declares none.
-    pub list: Option<String>,
+    pub list: Option<Box<str>>,
     /// From the center to the `transform-origin`: pixels across and down, then percentages.
     pub origin: [f32; 4],
     /// `None` when the node declares none.
@@ -48,12 +53,14 @@ impl TimelineStyle {
 }
 
 impl MotionStyle {
-    /// Whether the node itself has a transform or can move, fade or change color.
+    /// Whether the node itself has a transform or a visibility, or can move, fade or change color.
     pub fn plays(&self) -> bool {
         self.scale != [1.; 2]
             || self.translate != [0.; 4]
             || self.degrees != 0.
-            || [&self.list, &self.transition, &self.animation, &self.exit]
+            || self.visible.is_some()
+            || self.list.is_some()
+            || [&self.transition, &self.animation, &self.exit]
                 .iter()
                 .any(|text| text.is_some())
     }
@@ -71,6 +78,7 @@ pub(super) fn declared(plan: &Plan, uses: &exact_core_plan::Counts) -> bool {
             "rotate_axis",
             "drag_timeline",
             "timeline_scope",
+            "visibility",
         ];
         known.contains(&style) || style.starts_with("scale") || style.starts_with("translate")
     };
@@ -95,50 +103,45 @@ pub(super) fn opacity_varies(plan: &Plan, declaration: u32) -> bool {
         })
 }
 
-/// What the declaration gives `style` now.
-fn mounted<const DATA: bool, const SELECT: u32>(
-    session: &Session<DATA, SELECT>,
-    slot: exact_core::SlotId,
-    (plan, declaration): (&Plan, u32),
-    style: StyleId,
-) -> Option<exact_plan::Value> {
-    let binding = node_bindings(plan, &plan.node(NodesId(declaration)))
-        .filter(|b| b.is_style(style))
-        .last()?;
-    exact_core_plan::literal_value(plan, &binding).or_else(|| session.mounted_style(slot, style))
-}
-
-/// Whether the declaration sets `color` now, and not to the color around the node.
-pub(super) fn own_ink<const DATA: bool, const SELECT: u32>(
-    session: &Session<DATA, SELECT>,
-    slot: exact_core::SlotId,
-    (plan, declaration): (&Plan, u32),
-) -> bool {
-    if declaration == lists::VIEW {
-        return false;
-    }
-    let value = mounted(session, slot, (plan, declaration), StyleId::TextColor);
-    value.is_some_and(|value| {
-        let text = presentation::transition_text(&value).unwrap_or_default();
-        !["", "none", "unset", "inherit", "currentcolor"]
-            .iter()
-            .any(|keyword| text.eq_ignore_ascii_case(keyword))
-    })
-}
-
-/// `None` for a node that has no transform, declares no motion and names no timeline.
+/// A box takes the last declaration of each style. Read them together before
+/// evaluating any dynamic values in the mounted slot.
 pub(super) fn read<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
     slot: exact_core::SlotId,
     (plan, declaration): (&Plan, u32),
     paint: Option<&PaintInputs<'_>>,
-) -> Option<Box<MotionStyle>> {
+) -> (Option<Box<MotionStyle>>, bool) {
     if declaration == lists::VIEW {
-        return None;
+        return (None, false);
     }
-    let node = plan.node(NodesId(declaration));
-    let text = |style| {
-        let value = mounted(session, slot, (plan, declaration), style)?;
+    let (mut color, mut transition, mut animation, mut exit) = (None, None, None, None);
+    let mut visibility = None;
+    #[cfg(not(exact_core_product))]
+    let mut transform = false;
+    for binding in node_bindings(plan, &plan.node(NodesId(declaration))) {
+        match binding.style_id() {
+            Some(StyleId::TextColor) => color = Some(binding),
+            Some(StyleId::Transition) => transition = Some(binding),
+            Some(StyleId::Animation) => animation = Some(binding),
+            Some(StyleId::ExitAnimation) => exit = Some(binding),
+            Some(StyleId::Visibility) => visibility = Some(binding),
+            #[cfg(not(exact_core_product))]
+            Some(StyleId::Transform) => transform = true,
+            _ => {}
+        }
+    }
+    let value = |binding: exact_plan::BindingsRow| {
+        exact_core_plan::literal_value(plan, &binding)
+            .or_else(|| session.mounted_style(slot, binding.style_id()?))
+    };
+    let own_ink = color.and_then(value).is_some_and(|value| {
+        let text = presentation::transition_text(&value).unwrap_or_default();
+        !["", "none", "unset", "inherit", "currentcolor"]
+            .iter()
+            .any(|keyword| text.eq_ignore_ascii_case(keyword))
+    });
+    let text = |binding: Option<_>| {
+        let value = value(binding?)?;
         let text = presentation::transition_text(&value).unwrap_or("none");
         Some(text.to_owned())
     };
@@ -164,24 +167,25 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     #[cfg(not(exact_core_product))]
     let list = paint
         .and_then(|p| p.transform_list)
-        .or_else(|| {
-            let mut own = node_bindings(plan, &node);
-            own.any(|b| b.is_style(StyleId::Transform))
-                .then_some("none")
-        })
+        .or_else(|| transform.then_some("none"))
         .map(Into::into);
     let style = MotionStyle {
         scale: paint.and_then(|p| p.scale).unwrap_or([1.; 2]),
         translate: [x, y, across, down],
+        calculation: paint.map_or_else(Default::default, PaintInputs::calculation),
+        visible: text(visibility)
+            .as_deref()
+            .and_then(exact_core_plan::visibility::word),
         degrees: turn.and_then(presentation::planar_degrees).unwrap_or(0.),
         list,
         origin: [ox, oy, ow, oh],
-        transition: text(StyleId::Transition),
-        animation: text(StyleId::Animation),
-        exit: text(StyleId::ExitAnimation),
+        transition: text(transition),
+        animation: text(animation),
+        exit: text(exit),
         timeline,
     };
-    (style.plays() || style.timeline.is_some()).then(|| Box::new(style))
+    let motion = (style.plays() || style.timeline.is_some()).then(|| Box::new(style));
+    (motion, own_ink)
 }
 
 /// The transform that the styles of a box give it, as an affine in the axes of its parent.

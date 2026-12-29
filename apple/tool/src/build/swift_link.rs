@@ -11,7 +11,9 @@ pub use macos_release::compile_macos_release;
 use macos_release::*;
 mod product;
 use product::*;
-pub(super) use product::{entitle_simulator, link_extension, SimulatorEntitlements};
+pub(super) use product::{
+    app_code_build, entitle_simulator, link_extension, SimulatorEntitlements,
+};
 
 impl core_product::Selected {
     fn has_intent_parameters(&self) -> bool {
@@ -284,6 +286,10 @@ pub(super) fn text_sources(
         }
         sources.swift(trim || numerals, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
+        sources.swift(
+            reloadable || selection::grouped_labels(plan),
+            "fonts/GroupedLabel",
+        );
     }
     let hovered = reload.is_some_and(|h| h.hover) || selection::appkit::hovered_runs(plan);
     let inline = reloadable
@@ -450,6 +456,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
@@ -479,6 +486,7 @@ pub(super) fn select_opt_in_hosts(
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
+        box_transforms: own.config.box_transforms,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
@@ -488,6 +496,10 @@ pub(super) fn select_opt_in_hosts(
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         native_controllers: own.packages.may_embed_controller(),
+        widget_back: !canvas
+            && (resident || exact_core_plan::back_guards_required(plan))
+            && own.packages.may_supply_history()
+            && (resident || selection::uikit_navigation_chrome(plan)),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -516,6 +528,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
+    sources.swift(hooks.widget_back, "native-views/WidgetBack");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     hooks.select_push =
@@ -560,6 +573,14 @@ pub(super) fn select_opt_in_hosts(
                     .any(|id| handles(plan, &plan.node(id), event)))
     };
     hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_folders = hooks.file_picker && (reloadable || exact_core_plan::folder_input(plan));
+    sources.swift(hooks.file_folders, "scene/FileFolders");
+    sources.swift(
+        hooks.file_picker && !hooks.file_folders,
+        "scene/FileFoldersStub",
+    );
+    hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
+    sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
     sources.swift(hooks.file_drops, "motion/FileDrop");
@@ -629,6 +650,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.face_options = reloadable || selection::face_options(plan);
     hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
+    hooks.text_line_ink = reloadable || exact_core_plan::decoration_ink(plan);
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
@@ -636,10 +658,11 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(
-        hooks.text_size_limit || own.config.uikit.date_metrics,
+        hooks.text_size_limit || own.config.uikit.date_metrics || selection::grouped_labels(plan),
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
+    sources.swift(hooks.text_line_ink, "fonts/TextLineInk");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
@@ -958,6 +981,11 @@ pub(super) fn compile_and_link(
     let mut bridge = String::new();
     ctx.own.select_scene_fields(&mut bridge);
     hooks.link_dialog_fields(&mut bridge, &mut sources);
+    if hooks.box_transforms {
+        bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        sources.swift(true, "transform/BoxList");
+        sources.swift(true, "transform/ListHit");
+    }
     hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
@@ -1206,7 +1234,7 @@ pub(super) fn compile_and_link(
     } else if per_app {
         let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
-        let lifecycle = ctx.own.config.wakelock || ctx.own.config.uikit.orientationlock;
+        let lifecycle = ctx.own.config.screen_requests();
         args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),

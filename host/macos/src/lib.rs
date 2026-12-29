@@ -140,7 +140,7 @@ pub struct MacosAppConfig {
     pub version: String,
     pub build_number: String,
     pub minimum_os: String,
-    /// The manifest's language, and the development region of the bundle.
+    /// The manifest's language, used as the development region when the bundle lists no languages.
     pub lang: String,
     pub start_url: String,
     pub window: WindowConfig,
@@ -557,6 +557,7 @@ pub struct MacosBuildOptions {
     pub build_number_override: Option<String>,
     /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
     pub signing_identity: Option<String>,
+    pub provisioning_profile: Option<PathBuf>,
 }
 
 /// Output record of a completed macOS `.app` build.

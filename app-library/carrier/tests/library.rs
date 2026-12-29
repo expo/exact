@@ -26,178 +26,13 @@ use std::{
     time::Duration,
 };
 
-/// Only stops a test that hangs.
-const LONG: Duration = Duration::from_secs(10);
-
-fn libraries() -> [(&'static str, Library); 2] {
+fn libraries() -> Vec<(&'static str, Library)> {
     let rust = unsafe { Library::new(exact_library_notes_rust(&abi::Platform::NONE)) };
     let c = unsafe { Library::new(exact_library_notes_c(&abi::Platform::NONE)) };
-    [("Rust", rust.unwrap()), ("C", c.unwrap())]
+    vec![("Rust", rust.unwrap()), ("C", c.unwrap())]
 }
 
-/// Runs a test on both libraries at once.
-fn each(test: impl Fn(&str, Library) + Sync) {
-    std::thread::scope(|scope| {
-        for (language, library) in libraries() {
-            let test = &test;
-            scope.spawn(move || test(language, library));
-        }
-    });
-}
-
-/// A server that answers when the test says so.
-enum Heard {
-    Sent(Token, Request),
-    Stopped(Token),
-}
-
-struct Server(Sender<Heard>);
-
-impl Services for Server {
-    fn send(&mut self, token: Token, request: Request) {
-        let _ = self.0.send(Heard::Sent(token, request));
-    }
-    fn stop(&mut self, token: Token) {
-        let _ = self.0.send(Heard::Stopped(token));
-    }
-}
-
-struct Session {
-    carrier: Carrier,
-    replies: Replies,
-    heard: Receiver<Heard>,
-}
-
-impl Session {
-    fn new(library: Library) -> Self {
-        let (tell, heard) = channel();
-        let (give, given) = channel();
-        let carrier = Carrier::start(library, |replies| {
-            give.send(replies).unwrap();
-            Server(tell)
-        });
-        Self {
-            carrier,
-            replies: given.recv().unwrap(),
-            heard,
-        }
-    }
-
-    fn ask(&self, source: &str, args: Vec<Value>) -> Receiver<Answer> {
-        self.ask_with(source, args, Vec::new()).1
-    }
-
-    fn ask_with(
-        &self,
-        source: &str,
-        args: Vec<Value>,
-        tables: Vec<Table>,
-    ) -> (u64, Receiver<Answer>) {
-        let (answer, answered) = channel();
-        let args = Value::list(args).to_bytes();
-        let id = self.carrier.ask(source, args, tables, move |value| {
-            let _ = answer.send(value);
-        });
-        (id, answered)
-    }
-
-    fn get(&self, source: &str, args: Vec<Value>) -> Result<Value, Failure> {
-        value(&self.ask(source, args))
-    }
-
-    /// Holds the library's thread until the result is dropped, so that what follows is one batch.
-    fn block(&self) -> Sender<()> {
-        let (inside, entered) = channel();
-        let (open, gate) = channel::<()>();
-        let none = Value::list(vec![]).to_bytes();
-        self.carrier.ask("count", none, vec![], move |_| {
-            inside.send(()).unwrap();
-            let _ = gate.recv();
-        });
-        entered.recv_timeout(LONG).unwrap();
-        open
-    }
-
-    fn sent(&self) -> (Token, Request) {
-        match self.heard.recv_timeout(LONG).unwrap() {
-            Heard::Sent(token, request) => (token, request),
-            Heard::Stopped(token) => panic!("{token:?} was stopped"),
-        }
-    }
-
-    fn stopped(&self) -> Token {
-        match self.heard.recv_timeout(LONG).unwrap() {
-            Heard::Sent(_, request) => panic!("{request:?} was sent"),
-            Heard::Stopped(token) => token,
-        }
-    }
-}
-
-fn value(answered: &Receiver<Answer>) -> Result<Value, Failure> {
-    let answer = answered.recv_timeout(LONG).expect("an answer");
-    answer.map(|bytes| Value::from_bytes(&bytes).unwrap())
-}
-
-fn waits(answered: &Receiver<Answer>) -> bool {
-    matches!(
-        answered.try_recv(),
-        Err(std::sync::mpsc::TryRecvError::Empty)
-    )
-}
-
-fn ok(status: u16, body: &str) -> Reply {
-    Ok((status, Table::new(body.as_bytes())))
-}
-
-fn note(status: u16, body: &str) -> Value {
-    Value::record(vec![Value::Number(f64::from(status)), Value::str(body)])
-}
-
-fn count(count: u32, after_failure: bool) -> Value {
-    Value::record(vec![
-        Value::Number(f64::from(count)),
-        Value::Bool(after_failure),
-    ])
-}
-
-/// Orders with the index of the one whose value is the highest, and the sum over the active ones.
-fn orders(rows: u32) -> (Table, Best) {
-    let layout = SlabLayout::from_fields(
-        None,
-        vec![
-            ("price".into(), ColumnKind::F64, false),
-            ("quantity".into(), ColumnKind::F64, false),
-            ("active".into(), ColumnKind::Bool, false),
-            ("name".into(), ColumnKind::String, false),
-        ],
-    )
-    .unwrap();
-    let mut best = Best::default();
-    let mut most = 0.0;
-    let mut random = 1u32;
-    let row = |row| {
-        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let price = f64::from(random >> 16);
-        let quantity = f64::from(random >> 8 & 0xff);
-        let active = random >> 31 == 1;
-        if active {
-            best.total += price * quantity;
-            if best.active == 0 || price * quantity > most {
-                (most, best.row) = (price * quantity, row);
-            }
-            best.active += 1;
-        }
-        Value::record(vec![
-            Value::Number(price),
-            Value::Number(quantity),
-            Value::Bool(active),
-            Value::str(&format!("order {row}")),
-        ])
-    };
-    let rows: Vec<_> = (0..rows).map(row).collect();
-    let bytes = encode_rows(&rows, &layout, StringOffsetUnit::Utf8Bytes).unwrap();
-    (Table::new(&bytes), best)
-}
+include!("shared/suite.rs");
 
 #[test]
 fn the_header_and_the_rust_types_agree() {
@@ -228,208 +63,6 @@ fn the_header_and_the_rust_types_agree() {
         abi::limit::BYTES,
     ];
     assert_eq!(header[..length], rust);
-}
-
-#[test]
-fn a_library_offers_what_the_plan_takes_or_is_refused() {
-    each(|_, library| {
-        let export = |name: &str, digest: &str| Export {
-            function: name == "best",
-            name: name.into(),
-            digest: digest.into(),
-        };
-        let taken: Vec<_> = SOURCES
-            .iter()
-            .chain(&["best"])
-            .map(|name| export(name, TYPES))
-            .collect();
-        library.offers(&taken).unwrap();
-        library.offers(&[]).unwrap();
-        assert!(library.offers(&[export("count", "notes-2")]).is_err());
-        assert!(library.offers(&[export("absent", TYPES)]).is_err());
-        assert!(library.function("best", "notes-2").is_none());
-        assert!(library.function("count", TYPES).is_none());
-    });
-}
-
-#[test]
-fn a_direct_function_reads_a_table_where_it_lies() {
-    let (table, expected) = orders(4_096);
-    each(|language, library| {
-        let best = library.function("best", TYPES).unwrap();
-        let best: BestFunction = unsafe { std::mem::transmute(best) };
-        let bytes = table.bytes();
-        let view = abi::View {
-            handle: 1,
-            bytes: abi::Bytes {
-                data: bytes.as_ptr(),
-                length: bytes.len(),
-            },
-        };
-        let mut found = Best::default();
-        assert_eq!(unsafe { best(&view, &mut found) }, 0);
-        assert_eq!(found, expected, "{language}");
-    });
-}
-
-#[test]
-fn a_write_waits_for_its_reply_and_delays_no_other_call() {
-    each(|language, library| {
-        let session = Session::new(library);
-        let added = session.ask("addNote", vec![Value::str("Milk")]);
-        let (token, request) = session.sent();
-        assert_eq!(request.method, "POST");
-        assert_eq!(request.body.unwrap().bytes(), b"Milk");
-
-        assert_eq!(
-            session.get("count", vec![]),
-            Ok(count(1, false)),
-            "{language}"
-        );
-        let read = session.ask("readNotes", vec![]);
-        let (second, _) = session.sent();
-        session.replies.give(second, ok(200, "[]"));
-        assert_eq!(value(&read), Ok(note(200, "[]")));
-        assert!(waits(&added));
-
-        session.replies.give(token, ok(201, "Milk"));
-        assert_eq!(value(&added), Ok(note(201, "Milk")));
-        // The same reply again finds nobody.
-        session.replies.give(token, ok(201, "Milk"));
-        assert_eq!(session.get("count", vec![]), Ok(count(2, false)));
-
-        let refused = session.ask("readNotes", vec![]);
-        session
-            .replies
-            .give(session.sent().0, Err("no route".into()));
-        let failed = Failure::App {
-            code: "E_NETWORK".into(),
-            message: "no route".into(),
-        };
-        assert_eq!(value(&refused), Err(failed));
-        let empty = session.get("addNote", vec![Value::str("")]);
-        assert!(matches!(empty, Err(Failure::App { code, .. }) if code == "E_EMPTY"));
-        session.carrier.close();
-    });
-}
-
-#[test]
-fn a_library_that_ends_during_a_write_never_loses_or_repeats_it() {
-    each(|language, library| {
-        let session = Session::new(library);
-        let added = session.ask("addNote", vec![Value::str("Milk")]);
-        let (write, _) = session.sent();
-        let read = session.ask("readNotes", vec![]);
-        let (reading, _) = session.sent();
-        let crashed = session.ask("crash", vec![]);
-        assert!(
-            matches!(value(&crashed), Err(Failure::Unavailable(_))),
-            "{language}"
-        );
-        assert!(matches!(value(&added), Err(Failure::Unknown(_))));
-        assert!(matches!(value(&read), Err(Failure::Unavailable(_))));
-        assert_eq!([session.stopped(), session.stopped()], [write, reading]);
-
-        // The new library knows that the state is gone, and hears nothing of the old one.
-        assert_eq!(session.get("count", vec![]), Ok(count(1, true)));
-        let read = session.ask("readNotes", vec![]);
-        let (reading, _) = session.sent();
-        session.replies.give(write, ok(201, "Milk"));
-        assert_eq!(session.get("count", vec![]), Ok(count(2, true)));
-        assert!(
-            waits(&read),
-            "a reply to the old library's request 1 is not one to this request 1"
-        );
-        session.replies.give(reading, ok(200, "[]"));
-        assert_eq!(value(&read), Ok(note(200, "[]")));
-
-        // The reply came, and the library ended before it could say so.
-        let added = session.ask("addThenCrash", vec![Value::str("Eggs")]);
-        session.replies.give(session.sent().0, ok(201, "Eggs"));
-        assert!(matches!(value(&added), Err(Failure::Unknown(_))));
-        assert_eq!(session.get("count", vec![]), Ok(count(1, true)));
-        assert!(session.heard.try_recv().is_err(), "nothing was sent again");
-        session.carrier.close();
-    });
-}
-
-/// How often a server hears one write if the app asks again after each failure that `again` allows.
-fn writes(library: Library, again: fn(&Failure) -> bool) -> u32 {
-    let session = Session::new(library);
-    let mut writes = 0;
-    loop {
-        let added = session.ask("addThenCrash", vec![Value::str("Eggs")]);
-        session.replies.give(session.sent().0, ok(201, "Eggs"));
-        writes += 1;
-        let failure = value(&added).unwrap_err();
-        // A library that fails twice before it answers stays closed.
-        assert_eq!(session.get("count", vec![]), Ok(count(1, true)));
-        if !again(&failure) || writes == 2 {
-            return writes;
-        }
-    }
-}
-
-#[test]
-fn seeded_a_retry_after_an_unknown_outcome_writes_twice() {
-    each(|_, library| {
-        assert_eq!(
-            writes(library.clone(), |why| matches!(
-                why,
-                Failure::Unavailable(_)
-            )),
-            1
-        );
-        assert_eq!(writes(library, |_| true), 2);
-    });
-}
-
-#[test]
-fn a_library_that_fails_twice_before_it_answers_stays_closed() {
-    each(|_, library| {
-        let session = Session::new(library);
-        for _ in 0..3 {
-            assert!(matches!(
-                session.get("crash", vec![]),
-                Err(Failure::Unavailable(_))
-            ));
-        }
-        assert!(matches!(
-            session.get("count", vec![]),
-            Err(Failure::Unavailable(_))
-        ));
-        session.carrier.close();
-    });
-}
-
-#[test]
-fn it_closes_while_its_thread_reads_a_kept_table_and_wakes_exact() {
-    let (table, _) = orders(512);
-    each(|language, library| {
-        for _ in 0..200 {
-            // Only Exact holds this copy.
-            let table = Table::new(table.bytes());
-            let session = Session::new(library.clone());
-            let arguments = vec![Value::Number(0.0)];
-            let (_, sum) = session.ask_with("sum", arguments, vec![table]);
-            while session.get("reading", vec![]) != Ok(Value::Bool(true)) {
-                assert!(waits(&sum), "{language}");
-            }
-            session.carrier.close();
-            assert!(matches!(value(&sum), Err(Failure::Unavailable(_))));
-        }
-    });
-}
-
-#[test]
-fn a_thread_answers_from_a_kept_table() {
-    let (table, best) = orders(4_096);
-    each(|_, library| {
-        let session = Session::new(library);
-        let (_, sum) = session.ask_with("sum", vec![Value::Number(20.0)], vec![table.clone()]);
-        assert_eq!(value(&sum), Ok(Value::Number(best.total)));
-        session.carrier.close();
-    });
 }
 
 #[test]
@@ -594,6 +227,26 @@ impl App for Careless {
                     .await;
                     number(5)
                 }
+                "read range" => {
+                    let (base, sub, sub_bytes) = tables[0].read(|whole| {
+                        let base = whole.as_ptr() as usize;
+                        tables[0].read_range(10..26, |slice| {
+                            (base, slice.as_ptr() as usize, slice.to_vec())
+                        })
+                    });
+                    assert_eq!(sub, base + 10, "Table::read_range must slice in place");
+                    let kept = tables[0].keep().await?;
+                    let kept_base = kept.as_ptr() as usize;
+                    let (kept_sub, kept_bytes) =
+                        kept.read_range(10..26, |slice| (slice.as_ptr() as usize, slice.to_vec()));
+                    assert_eq!(
+                        kept_sub,
+                        kept_base + 10,
+                        "Kept::read_range must slice in place"
+                    );
+                    assert_eq!(sub_bytes, kept_bytes);
+                    number(sub_bytes.iter().map(|b| usize::from(*b)).sum())
+                }
                 _ => {
                     self.table.set(Some(tables[0]));
                     number(0)
@@ -629,6 +282,16 @@ fn careless() -> Session {
     let exports = Value::list(vec![]).to_bytes().leak();
     let library = Box::leak(Box::new(exact_app::library::<Careless>(exports, &[])));
     Session::new(unsafe { Library::new(library) }.unwrap())
+}
+
+#[test]
+fn read_range_slices_in_place_on_native() {
+    let session = careless();
+    let data: Vec<u8> = (0u8..64).collect();
+    let expected: usize = data[10..26].iter().map(|b| usize::from(*b)).sum();
+    let (_, sum) = session.ask_with("read range", vec![], vec![Table::new(&data)]);
+    assert_eq!(value(&sum), Ok(Value::Number(expected as f64)));
+    session.carrier.close();
 }
 
 #[test]
@@ -826,79 +489,9 @@ fn many_calls_at_once_can_each_send_several_requests() {
 }
 
 #[test]
-fn two_sessions_share_no_state() {
-    each(|_, library| {
-        let sessions = [Session::new(library.clone()), Session::new(library)];
-        let one = sessions[0].ask("addNote", vec![Value::str("one")]);
-        let two = sessions[1].ask("addNote", vec![Value::str("two")]);
-        let tokens = [sessions[0].sent().0, sessions[1].sent().0];
-        for round in 1..=50 {
-            for session in &sessions {
-                assert_eq!(session.get("count", vec![]), Ok(count(round, false)));
-            }
-        }
-        assert!(sessions[0].get("crash", vec![]).is_err());
-        sessions[1].replies.give(tokens[1], ok(201, "two"));
-        assert_eq!(value(&two), Ok(note(201, "two")));
-        assert!(matches!(value(&one), Err(Failure::Unknown(_))));
-        assert_eq!(sessions[0].get("count", vec![]), Ok(count(1, true)));
-        assert_eq!(sessions[1].get("count", vec![]), Ok(count(51, false)));
-    });
-}
-
-#[test]
-fn an_app_closes_its_own_library() {
-    each(|_, library| {
-        let session = Session::new(library);
-        assert_eq!(session.get("count", vec![]), Ok(count(1, false)));
-        let added = session.ask("addNote", vec![Value::str("Milk")]);
-        let (token, _) = session.sent();
-        assert_eq!(session.get("signOut", vec![]), Ok(Value::Unit));
-        assert!(matches!(value(&added), Err(Failure::Unknown(_))));
-        assert_eq!(session.get("count", vec![]), Ok(count(1, false)));
-        assert_eq!(session.stopped(), token);
-
-        // A write of the batch that closes the library is not sent.
-        let open = session.block();
-        let added = session.ask("addNote", vec![Value::str("Eggs")]);
-        let out = session.ask("signOut", vec![]);
-        drop(open);
-        assert_eq!(value(&out), Ok(Value::Unit));
-        assert!(matches!(value(&added), Err(Failure::Unavailable(_))));
-        session.carrier.close();
-        assert!(session.heard.try_recv().is_err());
-    });
-}
-
-#[test]
-fn a_dropped_call_gets_no_answer_and_stops_its_request() {
-    each(|_, library| {
-        let session = Session::new(library);
-        let (id, read) = session.ask_with("readNotes", vec![], vec![]);
-        let (token, _) = session.sent();
-        session.carrier.drop_call(id);
-        assert_eq!(session.stopped(), token);
-        session.replies.give(token, ok(200, "[]"));
-        assert_eq!(session.get("count", vec![]), Ok(count(1, false)));
-        assert!(read.recv().is_err(), "its answer was dropped, not called");
-
-        // The reply and the drop come in one batch, and the library answers before it sees the drop.
-        let (id, read) = session.ask_with("readNotes", vec![], vec![]);
-        let (token, _) = session.sent();
-        let open = session.block();
-        session.replies.give(token, ok(200, "[]"));
-        session.carrier.drop_call(id);
-        drop(open);
-        assert!(read.recv().is_err());
-        assert_eq!(session.get("count", vec![]), Ok(count(3, false)));
-        session.carrier.close();
-    });
-}
-
-#[test]
 fn work_that_is_not_allowed_ends_the_library_before_any_of_it_happens() {
     let c = unsafe { Library::new(exact_library_notes_c(&abi::Platform::NONE)) }.unwrap();
-    for how in 0..=7 {
+    for how in 0..=14 {
         let session = Session::new(c.clone());
         let failed = session.get("misbehave", vec![Value::Number(f64::from(how))]);
         assert!(

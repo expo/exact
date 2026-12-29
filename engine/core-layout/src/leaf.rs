@@ -519,7 +519,7 @@ impl CoreLeaf {
         } else {
             let measurer = self.measurer.borrow();
             let mut nat = self.unwrapped(&measurer, font)?;
-            let mut min = if runs.is_none() && self.is_one_word(&measurer, typography) {
+            let mut min = if runs.is_none() && self.never_wraps(&measurer, typography) {
                 nat
             } else {
                 self.asked.host.set(self.asked.host.get() + 1);

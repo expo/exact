@@ -89,11 +89,11 @@ pub(crate) fn native_look(a: &Attr) -> bool {
 
 /// Refuse an element whose lowering reads what surrounds the component. `classes` names the
 /// classes that give a button the native look, or is `None` when no class can be shared.
-/// `keyed` admits the tags of modules.
+/// `modules` admits the tags of modules.
 fn framed_element(
     tag: &str,
     attrs: &[Attr],
-    (in_svg, classes, keyed): (bool, Option<&BTreeSet<&str>>, bool),
+    (in_svg, classes, modules): (bool, Option<&BTreeSet<&str>>, bool),
 ) -> Result<(), &'static str> {
     // Native buttons need the caller's header, popover or dialog context.
     let native = |a: &Attr| {
@@ -107,7 +107,7 @@ fn framed_element(
     if tag == "button" && attrs.iter().any(native) {
         return Err("native-button");
     }
-    if !(FRAMED_BODY_TAGS.contains(&tag) || (keyed && crate::is_module_tag(tag)))
+    if !(FRAMED_BODY_TAGS.contains(&tag) || (modules && crate::is_module_tag(tag)))
         || (!in_svg && SVG_INNER_TAGS.contains(&tag))
         || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag))
     {
@@ -155,12 +155,13 @@ pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
 /// `action` props to.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
-    ct: &ComponentTypes,
+    (types, ct): (&Types, &ComponentTypes),
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
     (keyed, strict): (bool, bool),
     tied: &BTreeSet<&str>,
+    views: &BTreeMap<String, crate::DeclaredView>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
     let untyped = match signatures.get(c.name.as_str()) {
         None => Signatures::new(),
@@ -207,7 +208,9 @@ pub(crate) fn framed_candidate<'a>(
         !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
     let mut scrolls = false;
-    for n in Node::walk(&c.view) {
+    let mut placed_views = false;
+    let mut pending: Vec<&Node> = c.view.iter().rev().collect();
+    while let Some(n) = pending.pop() {
         match n {
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg && !icon => {
                 return Err("conditional-svg");
@@ -224,6 +227,13 @@ pub(crate) fn framed_candidate<'a>(
                     |a: &Attr| a.name == "a11y-merge" && !matches!(a.value, Expr::Bool(false, _));
                 if attrs.iter().any(merges) && holds() {
                     return Err("merged-children");
+                }
+                // Only the caller can tell whether they are runs.
+                if tag == "text" && holds() {
+                    return Err("paragraph-children");
+                }
+                if strict && crate::attrs::sizing::sets_size(tag, attrs, styles) && holds() {
+                    return Err("styled-children");
                 }
                 // A `scroll` among the children needs the values that the caller gives the box.
                 if strict && crate::scroll_bounds::sized_by_call(c, attrs) && holds() {
@@ -242,7 +252,16 @@ pub(crate) fn framed_candidate<'a>(
                     framed_element("view", &attrs, (false, classes, keyed))?;
                     scrolls = true;
                 } else {
-                    framed_element(tag, attrs, (in_svg, classes, keyed))?;
+                    let declared = views.contains_key(tag);
+                    placed_views |= declared;
+                    framed_element(tag, attrs, (in_svg, classes, keyed || declared))?;
+                }
+                if tag == "svg" && !in_svg {
+                    // The vector compiler bakes a drawing before a call supplies its arguments.
+                    if !crate::components_svg_tint::is_fixed_drawing(attrs, children) {
+                        return Err("computed-svg");
+                    }
+                    continue;
                 }
             }
             // The caller lowers `children` without the body's `with style`.
@@ -266,6 +285,12 @@ pub(crate) fn framed_candidate<'a>(
             | Node::Hole(_) => return Err("disallowed-body-node"),
             _ => {}
         }
+        for children in n.child_lists().into_iter().rev() {
+            pending.extend(children.iter().rev());
+        }
+    }
+    if placed_views && !keyed && !crate::native_typed::views_fit(c, ct, types, views) {
+        return Err("literal-input");
     }
     if scrolls && tied.contains(c.name.as_str()) {
         return Err("tied-id");
@@ -273,7 +298,7 @@ pub(crate) fn framed_candidate<'a>(
     if scrolls && !crate::scroll_bounds::bounded_anywhere(c, styles) {
         return Err("scroll-without-bound");
     }
-    Ok((saw_framed_feature || scrolls, untyped))
+    Ok((saw_framed_feature || scrolls || placed_views, untyped))
 }
 
 /// Refuse a `list` or a `scroll` that reads its place or its call: a window of rows, a grouped
@@ -633,9 +658,8 @@ fn bare_signature<'a>(
         }
         for a in attrs {
             let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
-            let called = split_action_arg(action).filter(|(name, _)| {
-                bare.contains(name) && contract_analyze::is_handler(&a.name, &a.value)
-            });
+            let called = split_action_arg(action)
+                .filter(|(name, _)| bare.contains(name) && types.shapes.is_host_handler(tag, a));
             let Some((name, args)) = called else {
                 collect_expr_idents(&a.value, &mut reads);
                 continue;
@@ -876,7 +900,9 @@ pub(crate) fn prune_nested_dag(
                     has_children_slot(c)
                         || !inlineable_pure_child(target)
                         || by_name.get(target.as_str()).is_some_and(|child| {
-                            crate::components_svg_tint::has_inline_unproved_svg_tint(child, args)
+                            crate::components_svg_tint::has_inline_unproved_svg_tint(
+                                file, child, args,
+                            )
                         })
                 }
                 _ => false,

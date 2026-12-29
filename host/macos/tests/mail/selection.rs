@@ -540,3 +540,25 @@ fn focus_pairs_without_fields() {
 }"#,
     );
 }
+
+#[test]
+#[ignore = "edits italic comments in an AppKit window"]
+fn comment_fonts_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "Comment",
+        include_str!("../../../../apple/tool/tests/fields/comment.contract"),
+        include_str!("CommentWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "opens the AppKit Find bar in a bound editor"]
+fn find_in_textarea_on_macos() {
+    super::exercise_list_fixture(
+        true,
+        "EditorFind",
+        include_str!("find.contract"),
+        include_str!("EditorFind.swift"),
+    );
+}

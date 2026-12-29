@@ -726,7 +726,8 @@ pub(super) fn lower_ops(
                         return Ok(Some(field));
                     }
                     let items: Vec<_> = values.iter().map(|v| v.js.as_str()).collect();
-                    let mut list = entry(format!("[{}]", items.join(",")), false);
+                    let js = format!("[{}]", items.join(","));
+                    let mut list = entry(fns::shared_list(plan, scope, ops, at, js), false);
                     list.style_type = values.iter().find_map(|v| v.style_type);
                     list.empty = i.op == Opcode::List && n == 0;
                     list.picture = values.iter().find_map(|v| {
@@ -877,7 +878,7 @@ pub(super) fn lower_ops(
                     id_text: prove_id_text
                         .then(|| {
                             let arg = scope.command_args?.iter().nth(id as usize)?;
-                            plan.with_dialog_arguments(|proof| {
+                            plan.with_argument_proof(|proof| {
                                 id_text(proof, plan.arg(arg).expr, scope)
                             })
                             .map(Box::new)

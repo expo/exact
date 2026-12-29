@@ -165,7 +165,8 @@ impl<
         self.palette().dark
     }
 
-    fn palette(&self) -> crate::paint::Palette {
+    /// The colours of the window, before any scope in the page changes them.
+    pub fn palette(&self) -> crate::paint::Palette {
         crate::paint::Palette {
             #[cfg(not(feature = "web-links"))]
             dark: self.dark,
@@ -676,6 +677,22 @@ impl<
         wake: impl Fn() + Send + Sync + 'static,
         platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
+        let measured = (platform, |_: &mut _| ());
+        Self::boot_window_with((app, admitted), (id, url), backends, size, wake, measured)
+    }
+
+    /// The same, and `prepare` tells the engine more before it lays out the first page.
+    pub fn boot_window_with(
+        (app, admitted): (&Arc<ExactApp>, &Admitted<DATA, SELECT>),
+        (id, url): (u64, &str),
+        backends: (C, H),
+        size: (u32, u32),
+        wake: impl Fn() + Send + Sync + 'static,
+        (platform, prepare): (
+            Box<dyn StyledPlatform>,
+            impl FnOnce(&mut CoreEngine<DATA, EDITS, ROUTES, SELECT>),
+        ),
+    ) -> Result<Self, String> {
         let (plan, links) = admitted.selection();
         assert!(Arc::ptr_eq(app.plan(), &plan));
         assert!(links.routes.is_none_or(|r| r.location.is_some()));
@@ -689,6 +706,7 @@ impl<
             .transpose()?;
         let inputs = mount::inputs(size, platform);
         let mut engine = CoreEngine::with_admission(|| Ok(admitted.clone()), id, inputs)?;
+        prepare(&mut engine);
         #[cfg(feature = "saved-state")]
         if let Some(settings) = backends.0.settings() {
             engine.set_root_settings(settings);

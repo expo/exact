@@ -1,11 +1,13 @@
 //! What a window shows, as tiles.
 use crate::{
-    Memory, Sheet,
+    Memory,
     gpu::{Gpu, Targets},
-    reader::Kept,
 };
 use exact_gpu_device::{Handle, Size, TextureView};
-use exact_uniform::{Encoded, Layer, QuickMap, QuickSet, RasterKey, Tiles, Workers, uncover};
+use exact_uniform::{
+    Encoded, Kept, Layer, Live, QuickMap, QuickSet, RasterKey, Sheet, State, Tiles, Workers,
+    uncover,
+};
 use std::{collections::VecDeque, mem, path::PathBuf};
 
 /// How many textures a surface keeps to draw other tiles into, as many as a fast scroll needs.
@@ -18,6 +20,9 @@ const GIVEN: usize = 4 << 20;
 /// The tiles of a page, or of a dialog over it.
 struct Surface {
     tiles: Tiles,
+    live: Live,
+    /// The states that elements are in.
+    states: Vec<(State, u32)>,
     asked: QuickSet<RasterKey>,
     scrolled: QuickMap<u32, [i32; 2]>,
     /// The plans whose frames the GPU has not done, the oldest first, each with the frame's number.
@@ -121,6 +126,8 @@ impl<P: Encoded> View<P> {
     pub fn surface(&mut self) -> u32 {
         let surface = self.spare.pop().unwrap_or_else(|| Surface {
             tiles: Tiles::new(self.gpu.renderer()),
+            live: Live::default(),
+            states: vec![],
             asked: QuickSet::default(),
             scrolled: QuickMap::default(),
             flying: VecDeque::new(),
@@ -143,6 +150,8 @@ impl<P: Encoded> View<P> {
         closed.flying.clear();
         closed.scrolled.clear();
         closed.asked.clear();
+        closed.live = Live::default();
+        closed.states.clear();
         closed.layers.clear();
         let idle = closed.idle.drain(..).map(|(at, ..)| at);
         let tiles = closed.tiles.clear().into_iter().map(|view| view.index);
@@ -159,8 +168,22 @@ impl<P: Encoded> View<P> {
         for (number, picture) in sheet.pictures {
             self.workers.insert(number, picture);
         }
-        let shown = self.surfaces.get_mut(&surface);
-        shown.map_or(Ok(()), |surface| surface.tiles.show(&sheet.page))
+        let Some(surface) = self.surfaces.get_mut(&surface) else {
+            return Ok(());
+        };
+        let page = surface.live.take(sheet.page, &surface.states);
+        surface.tiles.show(&page)
+    }
+
+    /// Takes the states that elements are in now. Whether they change the page of the surface.
+    pub fn turn(&mut self, surface: u32, states: Vec<(State, u32)>) -> Result<bool, String> {
+        let Some(surface) = self.surfaces.get_mut(&surface) else {
+            return Ok(false);
+        };
+        surface.states = states;
+        let turned = surface.live.turn(&surface.states);
+        let shown = turned.map(|page| surface.tiles.show(&page));
+        shown.map_or(Ok(false), |shown| shown.map(|()| true))
     }
 
     /// Says how far, in device pixels, a scroller has moved its content right and down.
@@ -233,7 +256,7 @@ impl<P: Encoded> View<P> {
 
     /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
     pub fn rest(&mut self) {
-        for surface in self.surfaces.values_mut() {
+        for surface in self.surfaces.values_mut().chain(&mut self.spare) {
             let frame = surface.tiles.forget();
             if !frame.commands.is_empty() {
                 self.gpu.give(frame, Targets::default());

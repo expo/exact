@@ -469,6 +469,27 @@ fn eval_scalar(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<f64> {
     }
 }
 
+/// Resolve the two axes of a calculated `translate` to px. A percentage is of the box's `size`.
+pub fn eval_offset(
+    ops: &[MathOp],
+    roots: [u16; 2],
+    viewport: [f32; 2],
+    size: [f32; 2],
+) -> Option<[f32; 2]> {
+    let axis = |i: usize| {
+        let bases = FontBases {
+            viewport,
+            root: BodyFont::default().points(),
+            parent: size[i],
+            pane: &|| [None; 2],
+        };
+        Some(eval_font_ops(ops, roots[i], 0., bases)?.points)
+    };
+    Some([axis(0)?, axis(1)?])
+}
+
+/// Resolve a length of the text to px, as a font size, a line height or the distance of an
+/// underline. The distance can be negative, so the caller sets the floor.
 pub fn eval_font_ops(
     ops: &[MathOp],
     root: u16,
@@ -497,6 +518,12 @@ impl MathTable {
     pub fn font(&self, id: u32, input_px: f64, bases: FontBases<'_>) -> Option<FontCalculation> {
         let root = *self.roots.get(id.checked_sub(1)? as usize)?;
         eval_font_ops(self.ops, root, input_px, bases)
+    }
+
+    /// [`eval_offset`] of the expressions `ids`.
+    pub fn offset(&self, ids: [u32; 2], viewport: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> {
+        let root = |id: u32| self.roots.get(id.checked_sub(1)? as usize).copied();
+        eval_offset(self.ops, [root(ids[0])?, root(ids[1])?], viewport, size)
     }
 }
 

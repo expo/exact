@@ -1,10 +1,11 @@
 //! A page as tiles in Core Animation's layers, put together by Core Animation.
 use super::device::open;
 use exact_gpu_device::*;
-use exact_uniform::{Page, Picture, Renderer, Tiles};
+use exact_uniform::{Page, Picture, Tiles};
 use exact_uniform_apple::{
+    Lease,
     display::{DISPLAY_WGSL, srgb},
-    layers::Host,
+    layers::{Gpu, Layers as Shown},
 };
 use objc2::{
     rc::Retained,
@@ -21,12 +22,15 @@ use objc2_quartz_core::{
 use std::{ptr::NonNull, time::Duration};
 
 pub struct Layers {
-    host: Host,
+    gpu: Gpu,
+    shown: Shown,
     tiles: Tiles,
     renderer: Retained<CARenderer>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     seen: Retained<ProtocolObject<dyn MTLTexture>>,
     size: [u32; 2],
+    /// Whether the GPU reads a picture where the CPU wrote it, as an app's view has it.
+    pub lends: bool,
 }
 
 impl Layers {
@@ -86,18 +90,21 @@ impl Layers {
         renderer.setLayer(Some(&screen));
         renderer.setBounds(bounds);
         let [width, height] = size;
-        let mut host = Host::new(device, root);
-        host.fit(Size { width, height }, scale_by);
+        let mut gpu = Gpu::open(device, [key, shader], Capabilities::default());
+        let mut shown = Shown::new(root);
+        shown.fit(Size { width, height }, scale_by);
         if converted {
-            host.show_on(space, shader);
+            gpu.show_on(space);
         }
         Self {
-            host,
-            tiles: Tiles::new(Renderer::new(key, Format::Bgra8Unorm, 1)),
+            tiles: gpu.tiles(),
+            gpu,
+            shown,
             renderer,
             queue,
             seen,
             size,
+            lends: false,
         }
     }
 
@@ -108,15 +115,24 @@ impl Layers {
     /// What the layers show once every tile is drawn, as `Screen::draw` gives it.
     pub fn look(&mut self, pictures: &[Picture], scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<u8> {
         loop {
+            let (gpu, tiles) = (&mut self.gpu, &mut self.tiles);
+            let ground = Some([255; 3]);
             let plan = self
-                .host
-                .refresh(&mut self.tiles, Some([255; 3]), &scrolled, |_| None, &[]);
+                .shown
+                .refresh(gpu, tiles, ground, &scrolled, |_| None, &[]);
             if !plan.busy && plan.wanted.is_empty() {
                 break;
             }
             for key in plan.wanted {
-                self.tiles
-                    .give(key, key.resample(&pictures[key.picture as usize]));
+                let picture = &pictures[key.picture as usize];
+                if !self.lends {
+                    self.tiles.give(key, key.resample(picture));
+                    continue;
+                }
+                let lease = Lease::new(&key, picture).unwrap();
+                if let Some(texture) = self.tiles.lend(key, lease.is_opaque()) {
+                    self.gpu.lend(texture, lease);
+                }
             }
             std::thread::sleep(Duration::from_millis(1));
         }

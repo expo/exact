@@ -1040,6 +1040,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     // Keep the first mounted match that nothing covers: a screen or tab under the open one
     // stays mounted. A match is unique if no other one is as much in the open.
+    #[cfg_attr(not(exact_native), allow(dead_code))]
     pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
         self.targets_in_scope(&[])
     }

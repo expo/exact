@@ -114,3 +114,60 @@ fn a_refused_keyed_child_names_the_call_key() {
         assert!(error.message.contains("key="), "{error}");
     }
 }
+
+#[test]
+fn a_child_with_a_request_starts_again_in_a_keyed_row() {
+    let page = r#"type P = { n: number }
+component App:
+  state selected = 0
+  action select(n: number):
+    selected = n
+  view:
+    column:
+      if selected != 0:
+        Card(id=selected)
+component Card(id: number):
+  resource rows = wait(id) as shape P[]
+  state n = id * 10
+  action add:
+    n = n + 1
+  view:
+    column:
+      text `${rows.length}` testId="rows"
+      text `${n}` press=add testId="draft" role="button"
+"#;
+    let call = "      if selected != 0:\n        Card(id=selected)\n";
+    let row = "      for id in (selected == 0 ? [] : [selected]) key=id:\n        Card(id=id)\n";
+    for (source, shown) in [
+        (page.to_string(), ["10", "11", "", "30"]),
+        (page.replace(call, row), ["10", "20", "", "30"]),
+    ] {
+        let mut r = boot(&source);
+        for (id, expected) in [1., 2., 0., 3.].into_iter().zip(shown) {
+            r.act("select", vec![Value::Number(id)]).unwrap();
+            assert_eq!(texts(&r, "draft").concat(), expected, "{id} in {source}");
+            for request in r.take_requests() {
+                let reply = Outcome::Response(Response {
+                    status: 200,
+                    headers: vec![],
+                    body: vec![],
+                });
+                r.fulfill(request.ticket, reply).unwrap();
+            }
+            if id != 0. {
+                assert_eq!(text(&r, "rows"), "3");
+                press(&mut r, "draft").unwrap();
+            }
+        }
+    }
+    let keyed = page.replace("Card(id=selected)", "Card(id=selected) key=selected");
+    let error = contract::compile(&keyed).unwrap_err();
+    assert_eq!(error.id, "syntax-child-request-place");
+    for part in [
+        "keeps its state",
+        "outside any `if`",
+        "`for id in [selected] key=id:`",
+    ] {
+        assert!(error.message.contains(part), "{error}");
+    }
+}

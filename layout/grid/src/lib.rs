@@ -171,6 +171,8 @@ struct InlineContribution {
     // The row can raise the automatic minimum above the initial column cap.
     initial: Contribution,
     revised: Option<(bool, Contribution)>,
+    /// [`always_uses_row`], where the first pass had to ask.
+    uses_row: Option<bool>,
 }
 
 pub struct GridFrame {

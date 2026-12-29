@@ -1234,7 +1234,7 @@ fn window_resize_finishes_without_another_size() {
 
 #[test]
 fn seeded_focused_text_needs_both_grants_and_a_mac() {
-    check_mac_shortcut(
+    check_mac_module(
         "desktop-accessibility",
         "focusedTextContext",
         include_str!(
@@ -1245,8 +1245,43 @@ fn seeded_focused_text_needs_both_grants_and_a_mac() {
 }
 
 #[test]
+fn desktop_commands_require_a_mac_and_both_grants() {
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, section) = guide.split_once("### Choose a menu command").unwrap();
+    let (_, example) = section.split_once("```contract\n").unwrap();
+    check_mac_module(
+        "desktop-accessibility",
+        "menuCommands",
+        example.split_once("```").unwrap().0,
+        &["device.desktop-accessibility", "device.global-shortcuts"],
+    );
+}
+
+#[test]
+fn seeded_global_pointer_needs_a_mac_and_its_own_grant() {
+    let dir = check_mac_module(
+        "global-pointer",
+        "presses",
+        include_str!("../../../modules/schema/src/local/install/global-pointer/example.contract"),
+        &["device.global-pointer"],
+    );
+    let app = dir.path();
+    fs::write(app.join("app.test.contract"), r#"test "Two buttons can go down at the same time":
+  answer call "startListening" with true
+  answer events "edge" with [at 1 {"kind":"down","screenX":2,"screenY":4,"button":0,"shiftKey":false,"ctrlKey":false,"altKey":false,"metaKey":false,"time":1800000000000}, at 1 {"kind":"down","screenX":2,"screenY":4,"button":2,"shiftKey":false,"ctrlKey":false,"altKey":false,"metaKey":false,"time":1800000000000}]
+  tap "record"
+  clock +1
+  clock +0
+  expect state steps == 2
+  expect no failures
+"#).unwrap();
+    let out = exact_cli::run(&["test".into(), "--target".into(), "macos".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+}
+
+#[test]
 fn seeded_shortcut_holds_need_a_mac_and_a_grant() {
-    check_mac_shortcut(
+    check_mac_module(
         "shortcut-holds",
         "shortcutHolds",
         include_str!("../../../modules/schema/src/local/install/shortcut-holds/example.contract"),
@@ -1254,7 +1289,7 @@ fn seeded_shortcut_holds_need_a_mac_and_a_grant() {
     );
 }
 
-fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) {
+fn check_mac_module(name: &str, operation: &str, page: &str, grants: &[&str]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let manifest = app.join("app.json");
@@ -1287,11 +1322,20 @@ fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) 
         let out = check(host);
         let why = format!("{:?}", out.findings);
         assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        if name == "global-pointer" {
+            let reason = match host {
+                "linux" => "Wayland",
+                "windows" => "no Windows provider",
+                _ => "outside the app",
+            };
+            assert!(why.contains(reason), "{host}: {why}");
+        }
         assert!(
             why.contains(operation) && why.contains("macos"),
             "{host}: {why}"
         );
     }
+    dir
 }
 
 #[test]

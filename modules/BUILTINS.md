@@ -31,7 +31,7 @@ nothing.
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
-| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | No | Yes | No | No | No |
+| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
@@ -77,6 +77,10 @@ component App:
   `if page.platform == "web" && wide:`. To name two hosts, join two
   comparisons with `||`, as in
   `page.platform == "ios" || page.platform == "macos"`.
+
+  To reuse a comparison, put it in
+  [a function that takes the page](../docs/site/pages/contract.md#use-another-file-on-one-platform)
+  and write `if onApple(page):`.
 
   Use this for [a package that some hosts lack](PACKAGES.md#call-a-package-on-some-platforms-only).
 
@@ -629,15 +633,18 @@ component App:
   action send:
     share(title="Weekly report", files=["#report"], preview="#chart")
   view:
-    column id="report" background-color="-exact-secondary-grouped-background":
-      view id="chart" width=120 height=120 background-color="AccentColor"
-      text "12 reviewed"
+    column:
+      column id="report" padding=12:
+        view id="chart" width=120 height=120 background-color="AccentColor"
+        text "12 reviewed"
       button "Share" press=send
 ```
 
-Both elements must be on screen, and each needs something of its own to draw,
-such as a `background-color`. The web and Android refuse `preview=` in a
-call that can run there.
+Both elements must be on screen. On iOS and macOS, a column can be the
+picture or the preview even without a background. The report includes its
+12 points of transparent padding. The Share button sits outside the report,
+so it stays out of the picture. The web and Android refuse `preview=` in
+a call that can run there.
 
 Android links picture sharing when a `share` call with `files=` can run
 on Android, including inside `if page.canSharePictures`. An app that shares
@@ -735,9 +742,10 @@ On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
-On iOS and macOS, use a standalone app without a Rust world or surface. Quick Look
-reads a private copy and Exact removes it on close. The file can be under `app:/data/`,
-`app:/cache/` or `app:/tmp/`. On iOS the preview opens over the page or sheet.
+On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
+without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
+opens over the page or sheet.
 
 On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
 same window. The arrow keys go to the control that had focus when the preview opened. If you
@@ -830,7 +838,7 @@ component App:
 
 ## Copy a picture
 
-To copy an image file on Android, Linux, Windows or the web, use
+To copy an image file on any of the six hosts, use
 [`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
 
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
@@ -1031,14 +1039,33 @@ text. The magnifier shows some of that text.
 
 The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
 them too keeps it under `if page.platform == "android":`. There, show the
-private value only after a press.
+private value only after a press. On macOS, the window's sharing setting
+cannot guarantee that a recording leaves the window out.
+
+In a standalone iOS app, hide a private value while the scene is being
+recorded or mirrored. On iOS 17 and later, `screenCaptured` is true when
+the scene reports an active capture. It is false without a reading.
+This cannot prevent a screenshot or hide the first frame of a recording.
+
+```contract
+type Page = { screenCaptured: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.screenCaptured:
+        text "Hidden"
+      else:
+        text "Card number"
+```
 
 ## Set the brightness of the screen
 
-On Android, set `screenbrightness` on an element to show the window at that
-brightness while the element is displayed on a visible route. Use it for a
-barcode or a ticket that a scanner reads. `0` is the dimmest and `1` the
-brightest.
+On Android and in a standalone iOS app, set `screenbrightness` on an
+element to request a brightness while it is displayed on a visible route.
+Use it for a barcode or a ticket that a scanner reads. `0` is the dimmest
+and `1` the brightest.
 
 ```contract
 type Page = { platform: string }
@@ -1050,6 +1077,8 @@ component App:
       text "TICKET 4821"
       if page.platform == "android":
         column screenbrightness=1
+      if page.platform == "ios":
+        column screenbrightness=1
 ```
 
 If several displayed elements ask, the brightest wins. Android sets the
@@ -1059,8 +1088,13 @@ and leaves the person's own setting alone. The screen returns to that
 setting when the last such element leaves or is hidden, or when another app
 is in front. No permission is needed.
 
-The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
-them too keeps it under `if page.platform == "android":`, as here.
+On iOS the setting changes the device’s main display. Exact restores the
+previous brightness when the last request ends, when the app enters the
+background or when it quits normally. If the person moved the brightness
+slider, their choice stays. Returning to the ticket asks again.
+
+The web, macOS, Linux and Windows refuse the attribute. Keep it inside
+the platform checks above when building for them too.
 
 ## Lock the screen orientation
 

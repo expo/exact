@@ -249,6 +249,8 @@ pub const FAMILY_HEADINGS: &str = "// family headings\n";
 /// The engine's build input for a plan that sets `accent-color` and paints a colour role that
 /// follows it, on a host whose scene carries pairs of colours.
 pub const ACCENT_ROLES: &str = "// accent roles\n";
+/// The code of a `translate` that calculates with the window or the box.
+pub const TRANSLATE_MATH: &str = "translate_math::<Offsets>(";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";
@@ -261,6 +263,21 @@ pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
 /// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
 pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";
+
+/// Stationary keyed rows can refresh one text or style leaf in place.
+pub const LEAF_REFRESH: &str = "// keyed leaf refresh\n";
+
+/// Actions that read the last layout need the frame index.
+pub const LAYOUT_READS: &str = "// action layout reads\n";
+
+/// Keyframes and named timelines share the scene's animation payload.
+pub const KEYFRAME_WIRE: &str = "// keyframe wire\n";
+
+/// Dialog rows resolve named targets, including the ones that accessibility uses.
+pub const DIALOG_ROWS: &str = "// dialog rows\n";
+
+/// Absolute and fixed boxes, including the ones that navigation and top layers create.
+pub const OUT_OF_FLOW: &str = "// out-of-flow layout\n";
 
 /// Fixed products only need the boxes that hold a `position="fixed"` one when a box can be fixed.
 pub const FIXED_BOXES: &str = "// fixed boxes\n";

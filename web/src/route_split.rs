@@ -937,13 +937,20 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
             let hide_rail = pick(resizable, "[data-route-split-rail]{display:none!important}");
             let (last, empty) = placeholders(&format!("[data-route-list]{page}"));
             let (last_rtl, empty_rtl) = placeholders(&format!(":dir(rtl) [data-route-list]{page}"));
+            // A list beside its placeholder is no detail of the list before it.
+            let list = pick(
+                has_empty,
+                ",[data-route-list]:has(~[data-route-split-empty])",
+            );
+            // A layer's important declarations win over the wider selectors of the width rules above.
             style.push_str(&format!(
                 "@media (horizontal-viewport-segments:2){{\
-[data-route-list][data-route-top=false]{last}{{{container}position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
-[data-route-list][data-route-top=false]~{page}:not([data-route-modal]){empty}{{{container}display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
+[data-route-list][data-route-top=false]{last}{{visibility:visible;pointer-events:auto}}\
+@layer{{[data-route-list][data-route-top=false]{last}{{{container}position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-list][data-route-top=false]~{page}:not([data-route-modal]{list}){empty}{{{container}display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
 :dir(rtl) [data-route-list][data-route-top=false]{last_rtl}{{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
-:dir(rtl) [data-route-list][data-route-top=false]~{page}:not([data-route-modal]){empty_rtl}{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
-[data-route-col=\"0\"][data-route-split-fold-hide]{{visibility:hidden!important;pointer-events:none!important}}{hide_rail}}}"
+:dir(rtl) [data-route-list][data-route-top=false]~{page}:not([data-route-modal]{list}){empty_rtl}{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-col=\"0\"][data-route-split-fold-hide]{{visibility:hidden!important;pointer-events:none!important}}{hide_rail}}}}}"
             ));
         }
         return style;
@@ -1065,6 +1072,7 @@ fn cold_decl_split_info(
     key: &str,
     embed: bool,
     collapsed: &[&str],
+    empty: bool,
 ) -> Option<(Option<(u32, u32)>, usize, bool)> {
     let stack = selected_stack(plan, runner)?;
     let split_for = |r_idx: usize| {
@@ -1114,7 +1122,10 @@ fn cold_decl_split_info(
     let (top, selected, route) = found?;
     let route = route.filter(|_| !hidden(key));
     let spec = route.and_then(split_for).map(|s| (s.width, threshold(s)));
-    let fold_hide = !embed && !top && spec.is_some() && selected == 0 && column >= 2;
+    // A list on top shows its placeholder in the next column.
+    let beside = empty && !below_hidden && previous.and_then(split_for).is_some();
+    let columns = column + usize::from(beside);
+    let fold_hide = !embed && !top && spec.is_some() && selected == 0 && columns >= 2;
     Some((spec, selected, fold_hide))
 }
 
@@ -1127,6 +1138,13 @@ pub(crate) fn cold_collapsed<'a>(runner: &'a DevStyleSnapshot, node: &SsrNode<'a
         .collect()
 }
 
+/// Whether an `empty=` pane is beside `node`.
+pub(crate) fn cold_empty(runner: &DevStyleSnapshot, node: &SsrNode) -> bool {
+    let parent = node.parent.and_then(|id| runner.view_node(id));
+    (parent.iter().flat_map(|parent| parent.child_nodes()))
+        .any(|pane| pane.props.str(PropId::NavigationSplit) == Some("placeholder"))
+}
+
 /// A covered list can still paint beside its detail at the wide breakpoint.
 pub(crate) fn append_cold_split_attrs(
     plan: &Plan,
@@ -1136,6 +1154,7 @@ pub(crate) fn append_cold_split_attrs(
     covered: bool,
     list: Option<f64>,
     collapsed: &[&str],
+    empty: bool,
     attrs: &mut String,
 ) -> bool {
     use std::fmt::Write;
@@ -1147,7 +1166,7 @@ pub(crate) fn append_cold_split_attrs(
                 r#" data-exact-visit="{}""#,
                 crate::projection::escape(key)
             );
-            cold_decl_split_info(plan, runner, key, embed, collapsed)
+            cold_decl_split_info(plan, runner, key, embed, collapsed, empty)
         });
     let _ = write!(attrs, " data-route-top=\"{}\"", !covered);
     if let Some((spec, col, fold_hide)) = decl_info {
@@ -1302,6 +1321,8 @@ pub(crate) fn runtime_for(
         // The mounted panes still hold the old requests until the push paints.
         ("field-panes", field && (asks || pane_modal)),
         ("field-modal", field && pane_modal),
+        // A retained range adds comment boundaries but no element to the focus path.
+        ("field-ranges", field && crate::viewport_list::enabled(plan)),
         // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
         // a column it finds hidden, so showing one takes another turn.
         ("split-asks", asks),

@@ -4,6 +4,9 @@
 mod compatibility;
 #[path = "prebuilt.rs"]
 mod prebuilt;
+#[path = "build_signing.rs"]
+mod signing;
+use signing::MacSigner;
 #[path = "widgets.rs"]
 mod widgets;
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
@@ -326,6 +329,7 @@ fn write_host_headers(
         (plan.interest, "EXACT_INTEREST"),
         (plan.apple_backdrop, "EXACT_APPLE_BACKDROP"),
         (plan.popover_side, "EXACT_POPOVER_SIDE"),
+        (plan.box_transforms, "EXACT_BOX_TRANSFORMS"),
         (plan.background_layers, "EXACT_BACKGROUND_LAYERS"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
@@ -523,29 +527,36 @@ pub fn build_artifacts(
     options: &MacosBuildOptions,
     release: &ReleaseOptions<'_>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
-    reject_if!(!options.release && (release.dmg || release.notary_profile.is_some()) =>
+    build_with_notary_defaults(app_dir, options.clone(), &mut release.clone(), Ok(None))
+}
+
+/// Resolve environment credentials after admission, recording only the credentials actually used.
+pub fn build_with_notary_defaults(
+    app_dir: &Path,
+    mut options: MacosBuildOptions,
+    release: &mut ReleaseOptions<'_>,
+    defaults: Result<Option<package::Notary>, &'static str>,
+) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
+    reject_if!(!options.release && (release.dmg || release.notary.is_some()) =>
         "packaging requires a macOS release");
-    if let Some(profile) = release.notary_profile {
-        let id = package::identity(options.signing_identity.as_deref());
-        reject_if!(profile.trim().is_empty() || options.unsigned || matches!(id, None | Some("-")) =>
-            "notarization requires a keychain profile and a Developer ID identity");
-    }
+    signing::check_inputs(&options, release)?;
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
-    let config = configured(&app_dir, options)?;
+    let config = configured(&app_dir, &options)?;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
-    plan::admit_helpers(&app_dir, options, use_pack)?;
+    plan::admit_helpers(&app_dir, &options, use_pack)?;
     let compiled = compile_presented_app(&app_dir, None, options.release)?;
     plan::check_signing(
-        options,
+        &options,
         compiled.packages.needs_profile(),
         compiled.account.is_some(),
     )?;
+    signing::resolve_notary(&mut options, release, defaults)?;
     build_compiled(
         &app_dir,
         config,
-        options,
+        &options,
         compiled,
         release,
         Product::App,
@@ -640,7 +651,7 @@ fn build_compiled(
         .map_err(BuildError::Admission)?;
     let groups = plan::app_groups(&manifest);
     if !matches!(product, Product::Update) {
-        plan::check_groups(&groups, options, packages.needs_profile())?;
+        plan::check_groups(&groups, options, packages)?;
     }
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
         plan,
@@ -718,9 +729,38 @@ fn build_compiled(
         let file = publish::signing_input(&stage_bundle);
         publish::check_signing_input(published(&file), true)?;
         file
+    } else if options.provisioning_profile.is_some() {
+        stage_root.join("SignedEntitlements.plist")
     } else {
         work_dir.join("ModuleEntitlements.plist")
     };
+    let contents_dir = stage_bundle.join("Contents");
+    let signed = !options.unsigned;
+    let identity = package::identity(options.signing_identity.as_deref());
+    let hardened_runtime = signed && identity.is_some();
+    let capture = hardened_runtime
+        && (options.provisioning_profile.is_some()
+            || !packages.entitlements.is_empty()
+            || !groups.is_empty());
+    if capture || external {
+        fs::write(
+            &entitlements,
+            crate::plist::module_entitlements(
+                packages,
+                &config.bundle_id,
+                !options.release,
+                &groups,
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let signer = MacSigner::prepare(
+        options,
+        &config.bundle_id,
+        &entitlements,
+        &contents_dir,
+        exact_apple_tool::sign::development_driver,
+    )?;
     let mut delivery_header = String::new();
     let mut delivery_sources = Vec::new();
     let delivery_json = plan::admit_updates(
@@ -856,7 +896,6 @@ fn build_compiled(
     // 3. Compile Clock.c and link the Swift AppKit presenter against the single Rust archive.
     let (sdk, swift_triple, clock_o) = compile_clock(work_dir, &config.minimum_os, reuse_host)?;
 
-    let contents_dir = stage_bundle.join("Contents");
     let macos_dir = contents_dir.join("MacOS");
     let resources_dir = contents_dir.join("Resources");
     fs::create_dir_all(&macos_dir).map_err(|e| e.to_string())?;
@@ -874,7 +913,7 @@ fn build_compiled(
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
-    if let Some(files) = &packages.mac_widgets {
+    let widget = if let Some(files) = &packages.mac_widgets {
         widgets::embed(
             files,
             &contents_dir,
@@ -883,8 +922,10 @@ fn build_compiled(
             &driver,
             (work_dir, stage_root),
             options,
-        )?;
-    }
+        )?
+    } else {
+        None
+    };
     let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
     let binary =
         compiled
@@ -989,7 +1030,7 @@ fn build_compiled(
     swift_args.extend(path_args([clock_o, archive]));
     let code = code_of(app_dir, &config, &manifest.json, &local_work)?;
     if let Some(code) = code.as_ref().filter(|_| options.release) {
-        swift_args.extend(path_args(code.objects()?));
+        swift_args.extend(path_args(code.objects(true)?));
     }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));
@@ -1012,6 +1053,9 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
+    if matches!(product, Product::Development(_)) && !selected.origin && !selected.worker_engine {
+        compiled.stage_sites(&contents_dir)?;
+    }
     given.omit_shader_sources(&contents_dir.join("Resources"))?;
     let vectors = match exact_apple_stamp::vectors::needed(plan) {
         true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
@@ -1031,41 +1075,23 @@ fn build_compiled(
     if let Some(bytes) = &ibc {
         fs::write(resources_dir.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
     }
-    let signed = !options.unsigned;
-    let identity = package::identity(options.signing_identity.as_deref());
-    let hardened_runtime = signed && identity.is_some();
-    let capture = hardened_runtime && (!packages.entitlements.is_empty() || !groups.is_empty());
-    if capture || external {
-        fs::write(
-            &entitlements,
-            crate::plist::module_entitlements(
-                packages,
-                &config.bundle_id,
-                !options.release,
-                &groups,
-            ),
-        )
-        .map_err(|e| e.to_string())?;
-    }
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
-        package::sign_app(
+        signer.sign(
             &stage_bundle,
             &config.bundle_id,
             child.as_deref(),
-            identity,
             capture.then_some(&entitlements),
+            widget.as_deref(),
+            &groups,
+            |cmd, op| package::checked(cmd, op).map(|_| ()),
         )?;
-        if let Some(group) = groups.first() {
-            let info = run_tool!("codesign", "--display", "--verbose=4", &stage_bundle => "read signing team")?;
-            plan::verify_team(group, &String::from_utf8_lossy(&info.stderr))?;
-        }
     }
     if let Some(code) = code.filter(|_| !options.release) {
         code.bundle(&stage_bundle)?;
     }
-    if let Some(profile) = release.notary_profile {
-        package::notarize(&stage_bundle, profile)?;
+    if let Some(profile) = release.notary.as_ref() {
+        package::notarize(&stage_bundle, profile).map_err(BuildError::Signing)?;
     }
     let executable_bytes = fs::metadata(&stage_exec).map_err(|e| e.to_string())?.len();
     let bundle_bytes = directory_bytes(&stage_bundle).map_err(|e| e.to_string())?;
@@ -1088,7 +1114,14 @@ fn build_compiled(
     };
     let mut image = release
         .dmg
-        .then(|| package::stage_image(&product, stage_root, identity, release.notary_profile))
+        .then(|| {
+            package::stage_image(
+                &product,
+                stage_root,
+                signer.identity.as_deref(),
+                release.notary.as_ref(),
+            )
+        })
         .transpose()?;
     let dmg = image.as_ref().map(|pkg| pkg.dmg.as_path());
     let pack = release.export_host_pack.then_some(pack_dir.as_path());
@@ -1150,6 +1183,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "native-views/HttpUpload.swift",
         "native-views/HttpDownload.swift",
         "video/AudioPlayer.swift",
+        "video/VideoResolution.swift",
         "sound/SoundPlayer.swift",
         "sound/SoundCommands.swift",
         "clipboard/ClipboardCommands.swift",
@@ -1227,7 +1261,7 @@ pub fn build_dev_selection(
     plan::check_groups(
         &plan::app_groups(&manifest),
         &MacosBuildOptions::default(),
-        false,
+        &compiled.packages,
     )?;
     crate::admit::warn_unsaved(&compiled.plan, generation);
     let (compatible, mut report) = compatibility::requirements(
@@ -1289,6 +1323,7 @@ pub fn build_dev_selection(
         fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
         fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
         compiled.stage(&app_dir, &contents, &config)?;
+        compiled.stage_sites(&contents)?;
         let resources = contents.join("Resources");
         if let Some(bytes) = &ibc {
             fs::write(resources.join("app.ibc"), bytes).map_err(|e| e.to_string())?;

@@ -6,7 +6,7 @@
 //! its verb's schema. The token edit reads the colour a title presents with `exact style`,
 //! and the walk ends with `exact close`.
 //! The session's seeds run the same walk and are refused at a named step.
-mod support;
+use crate::support;
 
 use serde_json::json;
 use std::path::Path;
