@@ -359,6 +359,7 @@ def stage_module_guide(core, tracked):
         "modules/AUTHORING.md", "modules/packages/calls/README.md", "apps/shop/app.contract",
         "modules/schema/src/local/install/audio/practice.contract",
         "modules/schema/src/local/install/documents/editor.contract",
+        "modules/schema/src/local/install/documents/text.contract",
         "modules/schema/src/local/install/maps/metro.contract",
         "modules/schema/src/local/install/microphone/clap-along.contract",
         "modules/schema/src/local/install/microphone/clap-along.ts",

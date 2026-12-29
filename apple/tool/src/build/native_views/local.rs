@@ -305,8 +305,13 @@ pub(crate) fn check_with_requests(
         ..Packages::default()
     };
     if target == Target::Macos {
-        let manifest = contract::Manifest::read(app).map_err(general)?;
-        if let Some(value) = manifest.json.pointer("/host/macos/widgetBundle") {
+        // The macOS host accepts an app.json without an `app` and reports one it cannot parse.
+        let json = fs::read(app.join("app.json")).ok();
+        let json = json.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        if let Some(value) = json
+            .as_ref()
+            .and_then(|j| j.pointer("/host/macos/widgetBundle"))
+        {
             let name = value.as_str().ok_or_else(|| {
                 general("Set host.macos.widgetBundle to the Swift source folder.".into())
             })?;

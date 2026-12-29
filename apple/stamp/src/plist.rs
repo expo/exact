@@ -250,6 +250,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "GameController",
     "ImageIO",
     "LinkPresentation",
+    "LocalAuthentication",
     "MapKit",
     "MediaPlayer",
     "MediaToolbox",
