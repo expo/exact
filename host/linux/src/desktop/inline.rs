@@ -518,6 +518,50 @@ fn plain(label: &Label, range: std::ops::Range<usize>) -> String {
     copy(&label.text(), range, signs.map(|a| a.start_index()))
 }
 
+/// Let the window copy the selection of a label, which takes no focus. A field takes these keys
+/// even when it has nothing to copy, so the label goes before a field without a selection, but
+/// not while an input method composes there, because the key can be part of its text. A button
+/// with this shortcut goes before the label: call this before `Menus::attach`, because GTK asks
+/// the newest controller first.
+pub(super) fn copy_keys(window: &Window, editors: &Rc<native::Editors>) {
+    use gtk4::PropagationPhase::{Bubble, Capture};
+    fn choosing(widget: &Widget) -> Option<Label> {
+        if let Some(label) = widget.downcast_ref::<Label>() {
+            let chosen = label.is_mapped() && label.selection_bounds().is_some();
+            return chosen.then(|| label.clone());
+        }
+        std::iter::successors(widget.first_child(), Widget::next_sibling)
+            .find_map(|child| choosing(&child))
+    }
+    fn in_empty_field(window: &Widget) -> bool {
+        let Some(focus) = window.root().and_then(|root| root.focus()) else {
+            return false;
+        };
+        let text = focus.downcast_ref::<gtk4::Text>();
+        let view = focus.downcast_ref::<gtk4::TextView>();
+        text.is_some_and(|text| text.selection_bounds().is_none())
+            || view.is_some_and(|view| !view.buffer().has_selection())
+    }
+    for phase in [Capture, Bubble] {
+        let editors = editors.clone();
+        let copy = gtk4::CallbackAction::new(move |widget, _| {
+            let composing = widget.downcast_ref().is_some_and(|w| editors.composing(w));
+            let first = phase == Bubble || in_empty_field(widget);
+            let label = (first && !composing).then(|| choosing(widget));
+            let Some(label) = label.flatten() else {
+                return glib::Propagation::Proceed;
+            };
+            label.emit_copy_clipboard();
+            glib::Propagation::Stop
+        });
+        let trigger = gtk4::ShortcutTrigger::parse_string("<Control>c|<Control>Insert");
+        let keys = gtk4::ShortcutController::new();
+        keys.set_propagation_phase(phase);
+        keys.add_shortcut(gtk4::Shortcut::new(trigger, Some(copy)));
+        window.add_controller(keys);
+    }
+}
+
 fn copy_label(label: &Label) {
     if let Some(range) = selected(label) {
         label.stop_signal_emission_by_name("copy-clipboard");
