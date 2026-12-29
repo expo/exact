@@ -1471,6 +1471,8 @@ mod landed_tests;
 #[cfg(test)]
 mod local_write_tests;
 #[cfg(test)]
+mod omitted_record_tests;
+#[cfg(test)]
 mod remount_tests;
 #[cfg(test)]
 mod shared_answer_tests;
