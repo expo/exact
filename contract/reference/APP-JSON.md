@@ -107,7 +107,8 @@ Leave the key out, or write `"platform"`, for such an app. Do the same for an ap
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
-- **On every platform:** a color that `:hover` or `:active` sets.
+- **On Android:** what `:hover` sets.
+- **On iOS, macOS and Linux:** a `scale` that `:hover`, `:focus-visible` or `:active` sets. What else they set changes at once, also with a `transition`.
 - **On iOS and Android:** the shadow of a `text-shadow`, and on iOS that of a `drop-shadow()`. The text or the box itself is drawn.
 - **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
 

@@ -13,7 +13,7 @@ use encoded::Encoded;
 pub use encoded::Lease;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
-use exact_uniform::Scheme;
+use exact_uniform::{Scheme, State};
 use fonts::{Fonts, Lend};
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
@@ -168,6 +168,21 @@ pub unsafe extern "C" fn exact_uniform_moving(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_place(view: *mut c_void, top: u32, x: f32, y: f32) {
     unsafe { held(view) }.place(top, [x, y]);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_state(
+    view: *mut c_void,
+    state: u32,
+    node: u32,
+    on: bool,
+) -> bool {
+    let state = match state {
+        0 => State::Over,
+        1 => State::Keyed,
+        _ => State::Held,
+    };
+    unsafe { held(view) }.state(state, node, on)
 }
 
 #[unsafe(no_mangle)]
