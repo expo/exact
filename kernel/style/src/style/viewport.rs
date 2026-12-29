@@ -63,16 +63,24 @@ impl ViewportUnit {
             Self::Vmax => w.max(h),
         }
     }
+
+    pub(super) fn from_suffix(suffix: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|unit| suffix.eq_ignore_ascii_case(unit.name()))
+    }
 }
 
-pub(super) fn parse(text: &str) -> Option<Dimension> {
-    let text = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
-    ViewportUnit::ALL.into_iter().find_map(|unit| {
-        let split = text.len().checked_sub(unit.name().len())?;
-        let (number, suffix) = text.split_at_checked(split)?;
-        if !suffix.eq_ignore_ascii_case(unit.name()) {
-            return None;
-        }
-        super::parse_css_f32(number).map(|value| Dimension::Viewport(unit, value))
-    })
+// Even with an exponent, a CSS number ends in a digit. The longest relative
+// suffix is four bytes (vmin or vmax).
+pub(super) fn split_unit(text: &str) -> Option<(&str, &str)> {
+    let mut tail = text.bytes().rev().take(5);
+    let len = tail.position(|c| c.is_ascii_digit())?;
+    Some(text.split_at(text.len() - len))
+}
+
+pub(super) fn parse(trimmed: &str) -> Option<Dimension> {
+    let (number, suffix) = split_unit(trimmed)?;
+    let unit = ViewportUnit::from_suffix(suffix)?;
+    super::parse_css_f32(number).map(|n| Dimension::Viewport(unit, n))
 }

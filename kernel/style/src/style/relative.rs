@@ -365,23 +365,15 @@ fn keyword(text: &str) -> Option<(Unit, f32)> {
 }
 
 fn numeric(t: &str) -> Option<(Unit, f32)> {
-    if let Some(crate::Dimension::Viewport(unit, n)) = super::viewport::parse(t) {
-        return Some((Unit::Viewport(unit), n));
-    }
-    let suffix = t.get(t.len().saturating_sub(3)..)?;
-    let (unit, number) = if suffix.eq_ignore_ascii_case("rem") {
-        (Unit::Rem, &t[..t.len() - 3])
-    } else if suffix
-        .get(suffix.len().saturating_sub(2)..)
-        .is_some_and(|s| s.eq_ignore_ascii_case("em"))
-    {
-        (Unit::Em, &t[..t.len() - 2])
+    let (number, suffix) = super::viewport::split_unit(t)?;
+    let unit = if suffix.eq_ignore_ascii_case("rem") {
+        Unit::Rem
+    } else if suffix.eq_ignore_ascii_case("em") {
+        Unit::Em
     } else {
-        return None;
+        Unit::Viewport(crate::ViewportUnit::from_suffix(suffix)?)
     };
-    // A number with no sign or digit before the unit (`rem`, `-em`) is none.
-    let n = super::parse_pixel_length(&format!("{number}px"))?;
-    (!number.is_empty() && n.is_finite()).then_some((unit, n))
+    super::parse_css_f32(number).map(|n| (unit, n))
 }
 
 /// `min(<text style>, <px length>)`, in either order: a capped text style.
