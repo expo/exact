@@ -1230,6 +1230,9 @@ component App:
             &own,
         )
         .unwrap();
+        assert!(!sources
+            .iter()
+            .any(|s| s.ends_with("SidebarVisibility.swift")));
         ["TabMenus", "TabDrops", "TabContext"].map(|name| {
             let file = format!("tabs/{name}.swift");
             sources.iter().any(|s| s.ends_with(&file))

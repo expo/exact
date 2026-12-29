@@ -57,6 +57,10 @@ fn check(source: &str, dynamic_core: bool, sidebar_content: Option<bool>) -> (bo
     if supplements && !dynamic_core {
         assert!(crate::selection::accessibility(&plan));
     }
+    assert_eq!(
+        linked("tabs/SidebarVisibility.swift"),
+        supplements || linked("tabs/TabPresentation.swift")
+    );
     assert_eq!(linked("tabs/SidebarContent.swift"), supplements);
     assert_eq!(enabled("exact_sidebar_content"), supplements);
     assert_eq!(linked("tabs/TabPages.swift"), sections || compact);
