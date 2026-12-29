@@ -84,6 +84,8 @@ Instead, `host/terminal` follows `scene/focus`'s separate-crate companion patter
 
 When building a companion, resolve each host number and read its metadata from the same borrowed row (LLP 1190 C1). A retired number yields no row. Finish the row borrow before resolving a height handle through a second reader. Keep only the owned metadata in the companion. Skip the extra property lookups for rows with no carried properties or only a list key, position and set size. Other properties follow the full path. Missing properties keep their defaults. A painted placeholder colour still applies when the field carries no input preferences. Check busy flags, live regions, tab order and placeholder colours with `cargo test -p exact-core-engine --lib terminal_companion::tests::carried`.
 
+For a display that plays motion, collect the node's color, transform, transition, animation and exit declarations in one pass. The last binding for each style wins. Read dynamic values in the mounted slot so two rows can share a declaration and still animate independently. Check declaration selection with `only_an_app_that_declares_motion_has_its_nodes_read_for_it` and `a_transform_on_a_shape_alone_reads_no_node_for_motion`.
+
 Both the complete and sparse companions resolve each repeated declaration and its fallback test name with one keyed row read. The virtualized list test counts reads per collection, compares identity with separate lookups and checks all five labels. A fixed site keeps its direct lookup.
 
 The companion maps each node number to an `Arc<TerminalNodeMeta>`.

@@ -95,50 +95,43 @@ pub(super) fn opacity_varies(plan: &Plan, declaration: u32) -> bool {
         })
 }
 
-/// What the declaration gives `style` now.
-fn mounted<const DATA: bool, const SELECT: u32>(
-    session: &Session<DATA, SELECT>,
-    slot: exact_core::SlotId,
-    (plan, declaration): (&Plan, u32),
-    style: StyleId,
-) -> Option<exact_plan::Value> {
-    let binding = node_bindings(plan, &plan.node(NodesId(declaration)))
-        .filter(|b| b.is_style(style))
-        .last()?;
-    exact_core_plan::literal_value(plan, &binding).or_else(|| session.mounted_style(slot, style))
-}
-
-/// Whether the declaration sets `color` now, and not to the color around the node.
-pub(super) fn own_ink<const DATA: bool, const SELECT: u32>(
-    session: &Session<DATA, SELECT>,
-    slot: exact_core::SlotId,
-    (plan, declaration): (&Plan, u32),
-) -> bool {
-    if declaration == lists::VIEW {
-        return false;
-    }
-    let value = mounted(session, slot, (plan, declaration), StyleId::TextColor);
-    value.is_some_and(|value| {
-        let text = presentation::transition_text(&value).unwrap_or_default();
-        !["", "none", "unset", "inherit", "currentcolor"]
-            .iter()
-            .any(|keyword| text.eq_ignore_ascii_case(keyword))
-    })
-}
-
-/// `None` for a node that has no transform, declares no motion and names no timeline.
+/// A box takes the last declaration of each style. Read them together before
+/// evaluating any dynamic values in the mounted slot.
 pub(super) fn read<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
     slot: exact_core::SlotId,
     (plan, declaration): (&Plan, u32),
     paint: Option<&PaintInputs<'_>>,
-) -> Option<Box<MotionStyle>> {
+) -> (Option<Box<MotionStyle>>, bool) {
     if declaration == lists::VIEW {
-        return None;
+        return (None, false);
     }
-    let node = plan.node(NodesId(declaration));
-    let text = |style| {
-        let value = mounted(session, slot, (plan, declaration), style)?;
+    let (mut color, mut transition, mut animation, mut exit) = (None, None, None, None);
+    #[cfg(not(exact_core_product))]
+    let mut transform = false;
+    for binding in node_bindings(plan, &plan.node(NodesId(declaration))) {
+        match binding.style_id() {
+            Some(StyleId::TextColor) => color = Some(binding),
+            Some(StyleId::Transition) => transition = Some(binding),
+            Some(StyleId::Animation) => animation = Some(binding),
+            Some(StyleId::ExitAnimation) => exit = Some(binding),
+            #[cfg(not(exact_core_product))]
+            Some(StyleId::Transform) => transform = true,
+            _ => {}
+        }
+    }
+    let value = |binding: exact_plan::BindingsRow| {
+        exact_core_plan::literal_value(plan, &binding)
+            .or_else(|| session.mounted_style(slot, binding.style_id()?))
+    };
+    let own_ink = color.and_then(value).is_some_and(|value| {
+        let text = presentation::transition_text(&value).unwrap_or_default();
+        !["", "none", "unset", "inherit", "currentcolor"]
+            .iter()
+            .any(|keyword| text.eq_ignore_ascii_case(keyword))
+    });
+    let text = |binding: Option<_>| {
+        let value = value(binding?)?;
         let text = presentation::transition_text(&value).unwrap_or("none");
         Some(text.to_owned())
     };
@@ -164,11 +157,7 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     #[cfg(not(exact_core_product))]
     let list = paint
         .and_then(|p| p.transform_list)
-        .or_else(|| {
-            let mut own = node_bindings(plan, &node);
-            own.any(|b| b.is_style(StyleId::Transform))
-                .then_some("none")
-        })
+        .or_else(|| transform.then_some("none"))
         .map(Into::into);
     let style = MotionStyle {
         scale: paint.and_then(|p| p.scale).unwrap_or([1.; 2]),
@@ -176,10 +165,11 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
         degrees: turn.and_then(presentation::planar_degrees).unwrap_or(0.),
         list,
         origin: [ox, oy, ow, oh],
-        transition: text(StyleId::Transition),
-        animation: text(StyleId::Animation),
-        exit: text(StyleId::ExitAnimation),
+        transition: text(transition),
+        animation: text(animation),
+        exit: text(exit),
         timeline,
     };
-    (style.plays() || style.timeline.is_some()).then(|| Box::new(style))
+    let motion = (style.plays() || style.timeline.is_some()).then(|| Box::new(style));
+    (motion, own_ink)
 }
