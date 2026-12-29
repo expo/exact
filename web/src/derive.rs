@@ -578,18 +578,31 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         };
         let d = &plan.derives[id as usize];
         let joined = d.owner.is_some() && crate::routes::joined(plan);
+        let thunk = crate::expr::capture_thunk(plan, d);
+        let release_scalar = joined
+            && !thunk
+            && !plan.facts.development
+            && !plan.facts.test_hooks
+            && matches!(
+                plan.type_(d.ty).kind,
+                TypeKind::Bool | TypeKind::String | TypeKind::Number
+            );
+        let field = release_scalar && checked_field(plan, d.body);
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;
         declared.pending_derives = Some(pending.clone());
         // A cached root can be reached first by either a view or a request.
         declared.page = d.owner.is_none() && !plan.resource_pages.is_empty();
-        declared.ordered = string_checks(plan, d.body)
-            || instructions(plan.code(d.body)).any(|i| {
-                i.is_ok_and(|i| i.op == Opcode::LoadDerive && lazy_input(plan, i.args[0] as u32))
-            });
+        // A single field has no second operand to order against its source.
+        declared.ordered = !field
+            && (string_checks(plan, d.body)
+                || instructions(plan.code(d.body)).any(|i| {
+                    i.is_ok_and(|i| {
+                        i.op == Opcode::LoadDerive && lazy_input(plan, i.args[0] as u32)
+                    })
+                }));
         let mut body = crate::expr::lower(plan, d.body, &declared)?;
-        let thunk = crate::expr::capture_thunk(plan, d);
         let trivial_tx = (plan.facts.tx_split || plan.facts.release_single_session)
             && !plan.facts.development
             && !d.unsettled
@@ -622,16 +635,8 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 _ => false,
             })
             && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
-        let scalar = joined
-            && !thunk
-            && !trivial_tx
-            && !plan.facts.development
-            && !plan.facts.test_hooks
-            && matches!(
-                plan.type_(d.ty).kind,
-                TypeKind::Bool | TypeKind::String | TypeKind::Number
-            )
-            && (direct || row_scalar(plan, d.body, &mut 64) || checked_field(plan, d.body));
+        let scalar =
+            release_scalar && !trivial_tx && (field || direct || row_scalar(plan, d.body, &mut 64));
         if trivial_tx || scalar {
             if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);
