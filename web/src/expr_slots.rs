@@ -5,7 +5,7 @@ use super::*;
 /// slots that an arm changes.
 #[derive(Default)]
 pub(super) struct Slots {
-    values: Vec<Entry>,
+    pub(super) values: Vec<Entry>,
     /// Each open branch, outermost first: the length of its shared prefix and
     /// the slots after it, last slot first. Those slots are the branch's input
     /// during the first arm and the first arm's result during the second.
@@ -119,7 +119,11 @@ pub(super) fn checked_arm(
 }
 
 /// The declarations that count the list steps of one action or page view.
-pub(super) fn list_budget(plan: &Plan, ops: &[Instruction], page: bool) -> String {
+pub(super) fn list_budget(
+    plan: &Plan,
+    ops: &[exact_plan::bytecode::Instruction],
+    page: bool,
+) -> String {
     let limit = exact_plan::bytecode::MAX_LIST_STEPS;
     if page {
         printer::page_budget(ops)
