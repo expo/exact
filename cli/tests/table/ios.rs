@@ -1437,3 +1437,48 @@ component App:
     let (web, _) = run("exact check web", files);
     assert_ne!(web.exit_code, 0);
 }
+
+#[test]
+fn apple_collections_refuse_page_scroll_without_command_delivery() {
+    let local = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          text n.title
+"#;
+    let account = include_str!("../../../contract/tests/fixtures/account/app.contract");
+    let account_manifest = include_bytes!("../../../contract/tests/fixtures/account/app.json");
+    for (entry, manifest) in [
+        (
+            local,
+            br#"{"app":{"name":"Notes","id":"dev.exact.notes"}}"#.as_slice(),
+        ),
+        (account, account_manifest.as_slice()),
+    ] {
+        let source = entry.replace(
+            "  view:\n    column:",
+            r#"  action down:
+    scrollBy(0, 120)
+  view:
+    column:
+      button "Down" press=down
+      scroll document height=100:
+        text "Body" height=500 flex-shrink=0"#,
+        );
+        let files = [("app.contract", source.as_bytes()), ("app.json", manifest)];
+        for host in ["ios", "macos"] {
+            let (out, _) = run(&format!("exact check {host}"), &files);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("scrollBy(x, y)")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}

@@ -552,7 +552,10 @@ fn a_recreated_window_has_its_restored_values_with_or_without_routes() {
     let source = r#"component App:
   state selection = "" restore
   action choose:
-    selection = "A"
+    if selection == "":
+      selection = "A"
+    else:
+      forget selection
   view:
     button (selection == "" ? "None" : selection) testId="choose" press=choose
 "#;
@@ -592,6 +595,10 @@ fn a_recreated_window_has_its_restored_values_with_or_without_routes() {
         let mut again = boot(Some(&saved));
         assert_eq!(again.take_error(), "");
         assert_eq!(selection(&again), Value::str("A"));
+        press(&mut again, 1);
+        let cleared = again.export_nav_snapshot().unwrap();
+        assert!(!cleared.windows(10).any(|part| part == b"selection="));
+        assert_eq!(selection(&boot(Some(&cleared))), Value::str(""));
         assert_eq!(selection(&boot(None)), Value::str(""));
     }
 }
@@ -621,6 +628,10 @@ fn preferences(store: &Store) -> Arc<dyn RootSettings> {
     Arc::new(super::settings::Preferences(
         move |key: &str, value: Option<&str>| {
             let mut entries = store.lock().unwrap();
+            if value == Some("") {
+                entries.remove(key);
+                return None;
+            }
             if let Some(value) = value {
                 entries.insert(key.to_owned(), value.to_owned());
                 return None;
@@ -865,6 +876,41 @@ const LAUNCH: &str = r#"openURL("https://example.com")
     share(text="Hi")"#;
 #[cfg(exact_android_share)]
 const LAUNCHED: [&str; 2] = ["https://example.com", "\0\0\0Hi"];
+
+#[test]
+fn root_settings_forget_removes_the_choice_across_launches() {
+    let store = Store::default();
+    let plan = contract::compile(
+        r#"component App:
+  state units = "C" persist
+  action toggle:
+    if units == "C":
+      units = "F"
+    else:
+      forget units
+  view:
+    button units press=toggle
+"#,
+    )
+    .unwrap();
+    let launch = || open_with_kept(&store, &plan, None);
+    press(&mut launch(), 1);
+    let mut session = launch();
+    assert_eq!(
+        session.engine().slot_by_name("units"),
+        Some(&Value::str("F"))
+    );
+    press(&mut session, 2);
+    assert_eq!(
+        session.engine().slot_by_name("units"),
+        Some(&Value::str("C"))
+    );
+    assert!(store.lock().unwrap().is_empty());
+    assert_eq!(
+        launch().engine().slot_by_name("units"),
+        Some(&Value::str("C"))
+    );
+}
 
 #[test]
 fn root_settings_survive_a_cold_start_before_dependent_initializers() {

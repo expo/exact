@@ -710,6 +710,22 @@ pub fn large_jpeg(bytes: &[u8]) -> bool {
             }))
 }
 
+/// The upright size of a picture, from the start of its file.
+pub fn still_size(bytes: &[u8]) -> Result<(u32, u32), String> {
+    use image::ImageDecoder;
+    if bytes.starts_with(b"\x89PNG") {
+        let png = png_reader_of::<true>(bytes)?;
+        return Ok((png.info().width, png.info().height));
+    }
+    let input = std::io::Cursor::new(bytes);
+    let reader = image::ImageReader::new(input).with_guessed_format();
+    let reader = reader.map_err(|e| e.to_string())?;
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions();
+    let turned = decoder.orientation().is_ok_and(|turn| turn.to_exif() >= 5);
+    Ok(if turned { (h, w) } else { (w, h) })
+}
+
 /// The most bytes of a file that `still` or `own_still` takes.
 pub const STILL_BYTES: usize = 32 * MIB;
 

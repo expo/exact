@@ -241,6 +241,7 @@ pub(crate) fn details(attr: &Attr, native_scene: bool) -> Option<Option<Attr>> {
 struct Extraction<'a> {
     templates: Option<&'a BTreeMap<String, Option<Expr>>>,
     separator: &'static str,
+    hint: bool,
 }
 
 impl<'a> Extraction<'a> {
@@ -248,8 +249,21 @@ impl<'a> Extraction<'a> {
         Self {
             templates,
             separator: ", ",
+            hint: false,
         }
     }
+}
+
+/// Separate hint paragraphs with a space and preserve spacing inside inline runs.
+pub(super) fn hint_text(node: &Node) -> Result<Option<Expr>, LowerError> {
+    extract_node(
+        &mut node.clone(),
+        &Extraction {
+            templates: None,
+            separator: " ",
+            hint: true,
+        },
+    )
 }
 
 /// Return the visible text and mark passive leaves hidden once their parent names them.
@@ -297,20 +311,49 @@ fn extract_element(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<Expr
     else {
         unreachable!("called for an element");
     };
-    let visibility = a11y_visibility(attrs);
+    let mut visibility = a11y_visibility(attrs);
+    if mode.hint {
+        if let Some(a) = attrs.iter().rfind(|a| a.name == "opacity") {
+            let shown = match untyped(&a.value) {
+                Expr::Number(n, _) if *n <= 0. => A11yVisibility::Hidden,
+                Expr::Number(..) => A11yVisibility::Visible,
+                value => A11yVisibility::Conditional(Expr::Binary(
+                    BinOp::Gt,
+                    Box::new(value.clone()),
+                    Box::new(Expr::Number(0., a.span)),
+                    a.span,
+                )),
+            };
+            visibility = combine_visibility(visibility, shown, *span);
+        }
+    }
     let details = attrs.iter().any(|a| a.name == MERGED_DETAILS);
     if details || matches!(visibility, A11yVisibility::Hidden) {
         return Ok(None);
     }
     let interactive = tag == "label" || kind(tag, attrs).is_some();
     // Explicit child `aria-label` or `alt` takes precedence as this subtree's label.
-    if let Some(label) = own_label(attrs) {
+    let is_text = matches!(tag.as_str(), "text" | "p" | "strong" | "em" | "time");
+    if let Some(mut label) = own_label(attrs) {
+        if is_text && mode.hint {
+            if let Some(text) = positional.first() {
+                label = crate::labelled_by::fallback(label, as_string_expr(text, *span));
+            }
+        }
         if !interactive {
             mark_aria_hidden(attrs, children, *span);
         }
         return Ok(Some(while_shown(label, visibility, *span)));
     }
-    let is_text = matches!(tag.as_str(), "text" | "p" | "strong" | "em" | "time");
+    let mode = if mode.hint && is_text {
+        &Extraction {
+            templates: None,
+            separator: "",
+            hint: true,
+        }
+    } else {
+        mode
+    };
     let inner = if interactive && !is_text {
         // Interactive descendants stay accessible; read their text without hiding them.
         extract_nodes_readonly(children, *span, mode)?
@@ -502,6 +545,7 @@ pub(super) fn caption(children: &[Node], span: Span) -> Option<Expr> {
         &Extraction {
             templates: None,
             separator: " ",
+            hint: false,
         },
     )
     .ok()?

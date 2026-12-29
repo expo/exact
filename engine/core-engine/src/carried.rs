@@ -683,19 +683,33 @@ pub(super) fn keyframe_anim_row(
     };
     let [enter, exit] = &paint.animations;
     let t = &paint.timeline;
-    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
-        .then(|| {
-            let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
-            WireTimeline {
-                source: t.source,
-                horizontal: t.horizontal,
-                drag: t.drag,
-                scope: t.scope.to_vec(),
-                consumer: t.consumer,
-                range,
-                percent_mask,
-            }
-        });
+    #[cfg(exact_view_timelines)]
+    let view = (t.view_name != 0).then(|| exact_scene::motion::WireViewSource {
+        name: t.view_name,
+        horizontal: t.view_horizontal,
+        inset: t.view_inset.0,
+        percent_mask: t.view_inset.1,
+    });
+    #[cfg(not(exact_view_timelines))]
+    let view: Option<exact_scene::motion::WireViewSource> = None;
+    let timeline = (view.is_some()
+        || t.source != 0
+        || !t.scope.is_empty()
+        || t.consumer != 0 && !enter.is_empty())
+    .then(|| {
+        let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
+        WireTimeline {
+            #[cfg(exact_view_timelines)]
+            view,
+            source: t.source,
+            horizontal: t.horizontal,
+            drag: t.drag,
+            scope: t.scope.to_vec(),
+            consumer: t.consumer,
+            range,
+            percent_mask,
+        }
+    });
     if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
     }

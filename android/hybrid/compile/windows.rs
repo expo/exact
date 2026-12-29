@@ -150,6 +150,10 @@ impl Features {
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
+        flags.extend(
+            exact_core_plan::calls_command(plan, exact_plan::FORGET)
+                .then_some("--cfg=exact_forget"),
+        );
         let restores = plan.has_restoration_state();
         flags.extend(restores.then_some("--cfg=exact_restoration_state"));
         let localized = plan.locale.is_some();
