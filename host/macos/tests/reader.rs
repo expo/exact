@@ -10,6 +10,32 @@ fn frame(attrs: &str) -> exact_plan::Plan {
 }
 
 #[test]
+fn only_a_reader_with_a_selection_button_links_the_menu() {
+    let app = include_str!("../../../apple/tool/tests/reader/menu.contract");
+    let plain = app
+        .lines()
+        .filter(|line| !line.contains("-exact-menu"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let cfg = MacosAppConfig::defaults_for("Reader");
+    for (source, menu) in [(app, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        for release in [false, true] {
+            let (selected, args) =
+                exact_macos::build::preview_recipe_args(&plan, &cfg, release).unwrap();
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("func readSelection("), menu);
+            assert_eq!(swift.contains("override func willOpenMenu("), menu);
+            assert_eq!(
+                args.iter()
+                    .any(|arg| arg.contains("exact_reader_selection")),
+                menu
+            );
+        }
+    }
+}
+
+#[test]
 fn preparing_a_reader_requires_a_manifest_request_and_a_document() {
     let enabled = r#"{"host":{"macos":{"prewarmReader":true}}}"#;
     let config = MacosAppConfig::parse_json(enabled, "reader").unwrap();
@@ -751,7 +777,7 @@ component App:
     assert!(linked.contains("WKURLSchemeHandler"));
     let plain = links(&frame(r#""data:text/html,Book" sandbox="""#));
     assert!(!plain.contains("exact-reader") && !plain.contains("WKURLSchemeHandler"));
-    for platform in ["web", "android", "linux", "windows", "ios"] {
+    for platform in ["web", "android", "linux", "windows"] {
         let host = Some(platform);
         let errors = contract::CompileSession::for_target(host)
             .check_target(&root.join("app.contract"), host, &mut Default::default())

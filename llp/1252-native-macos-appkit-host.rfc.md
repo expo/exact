@@ -1612,8 +1612,10 @@ ends tracking without a drop. A changed position sends one drop to the
 original list generation.
 
 Offer Move up and Move down as `NSAccessibilityCustomAction` entries
-where the adjacent move is available. Command+Option+Up or Down on a
-focused grip makes the same move once per key press. Both require part
+where the adjacent move is available. On a strip offer Move left and
+Move right, reversing key order in right-to-left flow. Command+Option
+with the corresponding arrow on a focused grip makes the same move
+once per key press. Both require part
 of the grip inside its AppKit clip and the window’s content layout
 rectangle when invoked. Preserve the authored button role, name,
 selection and click action.

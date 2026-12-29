@@ -20,6 +20,10 @@ mod motion;
 pub mod page;
 #[cfg(feature = "photos")]
 pub mod photos;
+#[cfg(feature = "picture-cache")]
+mod picture_cache;
+#[cfg(feature = "picture-cache")]
+pub use picture_cache::PictureCache;
 mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
@@ -179,6 +183,8 @@ pub enum Provider {
     MotionWindow(MotionWindow),
     Local,
     Reads,
+    #[cfg(feature = "picture-cache")]
+    CachedReads,
     Sends,
     LocalCommands,
     ReadsCommands,
@@ -365,6 +371,10 @@ fn describe_inner(
         payload,
         dev,
     };
+    #[cfg(feature = "picture-cache")]
+    {
+        app.images.cache = PictureCache::read(&json["host"]["linux"])?;
+    }
     let saves = app.provider(plan).submits() || plan.root_settings_required();
     if declared.is_none() && (saves || frames::keeps(plan)) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
@@ -504,6 +514,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
+    #[cfg(feature = "picture-cache")]
+    if let Some(cache) = &app.images.cache {
+        if app.id == "local.exact.app" {
+            return Err("Set a unique app.id in app.json for pictureCache.".into());
+        }
+        cache.check(p)?;
+        if presenter != Provider::CachedReads {
+            return Err("host.linux.pictureCache needs a single window with declared GET sources. Remove pictureCache for other presenters.".into());
+        }
+    }
     if exact_core_plan::native_tables::root_before_unload(p).map_err(|e| format!("Linux {e}"))? {
         let ordinary = presenter.before_unload();
         #[cfg(feature = "providers")]

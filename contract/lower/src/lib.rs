@@ -50,7 +50,7 @@ mod components_frames;
 mod components_inputs;
 mod components_styles;
 mod components_svg_tint;
-pub use collection::check_collection_port;
+pub use collection::{check_collection_port, strip_reorder_refusal};
 mod color_profile;
 mod contain;
 mod containment;

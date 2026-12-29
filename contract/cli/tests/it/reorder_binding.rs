@@ -431,3 +431,62 @@ fn only_mac_grips_can_offer_copy_move() {
         assert!(contract::compile(&source.replace("copyMove", wrong)).is_err());
     }
 }
+
+#[test]
+fn a_virtual_strip_takes_a_keyed_drop_only_on_apple_hosts() {
+    let path = std::path::Path::new("app.contract");
+    for direction in ["ltr", "rtl"] {
+        let source = vertical_list().replace(
+            "virtualized=true",
+            &format!(r#"virtualized=true display="flex" flex-direction="row" width=220 gap=8 estimated-item-width=90 direction="{direction}""#),
+        );
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(path, source.as_str());
+        let saved = contract::compile(&source).unwrap();
+        assert!(exact_core_plan::lists::uses_strip(&saved));
+        let grouped = source.replace("reorderdrop=", "reorderGroup=\"clips\" reorderdrop=");
+        let error = contract::compile(&grouped).unwrap_err();
+        assert_eq!(error.id, "lower-collection-reorder");
+        assert!(error.message.contains("reorderGroup"));
+        let remedy = |message: &str| {
+            [
+                "reorderdrop",
+                "reorderFor",
+                "virtualized",
+                "estimated-item-width",
+                "direction",
+                "iOS or macOS",
+            ]
+            .iter()
+            .all(|word| message.contains(word))
+        };
+        let preview = session
+            .check_target(path, None, &mut Default::default())
+            .err()
+            .expect("preview cannot drag clips");
+        assert!(preview.iter().any(|e| e.id == "lower-collection-reorder"
+            && remedy(&e.message)
+            && e.message.contains("preview")
+            && e.span.line == 7));
+        for host in ["ios", "macos", "web", "linux", "android", "windows"] {
+            for result in [
+                session
+                    .check_target(path, Some(host), &mut Default::default())
+                    .map(|_| ()),
+                contract::check_plan_target(&saved, host, None, path),
+            ] {
+                if matches!(host, "ios" | "macos") {
+                    assert!(result.is_ok(), "{host} {:?}", result.err());
+                } else {
+                    let errors = result.unwrap_err();
+                    assert!(
+                        errors.iter().any(|e| e.id == "lower-collection-reorder"
+                            && e.message.contains(host)
+                            && remedy(&e.message)),
+                        "{host} {errors:?}"
+                    );
+                }
+            }
+        }
+    }
+}

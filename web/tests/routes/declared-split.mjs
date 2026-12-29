@@ -602,6 +602,60 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   });
 
+  const paint = page => page.locator('[data-exact-visit],[data-route-split-empty]').evaluateAll(panes => panes.map(pane => {
+    const { left, width } = pane.getBoundingClientRect(), { visibility, clipPath } = getComputedStyle(pane);
+    return visibility === 'visible' && clipPath === 'none' && width ? [left, width] : null;
+  }));
+
+  const uncovered = page => page.locator('[data-exact-visit]:not([inert]),[data-route-split-empty]:not([inert])')
+    .evaluateAll(panes => panes.map(pane => pane.textContent.trim()));
+
+  for (const [variant, deep] of [
+    ['split-sheets', [[0, 200], [200, 700], [0, 900]]],
+    ['split-sheets-empty', [[0, 200], [200, 200], [0, 900], [400, 500]]],
+  ]) regressionTest(variant, 900, `places the columns under a sheet before scripts run (${variant})`, async (page, url) => {
+    for (const path of ['/sheet', '/deep']) for (const width of [900, 500, 340]) {
+      await resizeAndPaint(page, width);
+      await page.goto(new URL(path + '?cold', url).href);
+      const cold = await paint(page), reachable = await uncovered(page);
+      if (path === '/deep' && width === 900) assert.deepEqual(cold, deep);
+      assert.deepEqual(reachable, ['Book'], `${path} leaves only its sheet reachable`);
+      await page.goto(new URL(path, url).href);
+      await frames(page);
+      assert.deepEqual(cold, await paint(page), `${path} at ${width}px`);
+      assert.deepEqual(reachable, await uncovered(page), `${path} at ${width}px`);
+    }
+  }, engines);
+
+  regressionTest('split-widths', 340, 'covers a compact list before scripts run', async (page, url, engine) => {
+    await page.goto(new URL('/book?cold', url).href);
+    const list = page.locator('[data-route-list]');
+    const clip = () => list.evaluate(node => getComputedStyle(node).clipPath);
+    assert.equal(await clip(), 'polygon(0px 0px)');
+    await resizeAndPaint(page, 900);
+    assert.equal(await clip(), 'none');
+    if (engine !== 'chromium') return;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 340, height: 760, deviceScaleFactor: 1, mobile: true,
+      displayFeature: { orientation: 'vertical', offset: 170, maskLength: 0 },
+    });
+    await frames(page);
+    assert.deepEqual(await paint(page), [[0, 170], null, [170, 170]], 'a fold shows the list at any width');
+  }, engines);
+
+  regressionTest('split-dividers', 900, 'holds a detail in its column while a patch covers it', async (page, url) => {
+    await page.goto(new URL('/detail', url).href);
+    await frames(page);
+    const boxes = await page.locator('[data-route-split-detail]').evaluate(pane => {
+      const box = () => [pane.getBoundingClientRect().left, pane.getBoundingClientRect().width];
+      const shown = box();
+      pane.dataset.routeTop = 'false';
+      return [shown, box()];
+    });
+    assert.deepEqual(boxes, [[240, 660], [240, 660]]);
+  }, engines);
+
   for (const role of ['link', 'button']) regressionTest('split-' + role, 800,
     `refreshes a revealed list after opening a detail with a ${role}`, async (page, url) => {
       await page.goto(url.href);
