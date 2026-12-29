@@ -118,12 +118,13 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     let mut inputs = BTreeSet::new();
     let conditional = instructions(plan.code(code))
         .any(|i| i.is_ok_and(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone)));
+    let rows = scope.pending_derives.is_some() && scope.frame_region(0).is_some();
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
-    let mut pending = vec![code];
+    let mut pending = vec![(code, 0)];
     let mut seen = BTreeSet::new();
-    while let Some(code) = pending.pop() {
-        if !seen.insert((code.offset, code.len)) {
+    while let Some((code, offset)) = pending.pop() {
+        if !seen.insert((code.offset, code.len, offset)) {
             continue;
         }
         let ops = instructions(plan.code(code))
@@ -131,7 +132,20 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
             .collect::<Vec<_>>();
         for (at, i) in ops.iter().enumerate() {
             let id = i.args[0] as u32;
+            let depth = || i.args[0] + u64::from(offset);
             let value = match i.op {
+                Opcode::LoadIndex if rows => scope.index(plan, depth()).ok_or("derive index")?,
+                Opcode::LoadItem | Opcode::LoadBound if rows => {
+                    let value = scope
+                        .item(depth(), scope.uses_route_frames(plan))
+                        .ok_or("derive item")?;
+                    // A failure record can reorder fields when projected.
+                    if scope.failure_frame(depth()) {
+                        inputs.insert(value);
+                        continue;
+                    }
+                    value
+                }
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => "nav".into(),
                 Opcode::LoadSlot => scope.slot(
                     plan,
@@ -158,7 +172,15 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                         || lazy_input(plan, id)
                         || scope.component_def.is_some()
                     {
-                        pending.push(body);
+                        // A branch reads a dependency in its declaring scope. An arm
+                        // with no bound value contributes depth but no array entry.
+                        let owner = plan.derives[id as usize].owner;
+                        let offset = if rows && owner.is_some() {
+                            scope.owner_offset(plan, owner)?
+                        } else {
+                            0
+                        };
+                        pending.push((body, offset));
                         continue;
                     }
                     call(plan, id, scope)?
@@ -171,8 +193,8 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
             inputs.insert(projected(&ops[at + 1..], value));
         }
     }
-    // The definition of a derive that all rows share has no row parameter to name.
-    if !scope.flat && (scope.pending_derives.is_none() || !share_across_rows(plan, code)) {
+    // Other readers still receive their full lexical environment.
+    if !scope.flat && scope.pending_derives.is_none() {
         inputs.extend(scope.values(plan));
     }
     Ok(inputs.into_iter().collect())

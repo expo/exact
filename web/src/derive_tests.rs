@@ -560,3 +560,52 @@ for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
     plan.facts.derive_cache.set(true);
     assert_eq!(call(&plan, 1, &Scope::default()).unwrap(), "d1('')");
 }
+
+#[test]
+fn nested_readers_compare_the_fields_they_display() {
+    let compiled = contract::compile(
+        r#"type Product = { name: string, stock: number }
+component App:
+  state products = [Product(name="Ball", stock=1)]
+  view:
+    column:
+      for item, i in products key=item.name:
+        if item.stock > 0:
+          match first(products):
+            some(extra):
+              Show(name=item.name + extra.name, first=i == 0)
+            none:
+              text "empty"
+component Show(name: string, first: bool):
+  derive label = first ? name : "more"
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    for joined in [true, false] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = true;
+        plan.facts.derive_cache.set(true);
+        plan.facts.joined.set(joined).unwrap();
+        plan.facts.indexed.set(true).unwrap();
+        define(&plan, 2).unwrap();
+        let args = if joined {
+            "[extra,item],[0,i]"
+        } else {
+            "item,i,extra"
+        };
+        let script = format!(
+            r#"{}{}
+const $work={{derives:{{}}}};
+function read(name,stock,i){{const item=[name,stock],extra=[stock===4?"?":"!",stock];return d2('p',{args});}}
+const seen=[read("A",1,0),read("A",2,0),read("B",2,0),read("B",2,1),read("B",4,0),read("B",2,0)];
+if(seen.join()!=="A!,A!,B!,more,B?,B!")throw Error(seen);
+if($work.derives[2]!==5)throw Error(JSON.stringify($work));
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+        );
+        crate::tests::run_js(&script);
+    }
+}
