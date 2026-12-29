@@ -27,6 +27,8 @@ pub fn package() -> Result<Package, String> {
 }
 "#;
 
+const IMAGE: &str = "src/clipboard.json";
+
 const MANIFEST: &str = r#"
 [workspace]
 resolver = "2"
@@ -69,6 +71,21 @@ pub(super) fn collect(
     }
     let mut stage = Stage::default();
     if !plan.modules.is_empty() || !plan.views.is_empty() {
+        for id in local::provider_ids(plan) {
+            if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
+                let schema = local::clipboard_provider(
+                    plan,
+                    id,
+                    exact_pkg_clipboard::schema(),
+                    Target::Windows,
+                )?;
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.files.insert(
+                    IMAGE.into(),
+                    serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
+                );
+            }
+        }
         let release = local::inspect(root, plan, Target::Windows)?;
         for (id, digest) in &release.implementations {
             let schema = local::load(root, id, Target::Windows)?;
@@ -221,16 +238,7 @@ pub(super) fn link(
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
-    let (feature, variant) = match runner {
-        api::Runner::Script => ("script", "Script"),
-        api::Runner::Web => ("web", "Web"),
-        api::Runner::Streams => ("streams", "Streams"),
-        api::Runner::Sockets => ("sockets", "Sockets"),
-        _ => ("standard", "Standard"),
-    };
     let mut built_surface = super::SurfaceBuild::default();
-    let mut digest_arg = String::new();
-    let mut feature = format!("{feature:?}");
     if let Some(library) = surfaces {
         let out = root.join("target/exact-windows/surface");
         let file = folder.join("surface.dll");
@@ -240,33 +248,15 @@ pub(super) fn link(
             read,
             digest: Some(digest),
         };
-        digest_arg = format!(", {digest:?}");
-        feature.push_str(r#", "surfaces""#);
     }
-    let manifest = MANIFEST
-        .replace("RUNNER", &feature)
-        .replace(
-            "BUILDPATH",
-            &quoted(&source.join("host/windows/manifest.rs"))?,
-        )
-        .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
-    let identity = app.providers.as_deref().unwrap_or_default();
-    let (mut modules, mut packages) = (String::new(), String::new());
-    for name in &stage.packages {
-        modules.push_str(&format!("mod {name};\n"));
-        packages.push_str(&format!("{name}::package()?, "));
-    }
-    let main = format!(
-        "#![cfg_attr(windows, windows_subsystem = \"windows\")]
-{modules}
-fn main() {{
-    use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{digest_arg});
-}}
-"
-    );
-    let mut stage = stage.clone();
-    stage.files.insert("src/main.rs".into(), main.into_bytes());
+    let (stage, manifest) = program(
+        stage,
+        &source,
+        runner,
+        app.providers.as_deref().unwrap_or_default(),
+        &libraries,
+        built_surface.digest,
+    )?;
     let sdk = Sdk {
         host: "Windows",
         root: &source,
@@ -281,6 +271,57 @@ fn main() {{
         cargo.env("RUSTFLAGS", "-Ctarget-feature=+crt-static");
     })?;
     Ok(built_surface)
+}
+
+fn program(
+    stage: &Stage,
+    source: &Path,
+    runner: api::Runner,
+    identity: &str,
+    libraries: &[(String, [u8; 32])],
+    surface: Option<[u8; 32]>,
+) -> Result<(Stage, String), String> {
+    let (feature, variant) = match runner {
+        api::Runner::Script => ("script", "Script"),
+        api::Runner::Web => ("web", "Web"),
+        api::Runner::Streams => ("streams", "Streams"),
+        api::Runner::Sockets => ("sockets", "Sockets"),
+        _ => ("standard", "Standard"),
+    };
+    let mut extra_args = String::new();
+    let mut feature = format!("{feature:?}");
+    if let Some(digest) = surface {
+        extra_args = format!(", {digest:?}");
+        feature.push_str(r#", "surfaces""#);
+    }
+    if stage.files.contains_key(IMAGE) {
+        feature.push_str(r#", "clipboard-image""#);
+        extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
+    }
+    let manifest = MANIFEST
+        .replace("RUNNER", &feature)
+        .replace(
+            "BUILDPATH",
+            &quoted(&source.join("host/windows/manifest.rs"))?,
+        )
+        .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
+    let (mut modules, mut packages) = (String::new(), String::new());
+    for name in &stage.packages {
+        modules.push_str(&format!("mod {name};\n"));
+        packages.push_str(&format!("{name}::package()?, "));
+    }
+    let main = format!(
+        "#![cfg_attr(windows, windows_subsystem = \"windows\")]
+{modules}
+fn main() {{
+    use exact_windows_app::modules::{{main, Runner}};
+    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{extra_args});
+}}
+"
+    );
+    let mut stage = stage.clone();
+    stage.files.insert("src/main.rs".into(), main.into_bytes());
+    Ok((stage, manifest))
 }
 
 #[cfg(test)]

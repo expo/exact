@@ -219,8 +219,8 @@ export function staticPublication(dist) {
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
   const gestures = [...files.keys()].some(file => /^motion\.[0-9a-f]{12}\.wasm$/.test(file));
-  // A worker runs the module of a provider written in Rust.
-  const rust = [...files.keys()].some(file => /^exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}\.wasm$/.test(file));
+  // A worker runs the module of a provider or of the app's sources, written in Rust.
+  const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
   const shape = policyShape(!!result.head_policies);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {

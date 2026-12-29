@@ -14,6 +14,8 @@ mod app_shells;
 mod asked_widths;
 #[path = "edited_and_fresh/baseline_rows.rs"]
 mod baseline_rows;
+#[path = "edited_and_fresh/begins_to_count.rs"]
+mod begins_to_count;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
 #[path = "edited_and_fresh/content_heights.rs"]
@@ -34,6 +36,8 @@ mod grid_tracks;
 mod grids_in_rows;
 #[path = "edited_and_fresh/growing_columns.rs"]
 mod growing_columns;
+#[path = "edited_and_fresh/heights_in_grids.rs"]
+mod heights_in_grids;
 #[path = "edited_and_fresh/heights_in_rows.rs"]
 mod heights_in_rows;
 #[path = "edited_and_fresh/held_items.rs"]

@@ -270,36 +270,53 @@ pub(crate) fn event_arguments(
     } else {
         (handler.args, body)
     };
-    let authored = args.len as usize;
-    if authored == 0 {
+    if args.len == 0 {
         return body;
     }
     let mut scope = scope.clone();
     scope.ordered = true;
-    let mut parameters = Vec::with_capacity(authored);
-    let mut values = Vec::with_capacity(authored);
+    let (bindings, checks, end) = action_arguments(plan, handler.action, args, |_, code| {
+        census.expression(plan, code, &scope, site)
+    });
+    bindings + &checks + &body + &end
+}
+
+// Return the bindings, checks and closing code separately. A callback can
+// stop propagation between evaluating all its arguments and checking them.
+pub(crate) fn action_arguments(
+    plan: &Plan,
+    action: exact_plan::ActionsId,
+    args: exact_plan::ArgsRange,
+    mut expression: impl FnMut(usize, Code) -> String,
+) -> (String, String, String) {
+    use std::fmt::Write;
+    let params = plan.action(action).params;
+    let mut bindings = String::new();
     let mut checks = String::new();
-    for (index, (arg, param)) in args.iter().zip(action.params.iter()).enumerate() {
+    for (index, (arg, param)) in args.iter().zip(params.iter()).enumerate() {
         let code = plan.arg(arg).expr;
-        let mut value = census.expression(plan, code, &scope, site);
-        let local = format!("p{index}");
+        let mut value = expression(index, code);
         let place = finite_writes::Site::Argument(code);
-        if let Some(check) = finite_writes::argument_check(plan, handler.action, param, place) {
+        if let Some(check) = finite_writes::argument_check(plan, action, param, place) {
             let name = quote(plan.str(plan.param(param).name));
-            if authored == 1 {
+            if args.len == 1 {
                 value = format!("{check}({value},{name})");
             } else {
-                checks.push_str(&format!("{check}({local},{name});"));
+                checks.push_str(&format!("{check}(p{index},{name});"));
             }
         }
-        parameters.push(local);
-        values.push(value);
+        // Keep the compact single call. The extra declaration costs more
+        // after compression on pages with a pair of navigation buttons.
+        if args.len == 1 {
+            return ("((p0)=>{".into(), checks, format!("}})({value});"));
+        }
+        bindings.push_str(if index == 0 { "const " } else { "," });
+        write!(bindings, "p{index}={value}").unwrap();
     }
-    format!(
-        "(({})=>{{{checks}{body}}})({});",
-        parameters.join(","),
-        values.join(",")
-    )
+    if !bindings.is_empty() {
+        bindings.push(';');
+    }
+    (bindings, checks, String::new())
 }
 
 pub(super) fn load_slot(
@@ -343,6 +360,23 @@ pub(super) fn load_slot(
     })
 }
 
+// Only skip later rows for comparisons that cannot refuse or run another callback.
+pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> bool {
+    use Opcode::*;
+    for op in ops {
+        if op.pc >= end {
+            return op.pc == end && op.op == Call && op.args[0] == Stdlib::First as u64;
+        }
+        match op.op {
+            LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
+            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not => (),
+            LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
+            _ => return false,
+        }
+    }
+    false
+}
+
 pub(super) fn selection_slot(
     plan: &Plan,
     code: Code,
@@ -383,8 +417,20 @@ pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<boo
     }
 }
 
-pub(super) fn joins_strings(instruction: &Instruction) -> bool {
-    instruction.op == Opcode::Call && instruction.args[0] == Stdlib::Join as u64
+// A flat list has one root and one node per item. Only text consumes bytes.
+pub(super) fn bounded_list(values: &[Entry]) -> bool {
+    MAX_VALUE_DEPTH > 0
+        && values.len() < MAX_VALUE_NODES as usize
+        && values
+            .iter()
+            .try_fold(MAX_VALUE_BYTES, |left, item| {
+                let bytes = match item.value.as_ref()? {
+                    Value::Bool(_) | Value::Number(_) => 0,
+                    s => s.as_str()?.len(),
+                };
+                left.checked_sub(bytes as u64)
+            })
+            .is_some()
 }
 
 pub(super) fn check_list(plan: &Plan, value: &mut Entry) {

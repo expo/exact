@@ -351,7 +351,11 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     let drained = exact_core_plan::any_command(p, |name, argc| {
         matches!(
             name,
-            "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
+            "restartSession"
+                | "setScheme"
+                | "setSelectionRange"
+                | "removeAllRanges"
+                | "flashScrollIndicators"
         ) || name.starts_with(exact_plan::MOTION_THEN)
             || field_command(name, argc)
             || window_command(name, argc)
@@ -359,14 +363,18 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     drained || p.uses_text_ranges()
 }
 
+pub fn plan_restarts_session(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "restartSession")
+}
+
 /// Whether `p` invokes `setScheme(...)`.
 pub fn plan_uses_set_scheme(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "setScheme")
+    exact_core_plan::calls_command(p, "setScheme")
 }
 
 /// Whether `p` invokes `openWindow(...)`.
 pub fn plan_uses_open_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "openWindow")
+    exact_core_plan::calls_command(p, "openWindow")
 }
 
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action

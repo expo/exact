@@ -299,3 +299,9 @@ fn selection_and_document_clear_leave_replacement_words_to_both_apple_hosts() {
         (66, 0),
     ]));
 }
+
+#[test]
+fn restart_session_frames_a_local_route_in_scalars() {
+    let wire = host_command_wire(HostCommand::RestartSession("/é".into()));
+    assert!(wire.eq([(114, 2), (115, 47), (115, 233)]));
+}

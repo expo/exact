@@ -1402,6 +1402,19 @@ component A
   view
     text s.a
 ---
+== type-restart-session
+routes nav:
+  home "/"
+  login "/login"
+component App:
+  action signOut:
+    restartSession(path("login"))
+  action leave:
+    signOut()
+    blur()
+  view:
+    button "Leave" press=leave
+---
 == type-unknown-command
 # An action body's call names a host command; any other name is a no-op on every host.
 component A

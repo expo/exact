@@ -745,7 +745,10 @@ pub(super) fn push_admission_missing(
                 (audio.or_else(|| guidance_for(key, count, sites)))
                     .or_else(|| binding_repair(key).map(String::from))
             };
-            let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
+            let elsewhere = !matches!(
+                key.as_str(),
+                "command.requestMIDIAccess" | "command.sendMIDI" | "command.restartSession"
+            );
             let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
                 true => Some(match hint {
                     Some(hint) => format!("{}. {}", hint.trim_end_matches('.'), omit_call(host)),
@@ -801,20 +804,6 @@ pub(super) fn host_finding(
         }
     }
     diag
-}
-
-/// The warning about a translated app whose session never hears the person's languages. `app` names
-/// the kind of app. A language picker still works there.
-pub(super) fn untold_languages(ctx: &AdmissionContext<'_>, app: &str) -> Option<Diagnostic> {
-    let plan = ctx.plan;
-    if plan.locale.is_none() || plan.locales.len() < 2 || plan.chooses_locale() {
-        return None;
-    }
-    let message = format!("{app} does not read the person's languages, so it starts in the same language for everyone. An action that calls `setLocale` works there: add a language picker, or keep one table in strings/. On Linux, an app with a collection starts in the person's language.");
-    let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual("strings");
-    let tables = refusal_ranges(ctx, Some("table.locales"), &BTreeSet::new());
-    warning.range = tables.into_iter().next();
-    Some(warning)
 }
 
 pub(super) fn refusal_ranges(
