@@ -119,7 +119,10 @@ impl ViewFunctions {
         handler: &exact_plan::HandlersRow,
         body: String,
     ) -> Result<String, String> {
-        if !scope.flat || body.len() <= 64 {
+        // A page without regions has no outer row to capture.
+        let root =
+            plan.regions.is_empty() && plan.router.is_none() && scope.component_def.is_none();
+        if body.len() <= 64 || !(scope.flat || root) {
             return Ok(body);
         }
         let action = plan.action(handler.action);
@@ -131,7 +134,7 @@ impl ViewFunctions {
             uses
         });
         let count = uses.get(&action.body).copied().unwrap_or(0);
-        if count < 2 && body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES {
+        if count < 2 && (!scope.flat || body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES) {
             return Ok(body);
         }
         let params = action_inputs(plan, scope, action, &body)?.join(",");
