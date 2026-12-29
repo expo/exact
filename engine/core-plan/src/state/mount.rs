@@ -755,7 +755,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         // Window selection tests the committed cells directly when reconciling keys.
         state.project_fields = DATA
-            && p.resources.iter().any(|r| !p.type_(r.ty).fields.is_empty())
+            && p.resources.iter().any(|r| p.type_(r.ty).fields.len > 1)
             && !(cfg!(exact_list_selection)
                 && (windowed || !regions.is_empty())
                 && crate::lists::uses_selection(p));

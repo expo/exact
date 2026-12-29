@@ -165,8 +165,8 @@ component App:
 
 An element is a tag, its content and its attributes. Contract accepts two spellings, and the formatter keeps the one you write:
 
-- With parentheses: `text("Hello", font-size=20)`. Inside the parentheses, a comma separates the items.
-- With spaces: `text "Hello" font-size=20`.
+- With parentheses: `text("Hello", font-weight=600)`. Inside the parentheses, a comma separates the items.
+- With spaces: `text "Hello" font-weight=600`.
 
 The first item without a name is the element's content: the text of a `text` or a `button`, or the source of an `image`. The other items are attributes, written `name=value`. A value can be any expression, such as `12`, `name`, `pending(items)` or `(dense ? 4 : 12)`. The parentheses are optional, but they show where a longer value ends.
 
@@ -216,6 +216,8 @@ component App:
 ```
 
 `use A, B from "./file.contract"` is the same import without braces. Import every name the file uses: a file that builds a `Station` without importing it is refused (`contract-use-missing`). `target/debug/contract fmt --uses app.contract` (on the `contract` binary) writes the missing names into the `use` line.
+
+To call several functions of one file, give the file an alias: after `use * as fares from "./fares.contract"`, write `fares.total(trip)`. This covers functions, record constructors such as `fares.Trip(zone=2)`, and the operations of a package, such as `clip.writeText(text="Hello")` after `use * as clip from "@exact/clipboard"`. Import components, styles and type names by name.
 
 Declare each [`source`](#resources-and-mutations) and `api` in `app.contract`. Every file calls them by name, as in `send done = shop.order(id)`, without a `use` line. A file cannot import from a file that imports it (`contract-use-cycle`), so put a type that `app.contract` and a component both use in a third file.
 
@@ -472,7 +474,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. On the web and Linux, [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:
@@ -1247,7 +1249,7 @@ component App:
 - A write does not restart a resource that is waiting after a failure or has stopped after a refusal, as described below, unless the mutation names it in `refreshes`.
 - A `send` to a module or to a function in `app.ts` does not make a live resource ask again. If the call changes the resource's answer, name the resource in the mutation's `refreshes`.
 - Two live resources that one change on the server alters get their new answers separately, in either order. Do not take the answer of one as a sign that the other is new. [Announce what other people change](accessibility.md#announce-what-other-people-change) shows what goes wrong and how to write it.
-- To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
+- To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above. For a value that a person switches, see [Show a change before the server has it](#show-a-change-before-the-server-has-it).
 - After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
 - Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns.
@@ -1540,12 +1542,12 @@ The clauses of a mutation go under it in this order: `queue` or `parallel`, `ref
 
   A generated client can write the limit after a field, as in `title: string, // 1 to 120 bytes.`. `exact check` then names each field whose typed text can pass that limit (`lower-byte-bound`).
 - The mutation keeps its last reply while a new request is in flight. Test `pending(saved)` before an action or a timer reads the reply.
-- By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`.
+- By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`. A `queue` keeps the sends that wait in memory only: they are lost when the app quits or its page closes. Keep a write that must not be lost in a [`persist`](data.md#save-a-small-value) state until the server has it, as [Send text as a person types](data.md#send-text-as-a-person-types) does.
 - When several rows send one `parallel` mutation, add a key to each send: `send archived = archive(id) key=id`. `pending(archived, id)` is then true only for the rows that are waiting, and `on failed(e, id):` receives the key of the send that failed. The key is not part of the request.
 - A `parallel` mutation shows only the latest send that ended, so a reply that another overtakes never reaches `saved`. Its `then` action receives every reply instead: with `mutation saved as shape Reply parallel then landed`, `action landed(reply, id):` runs once for each reply, in the order they arrive, with the key of its send. Without `key=` on the sends, write `action landed(reply):`. An action without the reply parameter is refused (`type-parallel-then`).
 - The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers. For the items of a list, see [Send a write for each item of a list](#send-a-write-for-each-item-of-a-list).
 - Setting the mutation, as in `saved = none`, cancels its default send that is in flight. If that send’s reply still arrives, Exact drops it: `saved` stays `none`, and neither `then` nor `on failed` runs. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. With `queue` or `parallel`, `saved = none` only clears the value. The sends continue, and the next reply sets `saved` again. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
-- `added is Pending` is true while the request is in flight, which stops a second press from sending again.
+- `added is Pending` is true while the request is in flight, which stops a second press from sending again. For a switch, which should answer every press at once, see [Show a change before the server has it](#show-a-change-before-the-server-has-it).
 - Give a write's source a [`timeout`](#limit-how-long-a-request-may-take), or on the web a write that never gets an answer stays pending.
 
 After a `timeout` or a lost connection, you don't know whether the server made the write. It may have, or may still be working on it.
@@ -1557,6 +1559,52 @@ After a `timeout` or a lost connection, you don't know whether the server made t
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
+
+#### Show a change before the server has it
+
+A switch that shows the server's value answers a press only when the server does, and a second press before that sends the same value again. Keep each pressed row in a state, show it in place of the server's row, and drop it when the write and the read after it have ended:
+
+```contract
+type Track = { id: string, name: string, muted: bool }
+type Saved = { ok: bool }
+api studio:
+  url "https://api.example.com"
+  source tracks() -> Track[8]:
+    get "/tracks"
+    live
+  source mute(id: string, muted: bool) -> Saved:
+    post "/mute"
+    body json
+
+component App:
+  state pressed: Track[8] = []
+  state problem = ""
+  resource tracks = studio.tracks()
+  mutation saved as shape Saved queue
+    refreshes tracks
+    on failed(e):
+      problem = "Could not save. Try again."
+  derive shown = tracks.map(t => pressed.find(p => p.id == t.id) ?? t)
+  task settle when pressed.length > 0 && !pending(saved) && !pending(tracks):
+    after(1, drop)
+  action toggle(track: Track):
+    let next = track with { muted: !track.muted }
+    problem = ""
+    pressed = pressed.filter(p => p.id != next.id).concat([next])
+    send saved = studio.mute(next.id, next.muted)
+  action drop:
+    pressed = []
+  view:
+    column:
+      for track in shown key=track.id:
+        button `Mute ${track.name}` aria-pressed=track.muted press=toggle(track)
+      if problem != "":
+        text(problem)
+```
+
+- `queue` sends every press, in order. Without it, a press on one row cancels the write of another.
+- Write `refreshes tracks` for a `live` read too. It makes `pending(tracks)` true until an answer that is newer than the write arrives. The repeated asks of a live read do not set it.
+- After a failure the row shows the server's value again.
 
 #### Send a write for each item of a list
 
@@ -1843,7 +1891,8 @@ The visit goes on while the page is covered. Its state, scroll position and the 
 - If a child component owns the task, put a place-dependent `role` such as `timer` or `status` on an element around the call.
 - `visitVisible()` does not tell whether the window is on screen. To pause when the window is minimized too, read [`exactPage()`](../../@main/modules/BUILTINS.md) in the root, `provide` it, and write `when visitVisible() && page.visibilityState == "visible"`.
 - Each window decides for its own pages.
-- Android refuses it in an app with a `split` (`route-split-target`). On iOS such an app needs [the standalone `core` build](platforms/ios.md#build-the-app).
+- Android refuses it in an app with a `split` (`route-split-target`). Move the task or request to the root component and compare `top(nav).name` in its `when`. That follows only the page on top, so a list beside an open detail pauses too.
+- On iOS, the prebuilt host of `exact dev ios` and stamped apps runs it beside a `split`, unless the app also draws a `canvas`. If an older host pack lacks the split presenter, the build stops with `build.stamp-refused`. [Update the pack](platforms/ios.md#build-the-app).
 - On the web, keep the timer and its state in the root and compare the route, as in `task clock when top(nav).name == "reader"`.
 
 ### The date
@@ -1932,7 +1981,7 @@ If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app 
 
 On iOS and macOS, apps with a [collection](data.md) follow the same list, both before and after sign-in.
 
-The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app.
+The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app. An Android build with two or more tables also declares their languages, so Android 13 and later can offer them in the app’s language setting.
 
 Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS and Android, an explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 

@@ -49,6 +49,7 @@ pub(crate) const STANDALONE_BUILD: &str =
     "On a Mac with an Exact checkout, `exact dev ios` builds that app and opens it.";
 
 const SCROLL_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the scroll timeline to use timed keyframes, or target iOS.";
+pub const VIEW_TIMELINE_HINT: &str = "Remove the view timeline and its animation. Use a `scroll` handler to update the style or set a static style.";
 const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset or a drag. Remove the timeline declarations to use timed keyframes, or target iOS.";
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
@@ -67,11 +68,14 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
         ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
         ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
-        ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` without insets to follow the animated view, or give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
+        ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` to follow the animated view. For insets, use `view-timeline="--card" view-timeline-inset="10%" animation-timeline="--card"`. To follow a scroller, put `scroll-timeline="--feed y"` on it and `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
         ("style.scroll_timeline_name", SCROLL_HINT),
         ("style.scroll_timeline_axis", SCROLL_HINT),
+        ("style.view_timeline_name", VIEW_TIMELINE_HINT),
+        ("style.view_timeline_axis", VIEW_TIMELINE_HINT),
+        ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
@@ -360,6 +364,18 @@ pub(crate) fn canvas_conflict(name: &str) -> String {
     format!("plans combining Canvas and {name} are not yet supported on Apple")
 }
 
+pub(crate) fn uikit_motion(plan: &Plan, canvas: bool) -> Result<(bool, bool), &'static str> {
+    let animations = link::plan_uses_animations(plan)
+        || (!canvas && exact_core_plan::page_motion::has_page_motion(plan));
+    let motion = animations || link::plan_uses_press_feedback(plan);
+    if canvas && motion {
+        return Err(
+            "Remove element animations and press feedback from Canvas plans or use a UIKit app.",
+        );
+    }
+    Ok((animations, motion))
+}
+
 pub(crate) fn canvas_refusals(plan: &Plan, has_canvas: bool) -> Vec<String> {
     return_if!(!has_canvas => Vec::new());
     exact_apple_stamp::vectors::needed(plan)
@@ -479,6 +495,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
     pub picture: bool,
     pub background: bool,
@@ -500,7 +517,12 @@ impl Playback {
 
     /// Whether a host that several apps share lacks this playback.
     pub(crate) fn needs_own_app(self) -> bool {
-        self.audio || self.video_policy || self.part || self.picture || self.drives_video()
+        self.audio
+            || self.video_policy
+            || self.part
+            || self.poster
+            || self.picture
+            || self.drives_video()
     }
 }
 
@@ -562,6 +584,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
     if picture.is_some() {
@@ -599,6 +622,7 @@ pub(crate) fn playback(
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),
         picture: picture.is_some() || button,
         background,

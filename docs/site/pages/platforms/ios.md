@@ -22,7 +22,7 @@ rustup target add aarch64-apple-ios-sim
 exact dev ios
 ```
 
-The first run can take several minutes to prepare the Simulator host. The terminal names each step that takes more than a few seconds, and then says how long it took. `exact dev ios` then boots a Simulator, installs the app and opens it. Saving a file outside the build leaves the app running.
+The first run can take several minutes to prepare the Simulator host. The terminal names each step that takes more than a few seconds, and then says how long it took. `exact dev ios` then boots a Simulator, installs the app and opens it. Saving a file that the iOS app does not use, such as a script or a file in a module's `macos/` folder, leaves the app running. A change in a module's shared `apple/` folder opens it again, even inside `#if os(macOS)`.
 
 In a single-window Contract app on the prebuilt host without a canvas or `app.ts`, try changing `text "Hello world"` to `text "Hello again"`. On save the new text appears in the running session. If the change needs a rebuild, the terminal tells you and the app stays on the current screen. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes.
 
@@ -47,6 +47,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - A [`gesture`](../motion.md#gestures), a drag handle or a reorder list in an app that uses no Swift or Rust provider.
 - [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app that uses a Swift or Rust provider, including one from a standard package.
 - `scheduleLocal` with [`tapUrl`](../../../@main/modules/PACKAGES.md#exactnotifications), which opens a page of the app from a reminder.
+- [`notificationclick`](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap), which runs an action when a person taps a reminder that has no `tapUrl`.
 - `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app that uses no Swift or Rust provider. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `wakelock`, `scroll-start="end"` or [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.

@@ -16,7 +16,7 @@ pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
 /// Inspect the whole plan, including inactive branches (LLP 1263.003).
 pub fn plan_uses_transfers(p: &Plan) -> bool {
     use EventKind::*;
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         b.kind == BindingKind::Prop && PropId::from_wire(b.id).is_some_and(transfer_property)
     }) || p.handlers.iter().any(|h| {
         matches!(
@@ -159,7 +159,7 @@ pub fn appkit_window_name(target: &str) -> bool {
 }
 
 pub fn plan_uses_return_default(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|binding| {
+    plan.bindings.unique_iter().any(|binding| {
         binding.is_prop(PropId::ReturnPresses)
             && literal_string(plan, binding.expr) == Some("default")
     })
@@ -222,7 +222,7 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
 }
 
 pub fn plan_uses_menu_placement(plan: &Plan, token: &str) -> bool {
-    let mut bindings = plan.bindings.iter();
+    let mut bindings = plan.bindings.unique_iter();
     bindings.any(|binding| binding_uses_menu_placement(plan, &binding, token))
 }
 
@@ -312,7 +312,7 @@ pub(crate) fn tracks_dimension(p: &Plan, b: &BindingsRow, at: crate::Mounted<'_>
 fn has_datasets(p: &Plan) -> bool {
     #[cfg(test)]
     DATASET_SCANS.with(|n| n.set(n.get() + 1));
-    p.bindings.iter().any(|b| b.is_prop(PropId::Dataset))
+    p.bindings.unique_iter().any(|b| b.is_prop(PropId::Dataset))
 }
 
 #[cfg(test)]
@@ -322,7 +322,7 @@ std::thread_local! {
 
 pub fn bound_vector_metrics(plan: &Plan) -> bool {
     use crate::paint_field::{field, PaintField};
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.kind == BindingKind::Style
             && exact_schema::StyleId::from_bit(b.id.into()).is_some_and(|id| {
                 matches!(field::<true>(id.name()), Some(PaintField::VectorMetric(_)))
@@ -375,7 +375,7 @@ pub fn invocation_scope(
 
 #[cfg(exact_invokers)]
 pub fn uses_invokers(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_prop(PropId::Commandfor)
             || b.is_prop(PropId::Popovertarget)
             || b.is_prop(PropId::AccessibilityActions)
@@ -524,7 +524,8 @@ pub fn selection(plan: &Plan) -> u8 {
 /// with `exact_native` (and optionally `exact_scene_admission` when `scene_admission == true`),
 /// independent of whether the build tool itself was compiled with `--cfg exact_native`.
 pub fn selection_for_native(plan: &Plan, scene_admission: bool) -> u8 {
-    plan.bindings.iter().fold(handlers(plan, true), |mask, b| {
+    let bindings = plan.bindings.unique_iter();
+    bindings.fold(handlers(plan, true), |mask, b| {
         mask | binding_for(&b, |id| {
             crate::support::native_reader_for(id, scene_admission)
         })
@@ -1044,7 +1045,7 @@ fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
-/// Can the test of a visit's name take this arm? An unrelated condition can take either arm.
+/// Can the test of a visit's name take this arm? An unknown test can take either arm.
 #[cfg(not(exact_core_no_std))]
 fn allows_route(
     plan: &Plan,
@@ -1053,42 +1054,52 @@ fn allows_route(
     name: &str,
     yes: bool,
     budget: u8,
-) -> bool {
+) -> Option<bool> {
     use Opcode::{
-        BindLocal, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not, Str,
+        BindLocal, Bool, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not, Str,
     };
-    match ops {
+    Some(match ops {
         [(LoadItem, d, _), (Field, 1, _), (Str, id, _), (op @ (Eq | Ne), _, _)]
         | [(Str, id, _), (LoadItem, d, _), (Field, 1, _), (op @ (Eq | Ne), _, _)]
             if *d as usize == depth =>
         {
             (plan.str(StrId(*id as u32)) == name) == (yes == (*op == Eq))
         }
-        // Short-circuit && and || jump to the saved left operand when it decides the result.
-        [body @ .., (Jump, _, _), (LoadLocal, _, saved), (DropLocal, _, _)] if budget > 0 => {
-            let Some(at) = body
+        [.., (_, _, last)] if budget > 0 => {
+            // Only the outer choice jumps past the last instruction.
+            let end = ops
                 .iter()
-                .position(|&(op, target, _)| op == JumpIfFalse && target as usize == *saved)
-            else {
-                return true;
+                .position(|&(op, target, _)| op == Jump && target as usize > *last)?;
+            let no = &ops[end + 1..];
+            let other = no.first()?.2;
+            let at = ops[..end]
+                .iter()
+                .position(|&(op, target, _)| op == JumpIfFalse && target as usize == other)?;
+            let (left, and, right) = match (&ops[..at], &ops[at + 1..end], no) {
+                (left, right, [(Bool, 0, _)]) => (left, true, right),
+                (left, [(Bool, 1, _)], right) => (left, false, right),
+                // Earlier plans kept the deciding value in a local.
+                (left, [(DropLocal, ..), right @ ..], [(LoadLocal, ..), (DropLocal, ..)]) => {
+                    match left {
+                        [left @ .., (BindLocal, ..), (LoadLocal, ..)] => (left, true, right),
+                        [left @ .., (BindLocal, ..), (LoadLocal, ..), (Not, ..)] => {
+                            (left, false, right)
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => return None,
             };
-            let (left, and) = match &body[..at] {
-                [left @ .., (BindLocal, ..), (LoadLocal, ..)] => (left, true),
-                [left @ .., (BindLocal, ..), (LoadLocal, ..), (Not, ..)] => (left, false),
-                _ => return true,
-            };
-            let [(DropLocal, ..), right @ ..] = &body[at + 1..] else {
-                return true;
-            };
-            let allows = |part| allows_route(plan, part, depth, name, yes, budget - 1);
+            let allows =
+                |part| allows_route(plan, part, depth, name, yes, budget - 1).unwrap_or(true);
             if and == yes {
                 allows(left) && allows(right)
             } else {
                 allows(left) || allows(right)
             }
         }
-        _ => true,
-    }
+        _ => return None,
+    })
 }
 
 /// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
@@ -1135,7 +1146,9 @@ fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
             if let Some(depth) = around(region.arm).position(|(_, r)| r.kind == RegionKind::Each) {
                 let ops = operations(region.subject);
                 let yes = region.arms.iter().next() == Some(arm);
-                routes.retain(|r| allows_route(plan, &ops, depth, plan.str(r.name), yes, 32));
+                routes.retain(|r| {
+                    allows_route(plan, &ops, depth, plan.str(r.name), yes, 32).unwrap_or(true)
+                });
             }
         }
     }

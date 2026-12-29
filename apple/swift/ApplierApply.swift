@@ -392,6 +392,7 @@ extension SessionView {
     defer { syncSharedElements(self, applying: false) }
     if applyTransformOnlyHook(self, revision, header.tables, whole || !geometry.isEmpty) {
       settleFoldDisplay(self)
+      settleRoundedClips(self, [], [], [], revision)
       return []
     }
     mountedRoots = newRoots
@@ -442,6 +443,7 @@ extension SessionView {
         }
       }
       applyRouteSources(self, revision)
+      applyRouteMotions(self, revision)
       syncControllerMargins(self, revision, navChanged)
       #if BACK_GUARDS
         if backGuardsActive { applyBackGuards(revision.entries) }
@@ -607,6 +609,7 @@ extension SessionView {
       containers.formUnion((unpaired + reordered + entryScope).compactMap(containerID))
     }
     var (ordered, tailOrdered) = ([UInt32](), [UInt32]())
+    updateSlotHeights(self, revision)
     var stacked = Set<Int64>()
     #if APPEARANCE
       if whole || !containers.isEmpty {
@@ -672,7 +675,9 @@ extension SessionView {
       #endif
       let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
-        guard scroll.contentSize != size, !zoomOwnsExtent(scroll) else { return }
+        // Under `display: none` a scroll view has no box. Its extent stays, and so its place.
+        guard scroll.contentSize != size, scroll.bounds.size != .zero, !zoomOwnsExtent(scroll)
+        else { return }
         #if VIEWPORT && SCROLL
           if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) {
             positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil)
@@ -954,6 +959,7 @@ extension SessionView {
       recordMountedScrollOrigins(scrolls)
     #endif
     refreshButtonMenus(self)
+    settleRoundedClips(self, touched, ancestors, frameSet, revision)
     return autofocus
   }
 
@@ -1011,6 +1017,7 @@ private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64,
 private func raisedNodes<T>(_: some UIView, _: SceneRevision, _ ids: T) -> T { ids }
 private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
+private func applyRouteMotions(_: some UIView, _: Revision) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
@@ -1076,3 +1083,9 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}
 
 @inline(__always) private func beginMotionResults(_: some UIView) {}
+
+@inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
+
+@inline(__always) private func settleRoundedClips(
+  _: some UIView, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>, _: Revision?
+) {}

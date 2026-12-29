@@ -283,6 +283,29 @@ published('a page that an overlay covers reports what an action can read', 'page
   await page.waitForFunction(() => scrollY === 200);
 });
 
+published('native drag callbacks leave document and element scroll handlers intact', 'page-drag', `component App:
+  state log = ""
+  action grab:
+    log = "drag"
+  action release(e: ScrollDragEvent):
+    log = e.settling ? "glide" : "rest"
+  action hear(id: string, x: number, y: number):
+    log = \`\${log} \${id}=\${y}\`
+  view:
+    column height="100%":
+      scroll document flex=1 min-height=0 scrolldragstart=grab scroll=hear("page") scrolldragend=release:
+        text log testId="said" position="fixed" top=0
+        scroll height=100 min-height=100 scroll=hear("box") testId="box":
+          text "Inside" min-height=500
+        text "Below" min-height=3000
+`, '/', async page => {
+  await settle(page, 100);
+  expect(await said(page)).toBe(' page=100');
+  await page.getByTestId('box').evaluate(box => { box.scrollTop = 60; });
+  await frames(page);
+  expect(await said(page)).toBe(' page=100 box=60');
+});
+
 published('a move that a scroll handler makes ends too', 'page-moves', `component App:
   state log = ""
   action hear(x: number, y: number):
@@ -430,3 +453,63 @@ published('a wheel on one copy of the children of a component leaves the other t
     await page.waitForFunction(() => document.querySelectorAll('[data-testid=b]')[1].scrollTop === 900);
     expect(await lists.first().evaluate(node => node.scrollTop)).toBe(0);
   });
+
+published('a saved router captures focus and scroll before deferred commands', 'saved-router', `routes nav:
+  tab home "/" render=build
+  tab about "/about" render=build
+component App:
+  state saved = nav
+  state note = "first"
+  state title = ""
+  action preview:
+    saved = select(nav, "about")
+  action visit(leave: bool):
+    if leave:
+      nav = saved
+      focus("field")
+      scrollBy("box", 0, 90)
+      title = note
+  view:
+    column:
+      button "Preview" press=preview
+      button "Visit" press=visit(true)
+      input id="field" aria-label="Note" bind=note
+      text title testId="title"
+      scroll id="box" height=100:
+        column height=1200:
+          text "List"
+`, '/', async page => {
+  await frames(page);
+  const result = await page.evaluate(() => {
+    const box = document.getElementById('box');
+    const [preview, visit] = document.querySelectorAll('button');
+    const entry = navigation.currentEntry;
+    box.scrollTop = 314;
+    let searches = 0;
+    for (const method of ['querySelector', 'querySelectorAll']) {
+      const query = document.body[method].bind(document.body);
+      document.body[method] = selector => {
+        const found = query(selector);
+        if (found === box || Array.from(found ?? []).includes(box)) searches++;
+        return found;
+      };
+    }
+    preview.focus();
+    preview.click();
+    const previewSearches = searches;
+    visit.focus();
+    visit.click();
+    const {focus, scroll} = entry.getState();
+    return {previewSearches, searches, opener: focus?.at(-1), key: visit.dataset.k,
+      offset: scroll?.nodes[0]?.[2], active: document.activeElement.id, top: box.scrollTop, path: location.pathname};
+  });
+  expect(result.previewSearches).toBe(0);
+  expect(result.searches).toBeGreaterThan(0);
+  expect(result.key).toBeTruthy();
+  expect(result.opener).toBe(result.key);
+  expect(result.offset).toBe(314);
+  expect(result.active).toBe('field');
+  expect(result.top).toBe(90);
+  expect(result.path).toBe('/about');
+  expect(await text(page, 'title')).toBe('first');
+});

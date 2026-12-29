@@ -2,9 +2,9 @@
 pub use exact_apple_inputs::captured;
 pub use exact_apple_inputs::{entries as inputs, transport};
 use exact_apple_session::captured_session::{read, Session};
-use exact_apple_session::{
-    let_or_return, return_if, CoreEngine, Measure, ParkedInput, StyledMeasure,
-};
+#[cfg(exact_native)]
+use exact_apple_session::let_or_return;
+use exact_apple_session::{return_if, CoreEngine, Measure, ParkedInput, StyledMeasure};
 #[cfg(exact_native)]
 use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, SECTION_REORDER};
 pub use exact_core_scene::Target;
@@ -31,6 +31,10 @@ mod inset_clip {
 mod scroll_clip {
     include!(concat!(env!("OUT_DIR"), "/scroll_clip.rs"));
 }
+#[cfg(any(test, exact_hover_look))]
+mod hover_look {
+    include!(concat!(env!("OUT_DIR"), "/hover_look.rs"));
+}
 #[cfg(any(test, exact_scroll_zoom))]
 mod scroll_zoom {
     include!(concat!(env!("OUT_DIR"), "/scroll_zoom.rs"));
@@ -54,6 +58,10 @@ mod keyboard_context {
 #[cfg(all(exact_native, exact_list_rotors))]
 mod list_rotors {
     include!(concat!(env!("OUT_DIR"), "/list_rotors.rs"));
+}
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion {
+    include!(concat!(env!("OUT_DIR"), "/route_motion.rs"));
 }
 #[cfg(exact_motion_transaction)]
 mod motion_transaction {
@@ -88,6 +96,7 @@ enum Pending {
 }
 
 impl Pending {
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     fn input(&mut self) -> &mut ParkedInput {
         let (Self::Engine(input) | Self::Shown(_, _, input)) = self;
         input

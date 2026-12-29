@@ -781,7 +781,7 @@ component App:
         button "Retry" press=retry testId="retry"
 "#,
     );
-    let build = AppBuilder { typescript: quote, rust: |_, _| Ok(None), web: |_| false };
+    let build = AppBuilder { typescript: quote, rust: |_, _| Ok(None), web: |_, _, _| false };
     let r = receipt(app, &Options { depth: 2, build: Some(build), ..Options::default() });
     assert!(r.to_string().contains("left the calls to lookup waiting"), "{r}");
     assert!(r.exit_ok(), "{r}");
@@ -860,7 +860,7 @@ fn a_schema_package_is_in_scope_only_when_the_app_uses_it() {
             );
         }
         write("app.contract", &source);
-        let build = AppBuilder { typescript: quote, rust: |_, _| Ok(None), web: |_| false };
+        let build = AppBuilder { typescript: quote, rust: |_, _| Ok(None), web: |_, _, _| false };
         let r = receipt(app, &Options { depth: 0, build: Some(build), ..Options::default() });
         let has = |line: String| r.world().iter().any(|s| s.contains(&line));
         assert_eq!(has(format!("not modeled: native module `{package}`")), in_scope, "{source}{r}");
@@ -917,7 +917,7 @@ export { quote, load, upload, __exactLocalPump };"#;
     write("app.ts", &script);
     let view = "  view:\n    button \"Go\" press=go\n";
     write("app.contract", &format!("component App:\n{mutations}  action go:\n{sends}{view}"));
-    let builder = AppBuilder { typescript: build, rust: |_, _| Ok(None), web: |_| false };
+    let builder = AppBuilder { typescript: build, rust: |_, _| Ok(None), web: |_, _, _| false };
     (dir, builder)
 }
 

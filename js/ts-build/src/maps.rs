@@ -142,7 +142,7 @@ pub(crate) fn compose(
             let file = source
                 .strip_prefix("../")
                 .ok_or_else(|| bundle_error("invalid login module path"))?;
-            if file == "__exact_login.mjs" {
+            if matches!(file, "__exact_login.mjs" | crate::ACTOR_GLOBALS) {
                 *source = file.to_owned();
                 continue;
             }

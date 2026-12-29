@@ -950,6 +950,9 @@ pub(super) fn build_archive_with_options(
         target,
         "--message-format=json-render-diagnostics",
     ]);
+    if given.capture {
+        cargo_args.extend(strings(&["--features", "exact-apple-world/capture"]));
+    }
     for config in world_release_cargo_configs(target, debug_info) {
         cargo_args.extend(strings(&["--config", config]));
     }
@@ -981,6 +984,7 @@ pub(super) fn build_archive_with_options(
         (snapshot_capture, snapshot),
         (two_contacts, contact_header()),
         (surface::has_drawer(worlds), surface::header()),
+        (given.capture, surface::CAPTURE_HEADER),
     ]
     .into_iter()
     .filter_map(|(selected, header)| selected.then_some(header))

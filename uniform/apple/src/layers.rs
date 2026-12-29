@@ -138,6 +138,9 @@ struct Panel {
     round: Retained<CALayer>,
     body: Retained<CALayer>,
     beside: Option<Beside>,
+    /// What the layers were last told.
+    z: Option<f64>,
+    masks: Option<bool>,
     at: Option<([i32; 2], [i32; 4], Option<Shape>)>,
     tiles: HashMap<[i32; 2], (Retained<CALayer>, Tile)>,
 }
@@ -470,6 +473,8 @@ impl Host {
                     round,
                     body,
                     beside: None,
+                    z: None,
+                    masks: None,
                     at: None,
                     tiles: HashMap::new(),
                 }
@@ -490,33 +495,37 @@ impl Host {
             if carrier.is_none() && last.is_some() {
                 last = Some(panel.clip.clone());
             }
-            panel.clip.setZPosition(z);
-            // The view clips what it moves.
-            let mut page = page.clone();
-            if (order, page.over) == (0, 0) {
-                // Only the ground is behind these, and it shows the same.
-                let ground = ground.map(Shows::Colour);
-                page.tiles.retain(|tile| Some(tile.shows) != ground);
+            if panel.z != Some(z) {
+                panel.clip.setZPosition(z);
+                panel.z = Some(z);
             }
-            if let Some((layer, begins)) = carrier {
-                last = self.sibling(layer).or(last);
-                page.offset = [0, 0];
-                let [x, y] = begins.map(|edge| -(edge * self.scale).round() as i32);
-                (page.clip, page.round) = ([x, y, x, y], None);
+            // Only the ground is behind the lowest tiles, and it shows the same.
+            let same = ground
+                .filter(|_| (order, page.over) == (0, 0))
+                .map(Shows::Colour);
+            let shown = |tile: &&Tile| Some(tile.shows) != same;
+            let (offset, clip, round) = match carrier {
+                Some((layer, begins)) => {
+                    last = self.sibling(layer).or(last);
+                    let [x, y] = begins.map(|edge| -(edge * self.scale).round() as i32);
+                    ([0, 0], [x, y, x, y], None)
+                }
+                None => (page.offset, page.clip, page.round),
+            };
+            let masks = clip[0] < clip[2];
+            if panel.masks != Some(masks) {
+                panel.clip.setMasksToBounds(masks);
+                panel.masks = Some(masks);
             }
-            panel.clip.setMasksToBounds(page.clip[0] < page.clip[2]);
-            let at = Some((page.offset, page.clip, page.round));
+            let at = Some((offset, clip, round));
             if panel.at != at {
-                let clip = page.clip;
-                let round = page
-                    .round
-                    .map_or(clip, |it| it.edges.map(|edge| edge as i32));
+                let edges = round.map_or(clip, |it| it.edges.map(|edge| edge as i32));
                 self.place(&panel.clip, clip);
                 self.place(
                     &panel.round,
-                    std::array::from_fn(|i| round[i] - clip[i % 2]),
+                    std::array::from_fn(|i| edges[i] - clip[i % 2]),
                 );
-                let corners = page.round.unwrap_or_default().corners.x;
+                let corners = round.unwrap_or_default().corners.x;
                 let radius = corners.into_iter().fold(0., f32::max);
                 let masks = [
                     CACornerMask::LayerMinXMinYCorner,
@@ -531,51 +540,65 @@ impl Host {
                     .round
                     .setMaskedCorners(round_ones.map(|(corner, _)| corner).collect());
                 // A carried body has its place in `clip` already.
-                let from = if clip[0] < clip[2] { round } else { [0; 4] };
-                let by = [0, 1].map(|i| f64::from(page.offset[i] - from[i]) / self.scale);
+                let from = if clip[0] < clip[2] { edges } else { [0; 4] };
+                let by = [0, 1].map(|i| f64::from(offset[i] - from[i]) / self.scale);
                 panel.body.setPosition(CGPoint::new(by[0], by[1]));
                 panel.at = at;
             }
+            // The layers of the tiles that leave show the ones that come.
+            let mut spare = vec![];
             panel.tiles.retain(|at, (layer, _)| {
-                let stays = page.tiles.iter().any(|tile| tile.at == *at);
+                let stays = page.tiles.iter().filter(shown).any(|tile| tile.at == *at);
                 if !stays {
-                    layer.removeFromSuperlayer();
+                    spare.push(layer.clone());
                 }
                 stays
             });
-            for tile in &page.tiles {
+            for tile in page.tiles.iter().filter(shown) {
                 let held = panel.tiles.get(&tile.at);
                 if held.is_some_and(|(_, held)| held == tile) {
                     continue;
                 }
-                let layer = held.map_or_else(
-                    || {
-                        let layer = layer();
-                        if self.moves {
-                            smooth(&layer);
+                let (layer, before) = match panel.tiles.remove(&tile.at) {
+                    Some((layer, before)) => (layer, Some(before)),
+                    None => (spare.pop().unwrap_or_else(|| self.tile(&panel.body)), None),
+                };
+                let before = before.as_ref();
+                if before.is_none_or(|before| before.edges != tile.edges) {
+                    self.place(&layer, tile.edges);
+                }
+                if before.is_none_or(|before| before.opaque != tile.opaque) {
+                    layer.setOpaque(tile.opaque);
+                }
+                if before.is_none_or(|before| before.shows != tile.shows) {
+                    match tile.shows {
+                        Shows::Drawn(view) => {
+                            layer.setBackgroundColor(None);
+                            self.textures.held[&view.index].memory.show_in(&layer);
                         }
-                        panel.body.addSublayer(&layer);
-                        layer
-                    },
-                    |(layer, _)| layer.clone(),
-                );
-                self.place(&layer, tile.edges);
-                layer.setOpaque(tile.opaque);
-                match tile.shows {
-                    Shows::Drawn(view) => {
-                        self.textures.held[&view.index].memory.show_in(&layer);
-                    }
-                    Shows::Colour(colour) => {
-                        layer.setBackgroundColor(Some(&self.display.colour(colour)));
-                        // SAFETY: A layer may have no contents.
-                        unsafe { layer.setContents(None) };
+                        Shows::Colour(colour) => {
+                            layer.setBackgroundColor(Some(&self.display.colour(colour)));
+                            // SAFETY: A layer may have no contents.
+                            unsafe { layer.setContents(None) };
+                        }
                     }
                 }
                 panel.tiles.insert(tile.at, (layer, tile.clone()));
             }
+            spare.iter().for_each(|layer| layer.removeFromSuperlayer());
             self.panels.insert(page.key, panel);
         }
         CATransaction::commit();
+    }
+
+    /// A layer for a tile in `body`.
+    fn tile(&self, body: &CALayer) -> Retained<CALayer> {
+        let layer = layer();
+        if self.moves {
+            smooth(&layer);
+        }
+        body.addSublayer(&layer);
+        layer
     }
 
     /// Ends the textures that have waited longest, past the few that a scroll takes up again.

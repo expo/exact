@@ -288,14 +288,14 @@ used	node.WebView	2
 used	nodes.arm	4902
 used	nodes.surface	12
 used	opcode.Add	537
-used	opcode.BindLocal	3765
-used	opcode.Bool	1307
+used	opcode.BindLocal	2591
+used	opcode.Bool	2481
 used	opcode.Call	3840
 used	opcode.CappedResource	1
 used	opcode.Command	395
 used	opcode.Concat	2499
 used	opcode.Div	469
-used	opcode.DropLocal	4939
+used	opcode.DropLocal	2591
 used	opcode.Eq	1534
 used	opcode.FailedMoreResource	2
 used	opcode.FailedMutation	25
@@ -316,7 +316,7 @@ used	opcode.LoadBound	73
 used	opcode.LoadDerive	3368
 used	opcode.LoadIndex	112
 used	opcode.LoadItem	1647
-used	opcode.LoadLocal	6927
+used	opcode.LoadLocal	4579
 used	opcode.LoadParam	762
 used	opcode.LoadResource	885
 used	opcode.LoadSlot	3107
@@ -328,7 +328,7 @@ used	opcode.NativeProps	56
 used	opcode.Ne	399
 used	opcode.Neg	178
 used	opcode.None	750
-used	opcode.Not	879
+used	opcode.Not	575
 used	opcode.Number	13647
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	28
@@ -346,7 +346,7 @@ used	opcode.Str	28368
 used	opcode.Sub	436
 used	opcode.Unit	933
 used	opcode.Unwrap	939
-used	pool.code	284366
+used	pool.code	275994
 used	pool.data	834
 used	pool.strings	14734
 used	prop.accessibilityBusy	3
@@ -696,7 +696,7 @@ used	table.list_maxima	166
 used	table.locales	3
 used	table.modules	33
 used	table.mutation_failures	3
-used	table.mutation_refreshes	16
+used	table.mutation_refreshes	14
 used	table.mutations	50
 used	table.nodes	6365
 used	table.params	326
@@ -712,7 +712,7 @@ used	table.route_sheet_sizes	3
 used	table.route_splits	1
 used	table.routes	235
 used	table.slots	638
-used	table.source_params	171
+used	table.source_params	157
 used	table.sources	183
 used	table.stack_members	1048
 used	table.stacks	1048
@@ -723,7 +723,7 @@ used	table.theme	15
 used	table.timers	21
 used	table.types	1224
 used	table.views	20
-used	table.writes	1919
+used	table.writes	1312
 used	timers.change	7
 used	timers.frame	2
 used	timers.gate	16

@@ -140,8 +140,33 @@ struct Header {
 }
 
 impl App {
+    /// Use the same read grants for admission and when the worker opens the file.
+    #[cfg(feature = "preview")]
+    pub fn preview_reads(&self) -> impl Iterator<Item = &str> {
+        use exact_grants::{Grant, GrantSet};
+        self.grants.iter().map(String::as_str).filter(|line| {
+            if line.contains(['\n', '\r']) || line.split_whitespace().next() != Some("fs.read") {
+                return false;
+            }
+            GrantSet::parse(line).is_ok_and(|set| {
+                set.iter().any(|grant| {
+                    let Grant::FsRead(prefix) = grant else {
+                        return false;
+                    };
+                    let parts = prefix.components();
+                    parts[0] == "app:" && parts.get(1).is_none_or(|root| root == "data")
+                })
+            })
+        })
+    }
+
     /// Check again once the script grants and native modules are known.
     pub fn check_id(&self, plan: &Plan) -> Result<(), String> {
+        if exact_core_plan::show_file_required(plan) && !valid_id(&self.id) {
+            return Err(
+                "Set a dotted app.id in app.json so showFile reads only this app's folder.".into(),
+            );
+        }
         if self.id == UNNAMED && keeps(self, plan) {
             return Err("Set app.id in app.json, so that what this app saves is its own.".into());
         }
@@ -285,6 +310,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
         || app.local.is_some()
         || modules
         || plan.root_settings_required()
+        || exact_core_plan::show_file_required(plan)
         || writes(plan)
 }
 

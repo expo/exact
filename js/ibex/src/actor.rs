@@ -209,7 +209,9 @@ impl IbexActorRuntime {
             Self::resume(engine);
             return Ok(());
         }
-        crate::check_profile(&module.module().bytes, None)?;
+        let bytes = &module.module().bytes;
+        let actor = bytes.starts_with(CompiledModule::ACTOR_PROFILE);
+        crate::check_profile(bytes, actor.then_some(config))?;
         if *config != engine.config {
             let clock = engine.clock.clone();
             *engine = IbexEngine::new(config.clone())?;
@@ -393,7 +395,8 @@ impl IbexActorRuntime {
                 })
             });
         if let Err(fault) = &result {
-            if fault.retires_vm() {
+            // A throwing initializer can already have queued a timer or socket open.
+            if self.realm.is_none() || fault.retires_vm() {
                 self.fail(fault);
             }
         }

@@ -311,7 +311,7 @@ For `exact test`, Exact looks in `data/src/lib.rs` for one line that starts with
 data-source = "feeds::Reader"
 ```
 
-The standalone iOS and Android builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
+The standalone iOS, macOS and Android builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
 
 ```rust
 exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());

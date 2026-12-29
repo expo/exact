@@ -348,7 +348,7 @@ test('modules.js command tells its caller that a loader rejects permanently (REQ
 });
 
 test('modules.rs inline moduleCommand catches rejected $modReady without unhandled rejection (REQ-L3-14.1)', async () => {
-  expect(commands).toHaveLength(2);
+  expect(commands).toHaveLength(3);
   let unhandled = null;
   const onUnhandled = (reason) => {
     unhandled = reason;
@@ -357,8 +357,9 @@ test('modules.rs inline moduleCommand catches rejected $modReady without unhandl
   try {
     const $modReady = Promise.reject(new Error('network reset loading exact-modules.mjs'));
     for (const source of commands) {
-      const command = new Function('$modReady', 'accountGen', 'accountHold', `return ${source}`)($modReady, 0, false);
+      const command = new Function('$modReady', '$pageSources', 'accountGen', 'accountHold', `return ${source}`)($modReady, () => $modReady, 0, false);
       command(['share', 'share', []]);
+      command(['app', 'saveFile', []]);
     }
     await new Promise((r) => setTimeout(r, 20));
     expect(unhandled).toBeNull();

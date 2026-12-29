@@ -144,7 +144,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Whether an action can ask at any time what a scroller shows, so that the host reports
     /// each movement.
     pub(crate) fn reads_offsets(&self) -> bool {
-        self.reads_scroll_metrics() || self.reads_points()
+        self.reads_scroll_metrics() || self.reads_places()
+    }
+
+    /// Whether an action can ask where an element is in the window, of a host that says what
+    /// it moves itself, or what is under a point.
+    pub fn reads_places(&self) -> bool {
+        cfg!(feature = "placed-boxes") && self.admitted.used().contains_key("stdlib.frame")
+            || self.reads_points()
     }
 
     /// Whether an action can ask what is under a point, or under the pointer.
@@ -529,6 +536,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::StaleGeneration;
         };
         let snapshot = self.view.scene.snapshot();
+        #[cfg(all(exact_native, exact_native_slots))]
+        if snapshot
+            .parent(owner.node)
+            .and_then(|p| snapshot.item(p))
+            .is_some_and(|p| p.node.kind == exact_scene::Kind::NativeView as u32)
+        {
+            let epoch = reader.epoch();
+            if let Err(error) = session.offer_slot(slot, next.map(|block| block.size.width)) {
+                self.explain_measure(ActionError::Core(error));
+                return Verdict::CommitRefused;
+            }
+            return if session.reader().epoch() != epoch {
+                self.view.status.changed(false);
+                Verdict::Accepted
+            } else {
+                Verdict::Idle
+            };
+        }
         let mounted = row
             .properties
             .string(exact_core::scene_delta::StringProperty::NavigationKey)
