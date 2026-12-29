@@ -36,28 +36,14 @@ pub(crate) enum Expr {
 
 impl Expr {
     fn visit(&self, visit: &mut impl FnMut(&Self)) {
-        visit(self);
-        match self {
-            Self::Op(_, args)
-            | Self::Function(_, args)
-            | Self::ArithmeticFn(_, args)
-            | Self::All(args)
-            | Self::Fits(args)
-            | Self::CheckedConcat(args)
-            | Self::List(args) => {
-                args.iter().for_each(|arg| arg.visit(visit));
-            }
-            Self::Choose(test, yes, no) => {
-                test.visit(visit);
-                yes.visit(visit);
-                no.visit(visit);
-            }
-            Self::Option(Some(value)) => value.visit(visit),
-            _ => {}
-        }
+        self.try_visit(&mut |expr| {
+            visit(expr);
+            Some(())
+        });
     }
 
-    /// The value of the other arm where the outcome of `test` decides it.
+    /// A short circuit returns the tested operand in the other arm. Walking
+    /// it there too would double the work at each step of a chain.
     fn settled(test: &Rc<Self>, no: &Rc<Self>) -> Option<bool> {
         if Rc::ptr_eq(test, no) {
             return Some(false);
@@ -67,7 +53,14 @@ impl Expr {
 
     /// Take the expressions that [`js`](Self::js) prints from `left`, or `None` once it is empty.
     fn take(&self, left: &mut usize) -> Option<()> {
-        *left = left.checked_sub(1)?;
+        self.try_visit(&mut |_| {
+            *left = left.checked_sub(1)?;
+            Some(())
+        })
+    }
+
+    fn try_visit(&self, visit: &mut impl FnMut(&Self) -> Option<()>) -> Option<()> {
+        visit(self)?;
         match self {
             Self::Op(_, args)
             | Self::Function(_, args)
@@ -75,16 +68,16 @@ impl Expr {
             | Self::All(args)
             | Self::Fits(args)
             | Self::CheckedConcat(args)
-            | Self::List(args) => args.iter().try_for_each(|arg| arg.take(left)),
+            | Self::List(args) => args.iter().try_for_each(|arg| arg.try_visit(visit)),
             Self::Choose(test, yes, no) => {
-                test.take(left)?;
-                yes.take(left)?;
+                test.try_visit(visit)?;
+                yes.try_visit(visit)?;
                 match Self::settled(test, no) {
                     Some(_) => Some(()),
-                    None => no.take(left),
+                    None => no.try_visit(visit),
                 }
             }
-            Self::Option(Some(value)) => value.take(left),
+            Self::Option(Some(value)) => value.try_visit(visit),
             _ => Some(()),
         }
     }
@@ -182,10 +175,17 @@ impl Expr {
                 }
                 all(checks)
             }
-            Self::Choose(test, yes, no) => all(check(test)
-                .into_iter()
-                .chain(branch_check(test, check(yes), check(no)))
-                .collect()),
+            Self::Choose(test, yes, no) => {
+                let other = if Self::settled(test, no).is_some() {
+                    None
+                } else {
+                    check(no)
+                };
+                all(check(test)
+                    .into_iter()
+                    .chain(branch_check(test, check(yes), other))
+                    .collect())
+            }
             Self::Option(Some(value)) => check(value),
             _ => None,
         }
@@ -302,8 +302,6 @@ impl Expr {
                 expr::print(form, &args.iter().map(js).collect::<Vec<_>>())
             }
             Self::Choose(test, yes, no) => {
-                // Contract's short-circuit operators keep the first operand
-                // in the other arm. Its outcome is already known there.
                 let other = match Self::settled(test, no) {
                     Some(value) => value.to_string(),
                     None => js(no),
@@ -439,6 +437,18 @@ struct Lowering {
 
 pub(crate) fn lower(plan: &Plan, code: Code) -> Checked<Body> {
     lower_at(plan, code, None, 0, &mut Lowering::default())
+}
+
+/// The witness lowers all derives without arguments. Share pure expressions at
+/// the same depth, but give each body its own temporary names.
+pub(crate) fn derive_bodies<'a>(
+    plan: &'a Plan,
+) -> impl Iterator<Item = (&'a exact_plan::DerivesRow, Checked<Body>)> + 'a {
+    let mut ctx = Lowering::default();
+    plan.derives.iter().map(move |d| {
+        ctx.used.clear();
+        (d, lower_at(plan, d.body, None, 0, &mut ctx))
+    })
 }
 
 pub(crate) fn text(plan: &Plan, code: Code) -> Checked<Option<String>> {

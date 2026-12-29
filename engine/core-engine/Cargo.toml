@@ -46,6 +46,8 @@ row-lines = []
 # `intersect` and `resize` from a host that keeps no geometry of its own.
 intersections = ["exact-core-plan/intersections", "exact-engine-api/intersect-input"]
 dialog-facts = []
+# `motion("id", then=action)` for a host in the engine's process that says when a motion ends.
+motion-results = ["exact-core-plan/motion-results", "exact-engine-api/motion-results"]
 # Each Markdown text with its styled runs, for a host that draws its paragraphs in cells.
 markdown-pieces = []
 web-links = ["exact-core-plan/web-links"]

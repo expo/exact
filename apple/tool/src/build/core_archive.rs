@@ -374,6 +374,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
+        (true, "exact_restart_session"),
         (true, "exact_motion_results"),
         (true, "exact_motion_transaction"),
         (true, "exact_apple_motion"),
@@ -413,6 +414,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_paste_html"),
         (true, "exact_vertical_input"),
         (true, "exact_keyboard_accessory"),
+        (true, "exact_number_field"),
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
         (true, "exact_grouped_rows"),
@@ -493,6 +495,7 @@ pub struct UIKitFeatures {
     pub(super) delivery_check: bool,
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
+    pub(super) number_field: bool,
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
     pub(super) title_editor: bool,
@@ -711,6 +714,7 @@ pub struct CoreArchivePlan {
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub motion_transaction: bool,
+    pub restart_session: bool,
     pub motion_results: bool,
     pub text_ranges: bool,
     pub range_frames: bool,
@@ -847,6 +851,7 @@ impl CoreArchivePlan {
     pub fn uses_no_std(&self) -> bool {
         !self.development
             && !self.motion_transaction
+            && !self.restart_session
             && !self.motion_results
             && !self.host_requires_std
             && !self.paint_order
@@ -988,6 +993,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.share_preview, "exact_share_preview"),
         (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.restart_session, "exact_restart_session"),
         (plan.motion_results, "exact_motion_results"),
         (plan.motion_transaction, "exact_motion_transaction"),
         (plan.motion_transaction, "exact_apple_motion"),
@@ -1001,6 +1007,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.paste, "exact_paste"),
         (plan.paste_html, "exact_paste_html"),
         (plan.uikit.keyboard_accessory, "exact_keyboard_accessory"),
+        (plan.uikit.number_field, "exact_number_field"),
         (plan.writing_suggestions, "exact_writing_suggestions"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
