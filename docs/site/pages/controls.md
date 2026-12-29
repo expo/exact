@@ -354,10 +354,10 @@ For text that has line breaks of its own, use a `textarea`.
 
 ### Format a Markdown draft with a toolbar
 
-On the web and Linux, use the Markdown editor's `select` event to update a toolbar. Keep the draft in the editor's parent. The toolbar takes the active and unavailable formats and sends the chosen command back to the parent.
+On the web and Linux, a Markdown editor's `select` event tells a toolbar which formats are active and which commands cannot run. The parent keeps the draft and both lists. The toolbar receives the lists and sends back the command that a person chooses, so any editor can use it.
 
 ```contract
-component Editor:
+component App:
   state body = "> A quoted passage\n\nSelect some words here."
   state formats = ""
   state unavailable = ""
@@ -367,12 +367,7 @@ component Editor:
     unavailable = selection.unavailable
 
   action apply(command: string):
-    if command == "bold":
-      format("body", "bold")
-    elif command == "italic":
-      format("body", "italic")
-    elif command == "quote":
-      format("body", "quote")
+    format("body", command)
 
   view:
     column gap=8:
@@ -387,10 +382,12 @@ component MarkdownToolbar(formats: string, unavailable: string):
       button "Italic" press=apply("italic") retainFocus=true aria-pressed=hasWord(formats, "italic") disabled=hasWord(unavailable, "italic")
       button "Quote" press=apply("quote") retainFocus=true aria-pressed=hasWord(formats, "quote") disabled=hasWord(unavailable, "quote")
 
-fn hasWord(words: string, word: string) -> bool = words.split(" ").includes(word)
+fn hasWord(words: string, word: string) -> bool = ` ${words} `.includes(` ${word} `)
 ```
 
-Set `retainFocus=true` on the buttons so a press keeps the editor's selection. Use `aria-pressed` for active formats and disable commands named by `unavailable`, such as Bold inside a fenced code block. The editor continues to store the Markdown source. On Linux, block markers such as `>` stay visible while editing.
+`retainFocus=true` keeps the focus and the selection in the editor when a person presses a button. `aria-pressed` marks an active format. `disabled` turns off a command that cannot run at the selection, such as Bold inside a fenced code block. The draft stays Markdown source. On Linux, block markers such as `>` stay visible while editing.
+
+See [Events](contract-grammar.md#events) for the names in `formats` and the other fields of `MarkdownSelection`. `exact check` refuses `select` on a Markdown editor for iOS, macOS, Android and Windows.
 
 ### Choose the keyboard type
 
