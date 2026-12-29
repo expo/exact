@@ -943,6 +943,8 @@ fn only_declared_contact_worlds_select_the_view_and_bridge() {
             attach(&root(), &worlds, false, selected, &mut bridge, &mut sources);
             assert!(sources.contains(&root().join("apple/world/swift/WorldGamepads.swift")));
             assert!(bridge.contains("exact_world_gamepad_left"));
+            assert!(sources.contains(&root().join("apple/world/swift/WorldShake.swift")));
+            assert!(bridge.contains("exact_world_shake_generation"));
             assert_eq!(bridge.contains("exact_world_contact("), selected);
             assert_eq!(
                 sources

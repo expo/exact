@@ -131,7 +131,7 @@ pub(super) fn attach(
             sources.push(root.join(format!("apple/surface/swift/{name}.swift")));
         }
     }
-    for name in ["WorldView", "WorldAudio", "WorldGamepads"] {
+    for name in ["WorldView", "WorldAudio", "WorldGamepads", "WorldShake"] {
         sources.push(root.join(format!("apple/world/swift/{name}.swift")));
     }
 }

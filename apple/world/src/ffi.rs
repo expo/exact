@@ -507,6 +507,22 @@ live_world! {
         session.action(code, down, timestamp_s)
     }
 
+    /// Returns zero unless a ready world binds Shake.
+    ///
+    /// # Safety
+    /// `handle` must be null or a live handle returned by `exact_world_mount`.
+    unsafe fn exact_world_shake_generation(&session) -> u32 {
+        session.shake_generation()
+    }
+
+    /// Posts one recognized gesture for the current binding.
+    ///
+    /// # Safety
+    /// `handle` must be null or a live handle returned by `exact_world_mount`.
+    unsafe fn exact_world_shake(&session, generation: u32, timestamp_s: f64) -> bool {
+        session.shake(generation, timestamp_s)
+    }
+
     /// Publishes the binding decision once the input queue is ready.
     ///
     /// # Safety

@@ -601,3 +601,126 @@ fn world_drawables_follow_the_visible_bounds_until_rotation_ends() {
         .unwrap();
     assert!(swift.wait().unwrap().success());
 }
+
+#[test]
+fn shake_binding_on_a_rendered_apple_world() {
+    use exact_apple_world::ffi::{
+        exact_world_shake, exact_world_shake_generation, exact_world_take_refusal,
+    };
+    use exact_apple_world::{ffi::mount_in, WorldRow};
+    use exact_game_core::{components, Data, Player};
+    use exact_game_session::{Bindings, Origin, Session};
+
+    #[derive(Clone, Copy, Default, Data)]
+    struct Rolls(u32);
+    components! { resources: [Rolls] }
+    struct Dice;
+    impl Game for Dice {
+        type Args = ();
+        fn registration() -> Registration {
+            Registration::new().list(list()).list(exact_game_2d::list())
+        }
+        fn setup(world: &mut World, _: &()) {
+            world.insert_resource(Rolls(0));
+        }
+        fn tick(world: &mut World, input: &Input, _: &()) {
+            if input.player(Player(0)).pressed("roll") {
+                world.resource_mut::<Rolls>().0 += 1;
+            }
+        }
+        fn view(read: &exact_game_core::Read, view: &mut ViewTick) {
+            OversizedCameraWorld::view(read, view);
+        }
+    }
+    let row = WorldRow {
+        surface: "dice",
+        make: |_, kept, at, sides| {
+            let mut session = Session::new(0, 0);
+            session
+                .make(|| {
+                    Ok(Origin::of::<Dice>(
+                        SAFETY_IDENTITY,
+                        data::encode(&()),
+                        1,
+                        |_| {},
+                    ))
+                })
+                .unwrap();
+            let mut bindings = Bindings::new();
+            for control in ["Space", "Shake"] {
+                bindings.bind_action(Player(0), "roll", control).unwrap();
+            }
+            session.devices(bindings).unwrap();
+            let hosted = exact_game_hosted::HostedWorld::new(session, None)
+                .unwrap()
+                .with_record(|sim| Some(sim.world().resource::<Rolls>().0.to_string()));
+            RenderedWorld::from_hosted(hosted, sides, kept, at)
+        },
+        saves: false,
+    };
+    // SAFETY: The headless mount has no callbacks and closes once.
+    unsafe {
+        let handle = mount_in(
+            &[row],
+            Some("dice"),
+            None,
+            std::ptr::null_mut(),
+            [64, 64],
+            1.,
+            0,
+            None,
+            None,
+        );
+        assert!(!handle.is_null());
+        until(|| {
+            (exact_world_shake_generation(handle) != 0
+                || exact_apple_world::ffi::exact_world_ended(handle))
+            .then_some(())
+        })
+        .expect("the mount accepted or refused Shake");
+        let generation = exact_world_shake_generation(handle);
+        assert!(!exact_world_shake(handle, generation + 2, 0.));
+        if cfg!(target_os = "ios") {
+            assert_ne!(generation, 0);
+            for expected in ["1", "2"] {
+                assert!(exact_world_shake(handle, generation, 0.));
+                until(|| take_record(handle).filter(|s| s == expected)).expect("roll");
+            }
+        } else {
+            assert_eq!(generation, 0);
+            let mut buf = [0; 512];
+            let n = exact_world_take_refusal(handle, buf.as_mut_ptr(), buf.len());
+            let reason = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                reason.contains("Shake") && reason.contains("E0528"),
+                "{reason}"
+            );
+        }
+        exact_world_close(handle);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_shake_follows_the_shared_traces_and_ignores_late_samples() {
+    use std::process::Command;
+    let exe = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("world-shake");
+    assert!(Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-swift-version",
+            "5",
+            "swift/WorldShake.swift",
+            "tests/swift/WorldShakeTests.swift",
+            "-o"
+        ])
+        .arg(&exe)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(exe)
+        .arg("../../game/web/tests/shake-samples.txt")
+        .status()
+        .unwrap()
+        .success());
+}

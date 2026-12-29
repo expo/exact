@@ -536,7 +536,7 @@ than the beta still needs that reason answered.
   to sixteen contacts, each in its own slot. The default stays one pointer. Other
   hosts refuse the opt-in.
 
-- **A shake of the phone as a game's control on Android and the web** (owner waiver of
+- **A shake of the phone as a game's control on iOS, Android and the web** (owner waiver of
   2026-12-23 for requested improvements, LLP 1183.000 F5). A binding names `Shake`, and
   the host sends one action for each shake. Other hosts refuse the name. Tilt, rotation
   and samples in the world stay out.

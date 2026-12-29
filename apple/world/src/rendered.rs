@@ -72,6 +72,18 @@ impl RenderedWorld {
         kept: Option<&[u8]>,
         at: WallTime,
     ) -> Result<Made<AppleDeviceEvent>, Refusal> {
+        let mut hosted = hosted;
+        if cfg!(target_os = "ios") {
+            let status = sides.status.clone();
+            let wake = sides.wake.clone();
+            hosted.set_shake(move |wanted| {
+                let previous = status.shake_generation.fetch_add(1, Ordering::SeqCst);
+                debug_assert_eq!(wanted, previous % 2 == 0);
+                if status.ready.load(Ordering::SeqCst) {
+                    wake();
+                }
+            });
+        }
         hosted.into_made_with(kept, at, move |inner| {
             if inner
                 .session()
@@ -206,6 +218,12 @@ impl World<AppleDeviceEvent> for RenderedWorld {
                             phase,
                         },
                     ),
+                    AppleDeviceEvent::Shake(generation) => {
+                        if generation != self.sides.status.shake_generation.load(Ordering::SeqCst) {
+                            return Ok(());
+                        }
+                        DeviceEvent::Shake
+                    }
                     AppleDeviceEvent::PadLeft { pad } => DeviceEvent::Pad(pad, Pad::Left),
                     AppleDeviceEvent::Action { name, down } => DeviceEvent::Key(name, down),
                     AppleDeviceEvent::PadButton { pad, button, down } => {

@@ -389,7 +389,9 @@ fn run<D, H, M>(
         Ok(Some(mut mount)) => {
             status.ready.store(true, Ordering::SeqCst);
             // The view may already have drained construction wakes, before input was ready.
-            if status.wants_gamepad.load(Ordering::SeqCst) {
+            if status.wants_gamepad.load(Ordering::SeqCst)
+                || status.shake_generation.load(Ordering::SeqCst) % 2 == 1
+            {
                 wake();
             }
             // A failed turn reaches the host as a refusal before the mount closes.
@@ -858,6 +860,27 @@ impl WorldSession {
                 edge,
             )
             .is_ok()
+    }
+
+    fn shake_generation(&self) -> u32 {
+        let generation = self.status.shake_generation.load(Ordering::SeqCst);
+        if generation % 2 == 1 && self.ready() && !self.ended() {
+            generation
+        } else {
+            0
+        }
+    }
+
+    fn shake(&self, generation: u32, timestamp_s: f64) -> bool {
+        generation != 0
+            && generation == self.shake_generation()
+            && self
+                .handle()
+                .input(Posted::Device {
+                    at: self.clocks.event_time(timestamp_s),
+                    event: AppleDeviceEvent::Shake(generation),
+                })
+                .is_ok()
     }
 
     /// Enqueues a logical action press/release with its monotonic UIKit timestamp.
