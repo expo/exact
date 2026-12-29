@@ -6,7 +6,7 @@ use crate::components::{
     SiteContexts,
 };
 use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
-use crate::components_inputs::{expanded_style_refusals, shared_inputs, text_menu_needs_caller};
+use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -745,6 +745,7 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
+    let mut images = BTreeMap::new();
     let around = std::cell::LazyCell::new(|| Around::new(&file.components));
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
@@ -859,6 +860,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     );
                 }
                 candidates.append(&mut inputs.styles);
+                images.append(&mut inputs.images);
             }
             Err(reason) => {
                 if let Some(cs) = census.as_deref_mut() {
@@ -898,15 +900,17 @@ pub(crate) fn prepare_with_expanded_tier(
                 if !inputs.hidden_prop {
                     copied.insert(c.name.as_str());
                     candidates.append(&mut inputs.styles);
+                    images.append(&mut inputs.images);
                 }
             }
         }
     }
-    for refused in expanded_style_refusals(
+    for refused in expanded_input_refusals(
         file,
         types,
         expanded,
         &candidates,
+        images,
         folding,
         #[cfg(test)]
         work,
@@ -914,7 +918,7 @@ pub(crate) fn prepare_with_expanded_tier(
         copied.remove(refused);
         if keep.remove(refused) {
             if let Some(cs) = census.as_deref_mut() {
-                cs.drop_candidate(refused, "expanded-style-refusal");
+                cs.drop_candidate(refused, "expanded-input-refusal");
             }
         }
     }
@@ -937,8 +941,11 @@ pub(crate) fn prepare_with_expanded_tier(
             copied.remove(c.name.as_str());
         }
     }
+    let mut nested_inputs = BTreeMap::new();
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
+        nested_inputs =
+            crate::components_inputs::nested_inputs(file, types, &expanded.root, &mut keep);
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
@@ -1007,13 +1014,15 @@ pub(crate) fn prepare_with_expanded_tier(
             None => {
                 #[cfg(test)]
                 EXPANSIONS.set(EXPANSIONS.get() + 1);
-                contract_syntax::inline::expand_selective_sites(
+                let (ex, mut called, errors) = contract_syntax::inline::expand_selective_sites(
                     file,
                     &keep,
                     Some(&retain),
                     capture_callers,
                     expanded,
-                )
+                );
+                crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
+                (ex, called, errors)
             }
         };
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).

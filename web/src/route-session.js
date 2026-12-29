@@ -27,10 +27,18 @@ function routeOpener(node,event){
 }
 /*}else{*//*}shell-travel*//*opened{*/const routeOpened=new WeakSet();/*}else{*//*}opened*/const routeTop=()=>nav.stack.at(-1);/*split-push{*/let routeSplitPush=false;/*}else{*//*}split-push*//*id-queries{*/const routeQ=(u,k)=>{const q=u.indexOf('?');if(q<0)return null;for(const p of u.slice(q+1).split('&')){const i=p.indexOf('=');if(i>=0&&decodeURIComponent(p.slice(0,i))===k)return decodeURIComponent(p.slice(i+1));}return null;};/*}else{*//*}id-queries*/
 function routeMove(op,live,raw,d,arrival){
+  /*project-router{*/return routeNext(op,live,raw,d,arrival,true);
+}
+/*router-store{*/function routeStore(next){
+  if(next!==nav)routeCapture();
+  return next;
+}/*}else{*//*}router-store*/
+function routeNext(op,live,raw,d,arrival,capture){
+  /*}else{*//*}project-router*/
   /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
   /*sheets{*/if(published)sheetShown.add(published.stack.at(-1)[0]);
   /*}else{*//*}sheets*//*document-scroll{*/routePageLeave();
-  /*}else{*//*}document-scroll*//*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*continuation{*//*}else{*//*route-scroll{*/d||(fresh=0);/*}else{*//*}route-scroll*//*}continuation*/routeCapture();
+  /*}else{*//*}document-scroll*//*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*continuation{*//*}else{*//*route-scroll{*/d||(fresh=0);/*}else{*//*}route-scroll*//*}continuation*//*project-router{*/if(capture)/*}else{*//*}project-router*/routeCapture();
   /*guard-reset{*/}/*}else{*//*}guard-reset*/
   const out=/*tabs{*/routeShape({tabs:live.tabs.map(t=>[...t]),tab:live.tab,next:live.next})/*}else{*/{...live},routeRoot=/*fallback.root*//*}tabs*/;
   /*saved-router{*/out.next=Math.max(live.next,nav.next);/*}else{*//*}saved-router*/
@@ -264,6 +272,7 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
     if(routeBlur.pending)throw routeBlur.pending;/*}else{*//*}split-blur*/
   }finally{routeBlur.field=/*split-blur{*/routeBlur.steps=routeBlur.pending=/*}else{*//*}split-blur*/null}/*commit-blur{*/
   if(arrival)arrival.redirected=nav!==before;/*}else{*//*}commit-blur*/
+  /*split-editor{*/return a;/*}else{*//*}split-editor*/
 /*}else{*//*embed{*/const a=doc.activeElement;if(a&&r.contains(a))a.blur();/*}else{*/document.activeElement?.blur();/*}embed*//*}field-blur*/}
 /*route.path*/
 function routeNode(path/*frame-record{*/,visit,frame/*}else{*//*}frame-record*//*split-scroll-reader{*/,skipHidden/*}else{*//*}split-scroll-reader*//*scroll-index{*/,index/*}else{*//*}scroll-index*/){let node=r;for(let key of path||[]){/*visit-frame{*/if(frame!==null&&visit!==undefined&&visit!==routeTop()[0]){const match=/^(n\d+)(\[.*\])$/.exec(key);if(match){const pairs=JSON.parse(match[2]),pair=pairs.find(p=>p[0]===frame&&/*text-visit{*/(p[1]===visit+':0'||p[1]==='"'+visit+'":0')/*}else{*/p[1]===visit+':0'/*}text-visit*/);if(pair)pair[1]=/*text-visit{*/pair[1].replace(visit,routeTop()[0])/*}else{*/routeTop()[0]+':0'/*}text-visit*/;key=match[1]+JSON.stringify(pairs);}}/*}else{*//*}visit-frame*//*scroll-index{*/if(node&&index){

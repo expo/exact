@@ -580,9 +580,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
-    let animations = link::plan_uses_animations(plan);
-    let motion = animations || link::plan_uses_press_feedback(plan);
-    reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
+    let (animations, motion) = crate::admit::uikit_motion(plan, canvas)?;
     hooks.motion = !canvas && (reloadable || motion);
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];

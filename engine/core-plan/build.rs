@@ -105,7 +105,9 @@ macro_rules! admission {
     ) => {
         fn styles() -> Vec<StyleId> {
             let [inline, grid_rows, order, text_fit, face_options, text_limit, numerals, decoration_ink] = product::style_readers();
+            let views = product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
             StyleId::ALL.into_iter()
+                .filter(|id| views || !matches!(id, StyleId::ViewTimelineName | StyleId::ViewTimelineAxis | StyleId::ViewTimelineInset))
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| order || *id != StyleId::Order)
                 .filter(|id| text_fit || *id != StyleId::Fit)
@@ -391,6 +393,34 @@ fn main() {
     let mut format: Value = serde_json::from_slice(&fs::read(schema).unwrap()).unwrap();
     assert_eq!(format["formatVersion"], 7);
     let mut out = format!("pub const KERNEL_DIGEST: u64 = {SCHEMA_DIGEST};\n");
+    // The native provider and the test clock both deliver the notification event slice.
+    let notifications = "../../modules/registry/declarations/notifications.json";
+    println!("cargo:rerun-if-changed={notifications}");
+    let package: Value = serde_json::from_slice(&fs::read(notifications).unwrap()).unwrap();
+    let mut emitted = Vec::new();
+    for (name, stream) in package["streams"].as_object().unwrap() {
+        let contract = &stream["contract"];
+        if contract["kind"] != "event" {
+            continue;
+        }
+        let slice = &package["slices"][stream["slice"].as_str().unwrap()];
+        let supports = |host: &str| {
+            package["targetRefusals"][host].is_null() && slice["targetRefusals"][host].is_null()
+        };
+        emitted.push((
+            package["name"].as_str().unwrap(),
+            name,
+            contract["hold"].as_u64().unwrap(),
+            supports("ios"),
+            supports("macos"),
+        ));
+    }
+    writeln!(
+        out,
+        "#[cfg(any(not(exact_core_product), feature = \"app-modules\"))]\n\
+         pub const EMITTED: &[(&str, &str, u32, bool, bool)] = &{emitted:?};"
+    )
+    .unwrap();
     // Only names are needed at admission. The links already carry each column's values.
     let bases: Vec<_> = exact_schema::SCALE.iter().map(|row| row.name).collect();
     writeln!(out, "pub const BASE_LENGTHS: &[&str] = &{bases:?};").unwrap();
@@ -422,6 +452,7 @@ fn main() {
         println!("cargo:rustc-cfg=exact_motion_results");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_forget)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
@@ -460,6 +491,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_strip)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_pins)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_pins");
