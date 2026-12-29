@@ -339,9 +339,11 @@ impl PaintRows {
         if !self.dynamic {
             return Err(CoreFault::InvalidPlan);
         }
-        // The slot of a computed value holds numbers, so it cannot take a calculation.
-        let calculated = |decl: &Declaration| matches!(decl, Declaration::Paint(op) if matches!(op.value, PaintValue::Math(_)));
-        let parsed = (self.parse)(plan, binding, value).filter(|decl| !calculated(decl));
+        let parsed = match (self.parse)(plan, binding, value) {
+            // The slot of a computed value holds numbers, so it cannot take a calculation.
+            Some(Declaration::Paint(op)) if matches!(op.value, PaintValue::Math(_)) => None,
+            parsed => parsed,
+        };
         let Some(decl) = parsed else {
             value.as_str().ok_or(CoreFault::InvalidPlan)?;
             let name = match kind {
