@@ -892,3 +892,41 @@ fn reversing_into_an_uneven_section_keeps_the_first_surviving_row() {
         assert!(sections.len() >= 2);
     }
 }
+
+#[test]
+fn visible_keys_change_inside_a_mounted_window() {
+    let mut host = boot(
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("rows", threshold=0.5) as shape Seen
+  view:
+    column:
+      text (seen.scroll?.visibleKeys ?? []).join(",") testId="keys"
+      list id="rows" testId="list" virtualized=true listStyle="none" height=80 estimated-item-height=40:
+        for n in range(200) key=n:
+          text `Row ${n}` height=40
+"#,
+    );
+    let list = host.find("list").unwrap();
+    assert_eq!(text(&host, "keys"), "0,1");
+    for (offset, keys) in [
+        (19., "0,1"),
+        (20., "0,1,2"),
+        (21., "1,2"),
+        (20., "0,1,2"),
+        (19., "0,1"),
+        (1000., "25,26"),
+    ] {
+        host.report_scroll(
+            list,
+            ScrollPosition {
+                offset,
+                maximum: 7920.,
+            },
+        )
+        .unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "keys"), keys, "offset {offset}");
+    }
+}
