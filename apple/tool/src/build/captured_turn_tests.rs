@@ -21,6 +21,34 @@ fn drive_links((header, swift): &(String, String)) -> (bool, bool) {
 }
 
 #[test]
+fn shown_run_binding_matches_the_host_and_clock() {
+    for clock in [false, true] {
+        for appkit in [false, true] {
+            let (mut header, mut swift) = (String::new(), String::new());
+            let inputs = CapturedInputs { clock, shown: true };
+            if appkit {
+                inputs.emit_appkit(&mut header, &mut swift, LinkSelection::default());
+            } else {
+                inputs.emit(&mut header, &mut swift, LinkSelection::default());
+            }
+            let receipts = clock || appkit;
+            assert_eq!(header.contains("_has_posted_run("), clock && !appkit);
+            for (name, selected) in [
+                ("run_shown", !receipts),
+                ("run_shown_with_delivery", receipts),
+            ] {
+                assert_eq!(header.contains(&format!("_{name}(")), selected, "{name}");
+                assert_eq!(
+                    swift.contains(&format!("let exact_session_{name} =")),
+                    selected,
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn viewport_updates_follow_the_publisher_that_queued_the_press() {
     for (companion, prefix) in [
         (true, "exact_images_clock_shown_"),
@@ -38,6 +66,8 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
         );
         for entry in [
             "press",
+            "has_posted_run",
+            "run_shown_with_delivery",
             "traverse",
             "update_owner",
             "update_owner_with_keyboard",

@@ -48,6 +48,8 @@ than the beta still needs that reason answered.
 - **Linux desktop alpha.** An owner waiver on 2026-12-14 admits staged Linux desktop
   work and its focused checks. The first target is Ubuntu x86-64 with `apps/notes`
   ([LLP 1231 §5](../llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)).
+  The owner waiver of 2026-12-23 for requested improvements covers GTK
+  `keydown` actions and explicit view stops with `tabindex=0`.
   LLP 1231.000 requires authoring and installation away from the build tree. The beta release criteria
   stay unchanged. Full desktop qualification still follows LLP 1209.010 D3.
 - **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit
@@ -615,7 +617,8 @@ than the beta still needs that reason answered.
   `host/macos/` tests. Builds
   native `aarch64-apple-darwin` AppKit `.app` bundles over `exact-apple-session` and `exact-scene`
   in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
-  ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`).
+  ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`). The owner waiver of
+  2026-12-23 releases `exact push macos` for signed updates of direct Mac releases.
 - **App-owned native views and modules (`LLP 1024`) and Web `<video>` / `<audio>` playback (`LLP 1042`)**
   (owner waiver 2026-12-11): enables app-owned custom hyphenated elements declared in `app.json`
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple

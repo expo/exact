@@ -828,12 +828,18 @@ open values. A reversed row or column can sit inside the port.
 
 The driver publishes a leaf's first-line baseline even if its box baseline
 stays fixed. It reads the current source's measurement at flush and rolls
-back its published copy with the box (LLP 1186 §3.1). A text whose style
-gives its height in pixels is measured at its final size only where a box
-around it reads its baseline or how far its lines reach. Elsewhere the
-driver publishes that the baseline is not known, −1 point, for the text and
-for each box that would take its baseline from it.
-`LayoutDriver::text_baseline` asks the host for it. A plain platform
+back its published copy with the box (LLP 1186 §3.1). A text of given height
+is measured at its final size only where a box around it reads its baseline
+or how far its lines reach. Its height is given by its style in pixels, or
+by the flex column it is in: the text then has a flex basis in pixels or
+percent, and a minimum height in pixels or that of a scroll container.
+Elsewhere the driver publishes that the baseline is not known, −1 point, for
+the text and for each box that would take its baseline from it.
+`LayoutDriver::text_baseline` asks the host for it. Beyond 16.7 million
+points layout cannot tell a baseline that is not known from a known one
+(`Baselines::UNREAD`). The driver then publishes the top edge of a box as its
+baseline where a text that was not asked is that far down in it, and "not
+known" for a baseline that far above its box. A plain platform
 label keeps its unwrapped measurement and, when requested, the minimum
 width. A partial answer rules out reuse as a single fixed-width offer.
 Reservations, styled runs and custom measurers take the full query.
@@ -2146,12 +2152,12 @@ a hold can still be a click. A shortcut without a pointer supplies zero.
 
 Check each press that reads `detail`, including through a component action
 prop. Refuse the read on native alert buttons on both mobile hosts and
-on iOS switches, navigation bar items, toolbar items, tab bar items and
-menu items. Their callbacks can lack a touch. Interactive glass backgrounds and
-segmented radio groups also forward the action without its touch. Use
-an ordinary button on the page when the action needs a count. Products
-that link the iOS press reader keep live list rows so the button gets
-the ending touch even in a device release build.
+on iOS switches, navigation bar items, toolbar items, tab bar items,
+menu items and segmented radio groups. Their callbacks can lack a touch.
+A button in the page can supply a count even with an interactive glass
+background. The glass passes the ending touch to the button (LLP 1053.000).
+Products that link the iOS press reader keep live list rows so the button
+gets the ending touch even in a device release build.
 
 A native pointer activation carries finite client x and y, the four
 integral modifier bits and a positive integer click count, in that order.

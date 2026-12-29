@@ -37,6 +37,16 @@ use exact_core_regions::template::gated::{self, Gate, Stand};
 use exact_core_regions::template::{address, Forest, Hook, Occurrence, Rendered, Sole, SoleSite};
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, StrId, Value};
 
+/// Only a literal opt-in can supply a stable scope for system customization.
+pub fn customizable_tabs(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        node_bindings(plan, &n).any(|b| {
+            b.is_prop(PropId::ToolbarPlacement)
+                && b.direct_text(plan) == Some("sidebar-adaptable customizable")
+        })
+    })
+}
+
 /// A compact destination names a sibling by its authored id.
 pub fn compact_parent(placement: &str) -> Option<&str> {
     let id = placement.strip_prefix("compact-in(")?.strip_suffix(')')?;

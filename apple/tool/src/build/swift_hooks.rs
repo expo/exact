@@ -524,6 +524,7 @@ pub(super) struct SwiftHooks {
     pub drag_timelines: bool,
     pub native_tab_bar: bool,
     pub tab_placement: bool,
+    pub tab_customization: bool,
     pub compact_tabs: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
