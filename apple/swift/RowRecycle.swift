@@ -14,8 +14,6 @@ extension SessionView {
     return p
   }
   private func resetRecycledCommon(_ id: UInt32, _ view: UIView, next: UInt32? = nil) {
-    invalidateRoundedClip(view)
-    invalidateRoundedClip(view.superview)
     resetLeafClip(view.layer)
     if let control = view as? UIControl {
       if control.isTracking { control.cancelTracking(with: nil) }
@@ -240,5 +238,3 @@ private func resetInspectorCard(_: some UIView, _: UInt32, _: UIView) {}
 ) -> RowRecyclePlan { [] }
 
 @inline(__always) private func resetLeafClip(_: some CALayer) {}
-
-@inline(__always) private func invalidateRoundedClip<T: UIView>(_: T?) {}

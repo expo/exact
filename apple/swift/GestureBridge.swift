@@ -529,7 +529,6 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private func setVisual(_ transform: CATransform3D?, alpha: CGFloat) {
     hostSession.noAnim {
       if let transform {
-        invalidateRoundedClip(visual?.superview)
         visual?.layer.transform = transform
         paintLayer?.transform = transform
       }
@@ -964,5 +963,3 @@ final class ExactHeightDrag: UIPanGestureRecognizer, UIGestureRecognizerDelegate
 @inline(__always) private func finishGestureStyle<T>(
   _: T?, _: UnsafeMutableRawPointer, _: UInt64, _: UInt32
 ) -> Bool { false }
-
-@inline(__always) private func invalidateRoundedClip<T: UIView>(_: T?) {}

@@ -188,7 +188,6 @@ final class TransformHost {
   }
 
   private func applyMatrix(_ matrix: CATransform3D, to id: UInt32, on session: SessionView) {
-    invalidateRoundedClip(session.views[id]?.superview)
     session.views[id]?.layer.transform = matrix
     #if APPEARANCE
       if !session.layers.isEmpty, let paintLayer = session.independentPaint(id) {
@@ -516,8 +515,6 @@ private final class PresentationPolicy {
   // A replacement takes its starting point from the displayed presentation.
   // `shift` is how far the wrapper of a row has moved from where the list showed it.
   func finish(in host: SessionView, transformsOnly: Bool = false, shift: CGPoint = .zero) {
-    let scoped = beginRoundedClipMotion(view)
-    defer { if scoped { CATransaction.commit() } }
     let still = skipsTransitions(host)
     var next: [CALayer] = []
     if let view { next.append(view.layer) }
@@ -692,6 +689,3 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 { layers.last }
 
 @inline(__always) private func watchMotion(_: some UIView, _: UInt32, _: CAAnimation) {}
-
-@inline(__always) private func invalidateRoundedClip<T: UIView>(_: T?) {}
-@inline(__always) private func beginRoundedClipMotion<T: UIView>(_: T?) -> Bool { false }

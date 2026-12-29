@@ -1,0 +1,8 @@
+check = "cargo test -p exact-library-carrier"
+measured_ms = 364
+budget_ms = 800
+readings_ms = [364, 338, 320, 337, 325]
+gate = true
+package = "exact-library-carrier"
+paths = ["app-library", "js/value", "plan"]
+reason = "One small app library in Rust and in C under the same tests (LLP 1279, step 1): a write whose outcome is never lost or repeated, a library that closes while its thread reads a kept table, two sessions, refused work, stray wakes, and the header against its Rust types."
