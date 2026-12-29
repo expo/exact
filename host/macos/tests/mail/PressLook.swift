@@ -128,7 +128,15 @@ extension ExactMacAppDelegate {
     let shadows = appOuterShadowCarriers(host, id)
     guard !shadows.isEmpty else { fatalError("the card has no shadow beside it") }
     let size = card.frame
+    let fill = (card as! SceneBoxView).fillLayer ?? card.layer!
+    func hoverColour() -> CGColor? {
+      let animation = fill.animation(forKey: "exact.hover.backgroundColor") as? CABasicAnimation
+      return animation.map { $0.toValue as! CGColor }
+    }
+    host.updateHover(card)
+    guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("missing hover") }
     send(.leftMouseDown, card)
+    guard hoverColour() == nil else { fatalError("hover hid press") }
     for part in [card] + shadows {
       guard shrinks(part, card, to: 0.8) else { fatalError("a part of the card is out of place") }
       guard near(faded(part), 0.6), near(part.alphaValue, 0.8) else {
@@ -147,6 +155,9 @@ extension ExactMacAppDelegate {
         fatalError("\(part) after the release: \(String(describing: running(card, part)))")
       }
     }
+    guard hoverColour() != nil else { fatalError("release lost hover") }
+    host.updateHover(nil)
+    guard hoverColour() == nil else { fatalError("leave kept hover") }
     until("one press") { count() == "1 0" }
 
     // A revision while the button is down keeps the look and fits it to the new box.

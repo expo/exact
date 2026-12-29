@@ -730,7 +730,7 @@ component Counter:
 | --- | --- | --- | --- | --- | --- |
 | `:active` with `scale` | Yes | Yes | Yes | Yes | Yes |
 | `-exact-press-haptic` | Yes | Yes | Yes | Refused | Refused |
-| `:hover` with `scale` | Yes | Not yet | Not yet | Yes | Yes |
+| `:hover` with `scale` | Yes | Immediate | Immediate | Yes | Yes |
 | `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Yes |
 
 - iOS, macOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. Linux follows the `transition`, and changes at once without one. The control keeps its resting touch area. On a Mac, a press shows while the mouse button is down, not for a key.

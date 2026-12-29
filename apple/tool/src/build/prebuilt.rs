@@ -224,6 +224,7 @@ impl Recipe {
             (shared || app.text_language, "exact_text_language"),
             (shared || app.box_edges, "exact_box_edges"),
             (shared || app.scroll_clip, "exact_scroll_clip"),
+            (shared || app.hover_look, "exact_hover_look"),
             (shared || app.scroll_zoom, "exact_scroll_zoom"),
             (shared || app.inset_clip, "exact_inset_clip"),
             (shared, "exact_motion_transaction"),

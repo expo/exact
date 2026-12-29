@@ -703,10 +703,17 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
 }
 
 #[test]
-fn scroll_readers_link_independently() {
+fn sparse_readers_link_independently() {
     let shelf = include_str!("../../tests/nested_paging/shelf.contract");
-    for (margin, zoom) in [(false, false), (true, false), (false, true)] {
-        let source = if zoom {
+    for (margin, zoom, hover) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let source = if hover {
+            "component App:\n  view:\n    view width=40 height=40:\n      :hover:\n        background-color=\"#9ac6ff\"\n".to_owned()
+        } else if zoom {
             include_str!("../../tests/gestures/scroll-zoom/app.contract").to_owned()
         } else if margin {
             shelf.to_owned()
@@ -721,6 +728,10 @@ fn scroll_readers_link_independently() {
         own.config.catalogue = "rust-native".into();
         own.config.piece = "session".into();
         let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_hover_look")),
+            hover
+        );
         assert_eq!(
             args.iter().any(|arg| arg.contains("exact_scroll_clip")),
             margin

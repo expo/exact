@@ -1,5 +1,6 @@
 final class SessionView: UIView {
   var moves: [CGFloat] = []
+  var hoverEvents = 0
   var panEnds: [String] = []
   var shadows: [UInt32: [CALayer]] = [:]
   let identity: UInt64
@@ -71,7 +72,10 @@ final class SessionView: UIView {
   func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { packedColour(light, dark) }
   @discardableResult func nativeInput(
     _ target: NativeTarget, _ event: SceneNativeEvent, value: String = ""
-  ) -> Bool { true }
+  ) -> Bool {
+    if event == .hoverenter || event == .hoverleave { hoverEvents += 1 }
+    return true
+  }
 
   func open(_ location: String, launching: Bool = false) {
     guard !started else { return }
@@ -839,6 +843,40 @@ final class SessionView: UIView {
     let (rBtn, rField, rLink, rUnder, rHover, _, rRestored) = mountControls(
       in: routeContent, base: 10, s: s)
     window.layoutIfNeeded()
+
+    var look = ExactSceneHoverFeedback()
+    look.node = 11
+    look.flags = 4
+    look.bg_light = 0x9ac6_ffff
+    look.bg_dark = look.bg_light
+    s.hoverRow = look
+    updateHover(rBtn, s.node(11)!)
+    let key = "exact.hover.backgroundColor"
+    let sample = rBtn.gestureRecognizers?.first { $0 is SceneHover } as? SceneHover
+    sample?.entered = deliverHover(rBtn, entered: true)
+    let ground = rBtn.layer.animation(forKey: key) as? CABasicAnimation
+    check(hoverEvents == 0 && sample?.entered == true, "style without a handler")
+    check(
+      ground.map { $0.toValue as! CGColor } == packedColour(look.bg_light, look.bg_dark).cgColor,
+      "missing hover colour")
+    hoverPress(self, rBtn, 8)
+    check(rBtn.layer.animation(forKey: key) == nil, "hover hid press")
+    hoverPress(self, rBtn, 0)
+    check(rBtn.layer.animation(forKey: key) != nil, "release lost hover")
+    s.nodesMap[11]?.flags |= SceneFlag.disabled
+    updateHover(rBtn, s.node(11)!)
+    check(rBtn.layer.animation(forKey: key) == nil, "disabled hover colour")
+    s.nodesMap[11]?.flags &= ~SceneFlag.disabled
+    s.nodesMap[11]?.flags |= SceneFlag.nativeHover
+    deliverHover(rBtn, entered: false)
+    check(rBtn.layer.animation(forKey: key) == nil, "leave kept hover")
+    deliverHover(rBtn, entered: true)
+    check(hoverEvents == 2 && rBtn.layer.animation(forKey: key) != nil, "hover with a handler")
+    s.nodesMap[11]?.flags &= ~SceneFlag.nativeHover
+    if fault != "keep-hover" { resetRecycledHover(rBtn) }
+    check(rBtn.layer.animation(forKey: key) == nil, "recycled hover colour")
+    s.hoverRow = nil
+    updateHover(rBtn, s.node(11)!)
 
     // A navigation controller can host a floating bar beside its page.
     // Publish the whole control group once, including the close button.

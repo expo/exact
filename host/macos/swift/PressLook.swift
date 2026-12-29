@@ -56,6 +56,7 @@ import AppKit
       pressed && !control.isDisabled ? snapshot.row(id, .pressfeedback) : nil
     // The row can belong to a control above that names this one as its child.
     if let up = row?.flags, up >> MotionPressFlag.upShift != 0 { row = nil }
+    hoverPress(host, id, row?.flags ?? 0)
     func value<T>(_ flag: UInt32, _ read: (ExactScenePressFeedback) -> T) -> T? {
       row.flatMap { $0.flags & flag != 0 ? read($0) : nil }
     }
@@ -182,3 +183,5 @@ private let duration = 0.12
 private let scale = "exact.press.transform"
 private let opacity = "exact.press.opacity"
 private let background = "exact.press.background"
+
+@MainActor private func hoverPress<T>(_: T, _: UInt32, _: UInt32) {}

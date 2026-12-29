@@ -113,6 +113,7 @@ extension SessionView {
   func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
     if boxEdges(snapshot, n.node) != 0 || zoomChild(snapshot, n.node) { return .view }
     if pointerView(snapshot, n.node) { return .view }
+    if hasHoverLook(snapshot, n.node) { return .view }
     if contextView(self, n) || keySurfaceView(self, n) || sharesElement(self, n) { return .view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
@@ -571,3 +572,5 @@ private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 @inline(__always) private func retireStatusBarPort(_: some UIView, _: UIView) {}
 
 private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
+
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }

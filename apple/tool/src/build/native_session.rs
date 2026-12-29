@@ -246,7 +246,7 @@ impl Host {
         };
 
         need.images = selection::native(plan, "Image");
-        need.hover = selection::listens(plan, Hover);
+        need.hover = exact_core_plan::hover_looks(plan) || selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
         need.viewport = selection::viewport(plan) || need.fold_env || owner.scroll_geometry;
         need.visual_effects = selection::visual_effects(plan);
@@ -442,6 +442,7 @@ impl Host {
                 (hooks.popover_side, "exact_popover_side"),
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
+                (exact_core_plan::hover_looks(plan), "exact_hover_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
@@ -534,6 +535,10 @@ impl Host {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");
             *swift += &super::moments::moments([include_str!("../../../scroll/ScrollZoom.swift")]);
+        }
+        if exact_core_plan::hover_looks(plan) {
+            super::hover_look::emit(false, header, swift);
+            swift.push_str(include_str!("../../../hover/HoverLook.swift"));
         }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);

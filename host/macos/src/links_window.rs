@@ -601,6 +601,10 @@ extension ExactWindow {
   @inline(__always) func swiped(_ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> CGRect { frame }
 }
 "#);
+    if selected.archive_plan.hover_look {
+        exact_apple_tool::build::hover_look::emit(false, header, swift);
+        swift.push_str(include_str!("../swift/HoverLook.swift"));
+    }
     swift_sources!(swift; selected.hover => [
         include_str!("../swift/Hover.swift"),
         "@MainActor func macHoverControlNode(_ view: NSView) -> UInt32? {\n",

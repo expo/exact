@@ -18,7 +18,16 @@ fn hit_inputs() -> Result<Vec<String>> {
     let app = root().join("apple/tool/tests/appearance/hit/app.contract");
     let build = BuildAction::LinkOwn(Own::Core);
     let linked = Linked::of(build, Options::release(true), &app, &included_sources())?;
-    let mut args = Vec::new();
+    let mut args = vec![
+        root()
+            .join("apple/hover/HoverPaint.swift")
+            .display()
+            .to_string(),
+        root()
+            .join("apple/hover/HoverLook.swift")
+            .display()
+            .to_string(),
+    ];
     for name in linked.names {
         if let Some(flag) = name.strip_prefix("-D ") {
             // The snapshot double has no accessibility tree, paint boxes or styled runs.
@@ -84,6 +93,7 @@ fn scene_content_hit_testing_on_routes_and_sheets() -> Result<()> {
 #include "Scene.h"
 const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, size_t *n);
 "#;
+    let bridge_h = format!("{bridge_h}\n{}", build::hover_look::ROW);
     let stubs_c = r#"#include "HitProbe.h"
 const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, size_t *n) {
     (void)t;
@@ -212,6 +222,9 @@ final class HoverEvent: UIEvent {
     override var type: UIEvent.EventType { .hover }
 }
 
+func hoverLook(_ scene: Snapshot, _ id: UInt32) -> ExactSceneHoverFeedback? {
+    scene.hoverRow?.node == id ? scene.hoverRow : nil
+}
 final class Snapshot {
     var mounts: [UInt32: ExactSceneEntry] = [:]
     var entryReads = 0
@@ -221,6 +234,7 @@ final class Snapshot {
     }
     let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
     deinit { raw.deallocate() }
+    var hoverRow: ExactSceneHoverFeedback?
     var nodesMap: [UInt32: ExactSceneNode] = [:]
     var parents: [UInt32: Int64] = [:]
     var childrenMap: [UInt32: [UInt32]] = [:]
@@ -375,11 +389,12 @@ typealias PlatformLabel = UILabel
         bundle_bytes: 0,
         ledger: Default::default(),
     };
-    let mut device = Simulator::named(&format!("hit-probe-{}", std::process::id()))?;
+    let mut device = Simulator::named(&format!("d2n-hover-apple-rest-{}", std::process::id()))?;
     let outcome = (|| -> Result<()> {
         device.install(&product)?;
         let expected = serde_json::json!({
             "baseline": [],
+            "keep-hover": ["recycled hover colour"],
             "only-top-sheet": ["the inner sheet bypassed the outer sheet"],
             "stale-gradient": ["the gradient reversed or missed the box"],
             "flush-gesture": ["gesture drew before the rest of the frame"],

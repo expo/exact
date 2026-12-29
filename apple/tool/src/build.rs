@@ -851,6 +851,10 @@ fn build_at(
             scroll_zoom::emit(companion, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
+        if own.config.hover_look {
+            hover_look::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "hover/HoverLook");
+        }
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");
