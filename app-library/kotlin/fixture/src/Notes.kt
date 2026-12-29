@@ -20,6 +20,7 @@ internal const val TYPES_DIGEST = "notes-1"
 
 internal val SOURCE_NAMES = listOf(
     "addNote",
+    "putNote",
     "readNotes",
     "count",
     "sum",
@@ -90,6 +91,11 @@ class Notes(private val afterFailure: Boolean) : App {
                 val title = args[0].text ?: throw ExactError.code("E_ARGUMENTS", source)
                 add(title)
             }
+            source == "putNote" && args.size == 2 && tables.isEmpty() -> {
+                val title = args[0].text ?: throw ExactError.code("E_ARGUMENTS", source)
+                val token = args[1].text ?: throw ExactError.code("E_ARGUMENTS", source)
+                put(title, token)
+            }
             source == "readNotes" && args.isEmpty() && tables.isEmpty() -> {
                 answer(Http.get(NOTES_URL).send())
             }
@@ -125,7 +131,31 @@ class Notes(private val afterFailure: Boolean) : App {
         if (title.isEmpty()) {
             throw ExactError.code("E_EMPTY", "A title is required")
         }
-        return answer(Http.post(NOTES_URL, title).send())
+        return answer(Http.post(NOTES_URL, title).header("Content-Type", "text/plain").send())
+    }
+
+    private suspend fun put(title: String, token: String): Value {
+        val reply = Http.request("PUT", NOTES_URL)
+            .header("Authorization", token)
+            .header("X-Tag", "a")
+            .header("X-Tag", "b")
+            .body(title)
+            .send()
+        val body = try {
+            reply.body.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: Exception) {
+            throw ExactError.code("E_TEXT", "not text")
+        }
+        val etag = reply.header("etag") ?: ""
+        val headers = reply.headers.map { Value.List(listOf(Value.Text(it.name), Value.Text(it.value))) }
+        return Value.Record(
+            listOf(
+                Value.Number(reply.status.toDouble()),
+                Value.Text(body),
+                Value.Text(etag),
+                Value.List(headers),
+            )
+        )
     }
 
     private fun answer(reply: Http.Reply): Value {

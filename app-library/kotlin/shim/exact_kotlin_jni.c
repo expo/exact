@@ -757,7 +757,7 @@ static exact_library g_notes_library = {
 
 static void init_notes_exports(void) {
     static const char *const names[] = {
-        "addNote", "readNotes", "count", "sum", "crash", "addThenCrash", "signOut", "reading", "best"
+        "addNote", "putNote", "readNotes", "count", "sum", "crash", "addThenCrash", "signOut", "reading", "best"
     };
     const uint32_t count = (uint32_t)(sizeof(names) / sizeof(names[0]));
     size_t pos = 0;

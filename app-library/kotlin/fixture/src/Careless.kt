@@ -142,7 +142,7 @@ internal class Careless(afterFailure: Boolean) : App {
             }
 
             "large post boundary" -> {
-                val body = ByteArray(MAX_WORK_BYTES - 64 - 75 - 2)
+                val body = ByteArray(MAX_WORK_BYTES - 64 - 80 - 2)
                 try {
                     Http.post("https://notes.test/", body).send()
                     Value.Number(0.0)

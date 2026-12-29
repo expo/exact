@@ -257,6 +257,7 @@ internal class Runtime(val shared: SharedState) {
         callId: Long,
         method: String,
         url: String,
+        headers: List<Http.Header>,
         body: ByteArray?,
     ): Http.Reply {
         val rootId = rootCallIdOf(callId)
@@ -267,6 +268,9 @@ internal class Runtime(val shared: SharedState) {
         val number = ++nextRequest
         val waiter = Waiter<Http.Reply>()
         replies[number] = ReplyEntry(rootId, waiter)
+        val encodedHeaders = Value.List(
+            headers.map { Value.List(listOf(Value.Text(it.name), Value.Text(it.value))) }
+        )
         work.addLast(
             WorkItem(
                 call = rootId,
@@ -277,6 +281,7 @@ internal class Runtime(val shared: SharedState) {
                     Value.Number(number.toDouble()),
                     Value.Text(method),
                     Value.Text(url),
+                    encodedHeaders,
                 ),
                 body = body,
             )
@@ -713,15 +718,24 @@ internal class OpenSession(
                 true
             }
             Abi.EVENT_REPLY -> {
-                if (fields.size != 4) return false
+                if (fields.size != 5) return false
                 val request = fields[1].whole ?: return false
                 val status = fields[2].wholeInt ?: return false
                 if (status < 0 || status > 0xffff) return false
-                val place = fields[3].wholeInt ?: return false
+                val rawHeaders = (fields[3] as? Value.List)?.items ?: return false
+                val headers = ArrayList<Http.Header>(rawHeaders.size)
+                for (pair in rawHeaders) {
+                    val items = (pair as? Value.List)?.items ?: return false
+                    if (items.size != 2) return false
+                    val name = items[0].text ?: return false
+                    val value = items[1].text ?: return false
+                    headers.add(Http.Header(name, value))
+                }
+                val place = fields[4].wholeInt ?: return false
                 if (place < 0 || place >= views.size) return false
                 val view = views[place]
                 val body = view.raw.copyAll(view.handle, view.length) ?: return false
-                runtime.deliverReply(request, Result.success(Http.Reply(status, body)))
+                runtime.deliverReply(request, Result.success(Http.Reply(status, headers, body)))
                 true
             }
             Abi.EVENT_REPLY_FAILED -> {

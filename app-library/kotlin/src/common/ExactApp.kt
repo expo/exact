@@ -28,27 +28,72 @@ class ExactError(val code: String, override val message: String) : Exception(mes
 
 /** HTTP requests executed by Exact on behalf of the active call. */
 object Http {
-    class Request(val method: String, val url: String, val body: ByteArray? = null) {
-        suspend fun send(): Reply = Http.send(method, url, body)
+    data class Header(val name: String, val value: String)
+
+    class Request(
+        val method: String,
+        val url: String,
+        val headers: List<Header> = emptyList(),
+        val body: ByteArray? = null,
+    ) {
+        fun header(name: String, value: String): Request =
+            Request(method, url, headers + Header(name, value), body)
+
+        fun body(body: ByteArray): Request = Request(method, url, headers, body)
+
+        fun body(body: String): Request = Request(method, url, headers, body.encodeToByteArray())
+
+        suspend fun send(): Reply = Http.send(method, url, headers, body)
     }
 
-    class Reply(val status: Int, val body: ByteArray) {
+    class Reply(
+        val status: Int,
+        val headers: List<Header> = emptyList(),
+        val body: ByteArray,
+    ) {
+        /** Finds the first header whose name matches without regard to ASCII case. */
+        fun header(name: String): String? {
+            for (header in headers) {
+                if (asciiEqualsIgnoreCase(header.name, name)) return header.value
+            }
+            return null
+        }
+
         override fun equals(other: Any?): Boolean =
-            other is Reply && status == other.status && body.contentEquals(other.body)
+            other is Reply && status == other.status && headers == other.headers && body.contentEquals(other.body)
 
-        override fun hashCode(): Int = 31 * status + body.contentHashCode()
+        override fun hashCode(): Int = (31 * status + headers.hashCode()) * 31 + body.contentHashCode()
     }
 
-    fun get(url: String): Request = Request("GET", url, null)
+    fun request(method: String, url: String): Request = Request(method, url)
 
-    fun post(url: String, body: ByteArray): Request = Request("POST", url, body)
+    fun get(url: String): Request = Request("GET", url)
 
-    fun post(url: String, body: String): Request = Request("POST", url, body.encodeToByteArray())
+    fun post(url: String, body: ByteArray): Request = Request("POST", url, emptyList(), body)
 
-    suspend fun send(method: String, url: String, body: ByteArray? = null): Reply {
+    fun post(url: String, body: String): Request = Request("POST", url, emptyList(), body.encodeToByteArray())
+
+    suspend fun send(
+        method: String,
+        url: String,
+        headers: List<Header> = emptyList(),
+        body: ByteArray? = null,
+    ): Reply {
         val ctx = currentCallContext()
-        return ctx.runtime.send(ctx.callId, method, url, body)
+        return ctx.runtime.send(ctx.callId, method, url, headers, body)
     }
+}
+
+private fun asciiEqualsIgnoreCase(a: String, b: String): Boolean {
+    if (a.length != b.length) return false
+    for (i in 0 until a.length) {
+        var ca = a[i].code
+        var cb = b[i].code
+        if (ca in 65..90) ca += 32
+        if (cb in 65..90) cb += 32
+        if (ca != cb) return false
+    }
+    return true
 }
 
 /** Closes this library after the current turn. The next call opens a new one. */
