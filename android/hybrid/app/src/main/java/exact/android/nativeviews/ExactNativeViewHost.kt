@@ -965,6 +965,7 @@ internal class ExactNativeViewHost private constructor(
         if (force || !binding.isHidden) {
             binding.isHidden = true
             binding.canvasPunchExclusions = emptyList()
+            if (NATIVE_SLOTS) binding.syncSlotFields()
             binding.container.visibility = View.GONE
             binding.container.blockInteraction = true
             binding.container.allowExploreHoverWhenDisabled = false

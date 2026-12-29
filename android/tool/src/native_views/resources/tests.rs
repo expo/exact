@@ -226,3 +226,25 @@ fn libraries_can_repeat_a_value() {
         assert_eq!(fs::read_to_string(file(name)).unwrap(), expected, "{name}");
     }
 }
+
+#[test]
+fn a_library_that_repeats_its_own_value_is_left_to_aapt2() {
+    let values = tempfile::tempdir().unwrap();
+    let cut = r#"<string name="cut">Cut</string>"#;
+    let twice = format!("<resources>{cut}{cut}</resources>");
+    let once = format!("<resources>{cut}</resources>");
+    // The first and the third library declare it twice in a file, and the first once more in another.
+    let files = [
+        ("aar_0_colors.xml", &twice),
+        ("aar_0_values.xml", &once),
+        ("aar_1_values.xml", &once),
+        ("aar_2_values.xml", &twice),
+    ];
+    for (name, text) in files {
+        fs::write(values.path().join(name), text).unwrap();
+    }
+    drop_repeats(values.path()).unwrap();
+    let kept = files.map(|(name, _)| fs::read_to_string(values.path().join(name)).unwrap());
+    let none = "<resources></resources>".to_string();
+    assert_eq!(kept, [twice, once.clone(), none, once]);
+}

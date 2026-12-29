@@ -207,7 +207,8 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     var holdsSlots = false
 
     /** The child under the finger that lies over the native view until the card places it. */
-    private var touchedSlot: View? = null
+    internal var touchedSlot: View? = null
+        private set
 
     private fun dispatchToMountedChild(
         ev: MotionEvent,
@@ -227,10 +228,22 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             }
         }
         val slot = if (NATIVE_SLOTS) touchedSlot else null
-        if (slot != null) return slot.parent === this && dispatchTo(slot, ev, op)
+        if (slot != null) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) touchedSlot = null
+            return dispatchTo(slot, ev, op)
+        }
         val child = getChildAt(0) ?: return false
         if (requireVisible && child.visibility != VISIBLE) return false
         return dispatchTo(child, ev, op)
+    }
+
+    /** Ends the touch on a child that leaves the window. Android has cancelled it in the child. */
+    fun slotLeft(slot: View) {
+        if (touchedSlot !== slot) return
+        touchedSlot = null
+        childDown = null
+        childDisallowedIntercept = false
+        handoff?.cancel()
     }
 
     private fun dispatchTo(child: View, ev: MotionEvent, op: String): Boolean {
@@ -253,6 +266,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             child.dispatchTouchEvent(targetEv)
         } catch (t: Throwable) {
             childDown = null
+            if (NATIVE_SLOTS) touchedSlot = null
             childDisallowedIntercept = false
             android.util.Log.w(
                 "Exact",

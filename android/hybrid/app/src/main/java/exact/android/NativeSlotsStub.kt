@@ -21,9 +21,11 @@ internal inline fun ExactActivity.openSlots(
 ) {}
 internal inline fun SceneState.eachSlot(act: (SlottedChild) -> Unit) {}
 internal inline fun SceneState.slotOf(id: Int): SlottedChild? = null
+internal inline fun SceneState.windowRootOf(root: Int): Int = root
 internal inline fun SceneState.isSlotted(id: Int) = false
 internal inline fun Any.assignSlots(binding: Any, failClosed: Boolean) {}
 internal inline fun Any.retireSlots() {}
+internal inline fun Any.syncSlotFields() {}
 internal inline fun Any.resetGrowth() {}
 internal inline fun Any.allowsGrowth(last: Any?, next: Any) = true
 internal inline fun java.nio.ByteBuffer.revealInSlots(scene: SceneState, finalBatch: Boolean, noinline inFront: ((root: Int) -> Boolean)?) {}

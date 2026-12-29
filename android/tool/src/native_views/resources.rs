@@ -156,10 +156,18 @@ impl Resources {
 
 /// aapt2 refuses a second declaration of a value, even an equal one, such as `autofill` in two
 /// libraries of Compose. As in a Gradle build, the app gets one. A `msgid` numbers a text for its
-/// translators and is no part of the value.
+/// translators and is no part of the value. aapt2 still refuses a library that repeats its own.
 fn drop_repeats(values: &Path) -> Result<()> {
-    let mut seen = BTreeSet::new();
+    let (mut earlier, mut own) = (BTreeSet::new(), BTreeSet::new());
+    let mut library = String::new();
     for (file, text) in xml_files(values)? {
+        // The files of a library have one prefix, such as `aar_3_`, and follow each other.
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let prefix: String = name.split_inclusive('_').take(2).collect();
+        if prefix != library {
+            earlier.append(&mut own);
+            library = prefix;
+        }
         let Ok(document) = roxmltree::Document::parse(&text) else {
             continue;
         };
@@ -176,7 +184,9 @@ fn drop_repeats(values: &Path) -> Result<()> {
             attributes.sort();
             let content = (item.first_child().zip(item.last_child()))
                 .map(|(first, last)| text[first.range().start..last.range().end].to_string());
-            if !seen.insert((item.tag_name().name().to_string(), attributes, content)) {
+            let value = (item.tag_name().name().to_string(), attributes, content);
+            let repeated = earlier.contains(&value);
+            if own.insert(value) && repeated {
                 repeats.push(item.range());
             }
         }

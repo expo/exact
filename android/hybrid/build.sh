@@ -910,7 +910,6 @@ else
     has_route_sheets=1
     has_full_size_sheets=1
     has_sheet_stops=1
-    has_native_slots=$has_native_views
     viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle

@@ -885,11 +885,7 @@ session_jni!(Java_exact_android_NativeMeasurement_report(
 });
 
 /// 1 where the child is laid out again, 0 where nothing changes and -1 for a refusal.
-#[cfg(all(
-    exact_native,
-    exact_native_views,
-    any(exact_native_slots, not(exact_core_product))
-))]
+#[cfg(all(exact_native, exact_native_views, exact_native_slots))]
 session_jni!(Java_exact_android_SlotNative_offer(
     _env, session: &mut Session,
     node: JInt,

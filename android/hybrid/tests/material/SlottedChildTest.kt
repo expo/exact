@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import exact.android.images.ImageStore
@@ -30,6 +31,7 @@ private const val CARD = 2
 private const val LIST = 3
 private const val BUTTON = 4
 private const val FIELD = 5
+private const val PAGE_FIELD = 6
 private const val SHEET = 10
 
 /** The children of a column of Android's own, in a page that scrolls or in a sheet. */
@@ -45,8 +47,20 @@ class SlottedChildTest {
 
         override fun slotChange(assigned: List<ExactSlotted>) {
             check(!fails) { "the app failed" }
+            children = assigned
+            if (takes) place()
+        }
+
+        lateinit var children: List<ExactSlotted>
+        var takes = true
+
+        /** Whether the app first builds a column that it drops before it shows. */
+        var drafts = false
+
+        fun place() {
             view.removeAllViews()
-            for (child in assigned) view.addView(child.view)
+            if (drafts) for (child in children) LinearLayout(view.context).addView(child.view)
+            for (child in children) view.addView(child.view)
         }
     }
 
@@ -59,6 +73,8 @@ class SlottedChildTest {
     private val theme = ExactThemeState()
     private val pressed = ArrayList<Int>()
     private var dark = false
+    private var takes = true
+    private var drafts = false
     private val cards = ArrayList<Column>()
     private val rootLayout = FieldScrollLayout(window.get())
     private val page = canvas()
@@ -70,11 +86,14 @@ class SlottedChildTest {
         { _, id, _ -> pressed += id }, { _, _ -> }, { _, id, _, _, _ -> pressed += id }, {},
     )
 
-    private fun fields(root: FrameLayout, on: ExactCanvasView?) = ExactFieldHost(
+    private fun fields(root: FrameLayout, on: ExactCanvasView?): ExactFieldHost = ExactFieldHost(
         activity, activity.packageName, root, scene, on, { true },
         onDispatchText = { _, _, _, _, _, _ -> },
         onDispatchEnd = { _, _, _, _, _, _ -> }, onDispatchFocus = { _, _, _, _ -> },
+        suppressFocusRestore = { on === page && dialogs.hasDesiredOpenDialog() },
     )
+
+    private val pageFields = fields(rootLayout, page)
 
     private val host = ExactNativeViewHost(
         context = window.get(), packageName = activity.packageName, rootLayout = rootLayout, scene = scene,
@@ -82,7 +101,11 @@ class SlottedChildTest {
         moduleFactory = { context ->
             object : ExactModule(context) {
                 override val views = mapOf("column" to ExactNativeFactory { _, _, events ->
-                    Column(events, window.get()).also(cards::add)
+                    Column(events, window.get()).also {
+                        it.takes = takes
+                        it.drafts = drafts
+                        cards += it
+                    }
                 })
             }
         },
@@ -94,6 +117,11 @@ class SlottedChildTest {
         onCreateSheetFieldHost = { root, canvas, _ -> fields(root, canvas) },
         onCreateSheetNativeViewHost = { card, canvas -> host.createSheetHost(card, canvas) },
         onSheetLocalScroll = {}, hostCanvas = { page },
+        onCaptureHostFieldFocus = pageFields::focusedField,
+        onRestoreHostFocus = { field, _ ->
+            pageFields.restoreDeferredFocus()
+            field?.let(pageFields::restoreFocusIfLive)
+        },
     )
 
     init {
@@ -169,6 +197,7 @@ class SlottedChildTest {
         })
         host.shared.flushPendingEvents()
         if (failure != null) return failure
+        pageFields.sync(dark)
         scene.eachSlot { it.fields.sync(it.canvas.isDarkMode) }
         page.onSceneUpdated()
         return null
@@ -194,6 +223,21 @@ class SlottedChildTest {
 
     private fun slot(id: Int) = scene.slots!!.shown.getValue(id)
 
+    private fun field(id: Int = FIELD) = (scene.slotOf(id)?.fields ?: pageFields).bindings[id]?.view
+
+    /** Where a press goes down on the button until its child leaves or the page takes the drag. */
+    private fun pressStackedButton(): ExactNativeContainer {
+        takes = false
+        build(PAGE)
+        publish()
+        settle()
+        touch(rootLayout, MotionEvent.ACTION_DOWN, 250f)
+        assertEquals("the press", BUTTON, slot(BUTTON).canvas.pressedId)
+        val container = slot(BUTTON).view.parent as ExactNativeContainer
+        assertTrue(container.touchedSlot === slot(BUTTON).view)
+        return container
+    }
+
     private fun touch(view: View, action: Int, y: Float) {
         val event = MotionEvent.obtain(1, 20, action, 50f, y, 0)
         view.dispatchTouchEvent(event)
@@ -218,6 +262,106 @@ class SlottedChildTest {
         assertEquals("the list", at, scene.nodes.getValue(LIST).scrollY)
         settle()
         assertEquals("presses", emptyList<Int>(), pressed)
+    }
+
+    @Test fun aTouchOnAChildOverTheCardEndsInOnePlace() {
+        val container = pressStackedButton()
+        val button = slot(BUTTON).canvas
+        fun ended(how: String, presses: Int) {
+            assertNull("$how: the child under the finger", container.touchedSlot)
+            assertEquals("$how: the button", 0, button.pressedId)
+            settle()
+            assertEquals("$how: presses", presses, pressed.size)
+        }
+        touch(rootLayout, MotionEvent.ACTION_UP, 250f)
+        ended("up", 1)
+
+        touch(rootLayout, MotionEvent.ACTION_DOWN, 250f)
+        touch(rootLayout, MotionEvent.ACTION_CANCEL, 250f)
+        ended("cancel", 1)
+
+        touch(rootLayout, MotionEvent.ACTION_DOWN, 250f)
+        for (y in listOf(220f, 200f)) touch(rootLayout, MotionEvent.ACTION_MOVE, y)
+        assertTrue("the page", scene.nodes.getValue(PAGE).scrollY > 0f)
+        ended("a drag of the page", 1)
+        touch(rootLayout, MotionEvent.ACTION_UP, 200f)
+        scene.nodes.getValue(PAGE).scrollY = 0f
+        publish()
+        settle()
+
+        touch(rootLayout, MotionEvent.ACTION_DOWN, 250f)
+        (container.parent as ViewGroup).removeView(container)
+        ended("a card that leaves", 1)
+    }
+
+    @Test fun aChildThatTheCardTakesUnderAFingerLosesTheTouch() {
+        val container = pressStackedButton()
+        val button = slot(BUTTON).canvas
+        card.place()
+        assertNull("the child under the finger", container.touchedSlot)
+        assertEquals("the button", 0, button.pressedId)
+        settle()
+        touch(rootLayout, MotionEvent.ACTION_MOVE, 252f)
+        touch(rootLayout, MotionEvent.ACTION_UP, 252f)
+        settle()
+        assertEquals("a press that lost its button", emptyList<Int>(), pressed)
+        touch(rootLayout, MotionEvent.ACTION_DOWN, 250f)
+        touch(rootLayout, MotionEvent.ACTION_UP, 250f)
+        settle()
+        assertEquals("the next press", listOf(BUTTON), pressed)
+    }
+
+    @Test fun aCardCanTakeAChildFromAParentThatNeverShowed() {
+        drafts = true
+        build(PAGE)
+        assertNull(publish())
+        settle()
+        for (id in listOf(LIST, BUTTON, FIELD)) assertTrue("$id", slot(id).view.parent === card.view)
+        assertTrue("a parent on screen lost its child", card.children[1].view.parent === card.view)
+    }
+
+    @Test fun aSheetGivesTheFocusBackToTheFieldOfAChild() {
+        build(PAGE)
+        node(SHEET, PAGE, 0f, 300f, KIND_BOX).flags = FLAG_DIALOG_ROOT
+        node(PAGE_FIELD, PAGE, 500f, 100f, KIND_FIELD)
+        scene.editableIds += PAGE_FIELD
+        scene.nodes.getValue(PAGE).children = intArrayOf(CARD, PAGE_FIELD, SHEET)
+        publish()
+        settle()
+        val page = listOf(PAGE, CARD, LIST, BUTTON, FIELD, PAGE_FIELD).map(scene.nodes::getValue)
+        for (id in listOf(PAGE_FIELD, FIELD)) for (change in listOf("none", "inert", "disabled")) {
+            val was = scene.nodes.getValue(id).flags
+            scene.nodes.getValue(id).text = "Ada"
+            publish()
+            assertTrue(field(id)!!.requestFocus())
+            field(id)!!.setSelection(1, 2)
+            settle()
+            if (change == "inert") for (node in page) node.inert = true
+            if (change == "disabled") scene.nodes.getValue(id).flags = FLAG_DISABLED or was
+            showSheet(open = 1)
+            for (node in page) node.inert = false
+            scene.nodes.getValue(id).flags = was
+            showSheet(open = 0)
+            val edit = field(id)!!
+            assertTrue("field $id, $change", edit.isFocused)
+            assertEquals("field $id, $change", 1 to 2, edit.selectionStart to edit.selectionEnd)
+        }
+    }
+
+    @Test fun aCoveredCardKeepsNoEditorAndGivesTheFocusBack() {
+        build(PAGE)
+        val route = scene.nodes.getValue(CARD)
+        publish()
+        settle()
+        field()!!.requestFocus()
+        route.flags = route.flags or FLAG_COVERED
+        publish()
+        settle()
+        assertNull("the editor under another page", field())
+        route.flags = route.flags and FLAG_COVERED.inv()
+        publish()
+        settle()
+        assertTrue("the focus", field()!!.isFocused)
     }
 
     @Test fun aCardThatRefusesItsChildrenRefusesTheSceneAndComesBack() {

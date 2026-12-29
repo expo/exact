@@ -34,13 +34,13 @@ internal class NativeSlots(
 }
 
 /**
- * Shows one child. It answers a measure with the last known height for the width, and a new width
- * goes to the engine after the layout. The answer asks for one more layout if the size changes.
+ * Shows one child. It answers a measure with the offered width and the last height from the engine.
+ * A new width goes to the engine after the layout, and the answer asks for one more layout if the
+ * size changes.
  */
 internal class SlotView(context: Context) : FieldScrollLayout(context) {
     var onWidth: ((Int) -> Unit)? = null
-    var hasBeenShown = false
-        private set
+    var onLeave: (() -> Unit)? = null
     private var knownWidth = 0
     private var knownHeight = 0
 
@@ -53,9 +53,9 @@ internal class SlotView(context: Context) : FieldScrollLayout(context) {
         return true
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        hasBeenShown = true
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        onLeave?.invoke()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -92,6 +92,7 @@ internal class SlottedChild(
 
     init {
         view.addView(canvas, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        view.onLeave = { container.slotLeft(view) }
         slots.shown[node] = this
         canvas.applyAuthoredScroll()
     }
@@ -102,10 +103,10 @@ internal class SlottedChild(
         return slots.shown[root]?.windowRoot() ?: root
     }
 
-    /** Leaves a parent that Exact gave the view, or one that has itself left the window. */
+    /** Leaves the container of the card and any other parent that is not on screen. */
     private fun take(): View {
         val parent = view.parent as? ViewGroup
-        if (parent === container || parent != null && view.hasBeenShown && !parent.isAttachedToWindow) parent.removeView(view)
+        if (parent === container || parent?.isAttachedToWindow == false) parent.removeView(view)
         if (view.parent == null) {
             view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -244,6 +245,11 @@ internal fun NativeBinding.retireSlots() {
     slots = null
 }
 
+/** The fields of the children take note of their focus before the card drops it. */
+internal fun NativeBinding.syncSlotFields() {
+    for (child in slots?.children?.values.orEmpty()) child.fields.sync(child.canvas.isDarkMode)
+}
+
 internal fun NativeBinding.resetGrowth() {
     slots?.growth = 0
 }
@@ -279,6 +285,9 @@ internal fun SceneState.slotOf(id: Int): SlottedChild? {
     }
     return null
 }
+
+/** The root of the window around the surface of [root], which for a slotted child is that of its card. */
+internal fun SceneState.windowRootOf(root: Int): Int = slots?.shown?.get(root)?.windowRoot() ?: root
 
 internal fun SceneState.isSlotted(id: Int) = slots?.shown?.containsKey(id) == true
 

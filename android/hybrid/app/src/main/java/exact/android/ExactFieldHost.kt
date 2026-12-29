@@ -452,6 +452,7 @@ internal class ExactFieldHost(
         if (node.inert || node.isCovered || (node.isDialogRoot && root != node.id) ||
             node.width <= 0f || node.height <= 0f
         ) return false
+        if (NATIVE_SLOTS && scene.isSlotted(root) && scene.isHiddenByCoverOrInert(root, scene.windowRootOf(root))) return false
         val cv = canvasView
         if (!placement.resolve(scene, node, root, density) { cv?.gestureTransform(it) }) return false
         // A box passing over a field while the keyboard moves must not dismiss the keyboard.
@@ -1190,6 +1191,7 @@ internal class ExactFieldHost(
         }
     }
 
+    /** The focused field of the surface or of a child in one of its native views. */
     fun focusedField(): SavedFieldFocus? {
         for ((id, binding) in bindings) {
             val edit = binding.view
@@ -1202,6 +1204,7 @@ internal class ExactFieldHost(
                 )
             }
         }
+        if (NATIVE_SLOTS) scene.eachSlot { if (it.within === canvasView) it.fields.focusedField()?.let { field -> return field } }
         return null
     }
 
@@ -1214,6 +1217,8 @@ internal class ExactFieldHost(
 
     fun restoreFocusIfLive(saved: SavedFieldFocus): Boolean {
         if (suppressFocusRestore() || bindings.values.any { it.view.isFocused }) return false
+        val child = if (NATIVE_SLOTS) scene.slotOf(saved.nodeId)?.fields else null
+        if (child != null && child !== this) return child.restoreFocusIfLive(saved)
         val binding = bindings[saved.nodeId] ?: return false
         val node = scene.nodes[saved.nodeId] ?: return false
         if (binding.generation != saved.generation || node.generation != saved.generation ||
@@ -1275,7 +1280,7 @@ internal class ExactFieldHost(
                 if (!promptOnly) {
                     val node = scene.nodes[id]
                     if (node != null && node.generation == binding.generation && node.isEditable &&
-                        !node.isDisabled && scene.isHiddenByCoverOrInert(id, rootOverride)
+                        !node.isDisabled && scene.isHiddenByCoverOrInert(id, scene.windowRootOf(rootOverride))
                     ) {
                         val scope = scene.enclosingEntryVisit(id)
                         if (scope == 0L || scene.hasEntryVisit(scope)) {
