@@ -768,6 +768,11 @@ The build uses the first value it finds in the process environment, `.env.local`
 - A request to a server: a `source` in Contract.
 - A platform feature, such as the camera or a file: a standard package or an [app-owned module](../../@main/modules/AUTHORING.md).
 
-Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux and in standalone iOS, macOS and Android apps. For local writes on macOS, `host.macos.store` selects `store.rs`.
+Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts:
+
+- **Fixed answers** run on the web, iOS and Linux.
+- **Live queries** run on iOS, macOS, Android and Linux. On iOS, macOS and Android they need a standalone app built from a clone of the Exact repository. Build the Android app on macOS or Linux.
+
+Windows runs neither, so export the function from `app.ts` there. For local writes on macOS, `host.macos.store` selects [`store.rs`](rust-data.md#what-a-query-can-do).
 
 An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux, Windows and the web. On Linux, `app.ts` can await the module's `async` operations, within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.

@@ -544,7 +544,7 @@ component App:
 
 | Part | Web | iOS | macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- |
-| `::view-transition-new`, `::view-transition-old` | One client stack | Refused | At once | Yes | At once | At once |
+| `::view-transition-new`, `::view-transition-old` | One client stack | Yes | At once | Yes | At once | At once |
 
 - **Keyframes:** `opacity`, `translate`, `scale` and `rotate`, because the screen moves as one picture. An `animation` can list several, separated by commas, and each must end.
 - **`animation="none"`** changes the screen at once.
@@ -554,7 +554,7 @@ component App:
 - **Android** also moves the screen along `::view-transition-old` during a Back gesture on Android 14 and later. A screen with a text field, a video, a camera or another native view fades but does not move as it opens. If its keyframes only move it, it fades in over their length. Its Back gesture shows the platform's preview, and so does the gesture on a screen that shows the control named by [`navigationBack`](navigation.md#going-back), because that control can keep the screen open.
 - **The web** plays the blocks when one document serves every route: set `web_routes` to `{"client_shell": true}` in `app.json` and follow [the rules for one stack](../../@main/web/REFERENCE.md#slide-between-pages-in-one-document). A block wins over `web_routes.transition`. Screens with `navigationPresentation="fullscreen"` play their blocks too, unless `web_routes.transition` is `"slide"`. In any other web app, such as one with sheets, tabs or a split, the page changes at once.
 - **One fade for every page** of a web app needs no blocks: set `web_routes` to [`{"client_shell": true, "transition": "fade"}`](../../@main/web/REFERENCE.md#fade-between-pages-in-one-document). It also plays in an app with tabs, sheets or a split.
-- **iOS** does not play them yet, and `exact check ios` refuses them. Choose the class by host, as in `class=(page.platform == "ios" ? none : Fades)` with `page` from `exactPage()`.
+- **iOS** plays the blocks on pushed and fullscreen screens in a standalone UIKit app. Closing a fullscreen stack plays the visible screen’s exit. Pages inside a sheet keep the system transition. Canvas apps ignore the blocks. Remove both blocks for an embedded UIKit view. On a pushed screen with either block, only a swipe from the leading edge starts Back, including on iOS 26. Let go early to cancel. If the style changes while the screen is open, Back uses the current exit. Removing both blocks restores the system transition and gestures.
 - **Sheets** belong to the system, so a `modal`, `popover` or `inspector` screen takes no block. A `fullscreen` screen does. A screen with `navigationSource` takes none either, because it grows out of that element.
 - **A shared element** that both screens have moves by itself, and the blocks move the rest.
 
@@ -924,7 +924,11 @@ The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can sup
 
 On iOS, gestures run in an app from `exact build ios`. For `exact dev ios`, an app that uses a Swift or Rust provider can run gestures through the module SDK. This includes providers from standard packages. Without a provider, use a CLI built from an Exact checkout to [link the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout). An installed toolchain stops with `dev.refused` in that case.
 
-Android runs every clause with the system's touch slop. macOS runs a mouse drag with `swipe(...)` or `pan(...)` and calls `swipeleft`, `swiperight` or `panrelease`. It sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
+Android runs every clause with the system's touch slop.
+
+On macOS, a mouse drag with `swipe(...)` or `pan(...)` calls `swipeleft`, `swiperight` or `panrelease`. Holding the mouse button down with `gesture="long-press"` calls `longpress` after the system hold time. Set `duration` in seconds to choose the delay.
+
+macOS sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
 
 Linux accepts six literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, `detents(translate, ..., scroll=handoff)`, and one `pan(x)` with one `pan(y)`, alone or beside one `photo-transform(...)`, one `pinch(...)` and one `tap(taps=2)`. In the last shape every clause keeps its default `scroll`, and a pan starts with one or two fingers.
 
@@ -1111,7 +1115,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | Id | Hosts | When |
 | --- | --- | --- |
 | `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. On Android, also the four cases that iOS reports under the `host.ios.drag-timeline` ids below. |
-| `lower-attr-tag` | iOS | `::view-transition-new` or `::view-transition-old`. |
 | `lower-gesture-spec` | All | A `gesture` string, or one of the strings it chooses from, does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)` or `pinch` without a `pinch(...)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. The four cases that iOS reports under the `host.ios.drag-timeline` ids below. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
@@ -1127,6 +1130,8 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate`, `scale` or `translate` but cannot play. |
+| `handlers.gesture.dblclick` | Android, Linux | The element with `dblclick` has no `gesture`. On Android add `gesture="tap(taps=2)"`. On Linux add a [shape that it accepts](#gestures), such as `photo-transform; tap(taps=2); simultaneous(0, 1)`. |
+| `handlers.gesture.longpress`, `handlers.gesture.swipeleft`, `handlers.gesture.swiperight` | macOS, Android, Linux | The element with the handler has no `gesture`. Add `swipe(left)`, `swipe(right)` or, on macOS and Android, `long-press`. For `longpress` on Linux, add `long-press(duration=0.35); pan; sequence(0, 1)` to a container. |
 | `prop.gesture.haptic` | Linux | Omit `haptic` or use `haptic=none`. |
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |

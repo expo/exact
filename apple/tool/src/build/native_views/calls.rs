@@ -21,6 +21,7 @@ bool exact_ibex_carrier_call_local(void *, void *, const uint8_t *, size_t, cons
 
 pub const HEADER: &str = "\
 bool exact_app_module_activation(void *, const char *, const char *, const uint8_t *, size_t);\n\
+bool exact_app_module_emit(void *, const char *, const char *, const uint8_t *, size_t);\n\
 void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, bool, uint32_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *, uint64_t));\n\
 bool exact_app_modules_live(void *, uint64_t);\n\
 const uint8_t *exact_app_modules_issuer(void *, uint64_t, size_t *);\n\

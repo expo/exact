@@ -254,18 +254,18 @@ fn emit_action_prop_arg(
         expr::action_arguments(plan, ua.target, ua.curried, |ci, code| {
             census.expression(plan, code, &action_scope, &format!("{site}:c{ci}"))
         });
-    let call_body =
-        if let Some((_caller_def, caller_action_idx)) = plan.component_action_prop(ua.target) {
-            let mut passed = Vec::with_capacity(curried_count + remaining);
-            for ci in 0..curried_count {
-                passed.push(format!("p{ci}"));
-            }
-            passed.extend(rem_params.iter().cloned().chain(acts));
-            format!("$f[{caller_action_idx}]({});", passed.join(","))
-        } else {
-            action_scope.callback_event = acts.is_some();
-            census.action_expression(plan, ua.target, &action_scope, &site)
-        };
+    let forwarded = plan.component_action_prop(ua.target);
+    let mut call_body = if let Some((_caller_def, caller_action_idx)) = forwarded {
+        let mut passed = Vec::with_capacity(curried_count + remaining);
+        for ci in 0..curried_count {
+            passed.push(format!("p{ci}"));
+        }
+        passed.extend(rem_params.iter().cloned().chain(acts));
+        format!("$f[{caller_action_idx}]({});", passed.join(","))
+    } else {
+        action_scope.callback_event = acts.is_some();
+        census.action_expression(plan, ua.target, &action_scope, &site)
+    };
     for (index, param) in target.params.iter().enumerate().skip(curried_count) {
         let place = finite_writes::Site::Passed(act_id.0, index);
         if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
@@ -273,7 +273,6 @@ fn emit_action_prop_arg(
             checks.push_str(&format!("{check}(p{index},{name});"));
         }
     }
-    let mut inner = checks + &call_body;
     if stops {
         let targets = plan.action_targets(vec![ua.target]);
         let runs = |handler: exact_plan::HandlersId| {
@@ -292,22 +291,34 @@ fn emit_action_prop_arg(
         } else {
             "e?.stopPropagation();"
         };
-        inner.insert_str(0, stop);
+        checks.insert_str(0, stop);
     }
     let params = crate::resource::comma(rem_params.into_iter().chain(event));
-    let callback = format!("({params})=>{{{bindings}{inner}{end}}}");
-    if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
-        format!("Object.assign({callback},{{within:{test}}})")
-    } else if scope.flat
+    let callback = |body: &str| format!("({params})=>{{{bindings}{checks}{body}{end}}}");
+    let within = plan.event_field_read(ua.target, crate::events::WITHIN);
+    if within.is_none()
+        && scope.flat
         && !census.development
         && plan.facts.binding_graph.get()
         && curried_count == 0
-        && crate::shapes::action_inputs(plan, scope, target, &callback).is_ok_and(|v| v.is_empty())
+        && crate::shapes::action_inputs(plan, scope, target, &callback(&call_body))
+            .is_ok_and(|v| v.is_empty())
     {
         // A fresh closure would invalidate bindings even when the row has not changed.
-        census.view_functions.declare(&params, &inner)
-    } else {
-        callback
+        return census
+            .view_functions
+            .declare(&params, &format!("{checks}{call_body}"));
+    }
+    if forwarded.is_none() {
+        let shared = census
+            .view_functions
+            .hoist_action(plan, &action_scope, ua.target, call_body);
+        call_body = census.take(site, shared, String::new());
+    }
+    let callback = callback(&call_body);
+    match within {
+        Some(test) => format!("Object.assign({callback},{{within:{test}}})"),
+        None => callback,
     }
 }
 

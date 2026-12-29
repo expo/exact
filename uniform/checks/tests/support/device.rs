@@ -1,9 +1,10 @@
 //! One GPU of this machine, and a page drawn on it into bytes.
 use exact_gpu_device::*;
 use exact_uniform::{
-    Again, COPY_WGSL, Copier, PAGE_WGSL, Page, Picture, Pull, Renderer, Shows, Stand, Stood, Tiles,
-    Whole, again, vertex_layout,
+    Again, Copier, Page, Picture, Pull, Renderer, Shows, Stand, Stood, Tiles, Whole, again,
 };
+#[cfg(not(target_os = "android"))]
+use exact_uniform::{COPY_WGSL, PAGE_WGSL, vertex_layout};
 
 #[path = "../../../../gpu/measurements/readback.rs"]
 mod readback;
@@ -39,16 +40,36 @@ fn open() -> (exact_gpu_vulkan::VulkanDevice, [ShaderKey; 2]) {
         digest,
         "the shader changed; fix: write the digest on the right to uniform/checks/tests/vulkan.sha256"
     );
+    (admit(&bundle), keys)
+}
+
+/// With the shaders that Android's library is built with.
+#[cfg(target_os = "android")]
+fn open() -> (exact_gpu_vulkan::VulkanDevice, [ShaderKey; 2]) {
+    let bundle = exact_uniform_android::MANIFEST;
+    let shaders = exact_gpu_manifest::decode_vulkan_manifest(bundle).unwrap();
+    let key = |entry: &str| {
+        let shaders = shaders.iter().map(|shader| &shader.reflection);
+        let mut has = shaders.filter(|it| it.entries.iter().any(|it| it.name == entry));
+        has.next().unwrap().key
+    };
+    let keys = [key("fs_core"), key("vs_copy")];
+    (admit(bundle), keys)
+}
+
+/// A device that draws with the shaders of `bundle`.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn admit(bundle: &[u8]) -> exact_gpu_vulkan::VulkanDevice {
     let mut device =
         exact_gpu_vulkan::VulkanDevice::for_readback(Capabilities::BASE_INSTANCE).unwrap();
     eprintln!("drawing on {}", device.name());
-    device.register_manifest(&bundle).unwrap();
-    (device, keys)
+    device.register_manifest(bundle).unwrap();
+    device
 }
 
 #[cfg(target_os = "macos")]
 type Gpu = exact_gpu_metal::MetalDevice;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 type Gpu = exact_gpu_vulkan::VulkanDevice;
 
 pub struct Screen {
