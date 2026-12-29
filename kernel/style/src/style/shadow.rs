@@ -10,17 +10,17 @@ use super::{parse_pixel_length, Color, ColorValue, Vec2};
 use crate::gradient::ColorText;
 use std::fmt::Write as _;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 type Parsers = (
     fn(&str) -> Option<BoxShadows>,
     fn(&str) -> Option<TextShadow>,
 );
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 static LINKED: std::sync::OnceLock<Parsers> = std::sync::OnceLock::new();
 
-/// Link the shadow grammars on wasm (LLP 1047 D2). Native hosts parse directly.
+/// Link the shadow grammars on the web (LLP 1047 D2). Native hosts parse directly.
 pub fn link() {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     let _ = LINKED.set((
         |css| BoxShadows::check(css).ok(),
         |css| TextShadow::check(css).ok(),
@@ -53,9 +53,9 @@ pub struct BoxShadow {
 impl BoxShadows {
     /// The row's parse, as every codec's: `None` for anything not drawn.
     pub fn parse(css: &str) -> Option<Self> {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(exact_native)))]
         return LINKED.get().and_then(|p| (p.0)(css));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), exact_native))]
         Self::check(css).ok()
     }
 
@@ -240,9 +240,9 @@ pub struct GlyphShadow {
 impl TextShadow {
     /// The row's parse, as every codec's: `None` for anything not drawn.
     pub fn parse(css: &str) -> Option<Self> {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(exact_native)))]
         return LINKED.get().and_then(|p| (p.1)(css));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), exact_native))]
         Self::check(css).ok()
     }
 

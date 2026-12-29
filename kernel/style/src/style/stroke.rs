@@ -4,14 +4,14 @@
 
 use super::{parse_pixel_length, Color, ColorValue};
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 type Parse = fn(&str) -> Result<(f32, Option<ColorValue>), &'static str>;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 static LINKED: std::sync::OnceLock<Parse> = std::sync::OnceLock::new();
 
-/// Link the text stroke grammar on wasm (LLP 1047 D2). Native hosts parse directly.
+/// Link the text stroke grammar on the web (LLP 1047 D2). Native hosts parse directly.
 pub fn link() {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     let _ = LINKED.set(grammar);
 }
 
@@ -19,11 +19,11 @@ pub fn link() {
 /// no colour is `currentcolor` (`None`).
 #[doc(hidden)]
 pub fn parse(text: &str) -> Result<(f32, Option<ColorValue>), &'static str> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     return LINKED
         .get()
         .ok_or("`-webkit-text-stroke` is not linked into this artifact")?(text);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), exact_native))]
     grammar(text)
 }
 

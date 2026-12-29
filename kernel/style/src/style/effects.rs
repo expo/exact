@@ -26,22 +26,22 @@ const GRAMMARS: Effects = Effects {
     clip_path: ClipPath::grammar,
 };
 
-/// The grammars, once linked ([`link`]). Only a wasm artifact reads it.
-#[cfg(target_arch = "wasm32")]
+/// The grammars, once linked ([`link`]). Only a web artifact reads it.
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 static LINKED: std::sync::OnceLock<&'static Effects> = std::sync::OnceLock::new();
 
 /// Link `filter`'s and `clip-path`'s grammars: until a web artifact calls
 /// this, a value for either row does not parse.
 pub fn link() {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     let _ = LINKED.set(&GRAMMARS);
 }
 
 /// `css` by the grammar `pick` names, on the web once linked.
 #[doc(hidden)]
 pub fn parse<T>(css: &str, pick: fn(&Effects) -> Grammar<T>) -> Option<T> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     return LINKED.get().and_then(|effects| pick(effects)(css));
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), exact_native))]
     pick(&GRAMMARS)(css)
 }

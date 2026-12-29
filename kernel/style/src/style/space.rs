@@ -7,17 +7,17 @@ use super::{parse_pixel_length, StyleId, StyleValueError, Vec2};
 use exact_schema::rotation::parse as rotate_grammar;
 pub use exact_schema::scale::parse as scale;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 type Parsers = (
     fn(&str) -> Option<([f32; 3], f32)>,
     fn(&str) -> Option<RotateAxis>,
 );
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 static LINKED: std::sync::OnceLock<Parsers> = std::sync::OnceLock::new();
 
-/// Link the rotation grammars on wasm (LLP 1047 D2). Native hosts parse directly.
+/// Link the rotation grammars on the web (LLP 1047 D2). Native hosts parse directly.
 pub fn link() {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     let _ = LINKED.set((rotate_grammar, RotateAxis::grammar));
 }
 
@@ -46,9 +46,9 @@ impl Default for RotateAxis {
 /// CSS rotation as an axis and an angle in degrees. A keyword or numeric axis
 /// can appear on either side of the angle.
 pub fn rotate(text: &str) -> Option<([f32; 3], f32)> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     return LINKED.get().and_then(|p| (p.0)(text));
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), exact_native))]
     rotate_grammar(text)
 }
 
@@ -57,9 +57,9 @@ impl RotateAxis {
     /// (its wire form, `css()`). An axis along z is z: a `-z` one turns the
     /// angle the other way instead (`f32_row`), so the 2D path draws it.
     pub fn parse(css: &str) -> Option<Self> {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(exact_native)))]
         return LINKED.get().and_then(|p| (p.1)(css));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), exact_native))]
         Self::grammar(css)
     }
 

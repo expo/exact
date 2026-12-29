@@ -141,8 +141,8 @@ pub enum Geometry {
     },
 }
 
-/// The grammar, once linked ([`link`]). Only a wasm artifact reads it.
-#[cfg(target_arch = "wasm32")]
+/// The grammar, once linked ([`link`]). Only a web artifact reads it.
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 static LINKED: std::sync::OnceLock<fn(&str) -> Option<BackgroundImage>> =
     std::sync::OnceLock::new();
 
@@ -153,7 +153,7 @@ static LINKED: std::sync::OnceLock<fn(&str) -> Option<BackgroundImage>> =
 /// artifact never parses one. Native artifacts and the compiler parse
 /// without it.
 pub fn link() {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     let _ = LINKED.set(|css| BackgroundImage::check(css).ok());
 }
 
@@ -161,9 +161,9 @@ impl BackgroundImage {
     /// The row's parse, as every codec's: `None` for anything not drawn.
     /// On the web, once linked ([`link`]).
     pub fn parse(css: &str) -> Option<Self> {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(exact_native)))]
         return LINKED.get().and_then(|parse| parse(css));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), exact_native))]
         Self::check(css).ok()
     }
 

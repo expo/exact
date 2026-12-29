@@ -5,12 +5,12 @@
 use super::{Color, ColorValue};
 use crate::gradient::ColorText;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 static LINKED: std::sync::OnceLock<fn(&str) -> Option<SymbolPalette>> = std::sync::OnceLock::new();
 
-/// Link the palette grammar on wasm (LLP 1047 D2). Native hosts parse directly.
+/// Link the palette grammar on the web (LLP 1047 D2). Native hosts parse directly.
 pub fn link() {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     let _ = LINKED.set(SymbolPalette::grammar);
 }
 
@@ -22,9 +22,9 @@ pub struct SymbolPalette(pub Vec<ColorValue>);
 impl SymbolPalette {
     /// The row's parse: `none` or one to three colours.
     pub fn parse(css: &str) -> Option<Self> {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(exact_native)))]
         return LINKED.get().and_then(|parse| parse(css));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), exact_native))]
         Self::grammar(css)
     }
 

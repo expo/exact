@@ -33,8 +33,8 @@ const GRAMMARS: Grammars = Grammars {
     keyframes: Keyframes::grammar,
 };
 
-/// The grammars, once linked ([`link`]). Only a wasm artifact reads it.
-#[cfg(target_arch = "wasm32")]
+/// The grammars, once linked ([`link`]). Only a web artifact reads it.
+#[cfg(all(target_arch = "wasm32", not(exact_native)))]
 static LINKED: std::sync::OnceLock<&'static Grammars> = std::sync::OnceLock::new();
 
 /// Link the `animation` shorthand's and `@keyframes`' grammars (LLP 1047
@@ -45,13 +45,13 @@ static LINKED: std::sync::OnceLock<&'static Grammars> = std::sync::OnceLock::new
 /// artifact never parses one. Native artifacts and the compiler parse
 /// without it.
 pub fn link() {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     let _ = LINKED.set(&GRAMMARS);
 }
 
 /// `text` by the grammar `pick` names, on the web once linked.
 fn parse_linked<T>(text: &str, pick: fn(&Grammars) -> Grammar<T>) -> Result<T, ParseError> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(exact_native)))]
     return LINKED.get().map_or_else(
         || {
             Err(ParseError::BadShape(
@@ -60,7 +60,7 @@ fn parse_linked<T>(text: &str, pick: fn(&Grammars) -> Grammar<T>) -> Result<T, P
         },
         |grammars| pick(grammars)(text),
     );
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), exact_native))]
     pick(&GRAMMARS)(text)
 }
 
