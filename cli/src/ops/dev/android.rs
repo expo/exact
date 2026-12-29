@@ -29,6 +29,20 @@ struct Installed {
     minimum: u32,
     /// What `app.rs` answers there. The rest of the app was built for these.
     sources: Vec<String>,
+    direct: Vec<(String, String)>,
+}
+
+fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut sigs: Vec<_> = app_code::direct::inspect(app)?
+        .functions
+        .into_iter()
+        .map(|f| {
+            let digest = f.digest();
+            (f.name, digest)
+        })
+        .collect();
+    sigs.sort();
+    Ok(sigs)
 }
 
 pub(super) struct AndroidRunner {
@@ -114,6 +128,11 @@ impl AndroidRunner {
             Ok(_) => return None,
             Err(why) => return Some(Err(why)),
         }
+        match direct_fingerprint(&self.app) {
+            Ok(direct) if direct == installed.direct => {}
+            Ok(_) => return None,
+            Err(why) => return Some(Err(why)),
+        }
         let work = self.work(&device);
         let library = work.join("libexact_app_code.so");
         let code = work.join("app-code");
@@ -169,6 +188,7 @@ impl AndroidRunner {
                 package,
                 minimum: minimum.map_err(refusal)?,
                 sources: app_code::sources(&self.app).map_err(refusal)?,
+                direct: direct_fingerprint(&self.app).map_err(refusal)?,
             });
         }
         Ok(())

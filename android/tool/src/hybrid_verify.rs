@@ -966,14 +966,20 @@ fn verify_folder(
             let keeps = !exact_js_ibex::secret_grants(ibc)
                 .map_err(|e| format!("{HYBRID_IBC} grants: {e}"))?
                 .is_empty();
-            let verify = if keeps {
-                exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping
-            } else {
-                exact_js_ibex::IbexAppCarrier::verify_sending
-            };
             let native_sources = app_code_sources.as_deref().unwrap_or(&[]);
-            verify(plan, ibc, native_sources)
-                .map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
+            let parity = if app_code_sources.is_some() {
+                exact_js_ibex::IbexAppCarrier::verify_sending_with_direct(
+                    plan,
+                    ibc,
+                    native_sources,
+                    keeps,
+                )
+            } else if keeps {
+                exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, ibc, native_sources)
+            } else {
+                exact_js_ibex::IbexAppCarrier::verify_sending(plan, ibc, native_sources)
+            };
+            parity.map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
             // Only an app whose bytecode keeps a secret links the Keystore store (P9).
             reject_if!(keeps != android_exports.contains(KEPT_SECRETS_EXPORT) =>
                 "{HYBRID_IBC} {} secrets but {HYBRID_LIB} {} JNI export {KEPT_SECRETS_EXPORT}",

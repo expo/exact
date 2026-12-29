@@ -712,6 +712,7 @@ fi
 if [ "$has_app_code" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
     [ "$app_code_dev" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
+    [ "$has_ibc" = 0 ] || rustflags="--cfg exact_app_direct $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"

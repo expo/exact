@@ -97,8 +97,7 @@ fn check_and_build_web_refuse_host_pack_and_unsupported_app_rs_features() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let manifest = r#"{"app":{"id":"dev.exact.checkapp","name":"CheckApp"}}"#;
-    let contract =
-        "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
+    let contract = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
     let app_rs = r#"use exact_app::{Answering, App, Error, Table, Value};
 use std::rc::Rc;
 struct CheckApp;
@@ -236,16 +235,10 @@ export function score(): number {
 "#,
     );
 
-    for (target, expected) in [
-        (
-            "android",
-            "Direct functions in app.rs are not supported on Android yet.",
-        ),
-        (
-            "web",
-            "Direct functions in app.rs are not supported on the web yet.",
-        ),
-    ] {
+    for (target, expected) in [(
+        "web",
+        "Direct functions in app.rs are not supported on the web yet.",
+    )] {
         let out = crate::run(&["check".into(), target.into()], root);
         assert_ne!(
             out.exit_code, 0,
@@ -258,8 +251,8 @@ export function score(): number {
         );
     }
 
-    // macOS and iOS accept the exact same app cleanly.
-    for target in ["macos", "ios"] {
+    // macOS, iOS, and Android accept the exact same app cleanly.
+    for target in ["macos", "ios", "android"] {
         let ok = crate::run(&["check".into(), target.into()], root);
         assert_eq!(
             ok.exit_code, 0,

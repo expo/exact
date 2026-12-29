@@ -4,6 +4,7 @@
 //! development.
 
 use crate::Result;
+pub use exact_library_build::direct;
 use exact_library_build::{CrateType, Package, FILE};
 use exact_plan::Plan;
 use std::fs;
@@ -16,7 +17,6 @@ pub const STUB_CLASS: &str = "exact.android.AppCodeStubKt";
 /// Only a development build opens a library by its path.
 pub const DEV_CLASS: &str = "exact.android.AppCodeDevKt";
 pub const EXPORT: &str = "exact_app_libraries";
-pub const NO_DIRECT_ANDROID: &str = "Direct functions in app.rs are not supported on Android yet.";
 pub const JNI_EXPORTS: [&str; 2] = [
     "Java_exact_android_AppCodeNative_install",
     "Java_exact_android_AppCodeNative_wake",
@@ -31,32 +31,11 @@ pub fn sources(app: &Path) -> Result<Vec<String>> {
     exact_library_build::sources(app)
 }
 
-fn ts_imports_direct(app: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(app.join("app.ts")) else {
-        return false;
-    };
-    text.lines().any(|line| {
-        let trimmed = line.trim();
-        !trimmed.starts_with("//")
-            && trimmed.contains("from")
-            && (trimmed.contains("\"exact:app\"")
-                || trimmed.contains("'exact:app'")
-                || trimmed.contains("\"exact:table\"")
-                || trimmed.contains("'exact:table'"))
-    })
-}
-
 /// Refuses combinations that Android compiled app code does not support yet, each with one
 /// sentence stating what to do.
 pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<()> {
-    if ts_imports_direct(app) {
-        return Err(NO_DIRECT_ANDROID.into());
-    }
     if !present(app) {
         return Ok(());
-    }
-    if exact_library_build::direct::has_direct_functions(app)? {
-        return Err(NO_DIRECT_ANDROID.into());
     }
     if has_collection {
         return Err(
