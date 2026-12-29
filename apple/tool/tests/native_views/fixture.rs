@@ -563,6 +563,7 @@ component Draft:
     for host in ["macos", "android", "web"] {
         assert!(build(host, site, on).unwrap_err().contains("handoff=true"));
     }
+    assert!(build("ios", "HTTPS://example.org/", on).is_ok());
     assert!(build("ios", site, "handoff=maybe")
         .unwrap_err()
         .contains("handoff=false"));

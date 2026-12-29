@@ -92,6 +92,19 @@ class WindowHost {
     responder.userActivity = activity
   }
 
+  func openingActivity(_ url: String, webURL: URL?, reuse: Bool, epoch: UInt64) -> NSUserActivity {
+    let activity = NSUserActivity(
+      activityType: webURL == nil ? "exact.window.open" : NSUserActivityTypeBrowsingWeb)
+    let info: [AnyHashable: Any] = [
+      "exactUrl": url, "reuse": reuse, "rooted": true, "epoch": epoch,
+    ]
+    activity.isEligibleForHandoff = false
+    activity.userInfo = info
+    activity.requiredUserInfoKeys = Set(info.keys.compactMap { $0 as? String })
+    activity.webpageURL = webURL
+    return activity
+  }
+
   func drainIntents(_ view: SessionView) {
     guard let session = view.session else { return }
     let scene = view.window?.windowScene?.session
@@ -109,16 +122,7 @@ class WindowHost {
       if kind == 0 { break }
       if kind == 1, let url = decodeUTF8(uPtr, uLen) {
         if UIApplication.shared.supportsMultipleScenes {
-          let webURL = httpURL(for: url)
-          let activity = NSUserActivity(
-            activityType: webURL == nil ? "exact.window.open" : NSUserActivityTypeBrowsingWeb)
-          let info: [AnyHashable: Any] = [
-            "exactUrl": url, "reuse": flag, "rooted": true, "epoch": epoch,
-          ]
-          activity.isEligibleForHandoff = false
-          activity.userInfo = info
-          activity.requiredUserInfoKeys = Set(info.keys.compactMap { $0 as? String })
-          activity.webpageURL = webURL
+          let activity = openingActivity(url, webURL: httpURL(for: url), reuse: flag, epoch: epoch)
           var existingSession: UISceneSession?
           if flag, let target = decodeUTF8(tPtr, tLen) {
             activity.targetContentIdentifier = target

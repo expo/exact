@@ -454,26 +454,7 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    if activity {
-        let host = swift(
-            hooks.restoration_lookup,
-            "RestoringWindowHost",
-            "WindowHost",
-        );
-        let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
-    }
-    methods! { out;
-        activity, "disposeWindowHost()" => "(windowHost as? WindowHost)?.withdraw()";
-        activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
-        activity || scenes, "drainWindowIntents()" =>
-            if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
-        activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
-        activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
-            "ensureWindowHost().exportRestorationActivity(self)", "nil";
-        activity, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
-            "ensureWindowHost().restoreActivity(self, activity)", "false";
-        activity, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
-    }
+    emit_activity_hooks(out, activity, scenes, hooks.restoration_lookup);
     let split = hooks.window_host && hooks.route_split;
     let widths = || {
         let entries = hooks
@@ -519,6 +500,25 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         );
     } else {
         out.push_str("  @inline(__always) func createSessionInApp(_ app: UnsafeMutableRawPointer, _ id: UInt64, _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n");
+    }
+}
+
+pub fn emit_activity_hooks(out: &mut String, activity: bool, scenes: bool, lookup: bool) {
+    if activity {
+        let host = swift(lookup, "RestoringWindowHost", "WindowHost");
+        let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
+    }
+    methods! { out;
+        activity, "disposeWindowHost()" => "(windowHost as? WindowHost)?.withdraw()";
+        activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
+        activity || scenes, "drainWindowIntents()" =>
+            if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
+        activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
+        activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
+            "ensureWindowHost().exportRestorationActivity(self)", "nil";
+        activity, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
+            "ensureWindowHost().restoreActivity(self, activity)", "false";
+        activity, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
     }
 }
 
