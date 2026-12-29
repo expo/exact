@@ -10369,7 +10369,7 @@ Use … from … on … in a standalone app without ….
 Use … with scheduleLocal in the same app.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
-`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web and Android only
+`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web, Android, iOS and macOS. Use an image or a gradient here.
 `…` cannot place children in the `slot` of `…`. Use a column around the view and its children on this target or build for iOS or macOS.
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …

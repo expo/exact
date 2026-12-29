@@ -39,6 +39,14 @@ fn runs_share_one_body() {
         TWO.replace("      ", "        ")
     );
     shares_alike("merged", &page(&merged, CHIP), &[("Chip$a11y$text", 2)]);
+    for (around, pad) in [
+        ("ul:\n        li", 4),
+        ("table:\n        tr:\n          td", 6),
+    ] {
+        let inside = TWO.lines().map(|line| format!("{:pad$}{line}\n", ""));
+        let rows = format!("      {around}:\n{}", inside.collect::<String>());
+        shares_alike(around, &page(&rows, CHIP), &[("Chip$text", 2)]);
+    }
     let link = "component Chip(name: string):\n  state seen = 0\n  view:\n    text `${name}${seen}` href=`https://example.com/${name}`\n";
     shares_alike("link", &page(TWO, link), &[("Chip$text", 2)]);
     let four = format!("{TWO}      text:\n        Chip(name=\"c\")\n        Chip(name=\"b1\")\n");
