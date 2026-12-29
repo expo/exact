@@ -857,6 +857,23 @@ fn a_full_atlas_grows_and_keeps_the_frame() {
     assert_eq!((sides[0], sides[11]), (1024, 4096));
 }
 
+#[test]
+fn a_page_with_few_letters_takes_a_small_atlas() {
+    let side = |words: &[&str]| {
+        let mut host = Host::new();
+        for words in words {
+            let items = text(words, &FontStyle::default());
+            host.show(&page(items), 0);
+        }
+        host.renderer.atlas.side
+    };
+    let sentence = "The quick brown fox jumps over the lazy dog, and the dog sleeps on in the sun.";
+    assert_eq!(side(&["Add to bag"]), 256);
+    assert_eq!(side(&[sentence]), 1024);
+    // It has room for what the page says next.
+    assert_eq!(side(&["Add to bag", sentence]), 256);
+}
+
 /// Chrome's line under the same letters, with nothing but the line drawn, in device pixels. At
 /// this scale it does not fit letters to the pixels.
 #[test]

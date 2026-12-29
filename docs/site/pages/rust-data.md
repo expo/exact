@@ -244,9 +244,19 @@ test "the next page brings new titles":
 
 `exact test` compiles the crate first, so the first run is slow. On a Mac with Xcode, use the CLI built from the same checkout as your crates. Run `exact build macos` or `exact build ios --sdk simulator`. For an iOS device, build with `exact build ios --sdk device --unsigned` and sign the bundle separately. Rebuild after editing Rust. Each window runs the queries on its own worker and keeps the same data source as the page changes.
 
-For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json` and call a local module from a resource or mutation in the same app.
+For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json`.
 
-Use this path for resource queries in an app without a collection or signed updates. On iOS and macOS, leave out local module calls. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
+Use this path for resource queries in an app without a collection or signed updates. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
+
+On iOS, macOS and Android, a resource or mutation can also call [a local module](../../@main/modules/AUTHORING.md). For example, run `exact module new meter`, add `use read from "local/meter"` above `type Article`, and add `mutation answer as shape string` inside `App`. Replace the reader’s `next` action to ask the module for a reading and Rust for the next page.
+
+```contract
+  action next:
+    send answer = read()
+    page = page + 1
+```
+
+On Linux, leave out local modules when using live queries. Windows needs an `app.ts` export or a local module in place of the live Rust query.
 
 To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
 

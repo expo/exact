@@ -8,7 +8,9 @@ extension SurfaceView {
 /// The view under the surface's, with a handle in place of a mounted surface.
 class MacWorldView: NSView {
   private var visible = true
-  private let windowVisible = true
+  private var suspended = false
+  func miniaturize(_ value: Bool) { setSuspended(value) }
+  let windowVisible = true
   private var lastScale: CGFloat = 0
   private var lastDrawableSize = CGSize.zero
   var resized: (UInt32, UInt32, Float) = (0, 0, 0)
@@ -21,6 +23,8 @@ class MacWorldView: NSView {
     resized = (w, h, scale)
   }
   func wake() { wakeAfterDisplayChange() }
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  private func exact_world_set_suspended(_ handle: OpaquePointer, _ value: Bool) {}
   // World view methods
   let metalLayer: CAMetalLayer? = CAMetalLayer()
   var onRecord: ((String) -> Void)?
@@ -62,6 +66,13 @@ final class SessionView: NSView {
 }
 
 @MainActor func panesAreApart() -> Bool {
+  var clock = SessionView.ShaderPicture.Clock()
+  clock.set(1, at: 100)
+  clock.set(3, at: 101)
+  clock.set(2, at: 101.25)
+  clock.set(0, at: 101.5)
+  clock.set(1, at: 200)
+  guard clock.time == 2.25 else { return false }
   heard = Heard()
   let host = SessionView(frame: .zero)
   func add(_ id: UInt32, _ name: String = "terminal") -> SurfaceView {
@@ -74,7 +85,10 @@ final class SessionView: NSView {
   }
   let window = NSWindow()
   let shader = SurfaceView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-  window.contentView?.addSubview(shader)
+  window.setContentSize(shader.bounds.size)
+  let clip = NSClipView(frame: shader.bounds)
+  window.contentView?.addSubview(clip)
+  clip.addSubview(shader)
   shader.surfaceName = SessionView.shaderPrefix + "fog"
   shader.attach(to: host, 0)
   shader.mountIfNeeded()
@@ -94,6 +108,55 @@ final class SessionView: NSView {
       return false
     }
   }
+  heard.now += 2
+  shader.wantsLayer = true
+  shader.layer?.backgroundColor = NSColor.red.cgColor
+  shader.attach(to: host, 0)
+  shader.turned()
+  shader.miniaturize(true)
+  guard heard.clock == [102, 2, 0], heard.shown == false else { return false }
+  heard.now += 1
+  shader.miniaturize(false)
+  heard.shaderArgs = ["level", "number"].flatMap { [UInt8($0.utf8.count), 0, 0, 0] + $0.utf8 }
+  heard.shaderArgs += [8, 0, 0, 0] + withUnsafeBytes(of: 0.5, Array.init)
+  shader.turned()
+  guard heard.clock == [103, 2, 1], heard.shown == true else { return false }
+  heard.active = false
+  NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+  guard heard.clock == [103, 2, 0] else { return false }
+  heard.now += 5
+  heard.active = true
+  NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+  guard heard.clock == [108, 2, 1] else { return false }
+  for reduced in [true, false] {
+    heard.reduced = reduced
+    NSWorkspace.shared.notificationCenter.post(
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    guard heard.clock == [heard.now, 2, reduced ? 0 : 1] else { return false }
+    heard.now += 1
+  }
+  shader.isHidden = true
+  guard heard.shown == false else { return false }
+  shader.isHidden = false
+  shader.alphaValue = 0
+  guard heard.shown == false else { return false }
+  shader.alphaValue = 1
+  shader.frame.origin.y = 300
+  guard heard.shown == false else { return false }
+  shader.frame.origin.y = 0
+  guard heard.shown == true else { return false }
+  let other = NSView(frame: shader.bounds)
+  other.clipsToBounds = true
+  clip.addSubview(other)
+  other.addSubview(shader)
+  other.bounds.origin.y = 200
+  guard heard.shown == false else { return false }
+  other.bounds.origin.y = 0
+  guard heard.shown == true else { return false }
+  clip.bounds.origin.y = 200
+  guard heard.shown == false else { return false }
+  clip.bounds.origin.y = 0
+  guard heard.shown == true else { return false }
   let button = NSButton(frame: NSRect(x: 10, y: 10, width: 80, height: 30))
   shader.addSubview(button)
   let middle = NSPoint(x: button.bounds.midX, y: button.bounds.midY)

@@ -447,7 +447,7 @@ impl Lowerer<'_> {
             }
             "toolbarPlacement"
                 if (tag == "column"
-                    && self.cx.shortcut_platform == Some("ios")
+                    && matches!(self.cx.shortcut_platform, Some("ios" | "macos"))
                     && matches!(&a.value, Expr::Str(s, _) if s == "sidebar")
                     || tag == "row" && matches!(&a.value, Expr::Str(s, _) if s == "window"))
                     && !siblings.iter().any(|attr| attr.name == "position") =>
@@ -1112,6 +1112,7 @@ impl Lowerer<'_> {
                         match action {
                             AccessibilityAction::MagicTap => &mut sites.magic_tap,
                             AccessibilityAction::Escape => &mut sites.escape_action,
+                            AccessibilityAction::PageNext => &mut sites.page_next,
                         }
                         .get_or_insert(a.span);
                     }

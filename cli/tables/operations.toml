@@ -2335,7 +2335,7 @@ For show, inspect, requests, press and type, name ios or macos if both
 are shared. Press a to toggle input for the last Apple app opened.
 iOS also supports scroll, back, style, lookup and wait."""
 handler = "crate::ops::dev::run"
-hosts = ["web", "ios", "macos", "linux", "windows"]
+hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
   { name = "pick", help = "Pick an iOS Simulator." },
@@ -2361,7 +2361,7 @@ output = '''
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
     "url": { "type": ["string", "null"], "description": "Web preview URL from `EXACT_DEV_PUBLIC_URL` or the loopback default. Null when no web server starts, including under `--once`." },
-    "host": { "enum": ["web", "ios", "macos", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
+    "host": { "enum": ["web", "ios", "macos", "android", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
     "product_path": { "type": ["string", "null"], "description": "Movable Linux or Windows executable under --once." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of builds completed." },
     "simulator": {
@@ -2894,8 +2894,8 @@ Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
 Mac/Linux process
-Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, window-capture
+Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, window-capture
 Apple/Android storage
 Apple/Android/web audio, microphone, speech-synthesis
 iOS/Android/web midi
