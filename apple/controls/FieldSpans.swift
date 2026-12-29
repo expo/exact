@@ -114,8 +114,28 @@ private func fieldFace(_ base: FieldFace, _ flags: UInt32) -> FieldFace {
 /// Only a changed font should invalidate a paragraph. Compare against the runs TextKit
 /// moved with the edit, including any characters that inherited the preceding font.
 @MainActor func applyFieldFonts(
-  _ storage: NSTextStorage, _ base: FieldFace, _ spans: [ExactSceneFieldSpan]
+  _ storage: NSTextStorage, _ base: FieldFace, _ spans: [ExactSceneFieldSpan],
+  resolve: (UInt32, UInt32?) -> FieldFace? = { _, _ in nil }
 ) {
+  func runFace(_ flags: UInt32) -> FieldFace {
+    let style = (flags >> 8) & 3
+    let weight = flags >> 10
+    let face = resolve(weight, style == 0 ? nil : style - 1) ?? fieldFace(base, flags)
+    // Keep the field's other axes when a face change resets them to their defaults.
+    guard var axes = CTFontCopyVariation(base) as? [NSNumber: NSNumber] else { return face }
+    if weight != 0 { axes.removeValue(forKey: 0x7767_6874) }  // wght
+    if style != 0 {
+      axes.removeValue(forKey: 0x6974_616C)  // ital
+      axes.removeValue(forKey: 0x736C_6E74)  // slnt
+    }
+    guard !axes.isEmpty else { return face }
+    let current = CTFontCopyVariation(face) as? [NSNumber: NSNumber] ?? [:]
+    axes.merge(current) { value, _ in value }
+    let descriptor = CTFontDescriptorCreateWithAttributes(
+      [kCTFontVariationAttribute: axes] as CFDictionary)
+    return CTFontCreateCopyWithAttributes(face, 0, nil, descriptor) as FieldFace
+  }
+
   var events: [Int: [Int]] = [storage.length: []]
   for (i, span) in spans.enumerated() where span.flags >= 256 {
     guard span.start < span.end, Int(span.end) <= storage.length else { continue }
@@ -131,7 +151,7 @@ private func fieldFace(_ base: FieldFace, _ flags: UInt32) -> FieldFace {
       let style = styles.last.map { spans[$0].flags & 768 } ?? 0
       let weight = weights.last.map { spans[$0].flags & ~1023 } ?? 0
       let flags = style | weight
-      let face = faces[flags] ?? fieldFace(base, flags)
+      let face = faces[flags] ?? runFace(flags)
       faces[flags] = face
       let range = NSRange(location: start, length: end - start)
       storage.enumerateAttribute(.font, in: range) { current, part, _ in

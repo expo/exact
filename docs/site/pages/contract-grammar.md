@@ -434,6 +434,8 @@ component App:
 
 The text wraps with the letters it shows, and the caret follows them. The value stays a string, and its offsets, undo and copied text are those of the plain source. A browser without [`contenteditable="plaintext-only"`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/contenteditable) keeps the ordinary `textarea` and its one font. An `input` refuses both properties. Remove them to keep the colours in a single-line field.
 
+For a bundled font, declare the italic and bold files in the same family as the field. Native text areas choose a matching face at the field's size. If the family lacks that face, the host uses the closest available face. The system may simulate bold or italic, or the letters may look unchanged.
+
 The paint leaves the text, the caret, undo and the clipboard unchanged. Until your handler returns new ranges, each range stays on its characters. A keyboard can temporarily hide the paint during composition. The web and Android keep it visible. On Android, a selection hides the backgrounds under it.
 
 On the web, the colours and lines need a browser with the [CSS Custom Highlight API](https://drafts.csswg.org/css-highlight-api-1/) and, in a field without `font-style` or `font-weight`, `createValueRange`. In any other browser the field shows its plain text and works as usual.

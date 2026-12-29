@@ -363,8 +363,8 @@ import UIKit
     }
     area.becomeFirstResponder()
     let source = area.text
-    if face(11)?.fontDescriptor.symbolicTraits.contains(.traitItalic) != true
-      || face(14)?.fontDescriptor.symbolicTraits.contains([.traitItalic, .traitBold]) != true
+    if face(11)?.fontName != "Exeter-Italic"
+      || face(14)?.fontName != "Exeter-BoldItalic"
       || face(14)?.pointSize != face(0)?.pointSize
     {
       failures.append("comment font")
@@ -384,6 +384,12 @@ import UIKit
     area.insertText("あい")
     if area.text != "let x = 1;あい/ note" || area.selectedRange.location != 12 {
       failures.append("committed candidate")
+    }
+    area.textInputResetRecycled()
+    if Mirror(reflecting: area).children.contains(where: {
+      $0.label == "fieldFont" && $0.value as? UIFont != nil
+    }) {
+      failures.append("kept recycled font")
     }
     finish()
   }

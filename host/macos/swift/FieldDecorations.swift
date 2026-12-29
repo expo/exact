@@ -29,6 +29,12 @@ import AppKit
     return
   }
   if let editor, !spans.isEmpty || hadFonts, editor.hasMarkedText() {
+    // The validator is gone, but the storage still needs its fonts restored after composition.
+    if hadFonts, let layout = editor.textLayoutManager {
+      let key = unsafeBitCast(MacFieldPaint.self, to: UnsafeRawPointer.self)
+      objc_setAssociatedObject(
+        layout, key, MacFieldPaint(true) { _ in }, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
     FieldPaintCompletion.watch(
       editor, marked: { $0.hasMarkedText() },
       repaint: { [weak field] editor in
@@ -47,7 +53,17 @@ import AppKit
     if hasFonts || hadFonts, let area = editor as? SceneTextAreaView,
       let base = area.authoredStyle?.font, let storage = area.textStorage
     {
-      applyFieldFonts(storage, base, spans)
+      let row: ExactSceneTextStyle? = scene.row(id, .textstyle)
+      let style = row.map(snapshotTextStyleExtra)
+      applyFieldFonts(storage, base, spans) { requested, italic in
+        let weight = requested == 0 ? row?.weight ?? 0 : requested
+        let slant = italic ?? style?.slant ?? 0
+        let family = style?.family ?? 0
+        let numeric = style?.numeric ?? 0
+        return resolveMacCustomFont(host, family, base.pointSize, weight, slant, numeric)
+          ?? resolveMacFont(
+            size: base.pointSize, weight: weight, slant: slant, numeric: numeric, family: family)
+      }
       if area.typingAttributes[.font] as? NSFont != base { area.typingAttributes[.font] = base }
     }
     guard !spans.isEmpty else { return }

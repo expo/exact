@@ -29,11 +29,18 @@ extension ExactMacAppDelegate {
     paintMacField(area, area)
     precondition(paragraph === layout.textLayoutFragment(for: origin))
     for offset in [18, 14, 0] {
-      guard font(11).isItalic, font(14).isItalic, font(14).isBold,
+      guard font(11).fontName == "Exeter-Italic", font(14).fontName == "Exeter-BoldItalic",
         font(14).pointSize == base.pointSize
       else { fatalError("comment face") }
       area.setSelectedRange(NSRange(location: offset, length: 0))
+      // Hold the edit locally until we have inspected the inserted character.
+      if offset == 18 { area.changeOnly = true }
       area.insertText("x", replacementRange: area.selectedRange())
+      if offset == 18 {
+        precondition(host.snapshot?.text(area.nodeId) == original && font(18) == base)
+        area.changeOnly = false
+        area.publishEdit()
+      }
       until { host.snapshot?.text(area.nodeId) == area.string }
       precondition(area.selectedRange().location == offset + 1)
       if offset == 18 { precondition(font(18) == base) }
@@ -41,10 +48,14 @@ extension ExactMacAppDelegate {
       until { host.snapshot?.text(area.nodeId) == original }
       precondition(area.string == original && area.selectedRange().location == offset)
     }
+    area.setMarkedText(
+      "あい", selectedRange: NSRange(location: 2, length: 0),
+      replacementRange: NSRange(location: 11, length: 2))
+    precondition(area.hasMarkedText())
+    paintMacField(area, area)
+    area.unmarkText()
+    until { host.snapshot?.text(area.nodeId) == "let x = 1;\nあい note" }
+    until { FieldPaintCompletion.observer(area) == nil }
+    precondition(font(14) == base && font(17) == base)
   }
-}
-
-extension NSFont {
-  fileprivate var isItalic: Bool { fontDescriptor.symbolicTraits.contains(.italic) }
-  fileprivate var isBold: Bool { fontDescriptor.symbolicTraits.contains(.bold) }
 }

@@ -30,7 +30,10 @@ class DecoratedTextArea: DecoratedTextAreaBase {
     guard needed || hasFonts, let base = fieldFont ?? super.font else { return }
     fieldFont = base
     hasFonts = needed
-    applyFieldFonts(textStorage, base, spans)
+    applyFieldFonts(textStorage, base, spans) { weight, slant in
+      guard let host = self.textInputHost, let id = UInt32(exactly: self.tag) else { return nil }
+      return decoratedFieldFont(host, id, base.pointSize, weight, slant)
+    }
     if typingAttributes[.font] as? UIFont != base { typingAttributes[.font] = base }
   }
 
@@ -61,6 +64,7 @@ class DecoratedTextArea: DecoratedTextAreaBase {
   override func textInputResetRecycled() {
     if let layout = textLayoutManager { clearDecorations(layout) }
     updateFonts()
+    fieldFont = nil
     super.textInputResetRecycled()
   }
 

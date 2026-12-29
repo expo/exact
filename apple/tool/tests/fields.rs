@@ -705,5 +705,19 @@ fn comment_fonts_on_uikit() -> Result<()> {
         input type="search" value=draft input=edit aria-label="Find"
       textarea"#,
     );
-    run_checks("field-decorations", "decorations", &source, &[]).map(drop)
+    let assets = [
+        (
+            "Exeter-Regular.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Regular.ttf").as_slice(),
+        ),
+        (
+            "Exeter-Italic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Italic.ttf").as_slice(),
+        ),
+        (
+            "Exeter-BoldItalic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-BoldItalic.ttf").as_slice(),
+        ),
+    ];
+    run_checks("field-decorations", "decorations", &source, &assets).map(drop)
 }

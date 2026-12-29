@@ -38,8 +38,9 @@ class FieldDecorationsTest {
         nodes[field.id] = field
         editableIds.add(field.id)
     }
+    private val fonts = ExactFontRegistry(activity.assets)
     private val fields = ExactFieldHost(
-        activity, activity.packageName, page, scene, null,
+        activity, activity.packageName, page, scene, null, fonts = fonts,
         onDispatchText = { _, _, gen, text, _, settled ->
             sent.add(text)
             settled(gen, true, false)
@@ -70,6 +71,34 @@ class FieldDecorationsTest {
         if (paint.color != RED) "." else if (paint.bgColor == YELLOW) "R" else "r"
     }
 
+    @Test fun ignoresRangesOutsideTheCurrentText() {
+        answer("hi", mention(0, 3).copy(flags = 513), mention(-1, 1), what = FLAG_FIELD_MULTILINE)
+        assertEquals("..", painted())
+    }
+
+    @Test fun droppingDecorationsClearsOrphanedFonts() {
+        answer("hi", mention(0, 2).copy(flags = 512), what = FLAG_FIELD_MULTILINE)
+        val text = edit.text!!
+        text.getSpans(0, 2, DecorationSpan::class.java).forEach(text::removeSpan)
+        field.removeDecorations()
+        fields.syncDecorations(fields.bindings.getValue(field.id))
+        assertTrue(text.getSpans(0, 2, MetricAffectingSpan::class.java).isEmpty())
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aRunUsesTheBundledFaceAndOpticalSize() {
+        for (family in listOf(10, 8)) {
+            field.fontFamily = family
+            field.fontSize = 28f
+            val flags = if (family == 10) 512 else 700 shl 10
+            answer("hi", mention(0, 2).copy(flags = flags), what = FLAG_FIELD_MULTILINE)
+            val paint = TextPaint(edit.paint)
+            edit.text!!.getSpans(0, 2, MetricAffectingSpan::class.java).single().updateMeasureState(paint)
+            val expected = fonts.resolveTypeface(family, if (family == 10) 400 else 700, family == 10, 28)
+            assertEquals(expected, paint.typeface)
+        }
+    }
+
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aFontMeasuresOnlyItsRangeAndSurvivesSelection() {
         val comment = mention(3, 7).copy(flags = 3 or 512)
@@ -96,6 +125,7 @@ class FieldDecorationsTest {
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun italicAdvancesDetermineWrapAndHitTesting() {
+        field.fontFamily = 3
         val plain = TextPaint().apply {
             textSize = 24f
             typeface = Typeface.SERIF
