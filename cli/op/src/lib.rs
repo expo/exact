@@ -55,6 +55,7 @@ pub fn private_argument(name: &str) -> bool {
             | "notary-key-id"
             | "notary-issuer"
             | "sign-identity"
+            | "installer-identity"
             | "provisioning-profile"
             | "device"
             | "text"

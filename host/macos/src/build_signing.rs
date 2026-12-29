@@ -74,6 +74,20 @@ pub(super) fn check_inputs(
     options: &MacosBuildOptions,
     release: &ReleaseOptions<'_>,
 ) -> Result<(), BuildError> {
+    if plan::app_store(options) {
+        reject_if!(release.notary.is_some() || release.dmg =>
+            BuildError::Admission("Omit --dmg and notarization for the Mac App Store.".into()));
+        if options.signing_identity.is_some()
+            || options.provisioning_profile.is_some()
+            || release.installer_identity.is_some()
+        {
+            reject_if!(release.installer_identity.is_none_or(|id| matches!(id.trim(), "" | "-"))
+                || options.signing_identity.is_none() || options.provisioning_profile.is_none() =>
+                BuildError::Signing(STORE_SIGNING.into()));
+        }
+    } else {
+        reject_if!(release.installer_identity.is_some() => BuildError::Admission(STORE_SIGNING.into()));
+    }
     if let Some(credentials) = &release.notary {
         credentials.check_inputs()?;
         let id = package::identity(options.signing_identity.as_deref());
