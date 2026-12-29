@@ -733,11 +733,23 @@ final class SessionView: SessionViewBase {
     }
   }
 
-  func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool) {
+  /// Keeps the element that has the focus for the gain that this change of responder causes, and
+  /// returns the one that an outer change keeps. A field that starts its editor does not move.
+  func beginFocusMove(to responder: NSResponder?) -> String {
+    let outer = fieldViews.focusOrigin
+    if (responder as? NSTextView)?.isFieldEditor != true {
+      fieldViews.focusOrigin = focusWire(activeFocusedMacNodeId())
+    }
+    return outer
+  }
+
+  /// `other` is the other element of the move. If it is empty, AppKit's responder names it.
+  func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool, other: String = "") {
+    var other = other
     // A field may call back inside makeFirstResponder, before the window returns.
     if macFocusEvents && focused, let previous = fieldFocus, previous.node != nodeId {
       fieldFocus?.ending = true
-      flushPendingFocusOut()
+      other = flushPendingFocusOut(to: nodeId)
     }
     guard let session, let snapshot, let node = snapshot.node(nodeId) else { return }
     let allowed = acceptsMacEditor(node, snapshot)
@@ -769,15 +781,13 @@ final class SessionView: SessionViewBase {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
-    var related = ""
-    if !focused, let next = activeFocusedMacNodeId(), next != nodeId, let row = snapshot.node(next)
-    {
-      related = "\(next) \(row.generation)"
+    if macFocusPairs, other.isEmpty {
+      other = focused ? fieldViews.focusOrigin : focusWire(activeFocusedMacNodeId())
     }
     let posted =
       macFocusEvents && macOrderedKeys
-      ? shortcutInput.postFocus(session, target, snapshot, wire, related)
-      : postAppNativeEvent(session, target, wire, related, snapshot)
+      ? shortcutInput.postFocus(session, target, snapshot, wire, other)
+      : postAppNativeEvent(session, target, wire, other, snapshot)
     if posted {
       take()
     }

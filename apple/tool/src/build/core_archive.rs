@@ -385,6 +385,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_list_rotors"),
         (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
+        (true, "exact_focus_pairs"),
         (true, "exact_access_disabled"),
         (true, "exact_file_input"),
         (true, "exact_mac_file_drops"),
@@ -601,6 +602,7 @@ pub struct CoreArchivePlan {
     pub pane_choice: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
+    pub focus_pairs: bool,
     pub event_facts: bool,
     pub mac_characters: bool,
     pub mac_text_export: bool,
@@ -889,6 +891,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.list_rotors, "exact_list_rotors"),
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
+        (plan.focus_pairs, "exact_focus_pairs"),
         (plan.uikit.access_disabled, "exact_access_disabled"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,

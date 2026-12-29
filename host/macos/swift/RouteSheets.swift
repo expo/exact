@@ -374,7 +374,11 @@ final class MacRouteSheet: NSWindow {
   }
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-    guard !macVideoBlocksFocus(responder), super.makeFirstResponder(responder) else { return false }
+    if macVideoBlocksFocus(responder) { return false }
+    let host = macFocusPairs ? inputHost : nil
+    let outer = host?.beginFocusMove(to: responder)
+    defer { if let outer { host?.fieldViews.focusOrigin = outer } }
+    guard super.makeFirstResponder(responder) else { return false }
     if macFocusEvents { inputHost?.responderChanged(in: self) }
     return true
   }

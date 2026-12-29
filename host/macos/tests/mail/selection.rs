@@ -268,6 +268,29 @@ fn a_composition_tells_appkit_its_start_once() {
 }
 
 #[test]
+#[ignore = "moves the focus between AppKit controls on both owners"]
+fn each_appkit_focus_event_names_the_other_element() {
+    let page = include_str!("../../../../apple/tool/tests/fields/focus-pairs.contract");
+    // Only an app with a virtualized list runs its engine on a worker.
+    let page = page.replacen(
+        "component App\n",
+        "component App\n  state rows = range(80)\n",
+        1,
+    ) + r#"      list virtualized=true listStyle="none" height=80 estimated-item-height=40
+        for i in rows key=`r${i}`
+          text `Row ${i}`
+"#;
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "FocusPairs",
+            &page,
+            include_str!("FocusPairsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "disables a toolbar search from the start of a composition on both owners"]
 fn a_search_that_its_start_disables_tells_the_end() {
     for worker in [false, true] {

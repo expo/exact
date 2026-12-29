@@ -593,6 +593,7 @@ impl Host {
             || answers
             || hooks.paste;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
+        files.swift(hooks.focus_pairs && hooks.field, "focus/FocusPairs");
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             let refuses = hooks.field_length || selection::field_refuses(plan);

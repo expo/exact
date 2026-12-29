@@ -201,6 +201,31 @@ fn keyboard_context_restores_each_role_on_the_next_card() -> Result<()> {
 }
 
 #[test]
+#[ignore = "moves the focus between fields and a box in two builds on an owned simulator"]
+fn each_uikit_focus_event_names_the_other_element() -> Result<()> {
+    let source = root().join("apple/tool/tests/fields/focus-pairs.contract");
+    let products = [false, true].map(|development| {
+        let options = Options {
+            simulator: true,
+            development,
+            reference: false,
+        };
+        build::build_app_core_from(options, "focus-pairs", &source)
+    });
+    let mut device =
+        Simulator::named_for_automation(&format!("focus-pairs-{}", std::process::id()))?;
+    let result = products.into_iter().try_for_each(|product| {
+        let product = product?;
+        device.install(&product)?;
+        let test = include_str!("fields/FocusPairs.swift")
+            .replace("PRODUCT_IDENTIFIER", &product.identifier);
+        xctest::ui::run_xctest(&device, "testFocusPairs", &test)
+    });
+    device.delete()?;
+    result
+}
+
+#[test]
 #[ignore = "presents fields and independent UIKit controls on an owned simulator"]
 fn fields_match_uikit_and_refuse_trait_mutations() -> Result<()> {
     hourly::catalogue(true)?;

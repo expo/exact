@@ -594,6 +594,7 @@ extension SessionView: UITextFieldDelegate {
     @discardableResult func deliverText(
       _ shown: ShownTarget, _ value: String, capture: FieldCapture
     ) -> Bool {
+      settleFocusLoss(self)
       guard let session else { return false }
       var target = shown.target
       var queued = false
@@ -614,6 +615,7 @@ extension SessionView: UITextFieldDelegate {
 }
 
 @inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+@inline(__always) private func settleFocusLoss<T>(_: T) {}
 
 @inline(__always) private func retireSearchTokens<T>(_: T) {}
 @inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}

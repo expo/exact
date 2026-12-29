@@ -524,6 +524,8 @@ extension MacSingleLine {
   var scroll: SceneTextAreaScroll?
   var recipients: AnyObject?
   var focusEvent: TimeInterval?
+  /// The element that the focus leaves, while a window changes its first responder.
+  var focusOrigin = ""
 }
 
 extension SessionView {
@@ -1223,12 +1225,13 @@ extension SessionView {
   }
 
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {
+    var left = ""
     if focused {
       fieldViews.focusEvent = NSApp.currentEvent?.timestamp
       syncAppCaret(self, field: nodeId)
-      flushPendingFocusOut()
+      left = flushPendingFocusOut(to: nodeId)
     }
-    deliverMacNodeFocus(nodeId, focused: focused)
+    deliverMacNodeFocus(nodeId, focused: focused, other: left)
   }
 
   // An edit no handler reads stays a native draft. Recording it as authored would let the

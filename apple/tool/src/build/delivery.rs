@@ -663,6 +663,7 @@ pub(super) struct AccountArchive<'a> {
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -711,6 +712,7 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
+        (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
         (
             account.is_some_and(|a| a.access_disabled),
@@ -833,6 +835,7 @@ pub(super) fn archive_command(
             (account.list_rotors, "exact_list_rotors"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
+            (account.focus_pairs, "exact_focus_pairs"),
             (account.access_disabled, "exact_access_disabled"),
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),
