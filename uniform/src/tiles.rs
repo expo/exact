@@ -469,6 +469,19 @@ impl Tiles {
         std::mem::take(&mut self.free)
     }
 
+    /// Lets go of the pictures that are in every tile that shows them, by a frame that the host submits
+    /// if it has commands. Only a scroll back would draw them again.
+    pub fn forget(&mut self) -> Frame {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        if self.rests {
+            self.renderer.forget(&mut frame, &QuickSet::default(), 0);
+        }
+        frame
+    }
+
     /// Takes back a plan's frame that was submitted, as [`Renderer::reuse`] does.
     pub fn reuse(&mut self, frame: Frame) {
         self.renderer.reuse(frame);
