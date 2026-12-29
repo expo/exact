@@ -16,6 +16,11 @@ const SPOKEN_LISTS: Hosts = (
 );
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
+/// The hosts that run the shared engine.
+const NATIVE: Hosts = (
+    &["ios", "macos", "android", "linux", "windows"],
+    "an iOS, macOS, Android, Linux or Windows",
+);
 const WEB_AND_LINUX: Hosts = (&["web", "linux"], "a web or Linux");
 
 /// What the UIKit and AppKit hosts do, some of it also in a browser or on Android.
@@ -265,6 +270,21 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         site: |sites| sites.textarea_dismissal,
         message: "cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode` and call `blur()` from a Done button",
     },
+    AppleOnly {
+        hosts: NATIVE,
+        used: |plan| plan.covered_slot().is_some(),
+        site: |sites| sites.visit_visible,
+        message: "cannot tell with `visitVisible()` whether a page is on screen. Move the task or request to the root component and compare `top(nav).name` in its `when`",
+    },
+    // A page's state is kept apart from its instance in a browser, and the clock that runs an
+    // instance's tasks reads only the instance. A web build always has the source map that `site`
+    // needs, so a saved plan is not checked.
+    AppleOnly {
+        hosts: NATIVE,
+        used: |_| false,
+        site: |sites| sites.page_task,
+        message: "cannot run a task in a component on a page. Move the task and the state that it uses to the root component, and take them with `inject`",
+    },
 ];
 
 impl AppleOnly {
@@ -403,10 +423,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if operation == WRITE_IMAGE {
         let instead = match target {
             "ios" | "macos" => "show the picture in an `image` with an `id` and copy it with `copyImage(\"#picture\")`",
-            "windows" => "copy text with `copyText`, or write the picture from a Rust file of the app",
             _ => return None,
         };
-        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux and the web. On `{target}`, {instead}."));
+        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux, Windows and the web. On `{target}`, {instead}."));
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",

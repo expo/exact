@@ -47,6 +47,26 @@ pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
     uses_placement(p, "sidebar")
 }
 
+pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::SemanticTag) && matches!(b.direct_text(p), Some("header" | "footer"))
+                || b.is_prop(PropId::ToolbarPlacement)
+                    && any_word(p, &b, |w| w == "bottom")
+                    && node_bindings(p, &n).any(|role| {
+                        role.is_prop(PropId::AccessibilityRole)
+                            && any_word(p, &role, |s| {
+                                s.split_ascii_whitespace()
+                                    .any(|w| w.eq_ignore_ascii_case("toolbar"))
+                            })
+                    })
+        }) && enclosing_row(p, &n).is_some_and(|id| {
+            node_bindings(p, &p.node(id))
+                .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
+        })
+    })
+}
+
 fn uses_placement(p: &Plan, placement: &str) -> bool {
     p.nodes.iter().any(|n| {
         node_bindings(p, &n)
@@ -351,7 +371,11 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     let drained = exact_core_plan::any_command(p, |name, argc| {
         matches!(
             name,
-            "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
+            "restartSession"
+                | "setScheme"
+                | "setSelectionRange"
+                | "removeAllRanges"
+                | "flashScrollIndicators"
         ) || name.starts_with(exact_plan::MOTION_THEN)
             || field_command(name, argc)
             || window_command(name, argc)
@@ -359,14 +383,18 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     drained || p.uses_text_ranges()
 }
 
+pub fn plan_restarts_session(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "restartSession")
+}
+
 /// Whether `p` invokes `setScheme(...)`.
 pub fn plan_uses_set_scheme(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "setScheme")
+    exact_core_plan::calls_command(p, "setScheme")
 }
 
 /// Whether `p` invokes `openWindow(...)`.
 pub fn plan_uses_open_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "openWindow")
+    exact_core_plan::calls_command(p, "openWindow")
 }
 
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action

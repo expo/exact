@@ -1622,6 +1622,7 @@ dependencies = [
  "exact-core-plan",
  "exact-delivery",
  "exact-engine-carrier",
+ "exact-gpu-bake",
  "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1810,6 +1811,8 @@ dependencies = [
 name = "exact-apple-keychain"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-keychain",
+ "exact-engine-carrier",
  "exact-grants",
  "libc",
  "tempfile",
@@ -1928,7 +1931,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "unicode-ident",
 ]
 
 [[package]]
@@ -2622,6 +2624,8 @@ dependencies = [
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-fs",
+ "exact-grants",
  "exact-logic-abi",
  "exact-module-schema",
  "exact-plan",

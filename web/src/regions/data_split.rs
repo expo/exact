@@ -310,13 +310,12 @@ pub(crate) fn tab_panel_active_expr(
     plan: &Plan,
     region_id: exact_plan::RegionsId,
     scope: &crate::expr::Scope,
-    joined: bool,
 ) -> Option<String> {
     let (_, depth) = crate::route_scroll::entry_frame(plan, region_id).flatten()?;
     if !in_tab_panel(plan, region_id) {
         return None;
     }
-    let tab = scope.item(depth, joined)?;
+    let tab = scope.item(plan, depth)?;
     Some(format!(
         "typeof globalThis.__exactLoaded==='undefined'||nav[0]==={tab}[0]||{tab}[1].some(e=>globalThis.__exactLoaded.has(e[1]))"
     ))

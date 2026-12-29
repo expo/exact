@@ -115,8 +115,6 @@ pub fn fold_env(plan: &Plan) -> bool {
         return true;
     }
     style_reads(plan, |_, _, text| {
-        text.contains("viewport-segment-")
-            || text.contains("env(-exact-")
-            || reads_layout_region(text)
+        text.contains("viewport-segment-") || reads_layout_region(text)
     })
 }

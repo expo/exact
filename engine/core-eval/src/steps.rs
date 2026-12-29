@@ -4,18 +4,7 @@ use super::*;
 /// Decode one validated wire instruction using the format's operand table.
 pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
     let pc = r.position();
-    let malformed = |_| Trap::Malformed { pc };
-    let op = Opcode::from_wire(r.u8().map_err(malformed)?).ok_or_else(|| Trap::Malformed { pc })?;
-    let mut args = [0; 3];
-    for (arg, operand) in args.iter_mut().zip(op.operands()) {
-        *arg = match operand {
-            Operand::U8 | Operand::Enum(_) => u64::from(r.u8().map_err(malformed)?),
-            Operand::U16 => u64::from(r.u16().map_err(malformed)?),
-            Operand::U32 | Operand::Idx(_) | Operand::Str => u64::from(r.u32().map_err(malformed)?),
-            Operand::F64 => r.f64().map_err(malformed)?.to_bits(),
-        };
-    }
-    Ok((op, args))
+    Opcode::read_raw(r).ok_or_else(|| Trap::Malformed { pc })
 }
 
 // A product can link one loop for every callback that reads a field path.
@@ -68,6 +57,14 @@ fn resolve(
             jumps.push(steps.len());
         }
         let operand = match op {
+            // Preserve the field step and its trap. The high word tells a reader
+            // which field follows, plus one so a plain load still carries zero.
+            Opcode::LoadResource => match bytes.get(r.position()..r.position() + 3) {
+                Some([op, a, b]) if *op == Opcode::Field as u8 => {
+                    args[0] | ((u64::from(u16::from_le_bytes([*a, *b])) + 1) << 32)
+                }
+                _ => args[0],
+            },
             Opcode::Ne => 1,
             Opcode::Send if args[0] < 1 << 24 && args[1] < 1 << 24 => {
                 (args[0] << 40) | (args[1] << 16) | args[2]
