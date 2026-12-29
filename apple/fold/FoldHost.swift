@@ -299,7 +299,7 @@ final class FoldHost {
       keyboard_height: kb,
       fold: fold,
       preferences: screenOrientation(view) | viewportPreferences(view) | arrangementCapability(view)
-        | splitPreference(view)
+        | splitPreference(view) | groupedMargin(view)
     )
     // Compare and publish the same native observations, including changes at fixed size.
     let unchanged =
@@ -783,6 +783,7 @@ final class FoldHost {
 
 @inline(__always) private func observeViewportPreferences<T: UIView>(_: T, active: Bool) {}
 
+@inline(__always) private func groupedMargin<T: UIView>(_: T) -> UInt32 { 0 }
 @inline(__always) private func splitPreference<T: UIView>(_: T) -> UInt32 { 0 }
 
 @inline(__always) private func arrangementCapability<T: UIView>(_: T) -> UInt32 { 0 }

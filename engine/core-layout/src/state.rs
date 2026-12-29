@@ -237,6 +237,9 @@ impl PublishedDelta {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct RootMeta {
+    /// The top of an unassigned child in the fallback column.
+    #[cfg(exact_native_slots)]
+    pub(crate) slot_top: Option<LayoutUnit>,
     pub(crate) space: Option<Constraints>,
     /// A root's viewport: the box the solvers place it in, which no slot names.
     pub(crate) viewport: Option<NodeKey>,
@@ -272,8 +275,16 @@ impl super::NodeMeta {
     pub(crate) fn root(
         space: Option<Constraints>,
         viewport: Option<NodeKey>,
+        _slotted: bool,
     ) -> Option<Box<RootMeta>> {
-        (space.is_some() || viewport.is_some()).then(|| Box::new(RootMeta { space, viewport }))
+        (space.is_some() || viewport.is_some()).then(|| {
+            Box::new(RootMeta {
+                space,
+                viewport,
+                #[cfg(exact_native_slots)]
+                slot_top: _slotted.then_some(LayoutUnit::ZERO),
+            })
+        })
     }
     pub(crate) fn root_space(&self) -> Option<Constraints> {
         self.root.as_ref().and_then(|root| root.space)

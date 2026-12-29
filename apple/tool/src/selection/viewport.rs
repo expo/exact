@@ -125,6 +125,8 @@ pub fn fold_env(plan: &Plan) -> bool {
         return true;
     }
     style_reads(plan, |_, _, text| {
-        text.contains("viewport-segment-") || reads_layout_region(text)
+        exact_core_plan::presentation::grouped_margin(text)
+            || text.contains("viewport-segment-")
+            || reads_layout_region(text)
     })
 }

@@ -105,6 +105,7 @@ macro_rules! layout_kinds {
             /// and an image where the paragraph keeps room for one.
             pub fn accepts_child(self, child: Self) -> bool {
                 !self.is_leaf()
+                    || (cfg!(exact_native_slots) && self == Self::NativeView)
                     || self.holds_unlaid()
                     || (matches!(self, Self::Text | Self::AbsentText)
                         && (matches!(child, Self::Text | Self::AbsentText)

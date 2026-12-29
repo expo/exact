@@ -10,9 +10,9 @@ use exact_scene::{motion::hover_flag as flag, HoverFeedback};
 type Ink = ([u32; 2], u32);
 
 /// `currentcolor` where no text colour is set.
-#[cfg(exact_no_scene_colours)]
+#[cfg(any(target_os = "ios", exact_no_scene_colours))]
 const CANVAS_TEXT: Ink = ([0x0000_00ff, 0xffff_ffff], 0);
-#[cfg(not(exact_no_scene_colours))]
+#[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
 const CANVAS_TEXT: Ink = ([0; 2], exact_scene::ColourRole::CanvasText as u32);
 
 /// A light and dark pair, or a role, with `own` as the element's text colour.

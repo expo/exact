@@ -738,7 +738,10 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
-    if matches!(name, "Library" | "Forms" | "Meter" | "Goal") {
+    if matches!(name, "Library" | "Forms" | "Meter" | "Goal" | "Slots") {
+        if name == "Slots" {
+            compile.arg(ws.join("apple/native-views/NativeSlots.swift"));
+        }
         if name == "Library" {
             compile.arg(ws.join("apple/native-views/NativeCalls.swift"));
         }
@@ -753,6 +756,7 @@ private let macSendSplitWidth = ";
                 "Forms" => &["-lLocalDeckPopup", "-lLocalImportBar"][..],
                 "Meter" => &["-lLocalDesktopWindow"],
                 "Goal" => &["-lLocalGoalGauge"],
+                "Slots" => &["-lLocalCard"],
                 _ => &["-lLocalLibrary", "-lLocalProbe"],
             })
             .args(["-lExactAppModules", "-lExactModules"]);
