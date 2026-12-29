@@ -569,6 +569,8 @@ pub(super) struct SwiftHooks {
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
     pub header_default: bool,
+    pub bar_placement: bool,
+    pub bar_priority: bool,
     pub bar_axis: bool,
     pub back_display: bool,
     pub viewport: bool,

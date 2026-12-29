@@ -714,8 +714,8 @@ export function fragmentOpenTests({test, afterAll}) {
           error.actual.map(visit => visit[1]).join() === 'home,side');
     }, 60000);
     test(`fragment open parses hash via compiled route codec/${profile}`, async () => {
-      const open = 'const d=routeURL(routeAddress()';
-      const seed = html => once(html, open+',true),router=start.router;', open+'+location.hash,true),router=start.router;');
+      const open = "const d=routeURL(routeAddress().replace(/^([^?]+)\\/(?=\\?|$)/,'$1')";
+      const seed = html => once(html, open+',true)', () => open+'+location.hash,true)');
       await run('whole', profile, context => journeys.link(context, 'x'), seed);
     }, 60000);
 

@@ -608,6 +608,21 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a header reserves commands for the trailing edge or overflow.
+pub fn bar_placement(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        matches!(
+            literal_text(plan, &node, crate::vocab::PropId::ToolbarPlacement),
+            Some("pinned-trailing" | "overflow")
+        )
+    })
+}
+
+/// Whether any bar button has an overflow priority.
+pub fn visibility_priority(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::VisibilityPriority)
+}
+
 /// Whether any bar button requests an axis.
 pub fn bar_axis(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::BarAxis)
