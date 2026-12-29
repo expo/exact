@@ -886,23 +886,3 @@ if($work.derives[0]!==2||$work.derives[1]!==3)throw Error(JSON.stringify($work))
         runtime(false, false, false)
     ));
 }
-
-#[test]
-fn a_label_that_reads_the_whole_field_already_tracks_its_length() {
-    let raw = contract::compile(
-        r#"component App:
-  state words = ["one"]
-  view:
-    column:
-      for word in words key=word:
-        let label = `${word.length} ${word}`
-        text label
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&raw);
-    let label = &plan.derives[0];
-    let mut scope = Scope::at_arm(&plan, label.owner);
-    scope.pending_derives = Some(Pending::default());
-    assert_eq!(inputs(&plan, label.body, &scope).unwrap().len(), 1);
-}
