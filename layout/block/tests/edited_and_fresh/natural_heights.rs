@@ -64,3 +64,63 @@ fn an_image_that_takes_a_given_height_for_its_natural_one_is_found() {
     let tree = block(vec![node(row, vec![image(TAKING)])]);
     turns(&in_width(320), &tree, &[], Lay::Fresh);
 }
+
+/// A first layout keeps, of a box in a column that holds an answer of the general solver, that
+/// nothing in it changes at its content height. Each edit puts something in that can, or changes
+/// an image or a text beside it, which leaves what is kept.
+#[test]
+fn a_box_in_a_column_follows_what_edits_make_of_the_boxes_in_it() {
+    let auto = LengthValue::Auto;
+    let boxed = |s| node(s, vec![text(style(Display::Block), 12)]);
+    // The fast path declines a row that aligns an item at its last baseline.
+    let last = BoxStyle {
+        align_self: AlignSelf::LastBaseline,
+        ..style(Display::Block)
+    };
+    let inside = vec![
+        boxed(last),
+        boxed(style(Display::Block)),
+        image(loaded(4, 3)),
+    ];
+    let starts = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        ..flex(FlexDirection::Row)
+    };
+    let item = node(flex(FlexDirection::Column), vec![node(starts, inside)]);
+    let column = node(
+        flex(FlexDirection::Column),
+        vec![item, text(style(Display::Block), 3)],
+    );
+    let wraps = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        max_size: [auto, px(30.)],
+        ..flex(FlexDirection::Column)
+    };
+    let vertical = BoxStyle {
+        writing: Writing {
+            mode: WritingMode::VerticalRl,
+            ..Default::default()
+        },
+        ..style(Display::Block)
+    };
+    let limited = BoxStyle {
+        max_size: [auto, px(8.)],
+        ..style(Display::Block)
+    };
+    let page = |width| Edit::Style(0, sized(px(width), auto));
+    let tree = node(sized(px(300.), auto), vec![column]);
+    for edit in [
+        Edit::Text(8, loaded(3, 6)),
+        Edit::Text(8, UNLOADED),
+        Edit::Text(7, 40),
+        Edit::Style(6, wraps),
+        Edit::Style(6, vertical),
+        Edit::Style(6, limited),
+    ] {
+        let plain = Edit::Style(6, style(Display::Block));
+        assert_fresh(
+            tree.clone(),
+            &[page(200.), edit, page(280.), plain, page(180.)],
+        );
+    }
+}

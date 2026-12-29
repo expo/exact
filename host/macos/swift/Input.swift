@@ -396,9 +396,10 @@ extension SessionView {
     guard stillEligible() else { return false }
     // A checkbox or a switch has a new value to send, and no press.
     if let view = views[id], scriptMacToggleControl(view) { return true }
-    func done() -> Bool {
+    func done(_ delivered: Bool) -> Bool {
+      // A button with only a double-click handler has no press to deliver.
       postMacDoubleClick(self, id, node.generation, mouse)
-      return true
+      return delivered
     }
     var mouseValue = ""
     if macMouseValues, let mouse {
@@ -414,9 +415,9 @@ extension SessionView {
       return done || queuedGeneration != nil
     }
     if macosHasDialogs, let delivered = handleAppDialogPress(self, id, snapshot, mouseValue) {
-      return delivered && done()
+      return done(delivered)
     }
-    if macosHasHrefs, let followed = followAppHref(self, id, snapshot) { return followed && done() }
+    if macosHasHrefs, let followed = followAppHref(self, id, snapshot) { return done(followed) }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
@@ -429,7 +430,7 @@ extension SessionView {
     } else {
       delivered = postAppPress(session, target, snapshot)
     }
-    return finishActivation(delivered) && done()
+    return done(finishActivation(delivered))
   }
 
   // A direct run can publish a timer even when the input lost its target.

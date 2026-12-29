@@ -305,8 +305,10 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   func findWindow(sessionId: UInt64, targetId: String?) -> ExactWindow? {
     if let window = windows[sessionId] { return window }
     guard let targetId else { return nil }
-    if targetId == "exact:window:main" {
-      return windows.values.first { $0.sessionView?.isPrimaryWindow == true }
+    if targetId == "exact:window:main",
+      let primary = windows.values.first(where: { $0.sessionView?.isPrimaryWindow == true })
+    {
+      return primary
     }
     for (id, request) in requests where request.target == targetId {
       guard let win = windows[id], let host = win.sessionView else { continue }

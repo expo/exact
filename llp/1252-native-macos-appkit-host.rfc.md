@@ -2792,7 +2792,9 @@ view to check its player directly, including at shutdown.
 An internal link can name a window independently of the route's entity
 policy (LLP 1212.002 D3). Boot the window at that route and keep its
 name across navigation. Reusing the name for a different destination
-navigates the existing window. A name reader sees `main` in the primary
+navigates the existing window. After the primary window closes, the first
+link to `main` opens its replacement. Later links reuse that window.
+A name reader sees `main` in the primary
 window and an empty name in an unnamed secondary. Bind the name before
 running initial tasks. The launch handle shares the app, and the worker
 owns its copy before the caller releases the handle.
