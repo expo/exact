@@ -144,8 +144,8 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   static func rasterWidth(_ width: CGFloat, _ color: UInt32, _ scale: CGFloat, _ extent: CGFloat)
     -> CGFloat
   {
-    guard width > 0, color & 255 != 0, scale > 0 else { return width }
-    return min(max(width, 1 / scale), extent / 2)
+    guard width > 0, color & 255 != 0, scale > 0, width < 1 / scale else { return width }
+    return min(1 / scale, extent / 2)
   }
 
   func draw(on layer: CALayer, bounds: CGRect, scale: CGFloat, layers borderLayers: inout [CALayer])
@@ -282,6 +282,8 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
 
 @MainActor final class MacBorderLayers {
   private var border: MacBoxBorder
+  var curve: CALayerCornerCurve = .continuous
+  var clampRadius = false
   private weak var owner: CALayer?
   private var bounds = CGRect.null
   private var scale: CGFloat = 0
@@ -325,6 +327,13 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
       let width = MacBoxBorder.rasterWidth(
         border.top, border.colors[0], scale, min(bounds.width, bounds.height))
       if layer.borderWidth != width { layer.borderWidth = width }
+      if next == nil {
+        if clampRadius {
+          let radius = min(border.maxRadius, min(bounds.width, bounds.height) * 0.5)
+          if layer.cornerRadius != radius { layer.cornerRadius = radius }
+        }
+        MacBoxBorder.fitCurve(layer, curve)
+      }
     } else {
       border.draw(on: layer, bounds: bounds, scale: scale, layers: &layers)
     }
@@ -349,6 +358,8 @@ extension MacBorderSurface {
     let tracksWidth = edge & 255 != 0
     if let border, !uniform || tracksWidth {
       if edgeLayers == nil { edgeLayers = MacBorderLayers(border) }
+      edgeLayers?.curve = curve
+      edgeLayers?.clampRadius = clampRadius
       edgeLayers?.layout(self, applying: border)
     } else if let old = edgeLayers {
       old.clear()
@@ -357,7 +368,7 @@ extension MacBorderSurface {
     MacBoxBorder.paintUniform(
       layer,
       bg: paint.flatMap { macBackground(self, $0, dark: dark, existing: layer.backgroundColor) },
-      radius: radius, width: tracksWidth ? layer.borderWidth : width,
+      radius: radius, width: tracksWidth && !bounds.isEmpty ? layer.borderWidth : width,
       border: macCGColorMatchesRGBA(layer.borderColor, edge)
         ? layer.borderColor : (edge & 255 != 0 ? packedCGColor(edge) : nil),
       curve: curve)
