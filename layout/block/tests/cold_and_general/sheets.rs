@@ -444,21 +444,26 @@ fn a_content_row_keeps_the_height_of_its_content_beside_an_item_over_several_row
         pair(MinContent, Auto),
         pair(MaxContent, Auto),
     ] {
-        cards.push(card([row.clone(), Fr(1.)], cut, given));
-        cards.push(card([row, Fr(1.)], low, given));
+        cards.push((card([row.clone(), Fr(1.)], cut, given), 60.));
+        cards.push((card([row, Fr(1.)], low, given), 60.));
     }
     // The picture's content adds to the flexible row while the title's is at its minimum, 0.
     // In Firefox the text's row is only 20 high.
     for row in [MinContent, MaxContent] {
         let rows = [pair(Length(px(0.)), MaxContent), pair(row, Fr(1.))];
-        cards.push(card(rows, cut, (LengthValue::Auto, 40.)));
+        cards.push((card(rows, cut, (LengthValue::Auto, 40.)), 60.));
     }
-    for root in &cards {
+    // Without a flexible row, both rows share what the picture has over them.
+    for rows in [[MinContent, Auto], [MaxContent, Auto], [Auto, MinContent]] {
+        cards.push((card(rows.clone(), cut, given), 70.));
+        cards.push((card(rows, low, given), 70.));
+    }
+    for (root, height) in &cards {
         for tree in [solve(root, u32::MAX), solve(root, 1), solve_in_turn(root)] {
             let [grid, title, text] = [1, 4, 6].map(|i| boxes(&tree)[i]);
             assert_eq!(grid, [0., 0., 300., 100.]);
-            assert_eq!(title, [100., 0., 200., 60.]);
-            assert_eq!(text, [100., 60., 200., 40.]);
+            assert_eq!(title, [100., 0., 200., *height]);
+            assert_eq!(text, [100., *height, 200., 100. - height]);
         }
     }
 }

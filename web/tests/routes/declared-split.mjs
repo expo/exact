@@ -171,6 +171,43 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   }, engines);
 
+  regressionTest('split-default', 800, 'shows the default child without a visit', async (page, url) => {
+    const row = page.getByRole('link', { name: 'All Decks' });
+    const title = page.getByRole('heading', { name: 'All Decks' });
+    const deck = page.getByText('One deck');
+    await page.goto(url.href);
+    await frames(page);
+    assert.equal(await row.getAttribute('aria-current'), 'page');
+    assert.ok(await title.isVisible());
+    assert.equal(await page.locator('[data-exact-visit]').count(), 1);
+    await page.getByRole('link', { name: 'Open deck' }).click();
+    await deck.waitFor();
+    assert.equal(new URL(page.url()).pathname, '/deck');
+    assert.equal(await title.count(), 0);
+    await resizeAndPaint(page, 500);
+    assert.ok(await deck.isVisible());
+    await resizeAndPaint(page, 800);
+    assert.ok(await deck.isVisible());
+    assert.equal(await row.getAttribute('aria-current'), 'false');
+    await resizeAndPaint(page, 500);
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.ok(await row.isVisible());
+    assert.equal(await title.count(), 0);
+    await row.click();
+    await title.waitFor();
+    assert.equal(new URL(page.url()).pathname, '/all');
+    await backAndPaint(page);
+    assert.equal(await title.count(), 0);
+    await resizeAndPaint(page, 800);
+    assert.ok(await title.isVisible());
+    await page.goto(new URL('/deck', url).href);
+    await frames(page);
+    assert.ok(await deck.isVisible());
+    assert.equal(await row.getAttribute('aria-current'), 'false');
+    assert.equal(await title.count(), 0);
+  }, engines);
+
   regressionTest('split-reader', 699, 'reads splitCollapsed from the outlet', async (page, url) => {
     const list = page.getByRole('button', { name: 'Book list' });
     const check = async wide => {
@@ -565,6 +602,18 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   });
 
+  for (const role of ['link', 'button']) regressionTest('split-' + role, 800,
+    `refreshes a revealed list after opening a detail with a ${role}`, async (page, url) => {
+      await page.goto(url.href);
+      await page.getByRole(role).click();
+      await page.getByTestId('detail').waitFor();
+      await resizeAndPaint(page, 599);
+      assert.deepEqual(await columns(page), [[0, 599]]);
+      await resizeAndPaint(page, 600);
+      assert.deepEqual(await columns(page), [[0, 320], [320, 280]]);
+      assert.equal(await page.getByTestId('list').textContent(), 'Open 600');
+    }, engines);
+
   regressionTest('split-widths', 900, 'reads splitCollapsed for independent split routes', async (page, url, engine) => {
     const layout = page.getByTestId('layout');
     await page.goto(new URL('/book?cold', url).href);
@@ -687,6 +736,34 @@ export function declaredSplitTests({ test, afterAll }) {
       if (variant.startsWith('filter-')) assert.equal(await saved.textContent(), '1');
     });
   }
+
+  regressionTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async (page, url) => {
+    await page.goto(url.href);
+    const list = page.getByTestId('list-scroll'), detail = page.getByTestId('detail-scroll');
+    const top = box => box.evaluate(node => node.scrollTop);
+    const scroll = (box, y) => box.evaluate((node, y) => (node.scrollTop = y, node.scrollTop), y);
+    const size = () => page.getByTestId('list').evaluate(node => [node.offsetWidth, node.offsetHeight]);
+    const shown = await size();
+    assert.equal(await scroll(list, 127), 127);
+    await page.getByTestId('first-link').evaluate(node => node.click());
+    await frames(page);
+    assert.equal(new URL(page.url()).pathname, '/first');
+    assert.ok(await page.getByTestId('pane-first').isVisible());
+    assert.equal(await list.isVisible(), false, 'a fragment shows one page');
+    assert.deepEqual(await size(), shown, 'the covered list keeps its size');
+    assert.equal(await scroll(detail, 40), 40);
+    await page.getByTestId('more').click();
+    await frames(page);
+    assert.equal(new URL(page.url()).pathname, '/second');
+    assert.equal(await top(page.getByTestId('pane-second').getByTestId('detail-scroll')), 0, 'a new page starts at its top');
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/first');
+    assert.equal(await top(page.getByTestId('pane-first').getByTestId('detail-scroll')), 40);
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.ok(await list.isVisible());
+    assert.equal(await top(list), 127, 'Back returns to the place in the list');
+  }, engines);
 
   regressionTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
     const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));

@@ -281,3 +281,49 @@ component App:
     let [shown] = pages(&[html], &ids).try_into().unwrap();
     assert_eq!(shown, expected);
 }
+
+/// The page prints each body once for the actions, which read in order, and once for the other sites.
+#[test]
+fn requests_and_root_timers_call_shared_functions() {
+    let source = r#"type Row = { id: string }
+source load(q: string) -> Row[]:
+  url "https://expr.example/{q}/rows"
+fn tag(kind: string, code: string) -> string =
+  (kind == "tw" ? `traditional-${code}-shared-by-timers-and-requests` :
+  kind == "hk" ? `hongkong-${code}-shared-by-timers-and-requests` :
+  `other-${kind}-${code}-shared-by-timers-and-requests`)
+fn wait(kind: string, n: number) -> number =
+  kind == "tw" ? n * 3 + 71001 : kind == "hk" ? n * 5 + 200 : kind == "jp" ? n * 7 + 300 : n * 11 + 400
+component App:
+  state lang = "tw"
+  state code = "A1"
+  state armed = false
+  state out = ""
+  resource one = load("one") when tag(lang, "1") != "" as shape Row[] else empty()
+  resource two = load("two") when tag(lang, "2") != "" as shape Row[] else empty()
+  action arm:
+    armed = true
+    lang = "hk"
+    code = "A2"
+  action first:
+    out = tag(lang, code)
+  action second:
+    out = tag(code, lang)
+  task a when armed && tag(lang, "3") != "" key=tag(lang, "4"):
+    after(wait(lang, 1), first)
+  task b when armed && tag(lang, "5") != "" key=tag(lang, "6"):
+    after(wait(lang, 2), second)
+  view:
+    column:
+      button "Arm" press=arm
+      text `${one.length} ${two.length} ${out}` testId="shown"
+"#;
+    let html = build(source).unwrap();
+    let (_, script) = html.split_once("<script").unwrap();
+    assert_eq!(script.matches("other-").count(), 2, "{script}");
+    assert_eq!(script.matches("71001").count(), 1, "{script}");
+    let ids = ["shown".to_owned()];
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(shown, engine(source, &ids));
+    assert!(!shown["shown"].starts_with('0'), "{shown:?}");
+}

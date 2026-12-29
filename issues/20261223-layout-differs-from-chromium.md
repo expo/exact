@@ -180,6 +180,10 @@ does not align blocks with `justify-self`, and where it differs from both the li
   - In a row directly in a block, the inner box is 60px high, as in Chromium. In Firefox it is 127.5px high.
   - In a row that is an item of a column, a row or a grid, it is 127.5px high, as in Firefox. In Chromium
     it is 60px high.
+  - A percentage `flex-basis` of an item in a column with a ratio does the same. A column 160px wide at 1:1 holds
+    a box of `flex: 0 0 100%` and 16px of text, and stands in a row that is an item of a column. The box is 176px
+    high, as in Firefox, and 160px in Chromium. In a row directly in a block, it is 160px, as in Chromium. Of 324
+    such pages, 116 differ from Chromium, and all have Firefox's boxes.
 - A box with a ratio, a width of its own and a flex basis widens its row by its automatic minimum, which
   follows the height of the row (CSS Flexbox 1 §4.5). In Chromium the row can be 0px wide around it: in a
   column that does not stretch, a row 87px high around `width: 20px; flex-basis: 0` at 3:1 is 20px wide
@@ -200,6 +204,11 @@ does not align blocks with `justify-self`, and where it differs from both the li
   percentage; its code was not read. In Firefox the box takes no size from the minimum height in any of the
   four. In a grid with `align-items: start; justify-items: start` it is the other way round: such a grid is
   25px wide here and in Firefox, and 37.5px in Chromium.
+- `1fr` written several times in a row sizes as `repeat()` of it does, in a grid as wide as its content. An item of
+  180px across seven such columns makes the grid 180px wide, here, in Firefox and in Chromium with `repeat(7, 1fr)`.
+  With `1fr 1fr 1fr 1fr 1fr 1fr 1fr` it is 179.98px wide in Chromium, and a text of 180px breaks there.
+- Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
+  `repeat(200, auto)` rows under items of 20px and 21px a grid is 21.38px high here, and 21px in both browsers.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
 - Open, not intended: a grid of `min-height: 100%` in a row that grows in a column and is not stretched
   across it takes its width from the ratio of a box in it.

@@ -139,7 +139,7 @@ fn cases() -> Vec<Value> {
                     let row = &mut t.sides.imagery.get_mut(&1).unwrap().0;
                     match field {
                         "symbol_ink" => row.symbol_ink = if change { 2 } else { 1 },
-                        "symbol_rendering" => row.symbol_rendering = if change { 6 } else { 2 },
+                        "symbol_rendering" => row.symbol_rendering = if change { 30 } else { 2 },
                         "symbol_value" => {
                             row.palette_count = if change { (1f32.to_bits() + 1) << 2 } else { 4 }
                         }
@@ -189,6 +189,7 @@ fn image_schema_cases_accept_their_generated_rows_through_the_c_consumer() {
     unsafe {
         let held = exact_apple_images::snapshot::exact_snapshot_create();
         let mut expected = Snapshot::default();
+        let mut scaled = false;
         for case in cases {
             let bytes = serde_json::to_vec(&case["revision"]).unwrap();
             let r =
@@ -214,13 +215,13 @@ fn image_schema_cases_accept_their_generated_rows_through_the_c_consumer() {
             );
             let actual =
                 exact_apple_images::snapshot::exact_snapshot_row(held, Table::ImageStyle as u32, 1);
-            assert_eq!(
-                actual.cast::<ImageStyle>().as_ref(),
-                expected.row::<ImageStyle>(1).map(|(r, _)| r)
-            );
+            let actual = actual.cast::<ImageStyle>().as_ref();
+            scaled |= actual.is_some_and(|row| row.symbol_rendering >> 3 == 3);
+            assert_eq!(actual, expected.row::<ImageStyle>(1).map(|(r, _)| r));
             exact_apple_images::revision::exact_revision_release(r);
         }
         exact_apple_images::snapshot::exact_snapshot_free(held);
+        assert!(scaled, "no large symbol reached the C consumer");
     }
 }
 
@@ -238,6 +239,11 @@ fn symbol_replacement_shares_the_rendering_word_only_on_symbols() {
     paint.symbol_replace = true;
     assert!(style(paint.symbol(1)).is_none());
     assert_eq!(style(paint.symbol(2)).unwrap().symbol_rendering, 4);
+    paint.symbol_replace = false;
+    paint.symbol_scale = 3;
+    assert!(style(paint.symbol(1)).is_none());
+    assert_eq!(style(paint.symbol(2)).unwrap().symbol_rendering, 24);
+    paint.symbol_replace = true;
     paint.symbol_rendering = 2;
     paint.symbol_palette = Some([[1, 2, 0], [3, 4, 0]].into());
     paint.symbol_value = 1f32.to_bits() + 1;
@@ -249,6 +255,6 @@ fn symbol_replacement_shares_the_rendering_word_only_on_symbols() {
             row.palette_count & 3,
             row.palette_2_light
         ),
-        (6, 2, 3)
+        (30, 2, 3)
     );
 }

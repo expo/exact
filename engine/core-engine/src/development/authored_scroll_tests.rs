@@ -1090,3 +1090,68 @@ fn a_horizontal_list_scrolls_reveals_and_reports_along_its_row() {
     assert!(built(&mut engine).len() < 20);
     assert!(heard(&engine).ends_with(" 1"));
 }
+
+#[test]
+fn interactive_save_repaints_conditional_text_without_changing_the_program() {
+    let source = r#"component Reviews:
+  state tab = "details"
+  state count = 1
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action one:
+    count = 1
+  action pick:
+    tab = "reviews"
+    count = count + 1
+  view:
+    column:
+      button "Reviews" press=pick testId="tab"
+      button "One" press=one testId="one"
+      text (tab == "details" ? "Details" : tab == "stock" ? "Stock" : "Rated")
+      text (count == 1 ? "1 review" : `${count} reviews`)
+      input value=draft input=edit testId="draft" aria-label="Draft"
+      scroll width=200 height=60 testId="list":
+        column height=300 flex-shrink=0
+"#;
+    let (_dir, mut engine) = open(source, true);
+    press(&mut engine, "tab");
+    let draft = node(&mut engine, "draft");
+    run(
+        &mut engine,
+        Event::Text {
+            node: draft,
+            text: "Unsaved".into(),
+        },
+    );
+    scroll(&mut engine, "list", ScrollMotion::Offset(85.));
+    let check = |engine: &mut CoreEngine, label: &str, count: &str| {
+        let screen = engine.screen().unwrap();
+        assert!(screen.iter().any(|text| text == label), "{screen:?}");
+        assert!(screen.iter().any(|text| text == count), "{screen:?}");
+        assert_eq!(node(engine, "draft"), draft);
+        assert_eq!(engine.state(&["draft".into()]).unwrap(), [r#""Unsaved""#]);
+        assert_eq!(travelled(engine, "list"), [0., 85.]);
+    };
+    check(&mut engine, "Rated", "2 reviews");
+
+    let saved = source
+        .replace("Rated", "Top rated")
+        .replace(" review", " rating");
+    let plan = |s: &str| contract::compile(s).unwrap().encode();
+    engine.replace_presentation(&plan(&saved)).unwrap();
+    check(&mut engine, "Top rated", "2 ratings");
+    for incompatible in [
+        saved.replace("== 1", "== 2"),
+        saved.replace("== \"stock\"", "== \"other\""),
+        saved.replace("+ 1", "+ 2"),
+        saved.replace("column:", "row:"),
+    ] {
+        assert!(engine.replace_presentation(&plan(&incompatible)).is_err());
+    }
+    check(&mut engine, "Top rated", "2 ratings");
+    press(&mut engine, "tab");
+    check(&mut engine, "Top rated", "3 ratings");
+    press(&mut engine, "one");
+    check(&mut engine, "Top rated", "1 rating");
+}

@@ -1,29 +1,38 @@
-//! Calls of an app whose TypeScript imports `exact:http` (LLP 1209.001 D1).
+//! Calls of an app whose TypeScript imports `exact:http` (LLP 1209.001 D1) or whose compiled
+//! Rust library holds a `net.fetch` grant (LLP 1279).
 //!
 //! JavaScript waits in the call for each response. A mutation that an action sends therefore runs
 //! on a worker, with a carrier of its own. Every other call may not send a request and keeps its
 //! synchronous answer on the owner thread.
 use crate::http::{decode_http_headers, encode_http_requests, PendingHttp};
 use crate::Session;
-use exact_core_engine::ibex_carrier::capsec_carriers::{
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
+use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
+use exact_core_engine::Capability;
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
+use exact_js_ibex::capsec_carriers::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
-use exact_core_engine::ibex_carrier::download::Read as ReadDownload;
-use exact_core_engine::ibex_carrier::upload::Read as ReadUpload;
-use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
-use exact_core_engine::Capability;
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
+#[cfg(feature = "ibex-carrier")]
+use exact_js_ibex::download::Read as ReadDownload;
+#[cfg(feature = "ibex-carrier")]
+use exact_js_ibex::upload::Read as ReadUpload;
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Weak};
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
+use std::sync::mpsc;
+use std::sync::{Arc, Weak};
 
-#[cfg(exact_app_upload)]
+#[cfg(all(exact_app_upload, feature = "ibex-carrier"))]
 pub mod upload;
 
-#[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
-compile_error!("exact_app_http needs ibex-carrier and exact_local_calls");
+#[cfg(not(any(all(feature = "ibex-carrier", exact_local_calls), exact_app_library)))]
+compile_error!("exact_app_http needs ibex-carrier with exact_local_calls, or exact_app_library");
 
 /// A step of one request, for the host's client. `Write`, `Head` and `Read` wait for the
 /// server, and `Close` ends them from any thread.
@@ -53,24 +62,26 @@ const PART: usize = 64 * 1024;
 /// The host's client. It gets the step, the number of the request and the data of `Open`.
 pub type HttpClient = Arc<dyn Fn(Step, u64, &[u8]) -> Option<Vec<u8>> + Send + Sync>;
 pub type OwnerWake = Arc<dyn Fn() + Send + Sync>;
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 type Calls = HttpCalls<Capability>;
 
-#[cfg(exact_app_upload)]
+#[cfg(all(feature = "ibex-carrier", exact_app_upload))]
 const FILE_BODIES: Result<ReadUpload, &str> = Ok(upload::READ);
-#[cfg(not(exact_app_upload))]
+#[cfg(all(feature = "ibex-carrier", not(exact_app_upload)))]
 const FILE_BODIES: Result<ReadUpload, &str> =
     Err("exactBodyFrom needs an `fs.read` line for its path in `grants`");
 
-#[cfg(exact_app_download)]
-const FILE_REPLIES: Result<ReadDownload, &str> =
-    Ok(exact_core_engine::ibex_carrier::download::read);
-#[cfg(not(exact_app_download))]
+#[cfg(all(feature = "ibex-carrier", exact_app_download))]
+const FILE_REPLIES: Result<ReadDownload, &str> = Ok(exact_js_ibex::download::read);
+#[cfg(all(feature = "ibex-carrier", not(exact_app_download)))]
 const FILE_REPLIES: Result<ReadDownload, &str> =
     Err("exactBodyTo needs an `fs.write` line for its path in `grants`");
 
 /// The carrier of the owner thread. The import needs a transport, and no call there may send.
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 pub(crate) struct NoRequests;
 
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 impl HttpTransport for NoRequests {
     fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
         Err("requests need the app's worker".into())
@@ -96,10 +107,23 @@ impl HttpTransport for NoRequests {
     }
 }
 
-struct Sender {
-    calls: Weak<Calls>,
+struct Sender<T: Send + Sync + 'static> {
+    calls: Weak<HttpCalls<T>>,
     client: HttpClient,
-    next: AtomicU64,
+    next: Arc<AtomicU64>,
+}
+
+#[cfg(exact_app_library)]
+pub(crate) fn library_transport(
+    client: HttpClient,
+    calls: Weak<HttpCalls<()>>,
+    next: Arc<AtomicU64>,
+) -> Arc<dyn HttpTransport> {
+    Arc::new(Sender {
+        calls,
+        client,
+        next,
+    })
 }
 
 /// Dropping it closes the request, also while the worker waits for the server.
@@ -111,14 +135,14 @@ impl Drop for Hop {
     }
 }
 
-struct Body {
+struct Body<T: Send + Sync + 'static> {
     client: HttpClient,
     id: u64,
     part: std::io::Cursor<Vec<u8>>,
-    _hop: PendingHop<Capability>,
+    _hop: PendingHop<T>,
 }
 
-impl Read for Body {
+impl<T: Send + Sync + 'static> Read for Body<T> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.part.position() == self.part.get_ref().len() as u64 {
             let part = (self.client)(Step::Read, self.id, &[]);
@@ -129,25 +153,24 @@ impl Read for Body {
     }
 }
 
-impl HttpTransport for Sender {
+impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         let host = host.trim_start_matches('[').trim_end_matches(']');
         let found = (host, 0).to_socket_addrs().map_err(|e| e.to_string())?;
         Ok(found.map(|address| address.ip()).collect())
     }
 
+    #[cfg(feature = "ibex-carrier")]
     fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
         FILE_BODIES
     }
 
-    #[cfg(exact_app_upload)]
-    fn open_file(
-        &self,
-        path: &str,
-    ) -> Result<exact_core_engine::ibex_carrier::upload::AppFile, String> {
+    #[cfg(all(exact_app_upload, feature = "ibex-carrier"))]
+    fn open_file(&self, path: &str) -> Result<exact_js_ibex::upload::AppFile, String> {
         upload::open(&self.client, path)
     }
 
+    #[cfg(feature = "ibex-carrier")]
     fn file_replies(&self) -> Result<ReadDownload, &'static str> {
         FILE_REPLIES
     }
@@ -156,11 +179,11 @@ impl HttpTransport for Sender {
     fn stage_file(
         &self,
         path: &str,
-    ) -> Result<Box<dyn exact_core_engine::ibex_carrier::download::StagedFile>, String> {
+    ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
         let folder = (self.client)(Step::Data, 0, &[]).ok_or("the app has no folder")?;
         let folder = std::path::Path::new(OsStr::from_bytes(&folder));
-        exact_core_engine::ibex_carrier::download::stage(folder, path)
+        exact_js_ibex::download::stage(folder, path)
     }
 
     fn send_hop(
@@ -200,11 +223,12 @@ impl HttpTransport for Sender {
             (self.client)(Step::Open, id, &frame);
             Hop(self.client.clone(), id)
         };
-        let hop = Calls::start(&self.calls, open, |_| {}).map_err(CarrierError::Transport)?;
+        let hop =
+            HttpCalls::<T>::start(&self.calls, open, |_| {}).map_err(CarrierError::Transport)?;
         // `Head` reports the failure that ends the body early.
         let write = |part: &[u8]| (self.client)(Step::Write, id, part).is_some();
         match &request.file {
-            #[cfg(exact_app_upload)]
+            #[cfg(all(exact_app_upload, feature = "ibex-carrier"))]
             Some(file) => upload::send(file, write).map_err(|e| error(&e))?,
             _ => drop(request.body.chunks(PART).all(write)),
         }
@@ -229,6 +253,7 @@ impl HttpTransport for Sender {
     }
 }
 
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 enum Job {
     Call(Call<Capability>),
     /// The answer to a request that a waiting call made of a module.
@@ -236,12 +261,14 @@ enum Job {
     Retire(u64),
 }
 
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 enum Event {
     Reply(u64, Reply),
     Modules(u64, Vec<LocalRequest>),
 }
 
 /// The owner's end. Dropping it cancels each request and ends the worker.
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 pub(crate) struct AppHttp {
     calls: Arc<Calls>,
     /// The calls on the worker, with the activation that their first module requests keep.
@@ -253,8 +280,11 @@ pub(crate) struct AppHttp {
     /// What the worker takes when it starts. A launch can send before the host has a client.
     idle: Option<(mpsc::Receiver<Job>, mpsc::Sender<Event>)>,
     host: Option<(HttpClient, OwnerWake)>,
+    #[cfg(not(exact_app_library))]
+    next: Arc<AtomicU64>,
 }
 
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 impl Default for AppHttp {
     fn default() -> Self {
         let (jobs, queue) = mpsc::channel();
@@ -267,10 +297,13 @@ impl Default for AppHttp {
             events,
             idle: Some((queue, post)),
             host: None,
+            #[cfg(not(exact_app_library))]
+            next: Arc::new(AtomicU64::new(1)),
         }
     }
 }
 
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 fn failed() -> Reply {
     Reply::Called(Err(CallFailure::new(
         CallFailureKind::Unavailable,
@@ -278,9 +311,10 @@ fn failed() -> Reply {
     )))
 }
 
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 impl AppHttp {
     /// Start the worker for the first call that can send.
-    fn run(&mut self, carrier: &IbexAppCarrier) {
+    fn run(&mut self, carrier: &IbexAppCarrier, next: Arc<AtomicU64>) {
         if self.host.is_none() || self.issued.is_empty() {
             return;
         }
@@ -297,7 +331,7 @@ impl AppHttp {
                 let sender = Sender {
                     calls: calls.clone(),
                     client,
-                    next: AtomicU64::new(1),
+                    next,
                 };
                 let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
                     .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)));
@@ -319,6 +353,7 @@ impl AppHttp {
 }
 
 /// Serve the jobs in their order. A call that waits for a module lets the next one run.
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 fn work(
     carrier: &IbexAppCarrier,
     calls: &Weak<Calls>,
@@ -369,24 +404,44 @@ impl Session {
     /// Give the calls that can send a request the host's client. `wake` runs on the worker, and
     /// the host then calls [`Session::wake_app_http`] on the owner thread.
     pub fn install_app_http(&mut self, client: HttpClient, wake: OwnerWake) {
-        self.app_http.host = Some((client, wake));
-        if let Some(carrier) = &self.ibex {
-            self.app_http.run(carrier);
+        #[cfg(exact_app_library)]
+        self.app_libraries.set_http(client.clone());
+        #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
+        {
+            self.app_http.host = Some((client, wake));
+            #[cfg(exact_app_library)]
+            let next = self.app_libraries.http_next();
+            #[cfg(not(exact_app_library))]
+            let next = self.app_http.next.clone();
+            if let Some(carrier) = &self.ibex {
+                self.app_http.run(carrier, next);
+            }
         }
+        #[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
+        let _ = (client, wake);
     }
 
     /// Take what the worker posted. When this is true, the host takes the next revision and the
     /// requests to modules.
     pub fn wake_app_http(&mut self, now_ms: u64) -> bool {
-        let fenced = self.sync_auth_fence_at(now_ms);
-        let answered = self.drain_app_http();
-        if answered {
-            self.pump_loader(now_ms);
+        #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
+        {
+            let fenced = self.sync_auth_fence_at(now_ms);
+            let answered = self.drain_app_http();
+            if answered {
+                self.pump_loader(now_ms);
+            }
+            fenced || answered
         }
-        fenced || answered
+        #[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
+        {
+            let _ = now_ms;
+            false
+        }
     }
 
     /// Hand a call that can send a request to the worker. Any other call comes back.
+    #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
     pub(crate) fn send_app_http(
         &mut self,
         call: Call<Capability>,
@@ -396,16 +451,21 @@ impl Session {
         let Some(carrier) = (self.ibex.as_ref()).filter(|c| c.sends(&call, info.kind())) else {
             return Some(call);
         };
+        #[cfg(exact_app_library)]
+        let next = self.app_libraries.http_next();
+        #[cfg(not(exact_app_library))]
+        let next = self.app_http.next.clone();
         let http = &mut self.app_http;
         http.calls.issue(info.ticket, call.capability.clone());
         http.issued
             .insert(info.ticket, (call.capability.clone(), activation));
         let _ = http.jobs.send(Job::Call(call));
-        http.run(carrier);
+        http.run(carrier, next);
         None
     }
 
     /// Cancel the calls that no longer apply and deliver what the worker finished.
+    #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
     pub(crate) fn drain_app_http(&mut self) -> bool {
         let http = &mut self.app_http;
         let engine = &self.engine;
@@ -456,6 +516,7 @@ impl Session {
     }
 
     /// Pass the answer of a module on if the worker asked for it.
+    #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
     pub(crate) fn complete_app_http(
         &mut self,
         module: u64,

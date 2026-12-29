@@ -208,8 +208,21 @@ impl Seen<'_> {
             let [x, y] = [x as i32 - start[0], y as i32 - start[1]];
             match item {
                 Item::Image(image) => {
-                    let at = (y as u32 * image.key.size[0] + x as u32) as usize * 4;
-                    std::array::from_fn(|channel| f64::from(raster[at + channel]))
+                    let texel = |x: u32, y: u32| {
+                        let at = (y * image.key.size[0] + x) as usize * 4;
+                        std::array::from_fn(|channel| f64::from(raster[at + channel]))
+                    };
+                    let [x, y] = [x as u32, y as u32];
+                    let Some(enlarged) = image.enlarged else {
+                        return texel(x, y);
+                    };
+                    let [(columns, right), (rows, down)] = [enlarged.at(0, x), enlarged.at(1, y)];
+                    let [right, down] = [right, down].map(|part| f64::from(part) / 2048.);
+                    let mix = |a: [f64; 4], b: [f64; 4], part: f64| {
+                        std::array::from_fn(|i| a[i] * (1. - part) + b[i] * part)
+                    };
+                    let row = |y| mix(texel(columns[0], y), texel(columns[1], y), right);
+                    mix(row(rows[0]), row(rows[1]), down)
                 }
                 Item::Gradient(gradient) => {
                     let entry = |row| row * gradient.ramp.length + gradient.entry(x, y);

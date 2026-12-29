@@ -656,7 +656,7 @@ pub fn eval_ops<'a>(
             let scaled = f64::from(p) * 100.0;
             let bp = (scaled + if scaled >= 0.0 { 0.5 } else { -0.5 }) as i32;
             Some(if (f64::from(bp) / 100.0) as f32 == p {
-                LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(bp))
+                LengthValue::from_basis_points(bp)
             } else {
                 LengthValue::Percent(p / 100.0)
             })

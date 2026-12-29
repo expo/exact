@@ -12,10 +12,19 @@ extension SessionView {
   fileprivate func showsActionItem<T>(_ id: T, in container: UIView) -> Bool { false }
 
   func performSystemAction(_ action: UInt32, from source: UIView) -> Bool {
-    guard session != nil, acknowledgement == nil, !applyingRevision,
-      let scene = snapshot, let window = source.window,
-      let container = window.actionContainer, source.isDescendant(of: container)
+    guard acknowledgement == nil, !applyingRevision, let scene = snapshot,
+      let match = systemActionTarget(action, from: source, in: scene)
     else { return false }
+    dispatchPress(match.node, generation: match.generation, snapshot: scene)
+    return true
+  }
+
+  fileprivate func systemActionTarget(_ action: UInt32, from source: UIView, in scene: Snapshot)
+    -> ExactSceneNode?
+  {
+    guard session != nil, let window = source.window,
+      let container = window.actionContainer, source.isDescendant(of: container)
+    else { return nil }
 
     let covered = coveredSearchRoots(self)
     var match: ExactSceneNode?
@@ -30,12 +39,10 @@ extension SessionView {
           button.showsSystemAction(in: window)
         else { continue }
       }
-      guard match == nil else { return false }
+      guard match == nil else { return nil }
       match = node
     }
-    guard let match, snapshot === scene else { return false }
-    dispatchPress(match.node, generation: match.generation, snapshot: scene)
-    return true
+    return snapshot === scene ? match : nil
   }
 }
 
@@ -58,7 +65,7 @@ extension UIViewController {
   }
 }
 
-extension UIControl {
+extension UIView {
   fileprivate func showsSystemAction(in window: UIWindow) -> Bool {
     var box = bounds
     for view in sequence(first: self as UIView, next: \.superview) {

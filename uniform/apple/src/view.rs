@@ -440,8 +440,13 @@ impl View {
         exact_uniform::forget_letters();
     }
 
+    /// Draws what the refreshes since the last call asked for.
+    pub fn draw(&mut self) {
+        self.gpu.flush();
+    }
+
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
-    /// a window with the colours of `display`.
+    /// a window with the colours of `display`. What it lacks is there once [`Self::draw`] has drawn it.
     pub fn refresh(
         &mut self,
         top: u32,
