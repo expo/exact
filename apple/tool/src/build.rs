@@ -396,6 +396,7 @@ fn build_at(
         own.config.share_preview = commands.share_preview;
         own.config.show_picker = commands.show_picker;
         own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
+        own.config.restart_session = commands.restart;
         own.config.motion_results = commands.motion_results;
         own.config.reveal_results =
             commands.reveal_results || commands.selection_results || commands.motion_results;

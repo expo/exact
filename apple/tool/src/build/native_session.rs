@@ -209,6 +209,9 @@ impl Host {
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
         }
+        if commands.restart {
+            return Err(Failure::check("command.restartSession requires the iOS product builder to replace the window session"));
+        }
         if commands.motion_results {
             return Err(Failure::check(
                 "command.motion.then requires the iOS product builder to link motion completion",

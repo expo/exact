@@ -299,6 +299,8 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   /// The windows went back to `/`, so none shows what it was opened for.
   func forgetRequests() { requests = [:] }
 
+  fileprivate func forgetOpening(_ id: UInt64) { requests[id] = nil }
+
   @MainActor func protocolCandidates(epoch: UInt64) -> [SessionView] {
     // AppKit leaves hidden windows out of its ordering. Keep those sessions
     // eligible after visible matches, in their creation order.
@@ -487,4 +489,8 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   }
 
   var liveCount: Int { windows.count }
+}
+
+@MainActor func forgetOpening(_ window: ExactWindow, _ id: UInt64) {
+  (window.delegate as? MacWindowRegistry)?.forgetOpening(id)
 }

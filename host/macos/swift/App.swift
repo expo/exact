@@ -237,10 +237,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
-    view.autoresizingMask = [.width, .height]
-    if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
-    placeMacPage(win, view)
-    (win.sessionView, win.initialFirstResponder) = (view, view)
+    mountMacSession(view, in: win)
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
@@ -402,4 +399,11 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
 extension ExactMacAppDelegate {
   func replacePrimarySession(_ view: SessionView) { sessionView = view }
+}
+
+@MainActor func mountMacSession(_ view: SessionView, in win: ExactWindow) {
+  view.autoresizingMask = [.width, .height]
+  if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
+  placeMacPage(win, view)
+  (win.sessionView, win.initialFirstResponder) = (view, view)
 }

@@ -65,6 +65,11 @@ pub(super) fn select(
         "command.setSelectionRange.direction",
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
+    let restart = exact_core_link::plan_restarts_session(plan);
+    reject_if!(limited && restart => (
+        "command.restartSession",
+        "restartSession requires a standalone UIKit window. Close and reopen this window instead.",
+    ));
     let share = captured || uses_share(plan);
     let motion_results = exact_core_plan::uses_motion_results(plan);
     reject_if!(limited && motion_results => (
@@ -160,6 +165,7 @@ pub(super) fn select(
         share_html: captured || share_html_required(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
+        restart: captured || restart,
         motion_results: captured || motion_results,
         selection_results,
         text_ranges,
@@ -248,6 +254,7 @@ pub(super) struct Commands {
     pub share_preview: bool,
     pub reveal: bool,
     pub reveal_results: bool,
+    pub restart: bool,
     pub motion_results: bool,
     pub selection_results: bool,
     pub text_ranges: bool,
@@ -289,6 +296,7 @@ pub(super) fn emit(
     } else if !commands.field_drain
         && (commands.share
             || commands.reveal
+            || commands.restart
             || commands.motion_results
             || commands.scheme
             || commands.open_url
@@ -333,6 +341,8 @@ pub(super) fn emit(
         sources.swift(commands.share_preview, "share-preview/Preview");
         sources.swift(!commands.share_preview, "share-preview/None");
     }
+    sources.swift(commands.restart, "restart/Route");
+    sources.swift(commands.restart, "restart/UIKitRestart");
     sources.swift(commands.motion_results, "motion/MotionResults");
     sources.swift(commands.motion_results, "motion/AnswerMotion");
     sources.swift(commands.reveal, "swift/Reveal");

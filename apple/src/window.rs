@@ -520,7 +520,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         HostCommand::FloatVideo(None) => (85, 0),
         #[cfg(any(not(exact_core_product), exact_restart_session))]
-        HostCommand::RestartSession(_) => unreachable!("no Apple presenter admits restartSession"),
+        HostCommand::RestartSession(url) => {
+            parts.extend(url.chars().map(|c| (115, u32::from(c))));
+            (114, parts.len() as u32)
+        }
         HostCommand::OpenUrl(url) => encode_url(&mut parts, &url, 0, false),
         #[cfg(any(not(exact_core_product), exact_url_results))]
         HostCommand::UrlResult { id, url, query } => encode_url(&mut parts, &url, id, query),

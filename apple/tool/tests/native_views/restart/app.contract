@@ -1,0 +1,29 @@
+use words, readWord, editWord, releaseWork from "local/words"
+
+routes nav:
+  first "/"
+  second "/b"
+  login "/login"
+
+component App:
+  derive account = top(nav).name == "second" ? "B" : "A"
+  resource page = words(account=account) as shape string
+  mutation answer as shape string
+  action hold:
+    send answer = readWord()
+    editWord()
+  action switchAccount:
+    restartSession(path("second"))
+  action release:
+    releaseWork()
+  action signOut:
+    restartSession(path("login"))
+  view:
+    column padding=60 gap=8:
+      text page testId="list"
+      text top(nav).name testId="count"
+      text `Reply [${answer ?? ""}]` testId="seen"
+      button "Hold" press=hold
+      button "Switch" press=switchAccount
+      button "Release" press=release
+      button "Sign out" press=signOut

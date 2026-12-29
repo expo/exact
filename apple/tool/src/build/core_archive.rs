@@ -368,6 +368,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
+        (true, "exact_restart_session"),
         (true, "exact_motion_results"),
         (true, "exact_motion_transaction"),
         (true, "exact_apple_motion"),
@@ -698,6 +699,7 @@ pub struct CoreArchivePlan {
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub motion_transaction: bool,
+    pub restart_session: bool,
     pub motion_results: bool,
     pub text_ranges: bool,
     pub range_frames: bool,
@@ -832,6 +834,7 @@ impl CoreArchivePlan {
     pub fn uses_no_std(&self) -> bool {
         !self.development
             && !self.motion_transaction
+            && !self.restart_session
             && !self.motion_results
             && !self.host_requires_std
             && !self.paint_order
@@ -972,6 +975,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.share_preview, "exact_share_preview"),
         (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.restart_session, "exact_restart_session"),
         (plan.motion_results, "exact_motion_results"),
         (plan.motion_transaction, "exact_motion_transaction"),
         (plan.motion_transaction, "exact_apple_motion"),

@@ -5,7 +5,7 @@ final class TransportOwner {
   let carrier = URLCarrier(queue: .main)
   var persistKept = false
   private var keptWriteSeq: UInt64 = 0
-  private let keptQueue = DispatchQueue(label: "exact.kept.io", qos: .utility)
+  fileprivate let keptQueue = DispatchQueue(label: "exact.kept.io", qos: .utility)
   #if DEVELOPMENT
     var launch: LaunchObservation?
   #endif
@@ -172,3 +172,8 @@ func pumpAppTransport(_ view: SessionView) {
 private func prepareScreenDeliveryPlan<T: UIViewController>(_: T) -> Data? { nil }
 
 private func linkSourcePictures<T>(_ view: SessionView, _ transport: T) {}
+
+@MainActor func answerCache(_ view: SessionView) -> (DispatchQueue, URL)? {
+  guard let owner = view.transport, let url = TransportOwner.keptFileURL() else { return nil }
+  return (owner.keptQueue, url)
+}

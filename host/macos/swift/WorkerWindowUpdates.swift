@@ -22,6 +22,7 @@ struct AppWindowUpdates {
     guard !updates.isEmpty else { return true }
     host.windowUpdates.applying = true
     defer { host.windowUpdates.applying = false }
+    if restartWorkerWindow(host, updates) { return false }
     var reveal = MacReveal()
     var url = MacURLCommand()
     var export = MacExportCommand()
@@ -50,3 +51,5 @@ struct AppWindowUpdates {
     return true
   }
 }
+
+@inline(__always) private func restartWorkerWindow<T>(_: some NSView, _: T) -> Bool { false }

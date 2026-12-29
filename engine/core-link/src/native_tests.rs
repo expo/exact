@@ -1446,7 +1446,7 @@ component App:
 }
 
 #[test]
-fn restart_session_is_refused_without_a_presenter() {
+fn apple_windows_link_session_restart() {
     let plan = contract::compile(
         r#"routes nav:
   home "/"
@@ -1470,7 +1470,7 @@ component App:
                 reach,
                 &mut ProductGaps::default(),
             );
-            assert!(result.unwrap_err().contains("restartSession"));
+            assert!(result.unwrap().0.contains("with_session_restart"));
         }
     }
 }

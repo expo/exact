@@ -315,34 +315,38 @@ class ScreenController: WindowScreen {
     openSessions(in: area)
   }
 
+  func mountSession(_ i: Int, frame: CGRect, location: String) {
+    let appDelegate = UIApplication.shared.delegate as? AppDelegate
+    let sharedApp = appDelegate?.sharedExactApp()
+    let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
+    let session = SessionView(
+      frame: frame, identity: sessionId, openAtCreation: false,
+      exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
+    if i == sessions.count { sessions.append(session) } else { sessions[i] = session }
+    #if ACCEPTANCE
+      session.prepareAcceptanceTraitsOnMount()
+    #endif
+    view.addSubview(session)
+    installAppTransport(self, session)
+    installIbexCarrier(self, session)
+    followPage(self, session)
+    followPlacedWidgets(session)
+    followWatchState(session)
+    adoptLaunchedModules(self, session)
+    #if !RESIDENT
+      session.open(location, launching: true)
+      if i == 0, let activity = restorationActivity {
+        restorationActivity = nil
+        _ = session.restoreWindowActivity(activity)
+      }
+    #endif
+  }
+
   /// Called at each layout that finds no session.
   func openSessions(in area: CGRect) {
     count = CommandLine.arguments.contains("--two") ? 2 : 1
-    let appDelegate = UIApplication.shared.delegate as? AppDelegate
-    let sharedApp = appDelegate?.sharedExactApp()
     for i in 0..<count {
-      let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
-      let session = SessionView(
-        frame: slot(i, of: area), identity: sessionId, openAtCreation: false,
-        exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
-      sessions.append(session)
-      #if ACCEPTANCE
-        session.prepareAcceptanceTraitsOnMount()
-      #endif
-      view.addSubview(session)
-      installAppTransport(self, session)
-      installIbexCarrier(self, session)
-      followPage(self, session)
-      followPlacedWidgets(session)
-      followWatchState(session)
-      adoptLaunchedModules(self, session)
-      #if !RESIDENT
-        session.open(location, launching: true)
-        if i == 0, let activity = restorationActivity {
-          restorationActivity = nil
-          _ = session.restoreWindowActivity(activity)
-        }
-      #endif
+      mountSession(i, frame: slot(i, of: area), location: location)
     }
     #if RESIDENT
       if let first = sessions.first, first.session != nil, let path = argument("--host-socket") {

@@ -1185,6 +1185,10 @@ component App:
     .unwrap();
     for host in crate::operation("check").unwrap().hosts {
         let out = crate::run(&["check".into(), host.to_string()], app.path());
+        if matches!(*host, "ios" | "macos") {
+            assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+            continue;
+        }
         let [issue] = out.findings.as_slice() else {
             panic!("{host}: {:?}", out.findings)
         };

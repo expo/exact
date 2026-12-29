@@ -309,10 +309,11 @@ fn link_product<const EMIT: bool>(
     }
     let public_account = host == AdmissionHost::AndroidCanvas && p.account_call().is_some();
     if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) {
-        if host == AdmissionHost::AppKit {
-            base_links.native =
-                Some(&const { plan::native_tables::NativeTables::DYNAMIC.with_vertical_text() });
-        }
+        base_links.native = Some(if host == AdmissionHost::AppKit {
+            &NativeTables::APPKIT_WINDOW
+        } else {
+            &NativeTables::UIKIT_WINDOW
+        });
         base_links = split_readers(base_links, false);
     } else if p.reads_split() {
         return Err(Plan::SPLIT_REMEDY.into());
@@ -693,22 +694,27 @@ fn link_product<const EMIT: bool>(
         selection && exact_core_plan::uses_selection_group(p, host == AdmissionHost::UIKit);
     let native_mask = native_mask | u8::from(groups) * plan::native_tables::PRESENTATION;
     let vertical = host == AdmissionHost::AppKit && (any || has("style.writing_mode"));
-    let native = if !vertical && native_mask == 0 && !paragraphs && !groups && !sheet_headers {
-        "None".to_owned()
-    } else {
-        let mut tables =
-            format!("exact_core_plan::native_tables::NativeTables::select::<{native_mask}>()");
-        if vertical {
-            tables.push_str(".with_vertical_text()");
-        }
-        if paragraphs || groups {
-            write!(tables, ".with_selection({paragraphs}, {groups})").unwrap();
-        }
-        if sheet_headers {
-            tables.push_str(".with_sheet_headers()");
-        }
-        format!("Some(const {{ &{tables} }})")
-    };
+    let restart = has("command.restartSession");
+    let native =
+        if !restart && !vertical && native_mask == 0 && !paragraphs && !groups && !sheet_headers {
+            "None".to_owned()
+        } else {
+            let mut tables =
+                format!("exact_core_plan::native_tables::NativeTables::select::<{native_mask}>()");
+            if restart {
+                tables.push_str(".with_session_restart()");
+            }
+            if vertical {
+                tables.push_str(".with_vertical_text()");
+            }
+            if paragraphs || groups {
+                write!(tables, ".with_selection({paragraphs}, {groups})").unwrap();
+            }
+            if sheet_headers {
+                tables.push_str(".with_sheet_headers()");
+            }
+            format!("Some(const {{ &{tables} }})")
+        };
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
     let canvas = host == AdmissionHost::AndroidCanvas;

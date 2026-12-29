@@ -134,11 +134,10 @@ fn kinds_in_source() -> Vec<u32> {
     ] {
         for arm in source.split(arm).skip(1) {
             let kinds = kinds(arm);
-            // Delegated commands, revision policy and refused commands have no wire tags.
+            // Delegated commands and revision policy have no wire tags of their own.
             let passes = arm.contains("share::encode")
                 || arm.contains("encode_url(")
                 || arm.starts_with("Host(")
-                || arm.starts_with("RestartSession(_) => unreachable!(")
                 || arm.starts_with("StillTransitions");
             assert_ne!(passes, !kinds.is_empty(), "no kind was read in {arm}");
             found.extend(kinds);
@@ -299,4 +298,10 @@ fn selection_and_document_clear_leave_replacement_words_to_both_apple_hosts() {
         (73, 2),
         (66, 0),
     ]));
+}
+
+#[test]
+fn restart_session_frames_a_local_route_in_scalars() {
+    let wire = host_command_wire(HostCommand::RestartSession("/é".into()));
+    assert!(wire.eq([(114, 2), (115, 47), (115, 233)]));
 }
