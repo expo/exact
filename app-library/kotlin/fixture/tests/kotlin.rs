@@ -253,11 +253,64 @@ fn kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads() {
 
 #[test]
 fn a_table_that_is_kept_twice_stays_until_both_are_released() {
-    let session = careless();
+    ensure_jvm();
+    static KEEPS: AtomicU32 = AtomicU32::new(0);
+    static RELEASES: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "C" fn spy_turn(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        let base = unsafe { &*exact_library_careless_kotlin() };
+        let rc = unsafe { (base.turn)(app, events, work) };
+        if rc == 0 {
+            let out = unsafe { &*work };
+            if out.records.length > 0 && !out.records.data.is_null() {
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(out.records.data, out.records.length) };
+                if let Ok(Value::List(records)) = Value::from_bytes(bytes) {
+                    for rec in records.iter() {
+                        if let Value::List(fields) = rec {
+                            if let Some(Value::Number(kind)) = fields.first() {
+                                if *kind == f64::from(abi::work::KEEP) {
+                                    KEEPS.fetch_add(1, Ordering::Relaxed);
+                                } else if *kind == f64::from(abi::work::RELEASE) {
+                                    RELEASES.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rc
+    }
+    let base = unsafe { &*exact_library_careless_kotlin() };
+    let wrapped = Box::leak(Box::new(abi::Library {
+        turn: spy_turn,
+        ..*base
+    }));
+    KEEPS.store(0, Ordering::Relaxed);
+    RELEASES.store(0, Ordering::Relaxed);
+
+    let session = Session::new(unsafe { Library::new(wrapped) }.unwrap());
     let table = Table::new(&[1; 100_000]);
     let (_, sum) = session.ask_with("keep twice", vec![], vec![table]);
-    session.replies.give(session.sent().0, ok(200, ""));
+    let (token, _) = session.sent();
+    // `k1` closed before sending HTTP GET, while `k2` is still live: must not have released yet.
+    assert_eq!(KEEPS.load(Ordering::Relaxed), 1, "coalesced into one KEEP");
+    assert_eq!(
+        RELEASES.load(Ordering::Relaxed),
+        0,
+        "must not emit RELEASE while second Kept is live"
+    );
+    session.replies.give(token, ok(200, ""));
     assert_eq!(value(&sum), Ok(Value::Number(100_000.0)));
+    assert_eq!(
+        RELEASES.load(Ordering::Relaxed),
+        1,
+        "must emit exactly one RELEASE when final Kept closes"
+    );
     // A library that released a table too often would have ended and restarted.
     let sent = session.ask("send", vec![]);
     for _ in 0..3 {
