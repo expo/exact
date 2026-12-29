@@ -119,8 +119,9 @@ pub struct Embedded<'a> {
 /// thread that uses GTK.
 #[cfg(feature = "providers")]
 pub fn present_providers(embedded: Embedded) -> Result<(), String> {
-    if embedded.size.is_some_and(|(w, h)| w < 1 || h < 1) {
-        return Err("Use a window size of at least 1 by 1.".into());
+    let size = embedded.size;
+    if size.is_some_and(|(w, h)| worker::dimensions(w, h).is_err()) {
+        return Err("Use a window size of at least 1 by 1 and at most 16 megapixels.".into());
     }
     let (app, plan) = api::providers::decode(embedded.bundle, embedded.identity)?;
     let linked = Linked {
@@ -131,7 +132,7 @@ pub fn present_providers(embedded: Embedded) -> Result<(), String> {
     let launch = Launch {
         entry: embedded.entry,
         folder: Some(embedded.folder),
-        size: embedded.size,
+        size,
         ..Default::default()
     };
     show_providers(app, plan, linked, launch)
@@ -249,10 +250,14 @@ pub(super) fn show_providers(
             calls.run_script(&plan, module.clone())?;
         }
     }
-    // All text of the process sees the fonts, so they enter it after the last refusal.
-    let fonts = || match folder {
-        Some(folder) => fonts::register(&plan, folder),
-        None => fonts::load(&plan),
+    // All text of the process sees the fonts, so they enter it after the last refusal. GTK
+    // refuses without a display.
+    let fonts = || {
+        gtk4::init().map_err(|e| e.to_string())?;
+        match folder {
+            Some(folder) => fonts::register(&plan, folder),
+            None => fonts::load(&plan),
+        }
     };
     #[cfg(feature = "origin")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
@@ -290,6 +295,13 @@ pub(super) fn show_providers(
                 )
             });
         }
+    }
+    #[cfg(not(feature = "origin"))]
+    if matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some()) {
+        return Err(
+            "Linux module presenter lacks the app's collection. Link it with the `origin` feature."
+                .into(),
+        );
     }
     use api::providers::Transport;
     let transport = api::providers::transport(&app, &plan);

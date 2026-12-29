@@ -86,7 +86,7 @@ Pin all of them to the same revision and copy its `rust-toolchain.toml`. The bui
 - `reads` if it has `GET` sources or images from the web. Use `sends` instead if a source has another method.
 - `commands` if it uses the window's commands, such as `aria-keyshortcuts`.
 
-Give `exact-linux-api` the same `commands`, `context-menus`, `tray`, `reader` and `surfaces` as `exact-linux`. Without them the build can refuse to pack an app that uses them.
+Give `exact-linux-api` the same `commands`, `context-menus`, `tray` and `surfaces` as `exact-linux`. Without them the build can refuse to pack an app that uses them. To pack a JPEG of more than 4 megapixels, give it `local-photos`, and give `exact-linux` one of `reads`, `sends` and `commands`. An app that opens this way has no `iframe`.
 
 ```rust
 // build.rs
@@ -136,7 +136,7 @@ fn main() -> Result<(), String> {
 ```
 
 - **`folder`** holds the app's font files under the paths that the app declares. With `font "Square" = "assets/Square.ttf"`, the file is `/usr/share/notes/assets/Square.ttf`. Pictures are in the package.
-- **`size`** is the first width and height of the window in logical pixels. `None` gives 540 by 480. GTK keeps the window within the screen and at least as wide as its title bar.
+- **`size`** is the first width and height of the window in logical pixels. `None` gives 540 by 480, and the largest is 16 megapixels. GTK keeps the window within the screen and at least as wide as its title bar.
 - **`packages`** and **`factories`** hold the providers and the views of the app's native modules, in the order of the release.
 - **`entry`** is the route to open first, such as `LaunchUrl::at("/notes/2")`. `LaunchUrl::default()` opens the start page.
 

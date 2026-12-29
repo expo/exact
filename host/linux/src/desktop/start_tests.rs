@@ -22,6 +22,13 @@ component App:
 
 /// The application in `root`, as the build of a program that embeds it packs it.
 fn pack(root: &Path, source: &str) -> (Vec<u8>, Release) {
+    write(root, source);
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let linked = api::providers::Linked::default();
+    describe(root, &plan, linked)
+}
+
+fn write(root: &Path, source: &str) {
     let manifest =
         r#"{"app":{"id":"org.example.note","name":"Note"},"grants":["clipboard.write"]}"#;
     let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
@@ -29,10 +36,16 @@ fn pack(root: &Path, source: &str) -> (Vec<u8>, Release) {
     std::fs::write(root.join("assets/Square.ttf"), font).unwrap();
     std::fs::write(root.join("app.json"), manifest).unwrap();
     std::fs::write(root.join("app.contract"), source).unwrap();
-    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let (release, _) = linux_providers(root, &plan, b"", |_| None).unwrap();
-    let app = api::providers::describe(root, &plan, false, [7; 32]).unwrap();
-    (api::encode(&app, &plan).unwrap(), release)
+}
+
+fn describe(
+    root: &Path,
+    plan: &exact_plan::Plan,
+    linked: api::providers::Linked,
+) -> (Vec<u8>, Release) {
+    let (release, _) = linux_providers(root, plan, b"", |_| None).unwrap();
+    let app = linked.describe(root, plan, false).unwrap();
+    (api::encode(&app, plan).unwrap(), release)
 }
 
 fn embedded<'a>(bundle: &'a [u8], release: &'a [u8], folder: &'a Path) -> Embedded<'a> {
@@ -83,10 +96,12 @@ fn seeded_an_embedded_app_passes_the_checks_of_a_packaged_one() {
             "Use a path and query declared by this application."
         );
     }
-    assert_eq!(
-        refused(&good, &|app| app.size = Some((700, 0))),
-        "Use a window size of at least 1 by 1."
-    );
+    for size in [(700, 0), (5000, 5000)] {
+        assert_eq!(
+            refused(&good, &|app| app.size = Some(size)),
+            "Use a window size of at least 1 by 1 and at most 16 megapixels."
+        );
+    }
 }
 
 #[cfg(not(feature = "sends"))]
@@ -111,6 +126,83 @@ component App:
     assert_eq!(
         present_providers(embedded(&bundle, &release, root.path())).unwrap_err(),
         "Linux module presenter lacks the required HTTP transport"
+    );
+    assert_eq!(fonts::width("Square"), plain);
+}
+
+#[cfg(not(feature = "origin"))]
+#[test]
+fn seeded_a_program_without_collections_refuses_an_app_that_has_one() {
+    let root = tempfile::tempdir().unwrap();
+    let notes = r#"font "Square" = "assets/Square.ttf"
+type Note = { id: string, title: string }
+collection notes: Note key id origin
+component App:
+  action copy:
+    copyText("Two teas")
+  view:
+    column:
+      button "Copy" press=copy
+      list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#;
+    write(root.path(), notes);
+    let file = root.path().join("app.contract");
+    let linked = api::providers::Linked {
+        collection: Some(
+            contract::compile_path_collection_mapped(&file)
+                .unwrap()
+                .envelope,
+        ),
+        ..Default::default()
+    };
+    let plan = linked.envelope().unwrap().unwrap().into_plan();
+    let (bundle, release) = describe(root.path(), &plan, linked);
+    let release = serde_json::to_vec(&release).unwrap();
+    let plain = fonts::width("Square");
+    assert_eq!(
+        present_providers(embedded(&bundle, &release, root.path())).unwrap_err(),
+        "Linux module presenter lacks the app's collection. Link it with the `origin` feature."
+    );
+    assert_eq!(fonts::width("Square"), plain);
+}
+
+/// Runs the test `name` in a process of its own, unless this is that process. Fonts and GTK's
+/// thread belong to a process.
+fn alone(name: &str, prepare: impl FnOnce(&mut std::process::Command)) -> bool {
+    if std::env::var_os("EXACT_TEST_EMBEDDED").is_some() {
+        return true;
+    }
+    let data = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .arg(format!("desktop::start::tests::seeded_{name}"))
+        .args(["--exact", "--include-ignored", "--nocapture"])
+        .env("EXACT_TEST_EMBEDDED", "1")
+        .env("XDG_DATA_HOME", data.path());
+    prepare(&mut child);
+    let status = child.status().unwrap();
+    assert!(status.success(), "{status}");
+    false
+}
+
+#[test]
+fn seeded_an_app_without_a_display_leaves_the_fonts_of_the_program() {
+    let name = "an_app_without_a_display_leaves_the_fonts_of_the_program";
+    if !alone(name, |child| {
+        child.env("GDK_BACKEND", "x11").env_remove("DISPLAY");
+    }) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (bundle, release) = pack(root.path(), NOTE);
+    let release = serde_json::to_vec(&release).unwrap();
+    let plain = fonts::width("Square");
+    assert_eq!(
+        present_providers(embedded(&bundle, &release, root.path())).unwrap_err(),
+        "Failed to initialize GTK"
     );
     assert_eq!(fonts::width("Square"), plain);
 }
@@ -157,18 +249,9 @@ fn service() -> String {
 #[test]
 #[ignore = "requires a GTK display with xdotool"]
 fn seeded_a_program_opens_an_embedded_app_at_a_route_beside_its_service() {
-    // Fonts and GTK's thread belong to a process, and this program has an argument of its own.
-    if std::env::var_os("EXACT_TEST_EMBEDDED").is_none() {
-        let name = "a_program_opens_an_embedded_app_at_a_route_beside_its_service";
-        let data = tempfile::tempdir().unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg(format!("desktop::start::tests::seeded_{name}"))
-            .args(["--exact", "--ignored", "--nocapture"])
-            .env("EXACT_TEST_EMBEDDED", "1")
-            .env("XDG_DATA_HOME", data.path())
-            .status()
-            .unwrap();
-        assert!(status.success(), "{status}");
+    // The child has an argument of its own, which the app must not read.
+    let name = "a_program_opens_an_embedded_app_at_a_route_beside_its_service";
+    if !alone(name, |_| ()) {
         return;
     }
     let root = tempfile::tempdir().unwrap();
