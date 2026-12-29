@@ -205,15 +205,15 @@ pub(super) fn lower_ops(
             let length =
                 crate::derive::length_input(plan, &ops[at..], callbacks.last().map(|c| c.0));
             Ok(match i.op {
-                Opcode::Str => scope
-                    .authored_data
-                    .string(plan, id, ops, at)
-                    .map(|mut value| {
+                Opcode::Str => {
+                    let text = plan.str(exact_plan::StrId(id));
+                    known(Value::str(text)).map(|mut value| {
                         if let Some(test) = scope.credential_alternatives {
-                            value.credential.literal = test(plan.str(exact_plan::StrId(id)));
+                            value.credential.literal = test(text);
                         }
                         value
-                    }),
+                    })
+                }
                 Opcode::Number => known(Value::Number(i.number)),
                 Opcode::Bool => known(Value::Bool(id != 0)),
                 Opcode::Unit => Some(entry("undefined".into(), true)),
@@ -1086,11 +1086,9 @@ pub(super) fn lower_ops(
                     }
                     None
                 }
-                Opcode::NativeProps if scope.authored_data.group(ops, at) => Some(
-                    scope
-                        .authored_data
-                        .lower_group(plan, &mut stack, id, i.pc)?,
-                ),
+                Opcode::NativeProps if scope.authored_data.group(ops, at) => {
+                    Some(scope.authored_data.lower_group(plan, &mut stack, id)?)
+                }
                 Opcode::NativeProps if errors.is_some() => {
                     stack.truncate(
                         stack

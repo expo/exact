@@ -1,4 +1,4 @@
-use super::{collect, entry, known, lower_checked, quote, Checked, Entry, Helper};
+use super::{collect, entry, known, quote, Checked, Entry, Helper};
 use crate::events::Template;
 use crate::projection::props::{html_attribute, part_rule};
 use crate::{active, plan::Plan};
@@ -339,7 +339,6 @@ pub(super) enum Scope {
     #[default]
     Off,
     Live,
-    Layout,
     NativeView,
 }
 
@@ -352,24 +351,8 @@ impl Scope {
         !matches!(self, Self::Off)
     }
 
-    pub(super) fn string(
-        &self,
-        plan: &Plan,
-        id: u32,
-        ops: &[Instruction],
-        at: usize,
-    ) -> Option<Entry> {
-        let mut entry = known(Value::str(plan.str(exact_plan::StrId(id))))?;
-        if matches!(self, Self::Layout) {
-            entry.data_key = ops.get(at + 1).map(|next| (ops[at].pc, next.pc));
-        }
-        Some(entry)
-    }
-
     pub(super) fn group(&self, ops: &[Instruction], at: usize) -> bool {
-        matches!(self, Self::Live | Self::Layout | Self::NativeView)
-            && at + 2 == ops.len()
-            && ops[at + 1].op == Opcode::Return
+        self.enabled() && at + 2 == ops.len() && ops[at + 1].op == Opcode::Return
     }
 
     pub(super) fn lower_group(
@@ -377,7 +360,6 @@ impl Scope {
         plan: &Plan,
         stack: &mut Vec<Entry>,
         count: u32,
-        end: usize,
     ) -> Checked<Entry> {
         let start = stack
             .len()
@@ -385,54 +367,75 @@ impl Scope {
             .ok_or("dataset word and value arguments")?;
         let pairs = stack.split_off(start);
         if matches!(self, Self::NativeView) {
-            return lower_native(plan, pairs);
+            lower_native(plan, pairs)
+        } else {
+            lower(plan, pairs)
         }
-        if !matches!(self, Self::Layout) {
-            return lower(plan, pairs);
-        }
-        // Use the bytecode keys left on the expression stack. A string inside
-        // a value can have the same spelling as a key.
-        let mut words = Vec::with_capacity(count as usize);
-        let mut end = end;
-        for pair in pairs.chunks_exact(2).rev() {
-            let key = &pair[0];
-            let (pc, start) = key.data_key.ok_or("dataset needs a literal bytecode key")?;
-            if start >= end {
-                return Err("dataset needs a complete value for every key".into());
-            }
-            words.push(Word {
-                name: word(key)?,
-                range: start..end,
-            });
-            end = pc;
-        }
-        words.reverse();
-        Ok(Entry {
-            data_words: words,
-            ..Entry::default()
-        })
     }
 }
 
-#[derive(Clone)]
-pub(super) struct Word {
+struct Word {
     name: String,
     range: Range<usize>,
 }
 
-fn layout_words(plan: &Plan, code: Code, mut scope: super::Scope) -> Checked<Vec<Word>> {
-    // Find the keys on the expression stack, before any JavaScript is emitted.
-    let draft = Plan::new(plan);
-    scope.authored_data = Scope::Layout;
-    Ok(lower_checked(
-        &draft,
-        code,
-        &scope,
-        Some(&mut Vec::new()),
-        &mut false,
-        None,
-    )?
-    .data_words)
+// Each key is a literal on the stack below its value. Follow branches
+// and skip callbacks so a string inside a value cannot become a key.
+fn layout_words(plan: &Plan, code: Code) -> Checked<Vec<Word>> {
+    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
+    let [.., group, last] = ops.as_slice() else {
+        return Err("dataset needs a group".into());
+    };
+    if group.op != Opcode::NativeProps || last.op != Opcode::Return {
+        return Err("dataset needs a group".into());
+    }
+    let mut pairs = None;
+    let join = |stack: &mut Vec<Option<usize>>, incoming: Vec<_>| {
+        (stack.len() == incoming.len()).then_some(())?;
+        for (pc, other) in stack.iter_mut().zip(incoming) {
+            if *pc != other {
+                *pc = None;
+            }
+        }
+        Some(())
+    };
+    let complete = exact_plan_analysis::arguments::forward(
+        ops.iter().copied().map(Some),
+        join,
+        |stack, op| {
+            let (count, pushes) = plan.stack_effect(op)?;
+            if op.pc == group.pc {
+                (stack.len() == count).then_some(())?;
+                pairs = Some(std::mem::take(stack));
+            } else {
+                stack.truncate(stack.len().checked_sub(count)?);
+                if pushes {
+                    stack.push((op.op == Opcode::Str).then_some(op.pc));
+                }
+            }
+            Some(())
+        },
+    );
+    let pairs = pairs
+        .filter(|_| complete == Some(true))
+        .ok_or("dataset word and value arguments")?;
+    let mut end = group.pc;
+    let mut words = Vec::with_capacity(pairs.len() / 2);
+    for pair in pairs.chunks_exact(2).rev() {
+        let pc = pair[0].ok_or("dataset needs a literal bytecode key")?;
+        let at = ops.partition_point(|op| op.pc < pc);
+        let start = ops[at + 1].pc;
+        if start >= end {
+            return Err("dataset needs a complete value for every key".into());
+        }
+        words.push(Word {
+            name: field_name(plan.str(exact_plan::StrId(ops[at].args[0] as u32)))?,
+            range: start..end,
+        });
+        end = pc;
+    }
+    words.reverse();
+    Ok(words)
 }
 
 pub(crate) fn block_handles(plan: &Plan, site: usize) -> Checked<bool> {
@@ -448,7 +451,7 @@ pub(crate) fn block_handles(plan: &Plan, site: usize) -> Checked<bool> {
     }) {
         return Ok(false);
     }
-    Ok(layout_words(plan, code, Default::default())?
+    Ok(layout_words(plan, code)?
         .iter()
         .any(|word| word.name.strip_prefix("data-") == Some(key)))
 }
@@ -474,7 +477,7 @@ pub(crate) fn surface_parts<'a>(
         return Ok(Vec::new());
     }
     let mut parts = Vec::new();
-    for Word { name, range } in layout_words(plan, code, Default::default())? {
+    for Word { name, range } in layout_words(plan, code)? {
         if let Some(prop) = name.strip_prefix("data-").and_then(property) {
             let mut ops = exact_plan::bytecode::instructions(&bytes[range]);
             let text = ops
@@ -489,11 +492,11 @@ pub(crate) fn surface_parts<'a>(
     Ok(parts)
 }
 
-pub(crate) fn snapshot_words(plan: &Plan, code: Code, scope: super::Scope) -> Checked<Vec<String>> {
+pub(crate) fn snapshot_words(plan: &Plan, code: Code) -> Checked<Vec<String>> {
     if !dataset_reads_runtime(plan, code) {
         return Ok(Vec::new());
     }
-    let words = layout_words(plan, code, scope)?;
+    let words = layout_words(plan, code)?;
     Ok(words
         .into_iter()
         .filter_map(|Word { name, range }| {
