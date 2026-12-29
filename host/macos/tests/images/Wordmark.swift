@@ -72,6 +72,20 @@ extension ExactMacAppDelegate {
     else { fatalError("actions overflowed before the wordmark") }
     button.performClick(nil)
     until("detail") { mark() == nil && window.titleVisibility == .visible }
+    func checkDetailTitle() {
+      guard let scene = host.snapshot, window.title == "Mark",
+        snapshotDocumentTitle(host, scene).isEmpty
+      else { fatalError("wordmark retained a title on Detail") }
+    }
+    checkDetailTitle()
+    guard let rename = toolbar.items.first(where: { $0.label == "Rename" })?.view as? NSButton
+    else { fatalError("missing Rename") }
+    rename.performClick(nil)
+    until("renamed detail") {
+      guard let scene = host.snapshot else { return false }
+      return scene.all.contains { scene.sideText($0, .chrome) == "Edited" }
+    }
+    checkDetailTitle()
     guard host.performNavigationBack() else { fatalError("Back failed") }
     window.setContentSize(NSSize(width: 960, height: 600))
     until("Back") { mark()?.image != nil && mark()?.window === window }

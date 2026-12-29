@@ -810,8 +810,10 @@ the list has none. A tab list in the body of the page stays in the page.
 An inline wordmark (LLP 1172.007 E7) takes the same centered position when there
 are no segments. The document title from `head` names the window for accessibility
 and the Window menu. Fall back to the heading when the document has no title.
-Hide the text only while the template image replaces it. Only the window's
-`hiddenTitle` setting reserves space for the window buttons.
+A loaded template hides the text. When the image leaves, restore the window's
+title visibility and clear the heading fallback. A window with `hiddenTitle`
+keeps its title hidden even if decoding fails. Only that setting reserves
+space for the window buttons.
 Give the image low visibility priority so the actions keep their space. Check
 sidebar changes, a narrow window and Back with `images::toolbar_wordmark`.
 

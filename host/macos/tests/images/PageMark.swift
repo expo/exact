@@ -27,7 +27,7 @@ extension ExactMacAppDelegate {
     guard let toolbar = window.toolbar, toolbar.allowsUserCustomization else {
       fatalError("no page toolbar")
     }
-    for step in 0...3 {
+    for step in 0...11 {
       if step > 0 {
         guard let button = toolbar.items.first(where: { $0.label == "Next" }),
           let action = button.action,
@@ -39,14 +39,21 @@ extension ExactMacAppDelegate {
             && !macWindowImages(host).loader.hasPendingLoads
         }
       }
-      guard window.title == "Collection", window.accessibilityTitle() == "Collection",
-        mark()?.image?.size.width == (step == 1 ? 48 : 96)
+      if step == 3 {
+        guard window.titleVisibility == .visible else { fatalError("preview reinstalled toolbar") }
+        window.titleVisibility = .hidden
+      }
+      let hidden = [5, 7, 9, 11].contains(step)
+      let item = toolbar.items.first { $0.view is NSImageView }
+      guard window.titleVisibility == .hidden,
+        item?.label == (hidden ? nil : step >= 4 ? "Books" : "Library"),
+        window.title == "Collection", window.accessibilityTitle() == "Collection",
+        mark()?.image?.size.width == (hidden ? nil : step == 1 ? 48 : 96)
       else {
         fatalError("step \(step), title \(window.title), width \(mark()?.image?.size.width ?? 0)")
       }
       // A toolbar installation would hide the title again when only the preview changes.
       if step == 2 { window.titleVisibility = .visible }
     }
-    guard window.titleVisibility == .visible else { fatalError("preview reinstalled toolbar") }
   }
 }

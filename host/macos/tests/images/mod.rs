@@ -412,6 +412,9 @@ fn toolbar_wordmark() {
   tab other "/other"
 component App:
   state broken = false
+  state renamed = false
+  action rename:
+    renamed = true
   action swap:
     broken = !broken
   action pick(name: string):
@@ -433,7 +436,8 @@ component App:
                   button "Add" press=open
               else:
                 header:
-                  h2 "Detail"
+                  h2 (renamed ? "Edited" : "Detail")
+                  button "Rename" press=rename
       row role="tablist" toolbarPlacement="sidebar-adaptable":
         button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
           image "symbol:book"
@@ -457,6 +461,7 @@ fn toolbar_wordmark_page() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::create_dir(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/broken.png"), b"invalid").unwrap();
     for name in ["tiles", "sign"] {
         let path = format!("assets/{name}.png");
         fs::copy(
@@ -484,9 +489,9 @@ component App:
         column navigationKey=`${e.id}` navigationBar="auto":
           head title="Collection"
           header:
-            row:
-              image (step == 1 ? "assets/sign.png" : "assets/tiles.png") alt=""
-              h2 "Library"
+            row display=(step == 5 ? "none" : "flex"):
+              image (step == 11 ? "assets/broken.png" : step == 1 ? "assets/sign.png" : "assets/tiles.png") alt="" display=(step == 7 ? "none" : "flex")
+              h2 (step >= 4 ? "Books" : "Library") display=(step == 9 ? "none" : "flex")
           image (step == 3 ? "assets/sign.png" : "assets/tiles.png") alt="Preview"
           text `Step ${step}`
 "#,

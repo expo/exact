@@ -9,8 +9,10 @@ class MacToolbarState: NSObject {
   ) -> Bool {
     guard let page,
       renamedOrMoved || !revision.images.isEmpty || !revision.headings.isEmpty
+        || !revision.roles.isEmpty
         || revision.removals.contains(where: {
           $0.table == SceneTable.imagesource.rawValue || $0.table == SceneTable.heading.rawValue
+            || $0.table == SceneTable.authored.rawValue
         })
     else { return false }
     return macWordmarkSource(scene, page) != wordmark?.source
@@ -37,6 +39,7 @@ private final class MacWordmark {
   for group in scene.children(row.header) where !scene.displayNone(group) {
     let pair = scene.children(group)
     guard pair.count == 2, !pair.contains(where: scene.displayNone),
+      scene.node(pair[0])?.kind == SceneKind.image.rawValue,
       scene.row(pair[1], .heading) as ExactSceneHeading? != nil,
       scene.row(pair[0], .label) as ExactSceneLabel? != nil, scene.name(pair[0]).isEmpty
     else { continue }
@@ -63,7 +66,8 @@ private final class MacWordmark {
     if let old {
       owner.wordmark = nil
       window.titleVisibility = old.visibility
-      owner.wordmarkTitle = window.title == owner.wordmarkTitle ? old.previousTitle : ""
+      if window.title == owner.wordmarkTitle { window.title = old.previousTitle }
+      owner.wordmarkTitle = ""
     }
     return tabs
   }
