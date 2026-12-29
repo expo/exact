@@ -1372,3 +1372,24 @@ fn android_inspection_lists_what_the_apk_records() {
 #[cfg(target_os = "macos")]
 #[path = "module/swift.rs"]
 mod swift;
+
+#[test]
+fn swift_module_test_refuses_receipts_and_lists_its_host_refusal() {
+    let app = tempfile::tempdir().unwrap();
+    let args = ["module", "test", "words", "--receipt", "out.json"].map(String::from);
+    let out = exact_cli::run(&args, app.path());
+    let finding = &out.findings[0];
+    assert_eq!(finding.id, "cli.argument-malformed");
+    assert!(finding.message.contains("--receipt"), "{finding:?}");
+    assert!(finding.message.contains("module inspect"));
+    assert!(!finding.fixes.is_empty());
+    let ops = exact_cli::run(&["ops".into(), "module".into()], app.path());
+    let refusals = ops.result["operations"][0]["refusals"].as_array().unwrap();
+    if !cfg!(target_os = "macos") {
+        let unsupported = exact_cli::run(&args[..3], app.path());
+        let finding = &unsupported.findings[0];
+        assert_eq!(finding.id, "cli.host-unsupported");
+        assert!(!finding.fixes.is_empty());
+    }
+    assert!(refusals.iter().any(|id| id == "cli.host-unsupported"));
+}

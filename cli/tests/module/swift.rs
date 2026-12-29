@@ -1,6 +1,6 @@
 //! The app's Swift providers run without a window or an app host.
 use exact_op::Verdict;
-use std::fs;
+use std::{fs, process::Command};
 
 #[test]
 #[ignore = "compiles and runs a Swift Testing target with Xcode"]
@@ -29,14 +29,22 @@ component App:
         "modules/words/apple/SDK/Lexicon/Package.swift",
         r##"// swift-tools-version: 6.0
 import PackageDescription
-let package = Package(name: "Lexicon", products: [.library(name: "Lexicon", targets: ["Lexicon"])],
-                      targets: [.target(name: "Lexicon")])
+import CompilerPluginSupport
+let package = Package(name: "Lexicon", platforms: [.macOS(.v14)],
+  products: [.library(name: "Lexicon", targets: ["Lexicon"])],
+  targets: [.macro(name: "WordMacro"), .target(name: "Lexicon", dependencies: ["WordMacro"])])
 "##,
     );
     write(
         "modules/words/apple/SDK/Lexicon/Sources/Lexicon/Store.swift",
         r##"public enum LookupError: Error { case missing }
+@freestanding(expression)
+public macro word() -> Int = #externalMacro(module: "WordMacro", type: "Word")
 "##,
+    );
+    write(
+        "modules/words/apple/SDK/Lexicon/Sources/WordMacro/main.swift",
+        include_str!("../../../apple/tool/tests/native_views/WordMacro.swift"),
     );
     write(
         "modules/words/apple/Words.swift",
@@ -67,7 +75,7 @@ module:
   async insert(id: string) -> boolean
 "##,
     );
-    let tests = "modules/words/tests/Words.swift";
+    let tests = "modules/words/tests/ExactModuleTest.swift";
     let guide = include_str!("../../../modules/AUTHORING.md");
     let section = guide.split_once("## Test a Swift provider").unwrap().1;
     let source = section
@@ -78,6 +86,46 @@ module:
         .unwrap()
         .0;
     write(tests, source);
+    let framework = "modules/words/macos/Frameworks/macosx/WordsKit.framework";
+    write(
+        &format!("{framework}/Info.plist"),
+        r#"{"CFBundleExecutable":"WordsKit","CFBundlePackageType":"FMWK","CFBundleIdentifier":"org.example.WordsKit"}"#,
+    );
+    write(
+        &format!("{framework}/Headers/Word.h"),
+        "int wordValue(void);",
+    );
+    write(
+        &format!("{framework}/Modules/module.modulemap"),
+        r#"framework module WordsKit { header "Word.h" export * }"#,
+    );
+    write("word.c", "int wordValue(void) { return 42; }");
+    assert!(Command::new("xcrun")
+        .current_dir(app.path())
+        .args([
+            "clang",
+            "-dynamiclib",
+            "-mmacosx-version-min=14.0",
+            "word.c",
+            "-install_name",
+            "@rpath/WordsKit.framework/WordsKit",
+            "-o"
+        ])
+        .arg(format!("{framework}/WordsKit"))
+        .status()
+        .unwrap()
+        .success());
+    write(
+        "modules/words/tests/Dependencies.swift",
+        r##"import Lexicon
+import Testing
+import WordsKit
+
+@Test func dependencies() {
+  #expect(wordValue() == #word())
+}
+"##,
+    );
     let run = || {
         exact_cli::run(
             &["module".into(), "test".into(), "words".into()],
@@ -86,7 +134,7 @@ module:
     };
     let passed = run();
     assert_eq!(passed.verdict, Verdict::Pass, "{:?}", passed.findings);
-    assert_eq!(passed.result["tests"], 2);
+    assert_eq!(passed.result["tests"], 3);
     for test in ["nullableReading", "emptyStore"] {
         assert!(passed.text.contains(test), "{}", passed.text);
     }

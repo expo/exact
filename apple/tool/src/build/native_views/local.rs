@@ -497,8 +497,15 @@ impl Build<'_> {
 #[derive(Clone, Copy)]
 enum Composition<'a> {
     Embedded,
-    Development,
+    Tests,
+    Development(&'a str),
     Installed(&'a Path),
+}
+
+impl Composition<'_> {
+    fn separate(self) -> bool {
+        matches!(self, Self::Development(_) | Self::Installed(_))
+    }
 }
 
 impl Packages {
@@ -888,26 +895,6 @@ impl Packages {
         Ok(())
     }
 
-    /// A test can import only a Swift provider the app would link.
-    pub fn swift_adapter(&self, package: &str) -> Result<&str, String> {
-        let provider = self
-            .providers
-            .iter()
-            .find(|p| p.package == package)
-            .ok_or_else(|| format!("{package} is not selected. Use it in the Mac app first."))?;
-        if provider.library.is_some()
-            || !self
-                .operations
-                .iter()
-                .any(|op| op.module == provider.module)
-        {
-            return Err(format!(
-                "Choose a Swift module with calls. {package} has no Swift call adapter."
-            ));
-        }
-        Ok(&provider.module)
-    }
-
     pub fn selected(&self) -> bool {
         !self.providers.is_empty() || !self.legacy.is_empty()
     }
@@ -1092,7 +1079,7 @@ impl Packages {
             return Ok((args, search));
         }
         let mut search = Vec::new();
-        let separate = !matches!(mode, Composition::Embedded);
+        let separate = mode.separate();
         let product = if let Composition::Installed(sdk) = mode {
             search.extend(["-I".into(), sdk.display().to_string()]);
             Product::InstalledProvider
@@ -1138,7 +1125,10 @@ impl Packages {
                 .flatten()
                 .cloned(),
         );
-        // The provider and its editor need the Mac executables only during compilation.
+        // The test target can expand the provider's macros. App links never need the tools.
+        if matches!(mode, Composition::Tests) {
+            args.extend_from_slice(&plugins);
+        }
         let plugin_inputs = if flags.iter().any(|arg| arg == "-cache-compile-job") {
             super::reuse::plugin_inputs(&plugins)?
         } else {
@@ -1152,7 +1142,7 @@ impl Packages {
             ctx.compile(&provider.module, files, &search, product, &options)
                 .map_err(|error| readable(at_class(error, provider)))
         };
-        let parallel = matches!(mode, Composition::Development)
+        let parallel = matches!(mode, Composition::Development(_))
             && ctx.sdk_name == "macosx"
             && self.independent_providers();
         let batch = if parallel { 6 } else { 1 };
@@ -1189,7 +1179,7 @@ impl Packages {
 
     fn emit_registration(&self, registry: &mut String, mode: Composition<'_>) {
         let installed = matches!(mode, Composition::Installed(_));
-        let separate = !matches!(mode, Composition::Embedded);
+        let separate = mode.separate();
         if self.calls || installed {
             super::calls::registry(
                 &self.operations,
@@ -1294,8 +1284,24 @@ impl Packages {
         development_help: Option<&str>,
         mac_release: bool,
     ) -> Result<Vec<String>, String> {
-        let development = development_help.filter(|_| self.can_reuse_host());
-        let separate = development.is_some();
+        let mode = development_help
+            .filter(|_| self.can_reuse_host())
+            .map_or(Composition::Embedded, Composition::Development);
+        self.build_swift(ctx, sources, mode, mac_release)
+    }
+
+    pub fn attach_tests(&self, ctx: &Build<'_>) -> Result<Vec<String>, String> {
+        self.build_swift(ctx, &mut Vec::new(), Composition::Tests, false)
+    }
+
+    fn build_swift(
+        &self,
+        ctx: &Build<'_>,
+        sources: &mut Vec<PathBuf>,
+        mode: Composition<'_>,
+        mac_release: bool,
+    ) -> Result<Vec<String>, String> {
+        let separate = mode.separate();
         let mut registry = String::new();
         if let Some(swift) =
             self.route_source(ctx.sdk_name == "macosx", separate.then_some(&mut registry))
@@ -1316,18 +1322,16 @@ impl Packages {
         let mut args = Vec::new();
         // Embedded release SDK modules link statically into one executable; app-owned
         // provider archives keep reflection metadata so Mirror sees their stored fields.
-        let (mode, mut flags, sdk_product, mut sdk_flags) = match development {
-            Some(help) => {
+        let (mut flags, sdk_product, mut sdk_flags) = match mode {
+            Composition::Development(help) => {
                 let flags = development_flags(ctx.sdk_name, ctx.cache, help);
-                (
-                    Composition::Development,
-                    flags.clone(),
-                    Product::PublicAPI,
-                    flags,
-                )
+                (flags.clone(), Product::PublicAPI, flags)
             }
-            None => (
-                Composition::Embedded,
+            Composition::Tests => {
+                let flags = development_flags(ctx.sdk_name, ctx.cache, "");
+                (flags.clone(), Product::Archive, flags)
+            }
+            _ => (
                 strings(&["-Osize", "-Xfrontend", "-mergeable-traps"]),
                 Product::Archive,
                 strings(&[
@@ -1430,6 +1434,9 @@ impl Packages {
             if !ctx.has_exact_modules {
                 args.push("-lExactModules".into());
             }
+        }
+        if matches!(mode, Composition::Tests) {
+            return Ok(args);
         }
         self.add_host_sources(ctx.sdk_name, sources);
         sources.extend(self.legacy.iter().cloned());

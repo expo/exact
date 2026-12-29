@@ -20,12 +20,29 @@ pub fn run(request: &Request) -> Outcome {
     } else {
         format!("local/{name}")
     };
-    if request.target.as_deref() == Some("test") && request.string("receipt").is_none() {
+    if request.target.as_deref() == Some("test") {
+        if request.string("receipt").is_some() {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CLI_ARGUMENT_MALFORMED,
+                "Only exact module inspect accepts --receipt.",
+            )
+            .lost("No tests ran.")
+            .fix(super::help::step(
+                "module",
+                "Run module test without --receipt",
+            ))]);
+        }
         if !cfg!(target_os = "macos") {
             return Outcome::refused(vec![Diagnostic::new(
                 ids::CLI_HOST_UNSUPPORTED,
-                "Run exact module test on macOS with Xcode.",
-            )]);
+                "Swift module tests require macOS and Xcode.",
+            )
+            .lost("No tests ran.")
+            .fix(exact_diag::Fix::command(
+                "Run the tests on a Mac with Xcode",
+                exact_diag::Applicability::None,
+                &request.argv,
+            ))]);
         }
         let app = app.canonicalize().unwrap_or(app);
         return swift::test(&app, &package).unwrap_or_else(|reason| {

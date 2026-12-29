@@ -4462,8 +4462,9 @@ the framework when the query or its dependencies change.
 
 On a Mac with Xcode, run `exact module test words` from the app directory.
 Exact builds the modules selected by the Mac app and links their generated
-bindings and Swift packages into a fresh Swift Testing target. The app
-doesn't launch. A module listed in `packages` alone doesn't qualify. Use
+bindings, Swift packages and frameworks into a fresh Swift Testing target.
+Tests can use the same package macros as the provider. The app doesn't
+launch. A module listed in `packages` alone doesn't qualify. Use
 a call from `local/words` in the app or select the module with `link`.
 
 Suppose `insert(id:)` adds a word with no reading to a store owned by the

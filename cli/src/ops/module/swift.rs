@@ -17,16 +17,18 @@ pub(super) fn test(app: &Path, package: &str) -> Result<Outcome, String> {
 
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))
         .map_err(|e| e.to_string())?;
+    let resources = root.join("Resources");
+    fs::create_dir(&resources).map_err(|e| e.to_string())?;
     let ctx = local::Build {
         out: root,
         cache: root,
-        resources: root,
+        resources: &resources,
         sdk: &sdk,
         sdk_name: "macosx",
         triple: &build::swift_target_triple(&minimum),
         has_exact_modules: false,
     };
-    let links = packages.attach(&ctx, &mut Vec::new())?;
+    let links = packages.attach_tests(&ctx)?;
     let mut command = tool_command("xcrun");
     let report = root.join("tests.xml");
     command
@@ -40,7 +42,7 @@ pub(super) fn test(app: &Path, package: &str) -> Result<Outcome, String> {
     let mut args = links.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "-I" | "-Xcc" | "-F" => {
+            "-I" | "-Xcc" | "-F" | "-load-plugin-executable" => {
                 let path = args.next().ok_or("Missing Swift import path")?;
                 command.args(["-Xswiftc", arg, "-Xswiftc", path]);
                 if arg == "-F" {
@@ -48,7 +50,14 @@ pub(super) fn test(app: &Path, package: &str) -> Result<Outcome, String> {
                 }
             }
             "-Xlinker" => {
-                command.args(["-Xlinker", args.next().ok_or("Missing linker argument")?]);
+                let value = args.next().ok_or("Missing linker argument")?;
+                command.arg("-Xlinker");
+                // SwiftPM loads a test bundle from its own build directory.
+                if value == "@executable_path/../Frameworks" {
+                    command.arg(root.join("Frameworks"));
+                } else {
+                    command.arg(value);
+                }
             }
             _ => {
                 command.args(["-Xlinker", arg]);
@@ -101,8 +110,13 @@ let package = Package(name: "Provider", platforms: [.macOS({minimum:?})],
 "#
         ),
     )?;
+    let (mut helper, _) = tempfile::Builder::new()
+        .prefix("ExactModuleTest")
+        .suffix(".swift")
+        .tempfile_in(target)?
+        .keep()?;
     write!(
-        fs::File::create_new(target.join("ExactModuleTest.swift"))?,
+        helper,
         r#"import ExactAppModules
 import struct ExactModules.CallContext
 import Foundation
