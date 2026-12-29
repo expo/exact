@@ -416,6 +416,7 @@ impl Host {
             .vector_data(plan, false, false)
             .map_err(Failure::check)?;
         hooks.vectors = vectors.is_some();
+        let number = hooks.field && selection::number_field(plan);
         let mut bindings = Bindings {
             vectors,
             header: String::new(),
@@ -451,6 +452,7 @@ impl Host {
                 (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
+                (number, "exact_number_field"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
                     "exact_layout_pan",
@@ -614,6 +616,7 @@ impl Host {
                 selected: Some(carrier),
                 submit,
                 next: selection::next_on_pad(plan),
+                number,
                 completion: selection::field_completion(plan),
                 commands: self.command_drain,
                 autofocus: selection::autofocus(plan),

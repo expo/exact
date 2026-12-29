@@ -641,7 +641,7 @@ async function buildPage(argv, game, place) {
     }
   }
   const examples = await stablePage(schemaEnv, run, place.manifest);
-  const pageExample = name => run(['cargo', 'run', ...examples.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet'], examples.env);
+  const pageExample = (name, ...args) => run(['cargo', 'run', ...examples.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet', ...(args.length ? ['--', ...args] : [])], examples.env);
   const schema = seedHeld(await pageExample('schema'), game);
   const commandLine = schema.match(/^export const developmentCommands = (.+);$/m);
   assert(commandLine, 'the schema must print `export const developmentCommands = [...];` (use exact_game_web::schema::print)');
@@ -732,9 +732,10 @@ async function buildPage(argv, game, place) {
   for (const id of ['./host.mjs', './worker.mjs', './wire.mjs']) baseSources[id] = baseSources[id].replace('function encode(value, shape, bytes)', bridge ? 'function encode(value, shape, bytes)' : 'function encode(value, shape)');
   baseSources['./wire.mjs'] = `const BRIDGE = ${bridge};\n${baseSources['./wire.mjs']}`;
   if (seed) { const { ringSeed } = await import('./tests/inject.mjs'); baseSources['./ring/ring.mjs'] = ringSeed(baseSources['./ring/ring.mjs'], seed); }
-  const ring = baseSources['./ring/ring.mjs'];
+  const ring = Buffer.from(wasm).includes('early_depth_test') ? baseSources['./ring/ring.mjs'] : withoutFlag(baseSources['./ring/ring.mjs'], null, 'EARLY');
   baseSources['./ring/ring.mjs'] = (development ? ring : stripRingFixture(ring)).replaceAll('EXACT_GPU_TIMESTAMPS', String(timestamps));
-  const bare = gateSeams(baseSources, { ...game, frameRate, looks: development && game.looks }, gated, !!game.assets, bridge, exports.includes('pipeline_hints'), Buffer.from(wasm).includes('alias shading = f32;'));
+  const half = Buffer.from(wasm).includes('alias shading = f32;') && (!!game.assets || !!game.presentation || (await pageExample('schema', '--shading')).trim() !== 'false'); // The alias can stand in a comment. A producer that waits for content cannot answer.
+  const bare = gateSeams(baseSources, { ...game, frameRate, looks: development && game.looks }, gated, !!game.assets, bridge, exports.includes('pipeline_hints'), half);
   const files = ['fixture.wasm', 'index.html', ...(development && game.looks ? ['looks'] : [])];
   for (const name of (game.files ?? []).map(assetName)) {
     const file = declaredAsset(dist, name);

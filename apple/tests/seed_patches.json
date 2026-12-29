@@ -1654,7 +1654,7 @@
       "replace": "      if !marked { textInputDidChangeSelection(input) }\n      if repeated && !seeded(\"field-repeats-composition-end\") { return }\n    }\n"
     },
     {
-      "file": "FieldSubmit.swift",
+      "file": "../keyboard/FieldAccessory.swift",
       "seeds": [
         "field-keeps-focused-accessory"
       ],
@@ -1663,14 +1663,14 @@
       "replace": "  func updateFieldAccessory(_ field: UITextField, refreshing: Bool) -> Bool {\n    if refreshing && (!field.isFirstResponder || seeded(\"field-keeps-focused-accessory\")) {\n      return false\n"
     },
     {
-      "file": "FieldSubmit.swift",
+      "file": "../keyboard/FieldAccessory.swift",
       "seeds": [
         "field-accessory-on-text",
         "field-accessory-without-submit"
       ],
       "infrastructure": false,
-      "find": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      field.textContentType != .oneTimeCode, pad, submits\n    else {\n",
-      "replace": "    guard field.traitCollection.userInterfaceIdiom == .phone, field.inputView == nil,\n      field.textContentType != .oneTimeCode, pad || seeded(\"field-accessory-on-text\"), submits || seeded(\"field-accessory-without-submit\")\n    else {\n"
+      "find": "    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && pad && submits\n",
+      "replace": "    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && (pad || seeded(\"field-accessory-on-text\")) && (submits || seeded(\"field-accessory-without-submit\"))\n"
     },
     {
       "file": "FieldSubmit.swift",

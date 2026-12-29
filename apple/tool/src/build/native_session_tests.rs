@@ -70,6 +70,21 @@ fn refusals(host: Host, plan: &exact_plan::Plan) -> Vec<(String, String)> {
 }
 
 #[test]
+fn embedded_number_fields_select_the_sign_key_and_its_archive_hint_together() {
+    for (kind, number) in [("text", false), ("number", true)] {
+        let view = format!(r#"input type="{kind}" submit=go aria-label="Amount""#);
+        let bindings = host_without("").emit(&plan(&view)).unwrap();
+        let links = |file: &str| bindings.required_sources.iter().any(|p| p.ends_with(file));
+        assert!(links("FieldAccessory.swift"));
+        assert_eq!(links("NumberSign.swift"), number);
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_number_field"),
+            number
+        );
+    }
+}
+
+#[test]
 fn only_wrapping_inputs_request_the_axis_from_the_embedded_archive() {
     for (field, vertical) in [
         (

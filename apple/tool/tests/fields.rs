@@ -78,6 +78,9 @@ fn standalone_search_input_selects_native_hints_without_other_hints() {
         !exact_apple_tool::selection::native_hints(&compile(r#"type="text""#)),
         "ordinary text input without hints stays off native_hints"
     );
+    assert!(exact_apple_tool::selection::native_hints(&compile(
+        r#"type="number""#
+    )));
     let pw_toggle = compile(r#"type=(isSearch ? "text" : "password")"#);
     assert!(
         !exact_apple_tool::selection::search_field(&pw_toggle)
@@ -499,7 +502,11 @@ fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -
         development: false,
         reference: false,
     };
-    let app = build::build_app_from(options, name, &path)?;
+    let app = if matches!(name, "measured" | "inline-keyboard") {
+        build::build_app_core_from(options, name, &path)?
+    } else {
+        build::build_app_from(options, name, &path)?
+    };
     let mut device = Simulator::named(name)?;
     device.install(&app)?;
     let file = format!("{suite}.json");
@@ -613,6 +620,22 @@ fn a_text_is_drawn_and_spoken_in_its_language() -> Result<()> {
 fn the_page_follows_the_keyboard_of_a_field_that_leaves() -> Result<()> {
     let source = include_str!("fields/leaving.contract");
     run_checks("leaving-field", "leaving", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "focuses the last field with a docked and a floating keyboard"]
+fn inline_keyboard_without_viewport() -> Result<()> {
+    let source = r#"component App:
+  state first = ""
+  state last = ""
+  view:
+    scroll testId="form" height="100%":
+      input bind=first aria-label="First" testId="high" height=44
+      text "Body" height=650
+      input bind=last aria-label="Last" testId="low" height=44
+      text "Footer" height=600
+"#;
+    run_checks("inline-keyboard", "leaving", source, &[]).map(drop)
 }
 
 #[test]
