@@ -14,8 +14,7 @@ pub const HEADER: &str =
     "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
 
 /// A release calls the entry that is linked into it.
-pub const LINKED: &str = r#"let macHasAppCode = true
-func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
+pub const LINKED: &str = r#"func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
   exact_app_libraries_install(worker, exact_app_libraries())
 }
 "#;
@@ -49,11 +48,12 @@ pub fn file(app: &Path) -> Option<PathBuf> {
 pub fn sources(app: &Path) -> Result<Vec<String>, String> {
     let_or_return!(Some(file) = file(app) => Ok(Vec::new()));
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let names = text
+    let names = format!("\n{text}")
         .split_once("\nexact_app::export!(")
-        .and_then(|(_, rest)| rest.split_once(':')?.1.split_once(");"))
-        .ok_or("app.rs names its sources in one line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
-    let names = names.0.split(',').map(str::trim);
+        .and_then(|(_, rest)| rest.split_once(");")?.0.rsplit_once(':'))
+        .map(|(_, names)| names.to_owned())
+        .ok_or("app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
+    let names = names.split(',').map(str::trim);
     Ok(names.filter(|n| !n.is_empty()).map(str::to_owned).collect())
 }
 
@@ -61,7 +61,7 @@ pub fn sources(app: &Path) -> Result<Vec<String>, String> {
 pub fn sends(manifest: &serde_json::Value) -> bool {
     grants(manifest)
         .lines()
-        .any(|line| line.starts_with("net.fetch "))
+        .any(|line| line.split_whitespace().next() == Some("net.fetch"))
 }
 
 fn grants(manifest: &serde_json::Value) -> String {
@@ -83,8 +83,9 @@ pub struct Build<'a> {
 
 impl Build<'_> {
     /// Puts the library into a development app after that was signed, so that an edit of `app.rs`
-    /// leaves the signed program as it is. The linker signs the library.
-    pub fn bundle(&self, bundle: &Path) -> Result<(), String> {
+    /// leaves the signed program as it is. The linker signs the library. Returns the files that the
+    /// library was compiled from.
+    pub fn bundle(&self, bundle: &Path) -> Result<Vec<PathBuf>, String> {
         let archive = self.cargo(false)?;
         let library = bundle.join(BUNDLED);
         let folder = library.parent().expect("a folder in the bundle");
@@ -92,14 +93,18 @@ impl Build<'_> {
         let mut link = self.clang();
         link.args(["-dynamiclib", "-O1"])
             .arg(self.entry()?)
-            .arg(archive)
+            .arg(&archive)
             .args([
+                "-Wl,-adhoc_codesign",
                 "-Wl,-dead_strip",
                 "-Wl,-exported_symbol,_exact_app_libraries",
             ])
             .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
             .arg(&library);
-        run(link, "link app.rs")
+        run(link, "link app.rs")?;
+        let record = archive.with_extension("d");
+        let text = fs::read_to_string(&record).map_err(|e| format!("{}: {e}", record.display()))?;
+        Ok(depends(&text))
     }
 
     /// The objects for the link of a release. The one from Rust hides every name except its entry.
@@ -140,7 +145,8 @@ impl Build<'_> {
         );
         let file = package.join("Cargo.toml");
         write_changed(&file, &manifest)?;
-        let target = self.work.join("cargo");
+        // Cargo does not compile again for another minimum.
+        let target = self.work.join(format!("cargo-{}", self.minimum));
         let mut cargo = Command::new("cargo");
         // The checkout names the compiler.
         cargo
@@ -151,6 +157,11 @@ impl Build<'_> {
             .arg(&file)
             .arg("--target-dir")
             .arg(&target)
+            // Cargo then takes no flag or wrapper from the author's own configuration, such as one
+            // that ends the app at a panic.
+            .env("CARGO_ENCODED_RUSTFLAGS", "")
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
             .env("MACOSX_DEPLOYMENT_TARGET", self.minimum);
         run(cargo, "compile app.rs")?;
         let profile = if release { "release" } else { "debug" };
@@ -178,6 +189,15 @@ impl Build<'_> {
         write_changed(&file, &text)?;
         Ok(file)
     }
+}
+
+/// The files in a record that Cargo writes in the form of a Makefile, with `\ ` for a space.
+fn depends(record: &str) -> Vec<PathBuf> {
+    let files = record.split_once(": ").map_or("", |(_, files)| files);
+    let files = files.lines().next().unwrap_or_default();
+    let files = files.replace("\\ ", "\0");
+    let files = files.split_whitespace();
+    files.map(|file| file.replace('\0', " ").into()).collect()
 }
 
 fn write_changed(file: &Path, text: &str) -> Result<(), String> {

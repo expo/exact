@@ -109,6 +109,10 @@ pub fn record_signing_plan(
             exact_apple_tool::build::queries::MAC_STANDALONE.into(),
         ));
     }
+    if use_pack && config.app_code {
+        let refusal = exact_apple_tool::build::app_code::STANDALONE;
+        return Err(BuildError::Admission(refusal.into()));
+    }
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;
     }

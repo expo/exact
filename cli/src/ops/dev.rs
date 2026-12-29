@@ -822,10 +822,8 @@ impl MacosRunner {
         // macOS checks a program that it has not run yet for half a second. After an edit to
         // app.rs alone, the same program starts again beside the new library.
         if let (Some(running), Some(new)) = (&self.running, &built) {
-            let bundle = self
-                .current_bundle
-                .clone()
-                .filter(|_| running.host == new.host);
+            let swaps = running.host == new.host && running.code.is_some() && new.code.is_some();
+            let bundle = self.current_bundle.clone().filter(|_| swaps);
             if let Some(bundle) = bundle {
                 let from = product.bundle.join(app_code::BUNDLED);
                 fs::rename(&from, bundle.join(app_code::BUNDLED))
@@ -843,7 +841,9 @@ impl MacosRunner {
         {
             Ok(c) => c,
             Err(e) => {
-                Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                if self.current_bundle.as_ref() != Some(&product.bundle) {
+                    Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                }
                 return Err(format!("launch {}: {e}", product.executable.display()).into());
             }
         };

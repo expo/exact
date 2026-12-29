@@ -1801,6 +1801,7 @@ name = "exact-apple-inputs"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-app",
  "exact-apple-session",
  "exact-core-engine",
  "exact-engine-api",

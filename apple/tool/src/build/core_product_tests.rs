@@ -1203,6 +1203,16 @@ component App:
 }
 
 #[test]
+fn an_app_with_a_library_needs_the_standard_library() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    let own = registered_product(&plan, Own::Core, false, false);
+    let mut archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+    assert!(archive.uses_no_std());
+    archive.app_code = true;
+    assert!(!archive.uses_no_std());
+}
+
+#[test]
 fn standalone_uikit_links_root_settings_only_for_kept_values() {
     let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../semantics/corpus/localized/texts.contract");
