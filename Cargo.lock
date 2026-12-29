@@ -1896,6 +1896,7 @@ dependencies = [
  "exact-motion",
  "exact-pkg-clipboard",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-plan-observe",
  "exact-scene",
  "exact-schema",

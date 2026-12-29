@@ -32,3 +32,26 @@ component App:
         Some(Value::record(vec![Value::str("427"), Value::str("2.7.1")]))
     );
 }
+
+#[test]
+fn a_shared_host_keeps_preview_grants_separate_from_file_sharing() {
+    for (share, enabled) in [
+        ("", false),
+        (r#"share(text="Words")"#, false),
+        (r##"share(files=["#card"])"##, false),
+        (r#"share(files=["app:/data/words.csv"])"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action open:
+    showFile("app:/data/words.csv")
+    {share}
+  view:
+    button "Open" id="card" press=open
+"#
+        ))
+        .unwrap();
+        assert_eq!(super::can_share_files(&plan, true), enabled, "{share}");
+        assert!(!super::can_share_files(&plan, false));
+    }
+}

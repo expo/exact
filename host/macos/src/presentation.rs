@@ -125,6 +125,7 @@ impl PresentedApp {
         let mut selected = self.select_modules(config, release);
         if self.origin_envelope.is_some() {
             selected.origin = true;
+            selected.archive_plan.share_files = false;
             selected.archive_plan.ibex_carrier = false;
             selected.no_std = false;
             selected.styled_measure = true;

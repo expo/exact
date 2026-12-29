@@ -321,6 +321,39 @@ fn source_apps_share_the_dynamic_template_only_when_writable() {
 }
 
 #[test]
+fn a_local_collection_skips_the_file_share_reader() {
+    use crate::build::{compile_presented_app, MacosAppConfig};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Page = { canShareFiles: bool }
+type Word = { id: string }
+collection words: Word key id origin:
+  order (id)
+component App:
+  resource page = exactPage() as shape Page
+  action export:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text="Words")
+  view:
+    column:
+      button "Share" press=export
+      list virtualized=true height=384 estimated-item-height=48:
+        for word in words:
+          row height=48:
+            text word.id
+"#,
+    )
+    .unwrap();
+    let app = compile_presented_app(dir.path(), None, true).unwrap();
+    let selected = app.select(&mut MacosAppConfig::defaults_for("Words"), true);
+    assert!(selected.origin && selected.account.is_none() && selected.share);
+    assert!(!selected.archive_plan.share_files);
+}
+
+#[test]
 fn compiled_plan_and_app_bindings_decide_reuse() {
     use crate::build::{compatibility::requirements, compile_presented_app, MacosAppConfig};
     let temp = tempfile::tempdir().unwrap();

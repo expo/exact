@@ -47,8 +47,11 @@ final class MacShareService: NSObject, @MainActor NSSharingServicePickerDelegate
   private weak var picker: NSSharingServicePicker?
   private let answer: ShareAnswer?
   private var retire: (@MainActor () -> Void)?
-  private var transfer: MacShareService?
-  private var service: NSSharingService?
+  private weak var service: NSSharingService?
+  private var retainedService: NSSharingService?
+  private var transferKey: UnsafeRawPointer {
+    UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque())
+  }
 
   init(
     _ host: SessionView, _ ticket: UInt64?, _ picker: NSSharingServicePicker,
@@ -66,10 +69,15 @@ final class MacShareService: NSObject, @MainActor NSSharingServicePickerDelegate
     guard sender === picker, sender === sharing?.picker else { return }
     sharing?.sharingServicePicker(sender, didChoose: choice)
     guard let choice else { return finish("cancelled") }
-    // A file transfer can outlive the window. AppKit holds its delegate weakly.
-    if retire != nil { transfer = self }
     service = choice
     if choice.delegate == nil { choice.delegate = self }
+    if retire != nil {
+      // The service can outlive the window or disappear without a final callback.
+      objc_setAssociatedObject(choice, transferKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      sharing?.results.pending[ObjectIdentifier(self)] = nil
+    } else {
+      retainedService = choice
+    }
   }
 
   func sharingServicePicker(
@@ -93,11 +101,18 @@ final class MacShareService: NSObject, @MainActor NSSharingServicePickerDelegate
 
   private func finish(_ result: String) {
     picker = nil
+    if let service, retire != nil {
+      objc_setAssociatedObject(service, transferKey, nil, .OBJC_ASSOCIATION_ASSIGN)
+    }
     service = nil
+    retainedService = nil
     sharing?.results.pending[ObjectIdentifier(self)] = nil
     retire?()
     retire = nil
-    transfer = nil
     answer?.finish(result)
+  }
+
+  deinit {
+    if retire != nil { answer?.finish("failed") }
   }
 }

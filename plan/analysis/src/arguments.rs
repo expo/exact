@@ -104,6 +104,16 @@ pub fn forward<T: Clone + Default>(
     Some(joins.is_empty())
 }
 
+/// A shared Apple host checks the loaded plan with the same rule as a standalone build.
+pub fn plan_shares_files(plan: &Plan, host: &str, can_share_files: bool) -> bool {
+    plan.actions.iter().any(|row| {
+        let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(row.body))
+            .flatten()
+            .collect();
+        shares_files_with_capability(plan, &ops, host, can_share_files)
+    })
+}
+
 /// Only an explicit fourth argument to a reachable share needs file support.
 pub fn shares_files(plan: &Plan, ops: &[Instruction], host: &str) -> bool {
     let files = matches!(host, "web" | "ios" | "macos");

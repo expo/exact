@@ -130,6 +130,7 @@ extension ExactMacAppDelegate {
     precondition(try! Data(contentsOf: snapshotURL) == csv)
     exported.delegate!.sharingServicePicker?(exported, didChoose: nil)
     precondition(!FileManager.default.fileExists(atPath: snapshotURL.path))
+    try! csv.write(to: data.appendingPathComponent("unseen.csv"))
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])
 
@@ -198,6 +199,26 @@ extension ExactMacAppDelegate {
     error.sharingService?(service, didShareItems: [])
     result("3 failed")
 
+    // A service may already have a delegate, or disappear without calling back.
+    try! csv.write(to: original)
+    func transfer(to receiver: NSSharingService) -> URL {
+      ask("export")
+      until("file transfer") { host.sharing.picker != nil }
+      let picker = host.sharing.picker!
+      picker.delegate!.sharingServicePicker?(picker, didChoose: receiver)
+      let url = picker.items[0] as! URL
+      precondition(try! Data(contentsOf: url) == csv)
+      return url
+    }
+    for owner in [copy, nil] {
+      let file = autoreleasepool {
+        let silent = NSSharingService(title: "Silent", image: image, alternateImage: nil) {}
+        silent.delegate = owner
+        return withExtendedLifetime(silent) { transfer(to: silent) }
+      }
+      if FileManager.default.fileExists(atPath: file.path) { fatalError("service left a copy") }
+    }
+
     let actions = host.views[find("actions")!] as! NSScrollView
     let send = host.views[find("send")!]!
     let hero = host.views[find("hero")!]!
@@ -223,9 +244,15 @@ extension ExactMacAppDelegate {
     precondition(!exposed.isEmpty && exposed.height < frame.height)
     _ = press("send", rect: send.convert(exposed, from: nil))
     _ = choose(3)
+    let receiver = NSSharingService(title: "Compose", image: image, alternateImage: nil) {}
+    let file = transfer(to: receiver)
     precondition(host.sharing.results.pending.count == 1)
     host.retireWindow()
     precondition(host.sharing.results.pending.isEmpty, "retired window kept the share delegate")
+    precondition(try! Data(contentsOf: file) == csv)
+    receiver.delegate!.sharingService?(
+      receiver, didFailToShareItems: [file], error: CocoaError(.userCancelled))
+    precondition(!FileManager.default.fileExists(atPath: file.path))
   }
 }
 
@@ -303,4 +330,10 @@ extension ExactMacAppDelegate {
     return version
   }
   precondition(versions == expected, "\(versions)")
+}
+
+// Intercept the file operation in this executable. An unavailable preview must stop the capture.
+func fclonefileat(_ fd: Int32, _ folder: Int32, _ path: String, _ flags: UInt32) -> Int32 {
+  if path.hasSuffix("/unseen.csv") { fatalError("cloned before checking the preview") }
+  return Darwin.fclonefileat(fd, folder, path, flags)
 }

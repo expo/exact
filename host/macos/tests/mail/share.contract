@@ -50,6 +50,7 @@ component App:
     share(text="Partial", url="relative")
     share(text="Partial", files=["app:/data/words.csv", file])
     share(text="Partial", preview=name)
+    share(text="Partial", files=["app:/data/unseen.csv"], preview="#broken")
     share(text="After")
   view:
     column width="100%" height="100%":

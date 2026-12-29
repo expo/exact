@@ -3,6 +3,7 @@ use super::SwiftFiles;
 use exact_core_plan::open_url_required as uses_open_url;
 pub(super) use exact_core_plan::{share_required as uses_share, uses_show_picker};
 use exact_plan::Plan;
+pub(super) use exact_plan_analysis::arguments::plan_shares_files as shares_files;
 use std::path::PathBuf;
 
 /// Both Apple hosts link the excerpt decoder for commands and mutation-bound shares.
@@ -14,20 +15,6 @@ pub fn share_html_required(plan: &Plan) -> bool {
 
 pub fn share_files_required(plan: &Plan, host: &str) -> bool {
     uses_share(plan) && plan.account_call().is_none() && shares_files(plan, host, true)
-}
-
-pub(super) fn shares_files(plan: &Plan, host: &str, can_share_files: bool) -> bool {
-    plan.actions.iter().any(|row| {
-        let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(row.body))
-            .flatten()
-            .collect();
-        exact_plan_analysis::arguments::shares_files_with_capability(
-            plan,
-            &ops,
-            host,
-            can_share_files,
-        )
-    })
 }
 
 pub(super) const SCROLL_DRAG_END_REFUSAL: &str =

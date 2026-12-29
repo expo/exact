@@ -96,6 +96,8 @@ import AppKit
       guard let image = picture(id) else { return false }
       items.append(image)
     }
+    let preview = request.preview.node.flatMap(picture)
+    guard request.preview.node == nil || preview != nil else { return false }
     let retire: (@MainActor () -> Void)?
     do {
       retire = try request.files.insert(into: &items, pictures: request.pictures.count, mac: true) {
@@ -105,8 +107,7 @@ import AppKit
       return false
     }
     guard !items.isEmpty else { return false }
-    if let id = request.preview.node {
-      guard let image = picture(id) else { return false }
+    if let image = preview {
       let title = request.title.isEmpty ? nil : request.title
       items = items.map {
         NSPreviewRepresentingActivityItem(item: $0, title: title, image: image, icon: nil)
