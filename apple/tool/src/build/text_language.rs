@@ -35,6 +35,7 @@ mod tests {
             ))
             .unwrap();
             let host = crate::build::native_session::Host::default()
+                .appearance()
                 .text_styles()
                 .typography()
                 .emit(&page)
