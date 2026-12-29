@@ -789,9 +789,8 @@ Write functions that use only their arguments and constants, so they behave the 
 | A top-level `const` made by a call, `new`, a spread or a member, as in `new Map()`, `[...A]` or `SIZES.length` | The value itself, one computed from the constants above it, as in `WIDTH * HEIGHT`, or a function |
 | Two indexes in a row, as in `rows[i][j]`, also with `!` between them | `const row = rows[i]`, then `row[j]` |
 | A call through an index, as in `steps[0]()` | `const step = steps[0]`, then `step()` |
-| An `interface` or a `type` inside a function | The same at the top of the file |
-| `enum`, `namespace`, `abstract`, `declare`, overloads, a `this` parameter, `let x!: T` | A string literal union, a function with one signature, a plain declaration |
-| `private`, `readonly` and the like in a class, also on a parameter of its constructor | `#name`, or a plain field that the constructor sets |
+| `enum`, `namespace`, `declare const`, a `this` parameter | A string literal union, a plain declaration, an ordinary parameter |
+| `private`, `readonly` and the like on a parameter of a constructor | A field that the constructor sets |
 | A computed name when taking an object apart, as in `const { [key]: value } = table` | A `Map`, and `table.get(key)` |
 
 Casts, `!`, `satisfies` and generic functions work on every host. The native build refuses [a text key in brackets](#check-your-code), which the web accepts. To hear of both, run `exact check web` and `exact check ios` early.

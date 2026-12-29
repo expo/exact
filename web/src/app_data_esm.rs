@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[path = "app_data_erase.rs"]
+mod erase;
+
 const MAX_ESM_BYTES: usize = 256 * 1024;
 
 const FORBIDDEN_GLOBALS: &[&str] = &[
@@ -629,6 +632,9 @@ fn transpile_and_admit(
                 | ast::Declaration::TSInterfaceDeclaration(_) => {
                     edits.push((decl.span, String::new()));
                 }
+                ast::Declaration::FunctionDeclaration(f) if f.body.is_none() => {
+                    edits.push((decl.span, ";".into()));
+                }
                 ast::Declaration::FunctionDeclaration(f) => {
                     if let Some(id) = &f.id {
                         exports.insert(id.name.as_str().to_owned());
@@ -680,10 +686,8 @@ fn transpile_and_admit(
                 }
             }
             ast::Statement::TSTypeAliasDeclaration(_)
-            | ast::Statement::TSInterfaceDeclaration(_) => {
-                edits.push((stmt.span(), String::new()));
-            }
-            ast::Statement::FunctionDeclaration(_)
+            | ast::Statement::TSInterfaceDeclaration(_)
+            | ast::Statement::FunctionDeclaration(_)
             | ast::Statement::ClassDeclaration(_)
             | ast::Statement::EmptyStatement(_) => {}
             ast::Statement::TSEnumDeclaration(_)
@@ -747,6 +751,7 @@ fn transpile_and_admit(
     }
 
     for node in semantic.nodes().iter() {
+        erase::types(&mut edits, semantic, node);
         match node.kind() {
             AstKind::StaticMemberExpression(m) => {
                 if is_math_ident(&m.object) && m.property.name == "random" {
@@ -864,29 +869,6 @@ fn transpile_and_admit(
             AstKind::ImportExpression(_) => {
                 return Err("dynamic import is forbidden in app.ts".into());
             }
-            AstKind::TSTypeAnnotation(_)
-            | AstKind::TSTypeParameterDeclaration(_)
-            | AstKind::TSTypeParameterInstantiation(_) => edits.push((node.span(), String::new())),
-            AstKind::TSAsExpression(e) => erase_suffix(&mut edits, e.expression.span(), e.span),
-            AstKind::TSSatisfiesExpression(e) => {
-                erase_suffix(&mut edits, e.expression.span(), e.span)
-            }
-            AstKind::TSNonNullExpression(e) => {
-                erase_suffix(&mut edits, e.expression.span(), e.span)
-            }
-            AstKind::TSTypeAssertion(e) => {
-                edits.push((
-                    Span::new(e.span.start, e.expression.span().start),
-                    String::new(),
-                ));
-            }
-            AstKind::FormalParameter(param) if param.optional => {
-                let tail = Span::new(param.pattern.span().end, param.span.end);
-                if let Some(offset) = tail.source_text(source).find('?') {
-                    let at = tail.start + offset as u32;
-                    edits.push((Span::new(at, at + 1), String::new()));
-                }
-            }
             _ => {}
         }
     }
@@ -897,13 +879,9 @@ fn transpile_and_admit(
     let js_alloc = oxc_allocator::Allocator::default();
     let check = oxc_parser::Parser::new(&js_alloc, &js, SourceType::mjs()).parse();
     if let Some(error) = check.diagnostics.first() {
-        return Err(format!("transpiled app.ts is not valid ESM: {error}"));
+        return Err(format!("app.ts has syntax that the web cannot turn into JavaScript, such as an enum or a parameter property: {error}"));
     }
     Ok((js, exports))
-}
-
-fn erase_suffix(edits: &mut Vec<(Span, String)>, inner: Span, outer: Span) {
-    edits.push((Span::new(inner.end, outer.end), String::new()));
 }
 
 fn apply_edits(
