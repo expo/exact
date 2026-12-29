@@ -4736,6 +4736,7 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "memmap2",
 ]
 
 [[package]]
