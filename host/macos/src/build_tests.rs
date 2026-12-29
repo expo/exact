@@ -354,10 +354,9 @@ component App:
     assert_eq!(sites("host.macos.file-drops"), 1);
 }
 
-fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {
+fn image_events_release(sizes: bool) -> (super::MacosAppConfig, super::SelectedPlan) {
     let config = super::MacosAppConfig::defaults_for("Images");
-    let plan = contract::compile(
-        r#"component App:
+    let source = r#"component App:
   state status = ""
   action loaded:
     status = "loaded"
@@ -367,9 +366,9 @@ fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {
     column:
       image "assets/sample.png" alt="" load=loaded error=failed
       text status
-"#,
-    )
-    .unwrap();
+"#;
+    let typed = source.replace("loaded:", "loaded(e: ImageLoadEvent):");
+    let plan = contract::compile(if sizes { &typed } else { source }).unwrap();
     let selected = super::select_for_plan(&plan, &config, true);
     (config, selected)
 }
@@ -397,7 +396,7 @@ fn small_releases_typecheck_with_the_scene_header_they_select() {
 
 #[test]
 fn releases_select_image_events_and_a_router_without_native_header() {
-    let events = image_events_release().1.image_events;
+    let events = image_events_release(false).1.image_events;
     assert!(events.load && events.error);
     let routed = routed_release().1;
     assert!(routed.router && !routed.native_hints);
@@ -534,8 +533,10 @@ fn moving_dashes_typecheck_and_reach_the_view() {
 #[cfg(target_os = "macos")]
 #[test]
 fn image_events_links_typecheck_with_host_sources() {
-    let (config, selected) = image_events_release();
-    typecheck_host(&config, selected);
+    for sizes in [false, true] {
+        let (config, selected) = image_events_release(sizes);
+        typecheck_host(&config, selected);
+    }
 }
 
 #[cfg(target_os = "macos")]

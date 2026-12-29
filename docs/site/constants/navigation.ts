@@ -108,7 +108,7 @@ export const sections: NavSection[] = [
           'run-a-command-line-tool': 'Start git, a build or another program from a Linux app, show each line as it is written, write to its input and stop the program with everything it started.',
           'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
           'put-readings-above-a-sentence': 'Show furigana or pinyin over a Japanese or Chinese sentence on the web, reveal the readings word by word and act on a press of one part.',
-          'select-text-in-a-photo': 'Add the live-text module, so that a person can select the words in a photo and copy them or look them up.',
+          'select-text-in-a-photo': 'Use the live-text module to let people select, copy or look up words in a photo on an iPhone, iPad or Mac.',
           'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
           'keep-files-between-launches': "Write durable and cached files from app.ts, separate each account's files on iOS and import the files an Exact 2 app left behind.",
           'edit-documents-in-place-on-android': 'Let a person pick files or a folder on Android, save changes where the files are and list the kept documents at the next launch.',
@@ -324,7 +324,7 @@ export const sections: NavSection[] = [
         route: 'navigation',
         path: '/docs/learn/navigation',
         source: 'site/pages/navigation.md',
-        description: 'Add native bars, tabs, sheets and a list beside its detail screen, and see what each host draws for them.',
+        description: 'Show a choice in a native header, add a bottom toolbar or tab accessory, and navigate between screens in tabs, sheets and split views.',
       },
       {
         route: 'forms',

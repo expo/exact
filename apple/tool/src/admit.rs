@@ -49,6 +49,7 @@ pub(crate) const STANDALONE_BUILD: &str =
     "On a Mac with an Exact checkout, `exact dev ios` builds that app and opens it.";
 
 const SCROLL_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the scroll timeline to use timed keyframes, or target iOS.";
+pub const VIEW_TIMELINE_HINT: &str = "Remove the view timeline and its animation. Use a `scroll` handler to update the style or set a static style.";
 const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset or a drag. Remove the timeline declarations to use timed keyframes, or target iOS.";
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
@@ -67,11 +68,14 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
         ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
         ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
-        ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` without insets to follow the animated view, or give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
+        ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` to follow the animated view. For insets, use `view-timeline="--card" view-timeline-inset="10%" animation-timeline="--card"`. To follow a scroller, put `scroll-timeline="--feed y"` on it and `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
         ("style.scroll_timeline_name", SCROLL_HINT),
         ("style.scroll_timeline_axis", SCROLL_HINT),
+        ("style.view_timeline_name", VIEW_TIMELINE_HINT),
+        ("style.view_timeline_axis", VIEW_TIMELINE_HINT),
+        ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
@@ -358,6 +362,18 @@ pub(crate) const CANVAS_SVG: &str =
 
 pub(crate) fn canvas_conflict(name: &str) -> String {
     format!("plans combining Canvas and {name} are not yet supported on Apple")
+}
+
+pub(crate) fn uikit_motion(plan: &Plan, canvas: bool) -> Result<(bool, bool), &'static str> {
+    let animations = link::plan_uses_animations(plan)
+        || (!canvas && exact_core_plan::page_motion::has_page_motion(plan));
+    let motion = animations || link::plan_uses_press_feedback(plan);
+    if canvas && motion {
+        return Err(
+            "Remove element animations and press feedback from Canvas plans or use a UIKit app.",
+        );
+    }
+    Ok((animations, motion))
 }
 
 pub(crate) fn canvas_refusals(plan: &Plan, has_canvas: bool) -> Vec<String> {

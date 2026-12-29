@@ -519,6 +519,7 @@ mod audio;
 #[path = "secret_tests.rs"]
 mod secrets;
 
+#[cfg(target_os = "macos")]
 mod login_item_tests;
 
 #[cfg(target_os = "macos")]
@@ -848,61 +849,8 @@ fn build_provider(fixture: &str, provider: &str) -> (tempfile::TempDir, std::pro
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
-    use std::process::Command;
-    let (dir, pkg) = dictionary_app();
-    let root = root();
-    let provider = dir.path().join("modules/dictionary/ios/Dictionary.swift");
-    let swift_source = fs::read_to_string(&provider).unwrap() + &pkg.providers[0].bindings;
-    fs::write(
-        &provider,
-        swift_source.replace("import ExactAppModules\n", ""),
-    )
-    .unwrap();
-    let sdk = root.join("modules/apple-runtime");
-    let modules = dir.path().join("ExactModules.o");
-    let program = dir.path().join("picked");
-    let swift = || {
-        let mut cmd = Command::new("xcrun");
-        cmd.current_dir(dir.path())
-            .args(["swiftc", "-swift-version", "6"]);
-        cmd
-    };
-    assert!(swift()
-        .args([
-            "-parse-as-library",
-            "-emit-module",
-            "-emit-object",
-            "-module-name",
-            "ExactModules"
-        ])
-        .arg(sdk.join("ExactModules.swift"))
-        .arg("-o")
-        .arg(&modules)
-        .status()
-        .unwrap()
-        .success());
-    assert!(swift()
-        .args(["-I", "."])
-        .arg(modules)
-        .arg(provider)
-        .arg(sdk.join("ExactAppModules.swift"))
-        .arg(sdk.join("ExactSDK.swift"))
-        .arg(sdk.join("UnsafeInteger.swift"))
-        .arg(sdk.join("ExactTemporaryFiles.swift"))
-        .arg(sdk.join("ExactFileSnapshot.swift"))
-        .arg(sdk.join("ExactPickedFiles.swift"))
-        .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
-        .arg(root.join("apple/scene/PickedFiles.swift"))
-        .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
-        .arg("-o")
-        .arg(&program)
-        .status()
-        .unwrap()
-        .success());
-    assert!(Command::new(program).status().unwrap().success());
-}
+#[path = "file_provider_tests.rs"]
+mod files;
 
 #[test]
 fn live_video_reads_fragmented_jpegs() {

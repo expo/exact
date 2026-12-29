@@ -25,7 +25,7 @@ class ExactCanvasView(
     internal val themeState: ExactThemeState,
     private val onPress: (Long, Int, Int) -> Unit,
     onScrollReport: (Int, Float) -> Unit,
-    private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
+    @JvmField internal val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     internal val onLocalScroll: () -> Unit,
 ) : InterestCanvas(context) {
@@ -462,7 +462,10 @@ class ExactCanvasView(
         invalidate()
     }
 
-    fun destroyGestures() = gestures.destroy()
+    fun destroyGestures() {
+        if (MOTION_RESULTS) scene.motionResults?.detach(this)
+        gestures.destroy()
+    }
 
     fun rejectReorderHold() = gestures.rejectReorderHold()
 
@@ -1267,6 +1270,7 @@ class ExactCanvasView(
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
+        if (MOTION_RESULTS) scene.motionResults?.schedule(this)
         // Go on, before the next draw, with the keyframes that nobody could see.
         if (KEYFRAMES && visibility == VISIBLE) gestures.syncFromScene()
         if (LAYOUT_PANS && visibility != VISIBLE) gestures.cancelLayoutPan(downHit, drain = true)

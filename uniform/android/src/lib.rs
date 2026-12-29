@@ -12,3 +12,6 @@ mod screen;
 mod surface;
 #[cfg(target_os = "android")]
 mod view;
+
+#[cfg(target_os = "android")]
+pub use surface::MANIFEST;

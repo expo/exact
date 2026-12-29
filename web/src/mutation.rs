@@ -194,7 +194,6 @@ pub(crate) fn script(
         drag.script(&mut js);
     }
     let launch = !page.request_head.sources.is_empty();
-    page.cold.launch = launch;
     let routed = crate::routes::activated(plan, development);
     let standalone =
         routed && local && !development && selection::standalone(authored.unwrap_or(plan), census);
@@ -634,7 +633,7 @@ pub(crate) fn script(
         (shaped, offsets, focus, development),
     );
     let viewport_lists = crate::viewport_list::enabled(plan);
-    // The viewport patch leaves every child without a key in place, the sheet included.
+    // The viewport scan excludes fragment stylesheets from row removal.
     let sheet = census.fragment.is_some() && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
@@ -787,6 +786,7 @@ pub(crate) fn script(
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
     let tools = crate::webmcp::runtime(plan)?;
+    let module_events = crate::modules::events(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
             plan,
@@ -812,6 +812,7 @@ pub(crate) fn script(
     }
     js.push_str(&crate::app_data::esm::runtime(plan));
     js.push_str(&crate::world::runtime(plan, development));
+    js.push_str(&module_events);
     js.push_str(&crate::modules::runtime(plan, census));
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
@@ -1182,7 +1183,7 @@ pub(crate) fn script(
         let bytes = &census.publication_work.activation_bytes;
         bytes.set(bytes.get() + activation.len());
     }
-    page.activation = activation;
+    page.activation = activation.into();
     page.control_hooks = Some(controls);
     if !detached && !data_module {
         page.shape_data = shapes.data();

@@ -43,6 +43,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-delete-row"
         | "lower-row-motion"
         | "lower-byte-bound"
+        | "lower-fixed-text"
         | "lower-saved-size"
         | "lower-live-page"
         | "lower-lowest-param"

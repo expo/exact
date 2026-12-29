@@ -200,7 +200,7 @@ fn symbol_tint(source: &Expr, attrs: &[Attr], styles: &[StyleDecl]) -> Option<Lo
 
 /// Whether a source is a symbol: a literal `symbol:…`, a template that starts
 /// so, or a choice between two such.
-pub(super) fn symbol(e: &Expr) -> bool {
+pub(crate) fn symbol(e: &Expr) -> bool {
     match e {
         Expr::Str(s, _) => s.starts_with("symbol:"),
         Expr::Template(parts, _) => {

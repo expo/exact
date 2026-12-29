@@ -601,8 +601,12 @@ mod codegen_shadow;
 mod codegen_swift;
 mod codegen_tiers;
 mod native_build;
+#[path = "../../../plan/build/product.rs"]
+#[allow(dead_code)]
+mod product;
 mod vector_build;
 fn main() {
+    product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     println!("cargo:rustc-check-cfg=cfg(exact_apple_canvas)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_images)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_measure)");
@@ -629,6 +633,7 @@ fn main() {
         "inset_clip",
         "mac_meter",
         "shared_labels",
+        "route_motion",
         "box_edges",
         "scroll_clip",
         "hover_look",
@@ -704,8 +709,9 @@ fn main() {
     fs::write(out.join("ShadowWire.swift"), shadow_swift).unwrap();
     fs::write(out.join("ShadowWire.kt"), shadow_kotlin).unwrap();
     let motion_table = read_table("tables/motion.json");
-    let (motion_rust, motion_swift) = codegen_motion::generate(&motion_table);
+    let (motion_rust, motion_swift, view_swift) = codegen_motion::generate(&motion_table);
     fs::write(out.join("motion.rs"), motion_rust).unwrap();
+    fs::write(out.join("ViewMotionWire.swift"), view_swift).unwrap();
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
@@ -714,6 +720,9 @@ fn main() {
     }
     if !optional::named("shared_labels") {
         omit(&mut table, &["tables"], "shared_labels");
+    }
+    if !optional::named("route_motion") {
+        omit(&mut table, &["tables"], "route_motion");
     }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");

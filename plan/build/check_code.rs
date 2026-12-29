@@ -93,43 +93,18 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
             if keyed.is_some() {
                 continue;
             }
-            if !boundaries.is_empty() {
-                boundaries[at / 64] |= 1 << (at % 64);
+            if let Some(word) = boundaries.get_mut(at / 64) {
+                *word |= 1 << (at % 64);
             }
         }
         if last != Opcode::Return as u8 { return Err(CodeError::NoReturn); }
-"#,
-    );
-    let _ = writeln!(w, "        for &(pc, target) in jumps.iter() {{ let t = target as usize; if t <= pc || t > bytes.len() || boundaries[t / 64] & (1 << (t % 64)) == 0 {{ return Err(CodeError::BadJump {{ pc, target }}); }} }}");
-    // @ref LLP 1017.003 D5: a `Map`/`Filter` callback body runs from its
-    // opcode to its end once per item. No jump leaves a body, none lands
-    // inside one from outside (its end is fine: a branch around it), and
-    // bodies nest, so each run ends at its end.
-    w.push_str(
-        r#"        // Bodies and jumps are in instruction order. Keep earlier jumps
-        // only while they can still land in this or a later body. Compact
-        // in source order so the first error stays the same. The write
-        // cursor never passes the read cursor.
-        let (mut kept, mut next) = (0, 0);
-        for &(start, end) in bodies.iter() {
-            let from = next;
-            while next < jumps.len() && jumps[next].0 <= start {
-                next += 1;
-            }
-            let mut n = 0;
-            for i in (0..kept).chain(from..next) {
-                let (pc, target) = jumps[i];
-                if target as usize <= start { continue; }
-                if (target as usize) < end { return Err(CodeError::BadJump { pc, target }); }
-                jumps[n] = (pc, target);
-                n += 1;
-            }
-            kept = n;
-            for &(pc, target) in &jumps[next..] {
-                if pc >= end { break; }
-                if target as usize > end { return Err(CodeError::BadJump { pc, target }); }
+        for &(pc, target) in jumps.iter() {
+            let t = target as usize;
+            if target <= pc || t > bytes.len() || boundaries[t / 64] & (1 << (t % 64)) == 0 {
+                return Err(CodeError::BadJump { pc: pc as usize, target });
             }
         }
+        check_callbacks(jumps, bodies)?;
         validated[slot] = key;
         Ok(())
     }
@@ -145,10 +120,10 @@ fn write_operand(w: &mut String, op: &Opcode, codec: Codec) {
         Codec::U32 if matches!(name, "Jump" | "JumpIfFalse" | "JumpIfNone" | "Map" | "Filter") => {
             w.push_str(r#"                    let target = read!(u32);
                     if boundaries.is_empty() { boundaries.resize(bytes.len() / 64 + 1, 0); }
-                    jumps.push((pc, target));
+                    jumps.push((pc as u32, target));
 "#);
             if matches!(name, "Map" | "Filter") {
-                w.push_str("                    bodies.push((pc, target as usize));\n");
+                w.push_str("                    bodies.push(jumps.len());\n");
             }
         }
         Codec::U32 => w.push_str("                    let _ = read!(u32);\n"),

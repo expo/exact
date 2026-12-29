@@ -226,6 +226,12 @@ impl Navigation {
         let node = self.nodes.get(&id)?;
         let facts = node.props.facts;
         let item = |bits| ChromeItem::new(id, route, bar, ordinal as u32, flags | bits, 0);
+        if facts & fact::SELECT != 0 {
+            return (!self.drawn_bars && flags <= 1).then(|| {
+                let row = item(u32::from(node.props.disabled) << 1);
+                (row, encode_chrome_spec("", "", ""))
+            });
+        }
         let action = facts & (fact::PRESS | fact::OPENS | fact::DISABLED | fact::LINK) != 0;
         let readout = flags != TOOL
             && node.props.readout_kind

@@ -130,6 +130,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         IOS_DEVELOPMENT,
         "exact_typography",
         "exact_pointer_samples",
+        "exact_update_refusals",
         "exact_layout_pan",
     ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
@@ -1213,6 +1214,10 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
     };
     for (source, expected) in [
         (size(" persist"), true),
+        (
+            size(" persist").replace("  view", "  action clear\n    forget size\n  view"),
+            true,
+        ),
         (size(" restore"), false),
         (size(""), false),
         (language("setLocale(\"fr\")"), true),
@@ -1225,6 +1230,10 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
         assert_eq!(
             args.iter().any(|a| a.contains("exact_root_settings")),
             expected
+        );
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_forget")),
+            source.contains("forget size")
         );
         let restore = plan.has_restoration_state();
         assert_eq!(
@@ -1350,4 +1359,15 @@ fn canvas_queries_use_the_drawers_archive() {
         .configure_plan_providers(&plan, &manifest.json, (true, false, false))
         .unwrap();
     assert_eq!(product.own, None);
+}
+
+#[test]
+fn quick_look_requires_a_preview() {
+    let mut product = Selected::of(&BuildAction::Link);
+    for show in [false, true] {
+        product.config.uikit.show_file = show;
+        let mut args = Vec::new();
+        product.link_frameworks(false, true, &mut args);
+        assert_eq!(args.iter().any(|arg| arg == "QuickLook"), show);
+    }
 }

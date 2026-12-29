@@ -190,7 +190,10 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   func fit(_ window: NSWindow, cover: Bool) -> Bool {
     (cover ? below : behind).isActive = false
     (cover ? behind : below).isActive = true
-    if tall { window.titlebarAppearsTransparent = cover || window.reservesWindowButtons }
+    if tall {
+      window.titlebarAppearsTransparent =
+        cover || window.reservesWindowButtons || window.hasHiddenWindowButtons
+    }
     updateMinimum(window)
     return tall
   }

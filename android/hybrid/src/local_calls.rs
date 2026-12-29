@@ -16,7 +16,7 @@ pub(crate) struct LocalCalls {
     active: BTreeMap<u64, Capability>,
     sequences: BTreeMap<u64, u64>,
     account_change: Option<u64>,
-    #[cfg(exact_event_streams)]
+    #[cfg(any(exact_event_streams, exact_restoration_state, not(exact_core_product)))]
     account_reads: Vec<u64>,
     /// What the streams brought while the account is being read.
     #[cfg(exact_event_streams)]
@@ -56,6 +56,14 @@ fn failed(failure: Option<&str>) -> CallFailure {
         message,
         code.map(str::to_owned),
     )
+}
+
+/// The text at the start of `bytes`, in the encoding of a `Value`, and what follows it.
+#[cfg(any(exact_restoration_state, not(exact_core_product)))]
+fn subject_first(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+    let (length, rest) = bytes.strip_prefix(&[2])?.split_first_chunk()?;
+    let (subject, answer) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+    Some((String::from_utf8(subject.to_vec()).ok()?, answer.to_vec()))
 }
 
 impl LocalCalls {
@@ -179,7 +187,11 @@ impl Session {
                     if call.source != "exactAccount" {
                         self.local_calls.account_change = Some(id);
                     }
-                    #[cfg(exact_event_streams)]
+                    #[cfg(any(
+                        exact_event_streams,
+                        exact_restoration_state,
+                        not(exact_core_product)
+                    ))]
                     if call.source == "exactAccount" {
                         let LocalCalls {
                             account_reads,
@@ -250,6 +262,25 @@ impl Session {
                 break;
             }
         }
+    }
+
+    /// In an app with `restore` states the answer to `exactAccount` starts with the subject as a
+    /// text (`native_views/account.rs` in the Android tool), whatever fields the app declares.
+    #[cfg(any(exact_restoration_state, not(exact_core_product)))]
+    fn name_window_account<'a>(
+        &mut self,
+        id: u64,
+        bytes: Result<Vec<u8>, Option<&'a str>>,
+    ) -> Result<Vec<u8>, Option<&'a str>> {
+        let restores = self.engine.plan().has_restoration_state();
+        if !restores || !self.local_calls.account_reads.contains(&id) {
+            return bytes;
+        }
+        let answer = bytes.and_then(|bytes| subject_first(&bytes).ok_or(None));
+        // Without an answer nobody is known to be signed in.
+        let subject = answer.as_ref().map_or("", |(subject, _)| subject);
+        self.engine.set_window_account(subject);
+        answer.map(|(_, answer)| answer)
     }
 
     /// Whether the app still shows the account from before a sign-in or a sign-out.
@@ -374,6 +405,8 @@ impl Session {
             self.pump_loader(now_ms);
             return verdict == Verdict::Accepted;
         }
+        #[cfg(any(exact_restoration_state, not(exact_core_product)))]
+        let bytes = self.name_window_account(id, bytes);
         let result = bytes.map_err(failed);
         #[cfg(exact_app_http)]
         if self.complete_app_http(id, &result) {
