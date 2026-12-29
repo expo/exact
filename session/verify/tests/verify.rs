@@ -1170,7 +1170,9 @@ component App:
             let named = text.contains(&format!("left the calls to {call} waiting"));
             assert_eq!(named, call == called, "{platform:?}: {text}");
         }
-        assert_eq!(walk(&receipt, Fact::NoRuntimeError).unwrap().states, 2, "{text}");
+        // The call that waits makes another state of each side.
+        let states = if called.is_empty() { 2 } else { 4 };
+        assert_eq!(walk(&receipt, Fact::NoRuntimeError).unwrap().states, states, "{text}");
         let both = receipt.properties().iter().find(|p| p.to_string().contains("both sides"));
         assert!(matches!(both.unwrap().outcome(), Outcome::Held { .. }), "{text}");
     }
