@@ -148,8 +148,13 @@ pub unsafe extern "C" fn exact_uniform_carry(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn exact_uniform_part(view: *mut c_void, top: u32, layer: *mut c_void) {
-    unsafe { held(view).part(top, given(layer)) };
+pub unsafe extern "C" fn exact_uniform_part(
+    view: *mut c_void,
+    top: u32,
+    layer: *mut c_void,
+    moves: bool,
+) {
+    unsafe { held(view).part(top, given(layer), moves) };
 }
 
 #[unsafe(no_mangle)]

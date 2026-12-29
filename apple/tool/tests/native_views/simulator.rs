@@ -175,6 +175,17 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "reads the last line under a floating bar in an owned iOS simulator"]
+fn a_reader_keeps_the_last_line_clear_of_a_bar() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader-bar",
+        "reader/bar.contract",
+        "testBar",
+        include_str!("../reader/Bar.swift"),
+    )
+}
+
+#[test]
 #[ignore = "reads the documents of an app in an owned iOS simulator"]
 fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -968,12 +979,12 @@ fn native_slot_card() -> exact_apple_tool::Result<()> {
 }
 
 #[test]
-#[ignore = "reads the last line under a floating bar in an owned iOS simulator"]
-fn a_reader_keeps_the_last_line_clear_of_a_bar() -> exact_apple_tool::Result<()> {
+#[ignore = "follows a link and swipes back on an iOS simulator"]
+fn hosted_page_takes_back_while_it_has_history() -> exact_apple_tool::Result<()> {
     check_native_fixture(
-        "reader-bar",
-        "reader/bar.contract",
-        "testBar",
-        include_str!("../reader/Bar.swift"),
+        "hosted-back",
+        "native_views/hosted/app.contract",
+        "testPageBack",
+        include_str!("hosted/Observe.swift"),
     )
 }
