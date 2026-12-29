@@ -459,6 +459,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(own.config.playback.video_start, "video/VideoStart");
     sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
@@ -721,10 +722,7 @@ pub(super) fn frame_health(
         .admit_frame_health_host(!shared_host)
         .map_err(Failure::check)?;
     Ok(if manifest.frame_health_core() {
-        concat!(
-            include_str!("../../../frame-health/UIUpdateCounts.swift"),
-            include_str!("../../../frame-health/FrameHealth.swift"),
-        )
+        include_str!("../../../frame-health/FrameHealth.swift")
     } else {
         ""
     })

@@ -12,6 +12,16 @@ int32_t exact_session_widget_values(void *, const uint8_t *, size_t, const uint8
 int32_t exact_session_placed_widgets(void *, const uint8_t *, size_t, const uint8_t *, size_t);
 bool exact_widget_settle(void *, const uint8_t *, size_t);
 bool exact_widget_choose(void *, const uint8_t *, size_t);
+// The plan span holds the NUL-terminated kind followed by its snapshot plan.
+// Returns the number of timeline bytes written, or -1 without writing on failure.
+ptrdiff_t exact_widget_refresh(const uint8_t *plan, size_t plan_len, const uint8_t *ibc, size_t ibc_len,
+                               double now_ms, uint8_t *out, size_t capacity);
+// Only the provisioned Mac extension links the read-only Keychain and HTTP sender.
+ptrdiff_t exact_widget_refresh_signed(
+    const uint8_t *, size_t, const uint8_t *, size_t, double, uint8_t *, size_t,
+    void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *,
+              bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)),
+    void (*)(void *, bool));
 void *exact_watch_queries_open(void);
 void exact_watch_queries_close(void *);
 bool exact_watch_queries_run(void *, void *, void *, void (*)(void *, void *));
