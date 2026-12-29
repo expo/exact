@@ -197,7 +197,7 @@ pub(crate) fn action_call(
             let params = params.join(",");
             (params.clone(), params, body.to_owned())
         };
-        if body.len() < super::HOIST_THRESHOLD_BYTES || body.contains("$slot") {
+        if body.len() < super::HOIST_THRESHOLD_BYTES {
             return unchanged();
         }
         let scope = semantic.scoping();
@@ -227,7 +227,9 @@ pub(crate) fn action_call(
             }
         }
 
-        // Use first occurrence order so the same pattern shares one body.
+        // Use first occurrence order so the same pattern shares one body. No other
+        // generated name is a dollar and a digit, and a name this short rarely
+        // costs a handler without a twin any bytes.
         sites.sort_unstable();
         let mut args = params.clone();
         let mut slots = BTreeMap::new();
@@ -238,8 +240,9 @@ pub(crate) fn action_call(
             if slots.len() >= 8 && !slots.contains_key(value) {
                 continue;
             }
+            let at = slots.len();
             let name = slots.entry(value).or_insert_with(|| {
-                let name = format!("$slot{}", args.len());
+                let name = format!("${at}");
                 params.push(name.clone());
                 args.push(value.to_owned());
                 name
