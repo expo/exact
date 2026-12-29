@@ -67,7 +67,15 @@ impl Sizes {
     fn size(&mut self, value: &Value, pc: usize) -> Result<Size, Trap> {
         match value {
             Value::Option(Some(_)) | Value::List(_) | Value::Record(_) => {
-                self.measure(value, 0, false, &mut BTreeMap::new(), pc)
+                let warm = self.largest.is_some();
+                let result = self.measure(value, 0, false, &mut BTreeMap::new(), pc);
+                // A hit can skip entries in the local map. If two limits
+                // fail, the original walk determines which one to report.
+                if warm && result.is_err() {
+                    self.largest = None;
+                    return self.measure(value, 0, false, &mut BTreeMap::new(), pc);
+                }
+                result
             }
             v => Ok(scalar(v)),
         }

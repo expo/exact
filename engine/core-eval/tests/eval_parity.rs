@@ -561,3 +561,24 @@ fn map_measures_a_shared_row_once_and_charges_every_copy() {
     assert_eq!(many, one);
     assert!(matches!(map(129).0, Err(Trap::ValueTooLarge {pc: at}) if at == pc));
 }
+
+#[test]
+fn reusing_a_row_preserves_which_limit_fails_first() {
+    let (plan, row, tail) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(row).list(1).load_slot(tail);
+    let pc = wire.position() as usize;
+    wire.call(Stdlib::Concat);
+
+    // Three copies exceed the text limit inside a value that is also too deep.
+    let shared = Value::list(vec![Value::str(&"x".repeat(512 * 1024)); 64]);
+    let mut nested = Value::list(vec![shared.clone(); 3]);
+    for _ in 0..62 {
+        nested = Value::some(nested);
+    }
+    let mut scope = TestScope::new(vec![shared, Value::list(vec![nested])]);
+    assert_eq!(
+        run(&lower(&wire.finish()).unwrap(), &plan, &mut scope),
+        Err(Trap::ValueTooLarge { pc })
+    );
+}
