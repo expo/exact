@@ -1381,33 +1381,42 @@ fn app_intent_returns_the_count_it_presents_once() {
     presented(&mut session);
     let mut ignored = 0.;
     let mut failed = false;
-    assert!(!unsafe {
-        core_product::exact_session_tool(
-            &mut session,
-            tool.action.0,
-            u32::MAX,
-            u32::MAX,
-            ptr::null(),
-            0,
-            &mut ignored,
-            &mut failed,
-        )
-    });
-    assert!(!session.error.is_empty());
-    for (n, title) in [(1, "First"), (2, "Été"), (3, "Third")] {
-        let mut answer = 0.;
-        assert!(unsafe {
+    assert_eq!(
+        unsafe {
             core_product::exact_session_tool(
                 &mut session,
                 tool.action.0,
-                result,
-                tool.fails.unwrap().0,
-                title.as_ptr(),
-                title.len(),
-                &mut answer,
+                u32::MAX,
+                u32::MAX,
+                ptr::null(),
+                0,
+                &mut ignored,
                 &mut failed,
             )
-        });
+        },
+        core_product::ToolStatus::Invalid
+    );
+    assert!(!session.error.is_empty());
+    for (n, title) in [(1, "First"), (2, "Été"), (3, "Third")] {
+        let mut answer = 0.;
+        let mut input = vec![b's'];
+        input.extend_from_slice(&(title.len() as u64).to_le_bytes());
+        input.extend_from_slice(title.as_bytes());
+        assert_eq!(
+            unsafe {
+                core_product::exact_session_tool(
+                    &mut session,
+                    tool.action.0,
+                    result,
+                    tool.fails.unwrap().0,
+                    input.as_ptr(),
+                    input.len(),
+                    &mut answer,
+                    &mut failed,
+                )
+            },
+            core_product::ToolStatus::Accepted
+        );
         assert_eq!(failed, n == 2);
         assert!(session.error.is_empty());
         session

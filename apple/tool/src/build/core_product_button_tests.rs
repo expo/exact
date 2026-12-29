@@ -78,10 +78,7 @@ fn button_metrics_admit_supported_uikit_faces() {
             }
         }
     }
-    let add = contract::compile(include_str!(
-        "../../../../apps/apple-appearance/glass.contract"
-    ))
-    .unwrap();
+    let add = contract::compile(include_str!("../../tests/buttons/glass.contract")).unwrap();
     crate::admit_ios_plan(&add, dir.path(), false).unwrap();
     let mut registry = String::new();
     button_metrics::content(&add).emit(false, &mut Vec::new(), &mut String::new(), &mut registry);

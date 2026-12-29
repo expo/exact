@@ -1,5 +1,11 @@
 import UIKit
 
+private func holdTap(_: some UIView, _: UIControl) -> ((Int) -> Void)? { nil }
+private func tapPosition(_: some UIView) -> Int { 0 }
+private func tapPosted(_: some UIView) {}
+private func tapRan(_: some UIView) -> Bool { false }
+private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
+private func tapApplied(_: some UIView, _: Int) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
 private func offerDefaultFocus(_: some UIView) {}
@@ -108,6 +114,8 @@ extension SessionView {
       if !error.isEmpty { NSLog("Exact blocked take: %@", error) }
       return drainImmediateCommands()
     }
+    let tapped = tapFrame(self, session)
+    defer { tapApplied(self, tapped) }
     if taken != nil { publication.unapplied = true }
     #if RESIDENT
       // An empty take leaves the opening for any synchronous successor.
@@ -372,7 +380,7 @@ extension SessionView {
       #if DIALOG_COMMANDS
         let held = self.heldDialogPresses
         self.heldDialogPresses = []
-        if accepted { held.forEach { $0() } }
+        held.forEach { $0(accepted) }
       #endif
       // Finish this frame's commands first. Resigning can take the keyboard layout synchronously.
       if let blur {
@@ -454,7 +462,11 @@ extension SessionView {
           let shown: CapturedPress? = nil
           let captured = target
         #endif
-        return heldDialogPresses.append { [weak self, weak control] in
+        let finish = holdTap(self, control)
+        return heldDialogPresses.append { [weak self, weak control] accepted in
+          let before = self.map { tapPosition($0) } ?? 0
+          defer { finish?(before) }
+          guard accepted else { return }
           guard let self, let control, control.window != nil else { return }
           if let front = self.dialogues.owner(), front !== self.dialogues.hostController() {
             guard let view = front.viewIfLoaded, control.isDescendant(of: view) else { return }
@@ -469,7 +481,10 @@ extension SessionView {
         }
       }
     #endif
+    let finish = holdTap(self, control)
+    let before = tapPosition(self)
     dispatchPress(n.node, generation: n.generation, snapshot: snapshot, value: value)
+    finish?(before)
   }
 
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
@@ -538,6 +553,7 @@ extension SessionView {
       postedRuns += 1
     #endif
     let observeClose = listPostsClose()
+    tapPosted(self)
     let refreshTurn = beginRefreshPostedTurnHook(self)
     let run = { @MainActor [weak self] in
       guard let self = self, let session = self.session else {
@@ -569,6 +585,7 @@ extension SessionView {
         let accepted = exact_session_run(session)
         let delivered = accepted
       #endif
+      let tapNeedsTake = tapRan(self)
       if !accepted { self.refuse(self.sessionError()) }
       if delivered && activation { activateNativeModules(self) }
       let ibexDelivered = pumpIbexCarrier(self)
@@ -577,7 +594,7 @@ extension SessionView {
       #endif
       #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         self.fieldCompletionDidRun(session, reported: delivered)
-        var needsTake = publish || ibexDelivered
+        var needsTake = publish || ibexDelivered || tapNeedsTake
         #if FIELD
           // A layout report can drain an edit without taking its revision.
           if !self.dirtyFields.isEmpty { needsTake = true }
