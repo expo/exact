@@ -623,6 +623,11 @@ fn only_an_action_that_reads_the_other_element_links_the_focus_pairs() {
         let bindings = host_without("").emit(&plan).unwrap();
         let path = crate::root().join("apple/focus/FocusPairs.swift");
         assert_eq!(bindings.required_sources.contains(&path), linked, "{read}");
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_focus_pairs"),
+            linked,
+            "{read}"
+        );
         let archive = crate::build::session_archive::SessionArchive::for_plan(&plan, false, None)
             .unwrap_or_default();
         for catalogue in ["rust-native", "rust-admission"] {

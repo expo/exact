@@ -38,6 +38,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "confirmation",
     "embedding",
     "excerpt",
+    "focus",
     "fold",
     "keyboard",
     "page",
