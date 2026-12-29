@@ -60,15 +60,18 @@ pub fn swift_package(dir: &Path, bound: Option<&Path>) -> Result<PathBuf, String
         .filter(|path| path.ends_with("modules"))
         .and_then(Path::parent)
         .ok_or("Link a Swift package under modules/<name>/apple/SDK/<product>.")?;
-    let target = real(dir)?;
+    let invalid = || {
+        format!(
+            "{}: link to a Swift package of the same name in the app or its npm workspace",
+            dir.display()
+        )
+    };
+    let target = dir.canonicalize().map_err(|_| invalid())?;
     if !in_workspace(app, &target, bound)?
         || dir.file_name() != target.file_name()
-        || !child(&target, "Package.swift")?.is_file()
+        || !child(&target, "Package.swift").is_ok_and(|path| path.is_file())
     {
-        return Err(format!(
-            "{}: link to a Swift package of the same name in the app's npm workspace",
-            dir.display()
-        ));
+        return Err(invalid());
     }
     Ok(target)
 }

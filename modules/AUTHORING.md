@@ -151,7 +151,9 @@ ln -s ../../../../../../Packages/TypingCore Apps/Editor/modules/kana/apple/SDK/T
 ```
 
 Use `import TypingCore` in the provider. For iOS alone, use `ios/SDK`
-in place of `apple/SDK`. In `Extensions/Keyboard/Package.swift`, use
+in place of `apple/SDK`. For macOS alone, use `macos/SDK`. The Simulator
+builder relinks the app on each build when a library is linked this way.
+In `Extensions/Keyboard/Package.swift`, use
 `.package(path: "../../Packages/TypingCore")` to build against the same
 files. The keyboard still builds separately.
 

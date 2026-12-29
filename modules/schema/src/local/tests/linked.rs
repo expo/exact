@@ -153,3 +153,49 @@ fn swift_library_link_tracks_sources_and_resources_in_the_workspace() {
     let error = load(&scan, "local/meter", Target::Ios).unwrap_err();
     assert!(error.contains("workspace"), "{error}");
 }
+
+#[test]
+fn platform_swift_links_obey_the_check_boundary() {
+    let (files, scan) = workspace(r#"{"workspaces":["apps/*"]}"#);
+    files.file(
+        "work/apps/scan/modules/meter/module.contract",
+        "module:\n  read level() -> number\n",
+    );
+    files.file("work/Packages/TypingCore/Package.swift", "");
+    files.file("work/Packages/TypingCore/Kana.swift", "");
+    let package = files.0.join("work/Packages/TypingCore");
+    for target in [Target::Ios, Target::Macos] {
+        let platform = target.as_str();
+        files.file(
+            &format!("work/apps/scan/modules/meter/{platform}/Meter.swift"),
+            "import TypingCore",
+        );
+        let sdk = scan.join("modules/meter").join(platform).join("SDK");
+        fs::create_dir(&sdk).unwrap();
+        let product = sdk.join("TypingCore");
+        symlink(&package, &product).unwrap();
+        let read = |bound| {
+            Workspace::read_within(&scan, "local/meter", &[target], bound).map(|(_, paths)| paths)
+        };
+        assert!(read(None).unwrap().contains(&product.join("Kana.swift")));
+        let error = read(Some(&scan)).unwrap_err();
+        assert!(
+            error.contains(&product.display().to_string()) && error.contains("workspace"),
+            "{error}"
+        );
+        fs::remove_file(&product).unwrap();
+        let internal = scan.join(platform).join("TypingCore");
+        symlink(&internal, &product).unwrap();
+        assert_eq!(read(Some(&scan)).unwrap_err(), error);
+        fs::create_dir_all(&internal).unwrap();
+        assert_eq!(read(Some(&scan)).unwrap_err(), error);
+        let manifest = internal.join("Package.swift");
+        symlink(package.join("Package.swift"), &manifest).unwrap();
+        assert_eq!(read(Some(&scan)).unwrap_err(), error);
+        fs::remove_file(&manifest).unwrap();
+        fs::write(&manifest, "").unwrap();
+        assert!(read(Some(&scan))
+            .unwrap()
+            .contains(&product.join("Package.swift")));
+    }
+}
