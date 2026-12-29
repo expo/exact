@@ -467,7 +467,7 @@ fn seeded_literal_concat_folding_stops_when_short_limit_is_exceeded() {
         "short literal concatenations up to 256 bytes should still fold: {body}"
     );
     assert!(
-        body.contains("var l"),
+        body.contains("var $0="),
         "once folding stops, reused bindings should stay as compact locals: {body}"
     );
     // Verify the folded + runtime action still produces 2^20.
@@ -653,4 +653,41 @@ fn shortcut_labels_match_the_page_cases() {
             );
         }
     }
+}
+
+#[test]
+fn branch_temporaries_keep_both_selected_values() {
+    let compiled = contract::compile(
+        r#"component App:
+  state first = true
+  state second = false
+  state label = "Ink"
+  state result = ""
+  action pair:
+    result = (first ? label + "a" : label + "b") + (second ? label + "c" : label + "d")
+  view:
+    button press=pair:
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    let names: std::collections::BTreeSet<_> = body
+        .split("var ")
+        .skip(1)
+        .map(|s| s.split_once('=').unwrap().0)
+        .collect();
+    assert_eq!(names.len(), 2, "{body}");
+    crate::tests::run_js(&format!(
+        r#"const s2="Ink", $concat=(a,b)=>a+b;
+for (const s0 of [false,true]) for (const s1 of [false,true]) {{
+    const results=[], write=(_,v)=>results.push(v);
+    {body}
+    const expected = (s0?"Inka":"Inkb")+(s1?"Inkc":"Inkd");
+    if (results.length!==1 || results[0]!==expected) throw Error(results);
+}}"#
+    ));
 }
