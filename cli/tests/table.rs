@@ -298,7 +298,7 @@ keyframes grow:
 }
 
 #[test]
-fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
+fn macos_accepts_directional_touch_action_on_pans_and_canvases() {
     let app = br#"component App:
   action drag(dx: number, dy: number):
     let moved = dx
@@ -319,7 +319,7 @@ fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
     let (out, _) = run("exact check macos", &[("app.contract", app)]);
     assert_eq!(
         finding_sites(&out, "host.macos.touch-action"),
-        [6, 7, 12, 13].map(|line| ("app.contract", line))
+        [7].map(|line| ("app.contract", line))
     );
     assert_eq!(out.result["errors"], 1, "{:?}", out.findings);
     let (out, _) = run("exact check android", &[("app.contract", app)]);

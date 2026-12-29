@@ -1158,10 +1158,18 @@ impl crate::Session {
         if fence_pending_dialog {
             self.engine.fence_last_queued_for_dialog();
         }
-        let _ = self.drain_engine();
-        let accepted = self.engine.last_dispatch_verdict() == exact_engine_api::Verdict::Accepted;
+        self.drain_engine();
+        let verdict = self.engine.last_dispatch_verdict();
+        #[cfg(exact_local_calls)]
+        if kind == NativeEvent::Activate {
+            self.activate_input(verdict);
+        }
         self.pump_loader(now_ms);
-        accepted
+        verdict == Verdict::Accepted
+    }
+
+    fn post_dialog_press(&mut self, shown: exact_scene::Target, mouse: &str, now_ms: u64) -> bool {
+        self.post_native_dialog_event(shown, NativeEvent::Activate, 0, mouse, false, now_ms)
     }
 
     pub(crate) fn try_press_dialog(
@@ -1170,22 +1178,13 @@ impl crate::Session {
         mouse: &str,
         now_ms: u64,
     ) -> Option<bool> {
-        let action = classify_press(&self.snapshot, shown.node);
-        let mut activate =
-            || self.post_native_dialog_event(shown, NativeEvent::Activate, 0, mouse, false, now_ms);
-        match action {
+        match classify_press(&self.snapshot, shown.node) {
             DialogPressAction::Ordinary => None,
-            DialogPressAction::AlertAction { owner } => {
-                let ok = activate();
-                if ok {
-                    self.close_dialog_and_notify(owner, now_ms);
-                } else {
-                    self.dialogs.pending_tail_sync = true;
-                }
-                Some(ok)
+            DialogPressAction::AlertAction { .. } => {
+                Some(self.activate_alert(shown, mouse, now_ms))
             }
             DialogPressAction::Invoker { target, command } => {
-                if !activate() {
+                if !self.post_dialog_press(shown, mouse, now_ms) {
                     return Some(false);
                 }
                 // Defer declarative transitions until `take_delta` / `acknowledge_delta` advances
@@ -1318,8 +1317,13 @@ impl crate::Session {
         generation: u32,
         now_ms: u64,
     ) -> bool {
+        let shown = exact_scene::Target::new(revision, action_node, generation);
+        self.activate_alert(shown, "", now_ms)
+    }
+
+    fn activate_alert(&mut self, shown: exact_scene::Target, mouse: &str, now_ms: u64) -> bool {
         self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
-        let Some((part, _)) = self.snapshot.row::<DialogPart>(action_node) else {
+        let Some((part, _)) = self.snapshot.row::<DialogPart>(shown.node) else {
             return false;
         };
         if part.part != 4 {
@@ -1332,24 +1336,11 @@ impl crate::Session {
         // The action would read other text than the person sees. Cancel does not read it.
         let refused = self.dialogs.refused_text.take();
         let unread = part.style != 1 && refused.is_some_and(|(dialog, _)| dialog == owner);
-        if unread
-            || !self.snapshot.accepts_target(&exact_scene::Target::new(
-                revision,
-                action_node,
-                generation,
-            ))
-        {
+        if unread || !self.snapshot.accepts_target(&shown) {
             self.dialogs.pending_tail_sync = true;
             return false;
         }
-        let ok = self.post_native_dialog_event(
-            exact_scene::Target::new(revision, action_node, generation),
-            exact_scene::NativeEvent::Activate,
-            0,
-            "",
-            false,
-            now_ms,
-        );
+        let ok = self.post_dialog_press(shown, mouse, now_ms);
         if ok {
             self.close_dialog_and_notify(owner, now_ms);
         } else {

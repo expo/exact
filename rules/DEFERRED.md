@@ -409,6 +409,11 @@ than the beta still needs that reason answered.
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web. Muting on Android remains outside it.
 
+- **Mouse buttons in other apps on macOS** (LLP 1172.008.003 D1).
+  The owner waiver of 2026-12-23 for requested improvements releases the
+  installable `global-pointer` provider for a guide recorder. It can listen
+  for presses and releases only after the person starts recording.
+
 - **Shortcut holds on macOS** (LLP 1172.008.003 D1). The owner waiver of
   2026-12-23 releases the installable `shortcut-holds` provider for Fn and
   Control+Fn, including optional Escape cancellation during the hold.
@@ -426,6 +431,8 @@ than the beta still needs that reason answered.
   with pinned dependencies (LLP 1199 D3). The owner also released shared
   Swift packages under `apple/SDK/` and their macros in Swift providers
   for iOS and macOS under that waiver.
+  Under the same waiver the owner released checked conversion from
+  package rows to Contract records in Swift providers on iOS and macOS.
   The owner released the app-owned circular goal gauge for iOS and macOS
   under the waiver of 2026-12-23.
   Under the same waiver the owner released line bounds and language hints
