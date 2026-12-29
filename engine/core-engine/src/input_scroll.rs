@@ -228,6 +228,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.window.display_list_seek = true;
     }
 
+    /// Mount and measure the row that a keyed `scrollIntoView` names, before a host that owns
+    /// the live offset moves there. Returns whether a laid-out list has the row.
+    #[cfg(feature = "display-list-seek")]
+    pub fn mount_list_row(&mut self, args: &[Value]) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        // A keyed row names its list and the row around it, so the action's own row is not needed.
+        let mounted = crate::host_commands::reveal(session, args, &[]).is_some();
+        if mounted {
+            self.view.forget_frames();
+            self.view.status.changed(false);
+        }
+        mounted
+    }
+
     /// Read the list anchor after measuring the rows in the current window.
     #[cfg(not(exact_core_no_std))]
     pub fn display_list_offset(&self, node: u32) -> Option<f64> {
@@ -244,15 +260,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Resolve a keyed row in the current scene, including an enclosing row
-    /// when the same list occurs more than once.
+    /// when the same list occurs more than once. Returns the list, the top of the row, and the
+    /// offsets that show the row at the start and at the end.
     pub fn display_row(
         &self,
         list: &str,
         key: &exact_plan::Value,
         outer: Option<&exact_plan::Value>,
-    ) -> Option<(u32, f64, f64)> {
-        let (slot, top, height) = self.session.as_ref()?.window_row(list, key, outer)?;
-        Some((self.view.numbers.held(slot)?, top, height))
+    ) -> Option<(u32, f64, [f64; 2])> {
+        let (slot, top, edges) = self.session.as_ref()?.row_edges(list, key, outer)?;
+        Some((self.view.numbers.held(slot)?, top, edges))
     }
 
     /// A list's logical row count and end tolerance, for a host's native inset rules.

@@ -424,30 +424,8 @@ fn an_app_with_background_calls_is_linked_whole() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn apple_sign_in_links_only_apple_when_called() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    let entry = app.join("app.contract");
-    let example = root().join("modules/packages/sign-in/tests/apple");
-    fs::copy(example.join("app.contract"), &entry).unwrap();
-    let unused = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
-    for host in ["ios", "macos"] {
-        fs::copy(example.join("app.json"), app.join("app.json")).unwrap();
-        let select = if host == "ios" { ios } else { macos };
-        let plain = select(&unused, app).unwrap();
-        assert!(!plain.apple_sign_in && !plain.has_module("ExactSignIn"));
-        let pkg = packages_for(app, host);
-        assert!(pkg.apple_sign_in);
-        let provider = &pkg.providers[0];
-        assert_eq!(provider.module, "ExactSignIn");
-        assert!(provider
-            .sources
-            .iter()
-            .any(|s| s.ends_with("ExactSignIn.swift")));
-        assert!(!provider.bindings.contains("signInWithGoogle"));
-    }
-}
+#[path = "sign_in_tests.rs"]
+mod sign_in;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -468,13 +446,6 @@ fn app_icon_links_both_calls_on_ios() {
         .replace("import ExactModules", "")
         .replace("import UIKit", "");
     run_provider(include_str!("../../../tests/AppIconTest.swift"), &source);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "compiles the Swift sign-in provider"]
-fn builds_the_apple_sign_in_provider_for_both_apple_hosts() {
-    compile_example("sign-in/tests/apple");
 }
 
 #[cfg(target_os = "macos")]

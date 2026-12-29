@@ -28,6 +28,33 @@ fn an_aligned_box_is_no_narrower_than_its_content() {
     );
 }
 
+/// So it is for a float, and the columns of an empty grid are content too. Firefox does not align
+/// blocks; both browsers give these sizes.
+#[test]
+fn a_float_and_an_empty_grid_are_no_narrower_than_their_content() {
+    let mut float = ratio(Display::Block, 1., 2.);
+    float.float = FloatSide::Left;
+    float.size[1] = px(40.);
+    let mut small = style(Display::Block);
+    small.size = [px(30.), px(15.)];
+    let mut page = style(Display::Block);
+    page.size[1] = px(50.);
+    let root = [0., 0., 320., 50.];
+    for (minimum, width) in [(LengthValue::Auto, 30.), (px(0.), 20.)] {
+        float.min_size[0] = minimum;
+        let around = node(float.clone(), vec![node(small.clone(), vec![])]);
+        assert_boxes(
+            node(page.clone(), vec![around]),
+            &[root, [0., 0., width, 40.], [0., 0., 30., 15.]],
+        );
+    }
+    let mut grid = columns(Display::Grid, &[24.]);
+    grid.aspect_ratio = Some(AspectRatio::new(1., 2.));
+    grid.size[1] = px(20.);
+    let centred = node(justify(grid, AlignSelf::Center), vec![]);
+    assert_boxes(node(page, vec![centred]), &[root, [148., 0., 24., 20.]]);
+}
+
 /// `justify-self` fits a text with a ratio to its content also under a keyword limit, as in
 /// Chromium. Firefox does not align blocks.
 #[test]

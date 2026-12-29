@@ -1,6 +1,6 @@
 use exact_macos::{admit_plan, build::emit_links, select::select_for_plan, MacosAppConfig};
 #[cfg(target_os = "macos")]
-use exact_pkg_webview::artifact_jail::{ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON};
+use exact_pkg_webview::artifact_jail::{WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES};
 
 fn frame(attrs: &str) -> exact_plan::Plan {
     contract::compile(&format!(
@@ -522,7 +522,7 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
         use exact_pkg_webview::artifact_jail::{READER_IMAGE_POLICY, READER_IMAGE_RULES};
         [READER_IMAGE_POLICY, READER_IMAGE_RULES]
     } else {
-        [ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON]
+        [WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES]
     };
     Command::new(bin).args(jail).status().unwrap().success()
 }

@@ -555,6 +555,7 @@ impl Active {
                 !plan.disabled_fieldsets().is_empty(),
                 plan.popover_toggles(),
                 cold.inert,
+                plan.facts.route_options.hosted,
             ));
         }
         let mut attribute_writer = "";
