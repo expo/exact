@@ -723,9 +723,16 @@ pub(super) fn lower_ops(
                         && d.owner.is_none();
                     let derive_read =
                         in_derive_callback && (d.owner.is_none() || !plan.facts.development);
-                    if (derive_read || action_root) && !option {
+                    if (derive_read || action_root)
+                        && (!option || d.owner.is_none() && !plan.facts.development)
+                    {
                         let name = format!("$d{id}");
-                        read = format!("({name}??={read})");
+                        // A missing option (null) is a completed read too.
+                        read = if option {
+                            format!("({name}??=[{read}])[0]")
+                        } else {
+                            format!("({name}??={read})")
+                        };
                         callback_reads.insert(name);
                     } else if let Some(reads) = &scope.range_reads {
                         if d.owner.is_none() && !option {
