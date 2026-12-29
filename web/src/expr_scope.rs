@@ -86,9 +86,22 @@ impl Scope {
             })
             .collect()
     }
-    /// Component factories bind row arguments by name, including on a routed page.
+    /// A flat key receives the row separately from its parent's item and index arrays.
+    pub(crate) fn key_arguments(mut self) -> Self {
+        self.named_key = true;
+        for (i, (value, index, ..)) in self.frames.iter_mut().rev().skip(1).enumerate() {
+            if let Some(name) = value {
+                *name = format!("a[{i}]");
+            }
+            if let Some(name) = index {
+                *name = format!("b[{i}]");
+            }
+        }
+        self
+    }
+    /// Component factories and flat keys bind row arguments by name.
     pub(crate) fn uses_route_frames(&self, plan: &Plan) -> bool {
-        self.component_def.is_none() && crate::routes::joined(plan)
+        !self.named_key && self.component_def.is_none() && crate::routes::joined(plan)
     }
     pub(super) fn visible_frames(&self) -> &[Frame] {
         &self.frames[..self.frames.len() - self.shift as usize]
