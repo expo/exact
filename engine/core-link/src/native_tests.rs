@@ -1357,6 +1357,7 @@ component App:
 "#,
     )
     .unwrap();
+    assert!(crate::plan_restarts_session(&plan));
     for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
         for reach in [Reach::Plan, Reach::Development] {
             let result = emit_apple_with_sites(

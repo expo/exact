@@ -29,6 +29,7 @@ impl CoreLayoutDriver {
             txn_active,
             rollback_count: _,
             releafed,
+            refixed: _,    // Read by the next flush.
             root_specs: _, // Empty between flushes.
             undo,
             meta_saved,
