@@ -479,6 +479,10 @@ if [ "$has_markdown" = 1 ]; then
     has_paragraphs=1
     rustflags="--cfg exact_markdown_labels $rustflags"
 fi
+# The image store shows what such a source answers.
+if [ "$has_source_pictures" = 1 ]; then
+    has_images=1
+fi
 if [ "$has_video_poster" = 1 ]; then
     has_images=1
     rustflags="--cfg exact_video_poster $rustflags"
@@ -548,6 +552,7 @@ for option in \
     "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
     "$has_point_reads:--cfg exact_point_reads" \
@@ -570,6 +575,7 @@ for option in \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_scroll_zoom:--cfg exact_scroll_zoom" \
     "$has_image_fade:--cfg exact_image_fade" \
+    "$has_source_pictures:--cfg exact_source_pictures" \
     "$has_select:--cfg exact_select_control" \
     "$has_live_options:--cfg exact_live_options" \
     "$has_option_groups:--cfg exact_option_groups" \
@@ -1170,6 +1176,8 @@ if [ "$has_symbols" = 1 ]; then
 fi
 if [ "$has_images" = "1" ]; then
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
+        # host-sources.sh takes this file or its stub.
+        [ "${imf##*/}" != SourcePictures.kt ] || continue
         if [ "$has_image_sizes" != "1" ] && [ "${imf##*/}" = ImageSizes.kt ]; then
             continue
         fi

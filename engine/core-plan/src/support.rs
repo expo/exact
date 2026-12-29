@@ -97,8 +97,9 @@ pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
 pub(crate) const SHOW_ROWS: bool = HOST_TOOL || cfg!(exact_show_file);
 pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
-pub(crate) const fn motion_results(apple: bool) -> bool {
-    cfg!(exact_motion_results) || HOST_TOOL && apple
+/// The feature serves the GTK window. It can be on in a tool that checks plans for every host.
+pub(crate) const fn motion_results(apple: bool, gtk: bool) -> bool {
+    cfg!(all(exact_motion_results, not(feature = "motion-results"))) || HOST_TOOL && (apple || gtk)
 }
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
@@ -337,6 +338,12 @@ pub(crate) fn lookup_for(
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        #[cfg(all(exact_view_timelines, any(not(exact_core_product), exact_native)))]
+        "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset"
+            if !uikit =>
+        {
+            None
+        }
         // AppKit, Android and GTK follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
@@ -370,6 +377,12 @@ pub(crate) fn moves_no_box(key: &str) -> bool {
             .strip_prefix("style.")
             .and_then(crate::vocab::StyleId::from_name)
             .is_some_and(|id| !id.affects_layout() || id.name().starts_with("font_"))
+}
+
+/// Contract validates this declaration and the browser reads it. A native plan
+/// keeps the wire binding for indexing, with no admission key or presenter.
+pub(crate) fn browser_only(b: &exact_plan::BindingsRow) -> bool {
+    crate::BindingKey::is_style(b, exact_schema::StyleId::TouchCallout)
 }
 
 pub(crate) fn binding(kind: exact_plan::BindingKind, id: u16) -> Option<Lower> {

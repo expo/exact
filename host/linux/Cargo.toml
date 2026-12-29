@@ -8,7 +8,7 @@ description = "Linux host: the scene painted in whole pixels into a Wayland surf
 publish = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_draw)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_draw)', 'cfg(exact_tier2_text)'] }
 
 [lib]
 bench = false
@@ -69,6 +69,9 @@ exact-gpu-device = { path = "../../gpu/device", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 exact-gpu-vulkan = { path = "../../gpu/vulkan", optional = true }
 bytemuck = { version = "1", default-features = false }
+exact-layout = { path = "../../layout/api", optional = true }
+exact-uniform-linux = { path = "../../uniform/linux", optional = true }
+exact-uniform-text = { path = "../../uniform/text", optional = true }
 gstreamer = { version = "0.24", optional = true }
 gstreamer-app = { version = "0.24", optional = true }
 qrcodegen = { version = "=1.8.0", optional = true }
@@ -133,6 +136,9 @@ serde_json = "1"
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
 app-surfaces = []
+# The uniform renderer draws the page (LLP 1172.023.007 D18). The build sets `--cfg exact_tier2_text` and
+# the switches of the scene that it reads.
+uniform = ["desktop", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
 headless = ["bitmap-wrap", "dep:contract", "dep:exact-painted"]
 # Scroll bars, hover, cursors and sideways travel for a window that paints itself (LLP 1271.005).
 pointing = []
@@ -260,7 +266,7 @@ documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The read carrier without a desktop presenter (LLP 1197 D1).

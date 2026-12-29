@@ -100,6 +100,7 @@ read_plan_features() {
         has_reduced_motion:--has-reduced-motion \
         has_resize:--has-resize \
         has_restoration_state:--has-restoration-state \
+        has_forget:--has-forget \
         has_reveal_results:--has-reveal-results \
         has_root_settings:--has-root-settings \
         has_rounded_clips:--has-rounded-clips \
@@ -126,6 +127,7 @@ read_plan_features() {
         has_slider:--has-slider \
         has_snap_changes:--has-snap-changes \
         sound_session:--has-sounds= \
+        has_source_pictures:--has-source-pictures \
         has_status_bar:--has-status-bar-style \
         has_swipe_rows:--has-swipe-rows \
         has_swipe_toggles:--has-swipe-toggles \

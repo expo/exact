@@ -1063,6 +1063,28 @@ fn scroll_indicator_settings_select_the_native_writer() {
 }
 
 #[test]
+fn a_strip_without_a_listener_keeps_the_published_axis() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    list virtualized=true display="flex" height=96 estimated-item-width=96
+      for i in range(2000) key=i
+        view width=96 height=96
+"#,
+    )
+    .unwrap();
+    let mut out = String::new();
+    SwiftHooks {
+        row_recycle: crate::selection::reports(&plan),
+        owner: super::owner_policy(&plan),
+        ..Default::default()
+    }
+    .emit(&mut out);
+    assert!(out.contains("typealias PlatformScroll = ReportingScroll"));
+    assert!(out.contains("func listAcross("));
+}
+
+#[test]
 fn plain_scroll_selects_reports_only_with_a_listener() {
     for (attr, base) in [
         ("", "UIScrollView"),

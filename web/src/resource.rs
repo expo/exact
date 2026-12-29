@@ -60,6 +60,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::web_persist::has_persisted_slots(plan)
         || crate::app_data::esm::enabled(plan)
         || plan.facts.modules.file_picker
+        || !plan.module_events.is_empty()
         || crate::webmcp::enabled(plan)
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
@@ -156,7 +157,8 @@ fn transactional_fact(plan: &Plan) -> bool {
         || plan
             .slots
             .iter()
-            .any(|s| s.owner.is_some() && sources::delayed(plan, s))
+            .enumerate()
+            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -729,8 +731,8 @@ impl<'a> NodeContext<'a> {
         live_styles.extend(
             editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
         );
-        if census.control_paint.contains_key(&id) {
-            attrs.push(format!("'data-exact-control':'{id}'"));
+        if let Some(number) = census.control_number(id) {
+            attrs.push(format!("'data-exact-control':'{number}'"));
         }
         let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {
@@ -754,7 +756,7 @@ impl<'a> NodeContext<'a> {
         if let Some(site) = census.sites.get_mut(id) {
             if let Some(selection) = crate::provenance::selection_expression(
                 plan,
-                census.selections.as_ref().expect("development sites"),
+                census.selections.as_mut().expect("development sites"),
                 id,
                 scope,
             )? {
@@ -1237,15 +1239,15 @@ fn finish(
     }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
-    let rows = rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",");
+    let rows = rows
+        .into_iter()
+        .map(|r| r.1)
+        .filter(|r| r != "...[]")
+        .collect::<Vec<_>>()
+        .join(",");
     let initializers = if let Some(owner) = arm.filter(|_| parent.is_none()) {
         view_arms::initializers(plan, owner, census, scope)
-    } else if root
-        && plan
-            .slots
-            .iter()
-            .any(|s| s.owner.is_none() && sources::delayed(plan, s))
-    {
+    } else if root && sources::delayed_roots(plan).next().is_some() {
         vec!["initialize()".into()]
     } else {
         Vec::new()

@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "admission_tests/commands.rs"]
+mod commands;
 #[path = "admission_tests/scan.rs"]
 mod scan;
 use exact_plan::asm::Asm;
@@ -111,6 +113,8 @@ component App:
     for guard in [
         format!("{lookup} && editing"),
         format!("editing && {lookup}"),
+        format!(r#"{lookup} || (editing && {lookup})"#),
+        format!(r#"({either}) && {lookup}"#),
     ] {
         assert_eq!(ios(&guard, &whole), None);
         assert_eq!(ios(&guard, &choice("300", "120")), stops);
@@ -513,9 +517,7 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             let missing = missing(host, call);
             let reads = match key {
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
-                "command.scrollBy.page"
-                | "stdlib.elementFromPoint"
-                | "stdlib.elementsFromPoint" => page,
+                "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => page,
                 "command.showPicker" => {
                     apple
                         || host == AdmissionHost::Gtk

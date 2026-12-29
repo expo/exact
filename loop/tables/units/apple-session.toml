@@ -7,6 +7,8 @@ package = "exact-apple-session"
 paths = [
     "layout/api/tests/support/allocations.rs",
     "apps/web-fixture/routes",
+    "apple/transport/TransportHost.swift",
+    "host/macos/swift/WorkerRestart.swift",
     "host/macos/swift/Text.swift",
     "host/macos/swift/TextBox.swift",
     "host/macos/swift/VerticalMetrics.swift",

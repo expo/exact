@@ -47,6 +47,8 @@ mod reference;
 mod replies;
 #[path = "table/run_time_dial.rs"]
 mod run_time_dial;
+#[path = "table/sign_in.rs"]
+mod sign_in;
 #[path = "table/signing.rs"]
 mod signing;
 #[path = "table/states.rs"]
@@ -940,7 +942,7 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
         ("ios", None),
         ("macos", None),
         ("android", Some("call the action directly")),
-        ("linux", Some("call the action directly")),
+        ("linux", None),
         ("windows", Some("do what `next` does in this action")),
     ] {
         let files: [(&str, &[u8]); 2] = [("app.contract", source.as_bytes()), ("app.json", app)];

@@ -507,12 +507,21 @@ whole document that runs scripts: a build with `--embed` refuses `surfaces`.
 [secure pages](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API) alone: HTTPS or
 `localhost`.
 
+**After a lost connection** a file of the surface can be missing, and `error=` hears the browser's
+own words for that. They differ between browsers, so show your own text. To load the files again,
+remove the canvas and mount it again. The word `WebGPU` tells the two cases apart:
+
 ```text
 if failure == "":
   canvas surface=meter(level=level) error=failed width=320 height=48
-else:
+elif failure.includes("WebGPU"):
   text `Level ${level}`
+else:
+  text "The meter could not load."
+  button "Try again" press=again
 ```
+
+Here `failed` stores its message in `failure`, and `again` sets `failure` to `""`.
 
 **Fonts:** `cx.glyphs()` draws with the browser's fonts and with each `font` of your Contract. A
 browser does not say that no font has a character, so such a character draws as the browser's box.
@@ -609,8 +618,9 @@ that `device` makes everything again.
 - `exact check android` checks the manifest and canvas names. The build links the surface crate
   and checks the names and types of the arguments against `ARGS`.
 - The build needs `spirv-val` of SPIRV-Tools 2025.1 or later on the `PATH`, or its path in
-  `EXACT_SPIRV_VAL`. On a Mac, `brew install spirv-tools` installs it. The one in the NDK is older, and
-  accepts some invalid shaders.
+  `EXACT_SPIRV_VAL`. On a Mac, `brew install spirv-tools` installs it, and `exact setup` in the app's
+  folder says whether the build will find it. The one in the NDK is older, and accepts some invalid
+  shaders.
 
 ## When the build refuses
 

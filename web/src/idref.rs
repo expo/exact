@@ -19,7 +19,11 @@ pub(crate) fn reserved_alert_id(plan: &Plan, site: usize, code: Code) -> bool {
     match crate::expr::id_text(plan, code, &scope) {
         Some(IdText::Constant(name)) => return name.starts_with(ALERT_PREFIX),
         Some(IdText::Edges { prefix, .. }) if prefix.starts_with(ALERT_PREFIX) => return true,
-        _ => {}
+        // A substitution can finish a partial prefix, but it cannot change a mismatched byte.
+        Some(IdText::Edges { prefix, .. }) if !ALERT_PREFIX.starts_with(&prefix) => return false,
+        // Join each possible substitution to the literal part before testing the name.
+        Some(IdText::Edges { .. }) => scope.string_choices = true,
+        None => {}
     }
     let mut reserved = false;
     scope.validate_only = true;
@@ -101,6 +105,11 @@ pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
         })
 }
 
+// Each call replaces 28 bytes. The shared encoder and stack cost about five calls.
+pub(crate) fn shared_suffix(plan: &Plan) -> bool {
+    declarations(plan).row_ids >= 5
+}
+
 pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> String {
     let arm = plan.node(NodesId(site as u32)).arm;
     if !plan.repeated(arm) {
@@ -117,7 +126,11 @@ pub(crate) fn instance_id(plan: &Plan, from: usize, site: usize, name: &str) -> 
         format!("$ids.slice(0,{})", plan.repeat_regions(arm).count())
     };
     let prefix = quote(&format!("{name}@{site}:"));
-    format!("{prefix}+encodeURIComponent(JSON.stringify({keys}))")
+    if shared_suffix(plan) {
+        format!("{prefix}+$rowId({keys})")
+    } else {
+        format!("{prefix}+encodeURIComponent(JSON.stringify({keys}))")
+    }
 }
 fn route_owner(plan: &crate::plan::Plan, site: usize) -> Option<usize> {
     crate::mode::ancestry(plan, Some(NodesId(site as u32)))
@@ -310,6 +323,7 @@ pub(crate) struct Declarations {
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
     fixed_rows: std::cell::RefCell<BTreeMap<usize, Option<BTreeSet<String>>>>,
     dynamic: Vec<usize>,
+    row_ids: usize,
     constants: BTreeMap<String, Vec<usize>>,
     open: Vec<(usize, IdText)>,
     calls: std::cell::OnceCell<BTreeMap<usize, CallIds>>,
@@ -443,9 +457,12 @@ fn declarations<'a>(plan: &'a Plan) -> &'a Declarations {
                 continue;
             };
             // Computed IDs and row keys still need the current scope's proof.
-            if crate::routes::split::literal_value(plan, id.expr).is_none()
-                || repeated_site(plan, site)
-            {
+            let repeated = repeated_site(plan, site);
+            let literal = crate::plan::literal_string(plan, id.expr).is_some();
+            if repeated && literal && plan.baked_site(&node) {
+                declarations.row_ids += 1;
+            }
+            if repeated || !literal {
                 declarations.dynamic.push(site);
             }
             let scope = ids.clone().in_arms(&proof, node.arm);

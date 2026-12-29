@@ -21,6 +21,7 @@ pub struct LinkSelection {
     pub back_history: bool,
     pub live_routes: bool,
     pub dialog_owner: bool,
+    pub slot_owner: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -217,10 +218,13 @@ impl CapturedInputs {
         if self.shown && links.motion && !links.worker {
             *swift += "@MainActor func pendingTapInputs(_ host: SessionView, _ raw: UnsafeMutableRawPointer) -> Int? { exact_session_pending_inputs(raw) }\n";
         }
-        super::measured::bind(header, swift, |kind, _| {
+        super::measured::bind(header, swift, |kind, name| {
             use super::measured::Measured::*;
             let (selected, (_, prefix)) = match kind {
-                Page => (controller, publisher),
+                Page => (
+                    controller || links.slot_owner && name == "update_owner",
+                    publisher,
+                ),
                 PageKeyboard => (navigation, publisher),
                 PageBars => (controller && links.native, publisher),
                 Window => (direct, publisher),
@@ -300,6 +304,7 @@ pub(super) struct FieldEntries {
     pub submit: bool,
     /// A number pad has no Next key, so its toolbar carries one.
     pub next: bool,
+    pub number: bool,
     pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
@@ -369,7 +374,11 @@ impl super::swift_hooks::SwiftHooks {
         let search_insets = self.search_field && self.padded_fields;
         let resize = self.resizable_split();
         sources.swift(
-            self.window_host && (self.owner.inspector || resize || self.hides_panes()),
+            self.window_host
+                && (self.owner.inspector
+                    || self.owner.split_sidebar
+                    || resize
+                    || self.hides_panes()),
             "panes/Inspector",
         );
         sources.swift(resize, "panes/SplitResize");
@@ -433,6 +442,8 @@ pub(super) fn emit_field_entries(
     sources.push(root.join("apple/swift/Field.swift"));
     sources.swift(true, "keyboard/LeavingField");
     sources.swift(fields.submit, "swift/FieldSubmit");
+    sources.swift(fields.submit || fields.number, "keyboard/FieldAccessory");
+    sources.swift(fields.number, "keyboard/NumberSign");
     if fields.canvas && fields.commands {
         sources.swift(true, "swift/FieldFocus");
         sources.focus(true);
@@ -479,6 +490,9 @@ pub(super) fn emit_field_entries(
     }
     *swift += "extension SessionView { @inline(__always) func discardFieldDraft<T>(_ id: T, retainingCapture: Bool) {} }\n";
     if !fields.submit {
+        if fields.number {
+            *swift += "let nextFieldTitle: String? = nil\n";
+        }
         *swift += "extension SessionView { func returnField(_ field: TextInputView) -> Bool { fieldCompletion(field, .returnKey) } }\n";
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: TextInputView) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
         return;

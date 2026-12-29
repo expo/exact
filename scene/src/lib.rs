@@ -63,6 +63,8 @@ pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.sw
 pub const SHADOW_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ShadowWire.swift"));
 
 #[cfg(feature = "native_headers")]
+pub const VIEW_MOTION_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ViewMotionWire.swift"));
+#[cfg(feature = "native_headers")]
 pub const MOTION_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/MotionWire.swift"));
 
 #[cfg(not(exact_core_no_std))]
@@ -127,9 +129,17 @@ pub struct PopoverTarget {
     pub generation: u32,
     /// Explicit source node and mount generation. An absent source uses the window.
     pub source: Option<(u32, u32)>,
-    /// Binary64 bits of x, y, width and height from the source's top left.
+    /// Binary64 bits of x, y, width and height. A negative infinite width
+    /// tags UTF-16 endpoints in the first two slots of the Apple callback.
     #[cfg(any(not(exact_core_product), exact_popover_rect))]
     pub source_rect: Option<[u64; 4]>,
+}
+
+#[cfg(any(not(exact_core_product), exact_popover_rect))]
+impl PopoverTarget {
+    pub fn selection(start: f64, end: f64) -> [u64; 4] {
+        [start, end, f64::NEG_INFINITY, 0.].map(f64::to_bits)
+    }
 }
 
 #[cfg(exact_native)]

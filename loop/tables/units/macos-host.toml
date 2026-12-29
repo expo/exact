@@ -32,6 +32,7 @@ paths = [
     "apple/haptics/HapticCommands.swift",
     "apple/reader/ReaderLinkGate.swift",
     "apple/reader/ReaderPlace.swift",
+    "apple/restart/Route.swift",
     "apple/reveal",
     "apple/scene/GeometryObservers.swift",
     "apple/scene/MenuImage.swift",
@@ -132,6 +133,7 @@ paths = [
     "apple/tool/tests/fields/composition-start.contract",
     "apple/tool/tests/fields/decorations.contract",
     "apple/tool/tests/fields/fitting.contract",
+    "apple/tool/tests/fields/focus-pairs.contract",
     "apple/tool/tests/fields/languages.contract",
     "apple/tool/tests/fields/selection-answers.contract",
     "apple/tool/tests/fields/selection-menu.contract",
@@ -143,6 +145,7 @@ paths = [
     "apple/tool/tests/list/row_recycle/kana.contract",
     "apple/tool/tests/native_views/fixture.rs",
     "apple/tool/tests/native_views/frames",
+    "apple/tool/tests/native_views/restart",
     "apple/tool/tests/nested_paging/shelf.contract",
     "apple/tool/tests/sheet_request/app.contract",
     "apple/tool/tests/support/socket.rs",
@@ -161,6 +164,7 @@ paths = [
     "apple/include",
     "apple/selection/BlockMove.swift",
     "apple/selection/MarkdownEdit.swift",
+    "apple/selection/MarkdownStyle.swift",
     "apple/image-pipeline/ExactAppFiles.swift",
     "apple/share-files",
     "apple/image-pipeline/ImageData.swift",
@@ -228,6 +232,8 @@ paths = [
     "apple/tool/src/build/captured_inputs.rs",
     "apple/tool/tests/alerts/backdrop.contract",
     "apple/tool/tests/list/shelf.contract",
+    "game/fixtures/easel/assets/art/sign.png",
+    "game/fixtures/easel/assets/art/tiles.png",
 ]
 
 reason = "The gate checks host selection, scene and wire formats, Swift ownership rules, packaging and isolated Fieldbook windows. The skipped tests start swiftc, tsc or esbuild; macos-host-full runs them hourly."

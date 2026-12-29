@@ -172,8 +172,8 @@ describe('routed push work', () => {
       const home = layout === 'covered'
         ? once(document.home, /each\(items\[0\]\[1\],j\d+,j\d+,\[k,\[\],\]\)/,
           match => match.replace('[k,[],]', '[k,items]'))
-        : once(document.home, /each\(items\[1\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,\[\[\],indices\]\]\)/,
-          match => match.replace('[[],indices]', '[items,indices]'));
+        : once(document.home, /each\(items\[0\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,items\.map\(\(v,i\)=>i%2\?v:undefined\)\]\)/,
+          match => match.replace('items.map((v,i)=>i%2?v:undefined)', 'items'));
       const row = await push(layout, sizes.at(-1), {...document, home});
       console.info('PUSH_SEED=' + JSON.stringify(row));
       expect(failures(row)).toEqual(layout === 'covered'
@@ -263,7 +263,7 @@ describe('routed push work', () => {
     const jobs = [...measured, ...sizes.map(depth => () => deepPush(depth, release))];
     if (!process.env.EXACT_PUSH_CONTROL) {
       const home = once(dev.home, /\(items\[0\]\[0\]===routeTop\(\)\[0\]\)/, () => 'nav');
-      const extra = once(dev.home, /kept\('n3',k,\[bindingVersions\[2\],s0,\(items\[0\]\[0\]===routeTop\(\)\[0\]\),items\],j\d+\)/,
+      const extra = once(dev.home, /kept\('n3',k,\[\$bv\[2\],s0,\(items\[0\]\[0\]===routeTop\(\)\[0\]\),items\],j\d+\)/,
         read => '(' + read + ',' + read + ')');
       jobs.push(() => deepPush(sizes.at(-1), {...dev, home}), () => deepPush(sizes.at(-1), {...dev, home: extra}));
     }
@@ -692,7 +692,7 @@ theme
         block => '          for copy in [0] key=copy:\n' + block.replace(/^./gm, '  $&'));
     });
     await checkCachedPane(publish('viewport-visit', app, mode), mode, true,
-      /viewportList\(2,k,\[bindingVersions\[1\],nav,s0,items\]/);
+      /viewportList\(2,k,\[\$bv\[1\],nav,s0,items\]/);
   }, 60000);
 
   for (const mode of ['release', 'development']) test(`a pinned tabpanel refreshes a contained pane on push and traversal (${mode})`, async () => {
@@ -713,7 +713,7 @@ theme
     when density=roomy: 8px
 `);
     await checkCachedPane(publish('pinned-panel', app, mode), mode, false,
-      /kept\('o4',k,\[bindingVersions\[1\],nav,s0,items\]/);
+      /kept\('o4',k,\[\$bv\[1\],nav,s0,items\]/);
   }, 60000);
 
   test('a conditional above the tab leaves the visible push work bounded', async () => {
@@ -736,8 +736,8 @@ theme
       expect(counts).toEqual(counts.map(() => counts[0]));
 
       if (process.env.EXACT_PUSH_CONTROL) continue;
-      const home = once(document.home, /each\(items\[0\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,\[\[\],indices\]\]\)/,
-        match => match.replace('[[],indices]', '[items,indices]'));
+      const home = once(document.home, /each\(items\[0\]\[1\]\.map\(\(v,i\)=>\[v,i\]\),j\d+,j\d+,\[k,items\.map\(\(v,i\)=>i%2\?v:undefined\)\]\)/,
+        match => match.replace('items.map((v,i)=>i%2?v:undefined)', 'items'));
       const seed = await push('visible', sizes.at(-1), {...document, home});
       console.info('PUSH_CONDITIONAL_SEED=' + JSON.stringify(seed));
       expect(failures(seed)).toEqual(['capture', 'retire', 'reads', 'writes', 'compares']);
@@ -759,7 +759,7 @@ theme
       check(document);
 
       if (process.env.EXACT_PUSH_CONTROL) continue;
-      const home = once(document.home, /kept\('n\d+',k,\[bindingVersions\[1\],s0,nav,items\]/,
+      const home = once(document.home, /kept\('n\d+',k,\[\$bv\[1\],s0,nav,items\]/,
         match => match.replace(',items]', ',' + bit + ',items]'));
       const seeded = await push('covered', 8, {...document, home}, {text: '0\nhome\n/detail/0', nodes: 10});
       const counts = row => Object.keys(bound).map(key => row[key]);

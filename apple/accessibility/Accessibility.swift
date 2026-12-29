@@ -277,10 +277,16 @@ import UIKit
         }
       }
       let covered = coveredControllerRoots(self)
-      // UIKit can request a sheet or route directly, below a hidden group.
-      if let root, let parent = UInt32(exactly: snapshot.parent(root)),
-        accessPathHidden(parent, in: snapshot, covered: covered)
-      {
+      // UIKit presents a sheet or banner outside the sidebar that declared it.
+      func hiddenParent(_ id: UInt32) -> Bool {
+        guard let parent = UInt32(exactly: snapshot.parent(id)) else { return false }
+        var ancestors = covered
+        if let sidebar = hiddenSidebarRoots(self), nativeDialogOwnsAccessibility(id) {
+          ancestors?.subtract(sidebar)
+        }
+        return accessPathHidden(parent, in: snapshot, covered: ancestors)
+      }
+      if let root, hiddenParent(root) {
         return []
       }
       var banner: UInt32?
@@ -326,11 +332,23 @@ import UIKit
             if port.accessibilityViewIsModal { modal = port }
             return children().isEmpty ? [] : [port]
           }
+          if let view = views[id], role == .none || role.access?.element == false,
+            isNativeViewHook(self, view)
+          {
+            // UIKit traverses the provider's own controls. Each slot supplies
+            // just its Contract subtree, even inside a named group.
+            let slotted = visitNativeSlots(view) { child, slot in
+              setContainerElements(slot, accessContent([child]), forAutomation: forAutomation)
+            }
+            if slotted {
+              view.isAccessibilityElement = false
+              if view.accessibilityViewIsModal { modal = view }
+              return [view]
+            }
+            if role == .none { return [view] }
+          }
           if role == .none {
-            if let view = views[id],
-              isNativeViewHook(self, view) || isSystemPicker(self, view)
-                || isSpokenSurface(self, view)
-            {
+            if let view = views[id], isSystemPicker(self, view) || isSpokenSurface(self, view) {
               return [view]
             }
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
@@ -423,8 +441,7 @@ import UIKit
       return content
         // A banner is a view of the page, sheet or dialog that it covers, so no other asks for it.
         + openBanners(over: root).flatMap { id -> [Any] in
-          let parent = UInt32(exactly: snapshot.parent(id))
-          if let parent, accessPathHidden(parent, in: snapshot, covered: covered) { return [] }
+          if hiddenParent(id) { return [] }
           banner = id
           return accessContent([id])
         }
@@ -822,12 +839,14 @@ import UIKit
 
 @MainActor
 func coveredControllerRoots(_ host: SessionView) -> Set<UInt32>? {
-  let covered = coveredSearchRoots(host)
+  var covered = coveredSearchRoots(host)
+  if let hidden = hiddenSidebarRoots(host) { covered = covered?.union(hidden) ?? hidden }
   guard let panes = coveredArrangementRoots(host) else { return covered }
   return covered?.union(panes) ?? panes
 }
 
 private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
+@inline(__always) private func hiddenSidebarRoots(_: some UIView) -> Set<UInt32>? { nil }
 @inline(__always) func coveredSearchRoots<T: UIView>(_: T) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func syncExpanded(_: some NSObject, _: UInt32) {}
@@ -872,3 +891,7 @@ private final class ListedElement: UIAccessibilityElement {
 }
 
 @inline(__always) private func taskElements(_: some UIView, _: UInt32) -> [Any]? { nil }
+
+@inline(__always) private func visitNativeSlots<T>(
+  _: T, _: (UInt32, UIView) -> Void
+) -> Bool { false }

@@ -47,6 +47,26 @@ pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
     uses_placement(p, "sidebar")
 }
 
+pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::SemanticTag) && matches!(b.direct_text(p), Some("header" | "footer"))
+                || b.is_prop(PropId::ToolbarPlacement)
+                    && any_word(p, &b, |w| w == "bottom")
+                    && node_bindings(p, &n).any(|role| {
+                        role.is_prop(PropId::AccessibilityRole)
+                            && any_word(p, &role, |s| {
+                                s.split_ascii_whitespace()
+                                    .any(|w| w.eq_ignore_ascii_case("toolbar"))
+                            })
+                    })
+        }) && enclosing_row(p, &n).is_some_and(|id| {
+            node_bindings(p, &p.node(id))
+                .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
+        })
+    })
+}
+
 fn uses_placement(p: &Plan, placement: &str) -> bool {
     p.nodes.iter().any(|n| {
         node_bindings(p, &n)
@@ -256,7 +276,7 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
         || exact_core_plan::needs_slider(p)
         || plan_uses_refresh(p)
         || p.bindings.iter().any(|b| {
-            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+            b.is_style(StyleId::CaretColor) && crate::open_colours::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
                     && word_binding_active(p, &b, |name| {
                         exact_kernel_style::generated::button_style(name)
@@ -299,6 +319,10 @@ pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
                     && !all_closed::<0>(plan, &b, true, &zero)
             })
     })
+}
+
+pub fn plan_uses_page_scroll(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
 }
 
 /// A list seek also needs the native scroll view to reveal the mounted row.
@@ -351,7 +375,11 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     let drained = exact_core_plan::any_command(p, |name, argc| {
         matches!(
             name,
-            "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
+            "restartSession"
+                | "setScheme"
+                | "setSelectionRange"
+                | "removeAllRanges"
+                | "flashScrollIndicators"
         ) || name.starts_with(exact_plan::MOTION_THEN)
             || field_command(name, argc)
             || window_command(name, argc)
@@ -359,14 +387,18 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     drained || p.uses_text_ranges()
 }
 
+pub fn plan_restarts_session(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "restartSession")
+}
+
 /// Whether `p` invokes `setScheme(...)`.
 pub fn plan_uses_set_scheme(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "setScheme")
+    exact_core_plan::calls_command(p, "setScheme")
 }
 
 /// Whether `p` invokes `openWindow(...)`.
 pub fn plan_uses_open_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "openWindow")
+    exact_core_plan::calls_command(p, "openWindow")
 }
 
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action
@@ -539,7 +571,7 @@ fn system_colours(
                 found.push(form);
                 Some(())
             };
-            crate::style::open_roles(p, &b, read, &mut fallback, false);
+            crate::open_colours::open_roles(p, &b, read, &mut fallback, false);
         }
     }
     let system = |&role: &u8| {
@@ -971,6 +1003,15 @@ pub fn plan_uses_native_views(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == native_view)
 }
 
+/// A native view can get all its children from conditional or repeated sites.
+pub fn plan_uses_native_slots(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .filter_map(|node| node.parent)
+        .chain(exact_core_plan::mount_parents(p))
+        .any(|id| p.node(id).node_type == NodeType::NativeView as u8)
+}
+
 /// A text node can own inline runs directly or through a dynamic child site.
 pub fn plan_uses_paragraphs(p: &Plan) -> bool {
     p.nodes
@@ -1035,7 +1076,7 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
     let mut bindings = plan.bindings.iter().enumerate();
     plan_uses_standalone_translate(plan)
-        || bindings.any(|(i, b)| crate::style::moves_by_percent(plan, i, &b, true))
+        || bindings.any(|(i, b)| crate::open_lengths::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
         || plan
             .bindings

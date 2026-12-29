@@ -377,15 +377,13 @@ pub fn add_compute_keys(
     Ok(())
 }
 
+/// The half form to bake beside `source`. Every target checks the rules of the
+/// alias. A target without variants, or a shader that never uses it, bakes one form.
 fn shading(name: &str, source: &str, variants: bool) -> Result<Option<String>, String> {
-    let half = if variants {
-        half_precision(source)
-    } else {
-        None
-    };
-    exact_gpu_bake::check_shading(source, half.as_deref())
+    let half = half_precision(source);
+    let used = exact_gpu_bake::check_shading(source, half.as_deref())
         .map_err(|why| format!("shader `{name}`: {why}"))?;
-    Ok(half)
+    Ok(half.filter(|_| variants && used))
 }
 
 fn add_half(
@@ -776,8 +774,11 @@ pub fn capture_shaders_with_assets(
     }
 
     let table = expected_table_with_assets(spec, target)?;
-    let made = (spec.make_world)(target.capabilities(), true)
-        .map_err(|e| format!("{}: construct hosted world failed: {}", spec.name, e.0))?
+    let mut world = (spec.make_world)(target.capabilities(), true)
+        .map_err(|e| format!("{}: construct hosted world failed: {}", spec.name, e.0))?;
+    // A bake only draws: the host that runs the game decides whether it takes a shake.
+    world.set_shake(|_| ());
+    let made = world
         .into_made(None, WallTime(0))
         .map_err(|e| format!("{}: into_made failed: {}", spec.name, e.0))?;
     let Made::Ready { mut world, .. } = made else {

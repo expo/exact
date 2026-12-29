@@ -11,7 +11,7 @@ use std::{
 impl SwiftHooks {
     pub(super) fn sidebar_lists(&self) -> bool {
         self.grouped_rows
-            && self.owner.inspector
+            && (self.owner.inspector || self.owner.split_sidebar)
             && self.window_host
             && self.route_split
             && self.chrome_badges
@@ -329,7 +329,7 @@ impl SwiftHooks {
         self.atom_press_checks = app == "press-atoms" && config.atom_press;
         self.run_checks = app == "inline-runs" && pads_runs;
         self.fit_checks = app == "fitting-text";
-        self.leaving_checks = app == "leaving-field";
+        self.leaving_checks = matches!(app, "leaving-field" | "inline-keyboard");
         self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
@@ -380,7 +380,9 @@ impl SwiftHooks {
         self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
         self.field_keys = shared || selection::window_keys(plan);
         self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
-        self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.hover = shared
+            || exact_core_plan::hover_looks(plan)
+            || selection::listens(plan, exact_plan::EventKind::Hover);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.pointer_samples = shared || plan.names_samples();
         self.context_events = shared || selection::context_events(plan);

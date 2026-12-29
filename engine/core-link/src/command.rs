@@ -62,6 +62,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-focus-stops", features::has_focus_stops),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
+    ("--has-forget", |plan| {
+        features::calls_command(plan, exact_plan::FORGET)
+    }),
     ("--has-frame-counts", features::host_facts::reads_frames),
     ("--has-frame-tabs", link::reader::tabs),
     ("--has-frames", link::reader::selected),
@@ -118,9 +121,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-page-keyframes",
         features::page_motion::has_page_motion,
     ),
-    ("--has-page-scroll", |plan| {
-        exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
-    }),
+    ("--has-page-scroll", link::plan_uses_page_scroll),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),
@@ -132,8 +133,12 @@ const FLAGS: &[(&str, Predicate)] = &[
         resources.any(|row| features::reads_pointers(plan, &row))
     }),
     ("--has-popover-anchor", |plan| {
-        // A context menu opens at a point, as another menu opens at its anchor.
+        // A context menu opens at a point, as another menu opens at its anchor or its button.
         native_tables::popover_anchor(plan)
+            || plan
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::PositionArea))
             || plan
                 .bindings
                 .iter()
@@ -189,6 +194,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
+    ("--has-source-pictures", exact_plan::Plan::has_pictures),
     ("--has-status-bar-style", link::plan_uses_status_bar_style),
     ("--has-swipe-rows", features::swipes::has_delete_rows),
     (

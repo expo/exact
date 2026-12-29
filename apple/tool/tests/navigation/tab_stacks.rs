@@ -625,7 +625,7 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "covers-page",
-            "max(0, frame.height - underKeyboard)",
+            "max(0, frame.height - covered)",
             "frame.height",
             "above the keyboard the page ends at",
         ),
@@ -634,6 +634,18 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
             "if page.window != nil {",
             "if true {",
             "animations that move a hidden tab",
+        ),
+        (
+            "omits-tab-clearance",
+            "whole.size.height += max(0, slot.bounds.maxY",
+            "whole.size.height += 0 * max(0, slot.bounds.maxY",
+            "with a route toolbar the content ends at",
+        ),
+        (
+            "counts-keyboard-twice",
+            "slot.bounds.maxY - underKeyboard - nav.view.frame.maxY",
+            "slot.bounds.maxY - nav.view.frame.maxY",
+            "with a route toolbar the content ends at",
         ),
         (
             "covers-columns",
@@ -709,6 +721,9 @@ const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("../../../tabs/InertTabs.swift"),
     include_str!("../../../tabs/TabPages.swift"),
     include_str!("../../../tabs/SidebarSections.swift"),
+    include_str!("../../../tabs/SidebarDelegate.swift"),
+    include_str!("../../../tabs/SidebarVisibility.swift"),
+    include_str!("../../../tabs/SidebarContent.swift"),
     include_str!("SidebarProbe.swift"),
 );
 
@@ -780,6 +795,24 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
 #[test]
 fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
+        (
+            "painted-box",
+            "node = UInt32(exactly: scene.parent(current))",
+            "node = UInt32(exactly: scene.parent(current))\n    if let node, host.views[node] != nil { break }",
+            "mounted through painted box",
+        ),
+        (
+            "hidden-controller",
+            "view.window != nil, !view.isHidden",
+            "view.window != nil",
+            "hidden controller accepts sidebar input",
+        ),
+        (
+            "sidebar-visibility",
+            "func tabBarController(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "func ignored(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "closed sidebar kept the toolbar",
+        ),
         (
             "wrapper",
             "return child\n}",

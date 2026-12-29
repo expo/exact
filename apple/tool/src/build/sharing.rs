@@ -65,7 +65,17 @@ pub(super) fn select(
         "command.setSelectionRange.direction",
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
+    let restart = exact_core_link::plan_restarts_session(plan);
+    reject_if!(limited && restart => (
+        "command.restartSession",
+        "restartSession requires a standalone UIKit window. Close and reopen this window instead.",
+    ));
     let share = captured || uses_share(plan);
+    let canvas_capture = exact_core_plan::uses_canvas_capture(plan);
+    reject_if!(limited && canvas_capture => (
+        "command.captureScreenshot",
+        "Use a standalone UIKit app with a Rust surface to save a canvas with `captureScreenshot`.",
+    ));
     let motion_results = exact_core_plan::uses_motion_results(plan);
     reject_if!(limited && motion_results => (
         "command.motion.then",
@@ -125,6 +135,10 @@ pub(super) fn select(
     reject_if!(limited && open_url => captured_only!("openURL"));
     reject_if!(limited && flash => captured_only!("flashScrollIndicators"));
     reject_if!(limited && show_picker => captured_only!("showPicker"));
+    reject_if!(limited && exact_core_link::plan_uses_page_scroll(plan) => (
+        "command.scrollBy.page",
+        "The iOS collection and Canvas hosts cannot deliver scrollBy(x, y). Use a standalone UIKit app without a collection or Canvas, or let the user scroll.",
+    ));
     reject_if!(limited && reveal_results => (
         "command.scrollIntoView.then",
         "scrollIntoView with then= requires the captured UIKit session",
@@ -160,7 +174,9 @@ pub(super) fn select(
         share_html: captured || share_html_required(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
+        restart: captured || restart,
         motion_results: captured || motion_results,
+        canvas_capture,
         selection_results,
         text_ranges,
         open_url,
@@ -248,7 +264,9 @@ pub(super) struct Commands {
     pub share_preview: bool,
     pub reveal: bool,
     pub reveal_results: bool,
+    pub restart: bool,
     pub motion_results: bool,
+    pub canvas_capture: bool,
     pub selection_results: bool,
     pub text_ranges: bool,
     pub scheme: bool,
@@ -264,6 +282,25 @@ pub(super) struct Commands {
 }
 
 impl Commands {
+    pub(super) fn configure_archive(&self, config: &mut super::CoreArchivePlan) {
+        config.copy_image = self.copy_image;
+        config.share_results = self.share_results;
+        config.uikit.url_results = self.url_results;
+        config.share_html = self.share_html;
+        config.share_preview = self.share_preview;
+        config.show_picker = self.show_picker;
+        config.restart_session = self.restart;
+        config.motion_results = self.motion_results;
+        config.canvas_capture = self.canvas_capture;
+        config.reveal_results =
+            self.reveal_results || self.selection_results || self.motion_results;
+        config.text_ranges = self.text_ranges;
+    }
+
+    pub(super) fn requires_direct_session(&self) -> bool {
+        self.share || self.open_url || self.flash || self.show_picker || self.restart
+    }
+
     pub fn link_modal_blur(&self, dialogs: bool, sources: &mut Vec<PathBuf>) -> bool {
         let selected = dialogs && self.modal_blur;
         sources.swift(selected, "swift/ModalBlur");
@@ -289,7 +326,9 @@ pub(super) fn emit(
     } else if !commands.field_drain
         && (commands.share
             || commands.reveal
+            || commands.restart
             || commands.motion_results
+            || commands.canvas_capture
             || commands.scheme
             || commands.open_url
             || commands.flash
@@ -314,6 +353,7 @@ pub(super) fn emit(
 "#,
         );
     }
+    sources.swift(commands.canvas_capture, "surface/swift/CanvasCapture");
     sources.swift(commands.open_url, "swift/OpenURL");
     sources.swift(commands.url_results, "url-result/URLResult");
     sources.swift(commands.flash, "scroll/IndicatorFlash");
@@ -333,6 +373,16 @@ pub(super) fn emit(
         sources.swift(commands.share_preview, "share-preview/Preview");
         sources.swift(!commands.share_preview, "share-preview/None");
     }
+    if commands.restart {
+        swift.push_str(
+            r#"func recordSession(_ sessions: inout [SessionView], _ index: Int, _ session: SessionView) {
+  if index == sessions.count { sessions.append(session) } else { sessions[index] = session }
+}
+"#,
+        );
+    }
+    sources.swift(commands.restart, "restart/Route");
+    sources.swift(commands.restart, "restart/UIKitRestart");
     sources.swift(commands.motion_results, "motion/MotionResults");
     sources.swift(commands.motion_results, "motion/AnswerMotion");
     sources.swift(commands.reveal, "swift/Reveal");

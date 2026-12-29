@@ -592,7 +592,7 @@ component App
   saved; only the log says so. Keep data that must survive in a source
   (`contract vocab files-and-grants`). Only the root persists. A test's `reload` keeps
   it; so does a drive with `--storage s1` (web: and `--keep-storage`).
-- `forget units` in an action removes it (web, Linux).
+- `forget units` in an action removes it. With `restore`, only this window or tab forgets the choice.
 - `state open = false restore` keeps it with its window or tab instead.
 
 More: `contract vocab persisted-setting`
@@ -778,13 +778,12 @@ component App
     text `${seconds}s` testId="n"
 ```
 
-- Store `performanceNow()` in state. A derive does not update as time passes.
+- Store `performanceNow()` in state. A derive ignores passing time.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- A new key in `Card() key=x` restarts state and timers. A keyed row keeps its
-  timers as it moves. An unkeyed child hidden by `if` or view `match` stops its
-  timer, not its state.
-- A route's screen, tab panel or option arm cannot own a task. Put task and
-  state in the root. A screen reads them by `inject`.
+- A new key in `Card() key=x` restarts state and timers. A keyed row keeps them
+  as it moves. A child hidden by `if` or `match` stops its timer, not its state.
+- On native hosts, a screen with state can own a timer. `when visitVisible()`
+  pauses it while covered. On the web, keep both in the root and `inject` them.
 
 More: `contract vocab timers timer-in-a-component`
 
@@ -2086,7 +2085,7 @@ component App
 names: show-file, open-file, openFile, preview-file, previewFile, view-file, open-pdf, pdf, pdf-viewer, quicklook, quick-look, QLPreviewController, ACTION_VIEW, file-viewer
 
 `showFile("app:/data/plan.pdf", title="Plan.pdf")` shows one file of the app over the page,
-on Android and the web. The viewer gets a copy, and the app hears nothing when it closes.
+on macOS, Android and the web. The viewer gets a copy, and the app hears nothing when it closes.
 `title=` is optional.
 
 ```contract
@@ -2104,7 +2103,9 @@ On the web, enable `app-sources` and export `shareFiles(paths)` from `app.ts`, w
 `File` for each path. A PDF, plain text, a picture, audio or video opens in a new tab. HTML, SVG,
 XML and other types are saved as a download.
 
-On iOS and macOS, a module of the app can open Quick Look.
+On macOS, add the same grant. Quick Look passes arrows to the focused control. Call `showFile`
+again with the new selection to update the same window. Space and Escape close it.
+On iOS, a module of the app can open Quick Look.
 
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png

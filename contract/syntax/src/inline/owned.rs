@@ -677,7 +677,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
 
 /// A lifted action takes its captured props before any argument from the
 /// scheduler. Only actions with captures need a wrapper to supply them.
-fn callback(
+pub(super) fn callback(
     action: &str,
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
@@ -751,7 +751,16 @@ pub(super) fn lift_tasks(
                 .any(|g| matches!(g, Gate::Row | Gate::Local)),
         };
         let frame = if screen {
-            " Or, outside the web, move the task and its state to a component that this screen shows.".into()
+            let mut remedy = String::new();
+            if c.states.is_empty() {
+                remedy.push_str(&format!(" Or, outside the web, declare a `state` in `{name}` to run tasks on this screen."));
+            }
+            if let Some((option, _, _)) = c.tasks.iter().flat_map(|t| &t.options).next() {
+                remedy.push_str(&format!(
+                    " To keep the task on this screen outside the web, remove `{option}=`."
+                ));
+            }
+            remedy
         } else if !framed || !c.states.is_empty() {
             String::new()
         } else {
@@ -868,15 +877,17 @@ pub(super) fn check_task_actions(
     if root.tasks.is_empty() {
         return;
     }
-    let framed: BTreeSet<_> = root
+    let states: BTreeSet<_> = root
         .states
         .iter()
         .zip(owners)
         .filter(|(_, owner)| matches!(owner, Owner::Arm { .. }))
         .map(|(s, _)| s.name.as_str())
-        .chain(arm_mutations(&root.mutations, requests).map(String::as_str))
         .collect();
-    if framed.is_empty() {
+    let mutations: BTreeSet<_> = arm_mutations(&root.mutations, requests)
+        .map(String::as_str)
+        .collect();
+    if states.is_empty() && mutations.is_empty() {
         return;
     }
     let actions: HashMap<_, _> = root.actions.iter().map(|a| (&a.name, a)).collect();
@@ -887,17 +898,27 @@ pub(super) fn check_task_actions(
         let mut names = BTreeSet::new();
         derives::stmt_reads(&action.body, &mut names);
         names.extend(action.effects().iter().map(|effect| effect.target));
-        if let Some(state) = names.intersection(&framed).next() {
-            let state = state.split('#').next().unwrap();
-            let task_name = task.name.split('#').next().unwrap();
-            errors.push(SyntaxError {
-                id: "syntax-child-request-state",
-                message: format!(
-                    "The action for task `{task_name}` uses `{state}` from an enclosing arm. Move `{state}` and the action outside the arm so the timer can reach them."
-                ),
-                span: task.span,
-            });
-        }
+        // Declaring the task beside a mutation does not make it reachable, so name a mutation first.
+        let mutation = names.intersection(&mutations).next();
+        let Some(used) = mutation.or_else(|| names.intersection(&states).next()) else {
+            continue;
+        };
+        let used = used.split('#').next().unwrap();
+        let task_name = task.name.split('#').next().unwrap();
+        let remedy = if mutation.is_some() {
+            format!("Move `{used}` and the action outside the arm so the timer can reach them.")
+        } else {
+            format!(
+                "Declare the task in the component that owns `{used}`, which then keeps its value while the arm is hidden. To start over each time the arm shows, also add `key=` to the call of that component."
+            )
+        };
+        errors.push(SyntaxError {
+            id: "syntax-child-request-state",
+            message: format!(
+                "The action for task `{task_name}` uses `{used}` from an enclosing arm. {remedy}"
+            ),
+            span: task.span,
+        });
     }
 }
 

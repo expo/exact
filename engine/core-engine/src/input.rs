@@ -542,6 +542,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
+            #[cfg(exact_engine_development)]
+            Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
@@ -549,7 +551,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Reveal { .. }
             | Event::Pan { .. }
             | Event::Touch(_)
-            | Event::View(_) => Verdict::AppRefused,
+            | Event::View(_)
+            | Event::Module { .. } => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -689,33 +692,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     {
                         return Verdict::Dropped;
                     }
+                    #[cfg(all(
+                        exact_dynamic_host,
+                        not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
+                    ))]
+                    if self.admitted.links().windows_events()
+                        && (session.handler(id, EventKind::Press).is_some()
+                            || matches!(
+                                self.view.sites.site(session.core(), id),
+                                Some((Kind::Button | Kind::Pressable, _))
+                            ))
+                    {
+                        return self.display_press(id, event, writes);
+                    }
                     if session.handler(id, EventKind::Press).is_none() {
-                        let href_and_target = session.reader().get(id).and_then(|row| {
-                            let target = carried::target_prop(&row.properties).unwrap_or_default();
-                            let href = row.properties.owned(StringProperty::Href).ok().flatten()?;
-                            Some((href, target))
-                        });
-                        let empty_link =
-                            matches!(&href_and_target, Some((href, _)) if href.is_empty());
-                        if let Some((href, link_target)) = href_and_target.filter(|_| !empty_link) {
-                            if let Some(verdict) = self.open_link_target(&href, &link_target) {
-                                return verdict;
-                            }
-                            // A target that opens no window here navigates in place.
-                            if href.starts_with('/') && !href.starts_with("//") {
-                                return self.navigate_link(id, &href, None, writes);
-                            }
-                        }
-                        #[cfg(all(exact_native, exact_invokers, not(exact_core_no_std)))]
-                        if !self.authored_test() && self.idle_invoker(id).is_some() {
-                            return Verdict::Accepted;
-                        }
-                        #[cfg(not(exact_core_no_std))]
-                        if SELECT & exact_core_plan::CARRIED != 0 {
-                            let session = self.session.as_mut().expect("mounted target");
-                            if let Some((cmd, id)) = carried::dialog_command_of(session, id) {
-                                return carried::run_dialog_command_button(session, &cmd, &id);
-                            }
+                        if let Some(verdict) = self.press_default(id, writes) {
+                            return verdict;
                         }
                         #[cfg(not(exact_core_product))]
                         if let Some(verdict) = self.dispatch_hostless_control(
@@ -727,13 +719,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
-                        if empty_link {
+                        if self.leads_nowhere(id) {
                             return Verdict::Dropped;
                         }
                     }
                     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                     if let Event::MousePress { release, .. } = *event {
-                        return self.deliver_mouse(id, release, writes);
+                        return self.deliver_press(id, id, Some(release), writes);
                     }
                     (EventKind::Press, None)
                 };
@@ -772,6 +764,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }
             Event::Shown { .. } => Verdict::Dropped,
+            #[cfg(feature = "motion-results")]
+            Event::MotionEnd {
+                revision,
+                ticket,
+                finished,
+            } => {
+                let outcome = if *finished { "finished" } else { "cancelled" };
+                let ran = self.finish_motion(*revision, (*ticket).into(), outcome, writes);
+                ran.unwrap_or(Verdict::Dropped)
+            }
             Event::Observed { record, .. } if record.session != self.view.scene.session() => {
                 Verdict::WrongSession
             }

@@ -709,7 +709,7 @@ impl View {
     /// Takes the pictures that the workers have made.
     fn take(&mut self) {
         let surfaces = &mut self.surfaces;
-        self.workers.give(|key, pixels| {
+        self.workers.give(usize::MAX, |key, pixels| {
             let asked = surfaces.values_mut();
             let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
             let Some(first) = asked.next() else { return };
@@ -759,9 +759,11 @@ impl View {
     }
 
     fn finish(&mut self, node: u32) {
-        let Some(surface) = self.surfaces.remove(&node) else {
+        let Some(mut surface) = self.surfaces.remove(&node) else {
             return;
         };
+        // A worker can finish while this surface is absent. Its next draw asks again for what it needs.
+        surface.asked.clear();
         self.ended.push((node, surface));
         if let Some(at) = self.ended.len().checked_sub(ENDED + 1) {
             self.gpu.clear(&mut self.ended[at].1);

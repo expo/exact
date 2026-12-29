@@ -31,6 +31,11 @@ fn wanted_soon() {
     let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
 }
 
+/// After how many bytes of pictures a refresh leaves the others for the next. Each is copied to the
+/// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
+/// can have two refreshes.
+const GIVEN: usize = 1 << 20;
+
 /// The first handle of the renderer's own textures and buffers.
 const FIRST: u32 = 16;
 
@@ -108,11 +113,14 @@ impl Surface {
             found.map(|it| it.key).ok_or("the build has no shader")
         };
         let (page, display) = (has("fs_main")?, has("fs_display")?);
-        let mut device = MetalDevice::new(Capabilities::default())?;
+        let has = MetalDevice::supported_capabilities()?;
+        // Some simulators do not have it.
+        let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
+        let mut device = MetalDevice::new(asked)?;
         device.register_shaders(shaders)?;
         Ok(Self {
             read: None,
-            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST)),
+            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST).on(asked)),
             host: Host::new(device, root),
             display,
             corner: None,
@@ -270,8 +278,9 @@ impl View {
     }
 
     pub fn picture(&mut self, source: &str, picture: Encoded) {
-        // A part lowers its page again for one that it lacks.
-        if self.pictures.size(source).is_some() {
+        if let Some(before) = self.pictures.remove(source) {
+            self.workers.remove(before);
+            // A part lowers its page again for one that it lacks.
             self.again();
         }
         let number = self.pictures.insert(source, picture.size());
@@ -311,7 +320,17 @@ impl View {
     /// Lets the system have the memory that nothing on the screen needs. Whether to call it again.
     pub fn tidy(&mut self) -> bool {
         let surfaces = self.surfaces.values_mut();
-        surfaces.fold(false, |waits, surface| surface.host.tidy() || waits)
+        surfaces.fold(false, |waits, surface| {
+            surface.host.tidy(&mut surface.tiles) || waits
+        })
+    }
+
+    /// Lets the system have the memory of what the parts show, while none is on a screen. The next
+    /// refresh of each draws again what the system took.
+    pub fn hide(&mut self) {
+        for surface in self.surfaces.values_mut() {
+            surface.host.hide(&mut surface.tiles);
+        }
     }
 
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
@@ -368,18 +387,12 @@ impl View {
         }
         self.surfaces.insert(top, surface);
         let surfaces = &mut self.surfaces;
-        self.workers.give(|key, pixels| {
-            let mut asked: Vec<_> = surfaces
-                .values_mut()
-                .filter_map(|surface| surface.asked.remove(&key).then_some(surface))
-                .collect();
-            let last = asked.pop();
-            for surface in asked {
-                surface.tiles.give(key, pixels.clone());
-            }
-            if let Some(surface) = last {
-                surface.tiles.give(key, pixels);
-            }
+        self.workers.give(GIVEN, |key, pixels| {
+            let asked = surfaces.values_mut();
+            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
+            let Some(first) = asked.next() else { return };
+            asked.for_each(|tiles| tiles.give(key, pixels.clone()));
+            first.give(key, pixels);
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);
         let scrolled = |node: u32| match scrollers.get(&node) {

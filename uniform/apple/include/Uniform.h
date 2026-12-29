@@ -61,3 +61,7 @@ uint32_t exact_uniform_refresh(void *view, uint32_t part, uint32_t width, uint32
 // Lets the system have the memory that nothing on the screen needs. Returns whether to call it again
 // a little later.
 bool exact_uniform_tidy(void *view);
+
+// Lets the system have the memory of what shows too, while none of it is on a screen. Uses no GPU. The
+// next exact_uniform_refresh draws again what the system took.
+void exact_uniform_hide(void *view);

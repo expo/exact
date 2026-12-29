@@ -270,6 +270,7 @@ impl Selected {
         self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.focus_pairs = plan.reads_focus_pairs();
         self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
         self.config.uikit.url_results = exact_apple_stamp::classify::url_results(plan);
@@ -348,7 +349,10 @@ impl Selected {
             && !(standalone && self.config.clipboard_writer)
             && !(per_app && (self.config.show_picker || self.config.uikit.url_results))
             && !(standalone && self.config.geometry_observers)
-            && !(standalone && (self.config.list_selection || self.config.list_pins))
+            && !(standalone
+                && (self.config.list_selection
+                    || self.config.list_pins
+                    || self.config.uikit.list_strip))
             && !screen
             && !self.background_tasks
             && !self.config.sounds
@@ -401,6 +405,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.hover_look =
+            resident || self.is_dynamic_core() || exact_core_plan::hover_looks(plan);
         self.config.scroll_zoom =
             resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
@@ -411,6 +417,7 @@ impl Selected {
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.screen_turn = self.links_every_reader(resident) || selection::screen_turn(plan);
         self.config.uikit.resource_usage =
             self.links_every_reader(resident) || selection::resource_usage(plan);
         if has_canvas || origin {
@@ -422,6 +429,13 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
+        self.config.uikit.list_strip = exact_core_plan::lists::uses_strip(plan);
+        if !app_host {
+            list_placement::check_unlinked(plan)?;
+        } else {
+            reject_if!(self.config.uikit.list_strip && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
+                exact_apple_stamp::classify::STRIP_REMEDY.into());
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_pins = true;
@@ -434,7 +448,9 @@ impl Selected {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.geometry_observers = true;
         }
-        if let Some((_, message)) = choice {
+        if let Some((_, message)) =
+            choice.or_else(|| exact_apple_stamp::classify::unlinked_sidebar(plan))
+        {
             reject_if!(!standalone => message.into());
         }
         self.select_app_providers(plan, manifest, standalone)
@@ -685,6 +701,7 @@ impl Selected {
             self.config.wall_clock = crate::selection::reads_wall_clock(plan);
             self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.uikit.activities = exact_core_plan::uses_activities(plan);
+            self.config.forget = exact_core_plan::calls_command(plan, exact_plan::FORGET);
             self.config.root_settings = plan.root_settings_required();
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);

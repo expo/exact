@@ -34,6 +34,8 @@ impl Collecting {
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;
         pub fn take_window_close(&mut self) -> bool;
+        #[cfg(feature = "motion-results")]
+        pub fn take_awaited_motions(&mut self) -> Vec<(u32, u32)>;
         pub fn take_selection_clear(&mut self) -> bool;
         /// The texts of `postMessage` for the canvases of the app's own surfaces, oldest first.
         pub fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage>;
@@ -113,7 +115,12 @@ impl Collecting {
         }
     }
 
-    pub fn delivery_checked(&mut self, status: u8, seq: u64, staged: bool) -> Verdict {
+    pub fn delivery_checked(
+        &mut self,
+        status: exact_core_plan::host_facts::DeliveryStatus,
+        seq: u64,
+        staged: bool,
+    ) -> Verdict {
         self.dispatch(|engine| engine.delivery_checked(status, seq, staged))
     }
 

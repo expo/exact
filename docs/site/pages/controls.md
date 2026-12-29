@@ -336,6 +336,26 @@ On iOS, give each editing role a stable name so UIKit can remember the keyboard 
 
 On iOS, write `-exact-keyboard-accessory="done"` on a `textarea` to put a Done button above the keyboard. Return still inserts a line break. Done ends editing. With `keyboardDismissMode="interactive"`, the button follows the keyboard as you drag and stays if you reverse the drag. A field without the attribute does not inherit the button.
 
+On iOS, buttons directly after a plain `input` or `textarea` can act on that field. Give the field a literal `id`, and name it in `aria-controls` for a keyboard button or in `commandfor` for Scan Text:
+
+```contract
+component App:
+  state sentence = "a red book"
+  action clear:
+    sentence = ""
+  view:
+    column:
+      textarea id="sentence" bind=sentence aria-label="Sentence"
+      button "Clear" aria-controls="sentence" toolbarPlacement="keyboard" press=clear
+      button "Scan Text" commandfor="sentence" command="capture-text-from-camera"
+```
+
+- `toolbarPlacement="keyboard"` needs a `press` and keeps the button in the page. On iPad the button also shows in the keyboard's shortcuts bar while the field has focus and accepts edits.
+- `command="capture-text-from-camera"` opens the system's Scan Text camera. Accepted text replaces the selection or goes in at the caret. Leave off `press`. The button is disabled when the device cannot scan or the field does not accept edits.
+- Write both values as literals. Password, search and `multiple` inputs cannot have either button.
+
+`exact check` refuses both for the web, Android, macOS, Linux and Windows. For an app that also runs there, put the field and its buttons under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). In the `else:`, write the field with an ordinary Clear button and let the person type or paste. An `if` around the buttons alone is refused, because the field has to come directly before them.
+
 iOS and macOS can turn a typed straight quote into a curly one and two hyphens into a dash. Where the text must stay as typed, as in a tag, a code or a search, write `-exact-smart-quotes=false` or `-exact-smart-dashes=false` on the `input` or `textarea`. With `markup="markdown"` both are off unless you write `true`. On macOS, `-exact-text-replacement=false` also keeps the person's own text replacements out of the field. iOS cannot turn these off for one field and ignores that attribute. On the web, the browser decides.
 
 iOS and macOS also add spaces around a pasted word and take the extra space away with a cut one. Where each character counts, as in an answer that is compared or annotated by position, write `-exact-smart-insert-delete=false` on the `input` or `textarea`. That field then inserts exactly what was copied and removes exactly what was selected. Its smart quotes, dashes and correction stay as they are. On the web, the browser decides. Android ignores the attribute, Linux accepts only `false`, and `exact check` refuses it for Windows.
@@ -378,6 +398,8 @@ component App:
 ```
 
 For text that has line breaks of its own, use a `textarea`.
+
+On iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last, including any paragraphs between separate ranges. When the editor loses focus, it hides the marks throughout the draft.
 
 ### Format a Markdown draft with a toolbar
 
@@ -809,9 +831,9 @@ Android's clock shows every minute and has no limits. When you confirm a time ou
 
 The iOS and macOS pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. `exact check` refuses any other step (`host.ios.time-step`, `host.macos.time-step`).
 
-On iOS, `input type="date" min="2026-12-07" step="7"` offers Mondays starting on December 7. The calendar counts days from `min`, or from 1970-01-01 without it. Use a literal whole number from 1 to 16,777,216 (`host.ios.date-step`).
+On iOS and macOS, `input type="date" min="2026-12-07" step="7"` accepts Mondays starting on December 7. The calendar counts days from `min`, or from 1970-01-01 without it. Use a literal whole number from 1 to 16,777,216 (`host.ios.date-step`, `host.macos.date-step`). On macOS, the calendar shows every day and enables Done only on a step. In a filled field, the up and down arrows on the day move by one step. Typing a date between steps leaves the bound value unchanged.
 
-The macOS and Android pickers offer every day. `exact check` refuses a date `step` other than `"1"` there (`host.macos.date-step`, `host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
+The Android picker offers every day. `exact check` refuses a date `step` other than `"1"` there (`host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
 
 A browser accepts a typed time between two steps, so check the value in the action there. The Linux picker lists every minute and every day, names the step above them, and lets a person apply only a time or a date on a step. It takes a date `step` in days, so `min="2026-12-07" step="7"` allows Mondays. Without a `min`, the days count from 1970-01-01.
 

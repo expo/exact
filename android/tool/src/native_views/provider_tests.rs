@@ -145,6 +145,16 @@ fn push_names_what_is_missing_in_the_firebase_settings() {
         std::fs::write(app.join("app.json"), config.to_string()).unwrap();
         assert_eq!(record(&good) != default, quiet);
     }
+    let rows = |url: &str| serde_json::json!({"swap": {"url": url}});
+    let mut records = vec![default];
+    for url in ["https://a.example", "https://b.example"] {
+        config["quiet_push_when_shown"] = false.into();
+        config["notification_actions"] = rows(url);
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        let next = record(&good);
+        assert!(!records.contains(&next), "{url}");
+        records.push(next);
+    }
 }
 
 #[test]

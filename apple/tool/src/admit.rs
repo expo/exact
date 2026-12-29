@@ -9,10 +9,7 @@ use exact_apple_stamp::classify::{
 pub use exact_apple_stamp::popovers::last_prop;
 use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_constant_word};
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
-use exact_core_plan::{
-    hosts_spinbutton, unkept_date_step, AdmissionSite, BindingKey, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
-};
+use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
 use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
@@ -52,6 +49,7 @@ pub(crate) const STANDALONE_BUILD: &str =
     "On a Mac with an Exact checkout, `exact dev ios` builds that app and opens it.";
 
 const SCROLL_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the scroll timeline to use timed keyframes, or target iOS.";
+pub const VIEW_TIMELINE_HINT: &str = "Remove the view timeline and its animation. Use a `scroll` handler to update the style or set a static style.";
 const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset or a drag. Remove the timeline declarations to use timed keyframes, or target iOS.";
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
@@ -70,11 +68,14 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
         ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
         ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
-        ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` without insets to follow the animated view, or give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
+        ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` to follow the animated view. For insets, use `view-timeline="--card" view-timeline-inset="10%" animation-timeline="--card"`. To follow a scroller, put `scroll-timeline="--feed y"` on it and `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
         ("style.scroll_timeline_name", SCROLL_HINT),
         ("style.scroll_timeline_axis", SCROLL_HINT),
+        ("style.view_timeline_name", VIEW_TIMELINE_HINT),
+        ("style.view_timeline_axis", VIEW_TIMELINE_HINT),
+        ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
@@ -300,12 +301,8 @@ pub struct UnkeptStep {
     pub repair: &'static str,
 }
 
-/// macOS offers every day. Both platforms count minutes from the hour.
+/// Both Apple hosts count whole days from min and minutes from the hour.
 pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
-    picker_step(plan, node, false)
-}
-
-fn picker_step(plan: &Plan, node: &NodesRow, ios: bool) -> Option<UnkeptStep> {
     let ids = node.bindings.iter();
     let binding = ids
         .filter(|&id| plan.binding(id).is_prop(PropId::Step))
@@ -313,18 +310,12 @@ fn picker_step(plan: &Plan, node: &NodesRow, ios: bool) -> Option<UnkeptStep> {
     let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
     match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
         // The scene carries whole days exactly through 2^24.
-        Kind::Date if ios => (!matches!(step, Some(1..=16_777_216))).then_some(UnkeptStep {
+        Kind::Date => (!matches!(step, Some(1..=16_777_216))).then_some(UnkeptStep {
             binding,
             key: "date-step",
             reason: "calendars need a fixed step in whole days",
             repair:
                 "Set `step` to a whole number from 1 to 16777216, or omit it to offer every day.",
-        }),
-        Kind::Date => unkept_date_step(plan, node).map(|binding| UnkeptStep {
-            binding,
-            key: "date-step",
-            reason: DATE_STEP_REASON,
-            repair: DATE_STEP_REPAIR,
         }),
         Kind::Time | Kind::DateTimeLocal => {
             let min = match last_prop(plan, node, PropId::Min) {
@@ -492,6 +483,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
     pub picture: bool,
     pub background: bool,
@@ -513,7 +505,12 @@ impl Playback {
 
     /// Whether a host that several apps share lacks this playback.
     pub(crate) fn needs_own_app(self) -> bool {
-        self.audio || self.video_policy || self.part || self.picture || self.drives_video()
+        self.audio
+            || self.video_policy
+            || self.part
+            || self.poster
+            || self.picture
+            || self.drives_video()
     }
 }
 
@@ -575,6 +572,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
     if picture.is_some() {
@@ -612,6 +610,7 @@ pub(crate) fn playback(
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),
         picture: picture.is_some() || button,
         background,
@@ -711,20 +710,6 @@ pub fn menu_warnings(plan: &Plan) -> Vec<(AdmissionSite, String)> {
 struct SceneAdmission {
     refusals: Vec<IosAdmissionRefusal>,
     bar_menus: bool,
-}
-
-/// Whether the reader can scroll the box. A bound overflow can change to one that scrolls.
-fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_core_plan::BindingKey as _;
-    use exact_schema::StyleId::{OverflowX, OverflowY};
-
-    NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
-        || exact_core_plan::node_bindings(plan, node).any(|b| {
-            (b.is_style(OverflowX) || b.is_style(OverflowY))
-                && !all_closed_words(plan, &b, |word| {
-                    matches!(word, "visible" | "hidden" | "clip")
-                })
-        })
 }
 
 /// What to do about an `iframe` that iOS cannot show.
@@ -856,15 +841,16 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 });
             }
         };
-        if faded
-            .iter()
-            .any(|&id| node.bindings.iter().any(|b| b == id))
-            && scrolls(plan, &node)
-        {
+        if classify::scrolling_material(plan, &node) {
+            let key = if node.bindings.iter().any(|id| faded.contains(&id)) {
+                "host.ios.progressive-blur"
+            } else {
+                "host.ios.scrolling-material"
+            };
             refuse(
-                "host.ios.progressive-blur".into(),
-                "UIKit would scroll a box's own `progressive-blur` away with its content".into(),
-                "Put the material on a box around the one that scrolls, or on one over it.",
+                key.into(),
+                classify::SCROLLING_MATERIAL.into(),
+                classify::MATERIAL_HINT,
             );
         }
         for r in drags.iter().filter(|r| r.node == node_id) {
@@ -928,7 +914,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     presented
                 })
             });
-            if let Some(step) = picker_step(plan, &node, true).filter(|_| type_ok) {
+            if let Some(step) = unkept_step(plan, &node).filter(|_| type_ok) {
                 if !inactive_site(plan, node_id) {
                     refusals.push(IosAdmissionRefusal {
                         key: Some(format!("host.ios.{}", step.key)),

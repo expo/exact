@@ -373,7 +373,7 @@ fn project_labels<V, T>(
         if changes.iter().any(|(_, _, v)| v.len() > u32::MAX as usize) {
             return Err(CoreFault::TypeMismatch);
         }
-        s.begin_keyed(base)
+        s.begin_keyed(base).map(|_| ())
     })?;
     for (id, key, value) in changes {
         let c = turn.session.keyed.get(parent).unwrap();
@@ -655,17 +655,7 @@ pub fn place_prepared<V: Clone>(
     }
     if !pending.is_empty() {
         descend(
-            turn,
-            pending,
-            None,
-            previous,
-            next,
-            text,
-            same,
-            publish,
-            owned,
-            literals,
-            &[],
+            turn, pending, None, previous, next, text, same, publish, owned, literals, None,
         )?;
     }
     Ok(slots)
@@ -789,7 +779,7 @@ pub fn reconcile_siblings<V: Clone>(
         publish,
         None::<fn(&str, SlotId) -> bool>,
         literals,
-        siblings.map_or(&[], Siblings::refreshed),
+        siblings,
     )
 }
 
@@ -805,6 +795,7 @@ pub fn reconcile_with<V: Clone>(
     text: fn(&V) -> &str,
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
+    literals: Option<StyleOf<V>>,
     owned: impl FnMut(&str, SlotId) -> bool,
 ) -> Result<(), CoreFault> {
     descend(
@@ -817,8 +808,8 @@ pub fn reconcile_with<V: Clone>(
         same,
         publish,
         Some(owned),
-        None,
-        siblings.map_or(&[], Siblings::refreshed),
+        literals,
+        siblings,
     )
 }
 
@@ -892,7 +883,15 @@ fn begin_children<V>(
                 return Err(CoreFault::TypeMismatch);
             }
         }
-        s.begin_keyed(s.collection(parent).ok_or(CoreFault::InvalidPlan)?.base())
+        let base = s.collection(parent).ok_or(CoreFault::InvalidPlan)?.base();
+        let collection = s.begin_keyed(base)?;
+        // A fresh parent receives all its children in this turn.
+        collection.rows = match nodes.len() {
+            0 | 1 => KeyedRows::Empty,
+            n @ 2..=SMALL_ROWS_LIMIT => KeyedRows::Small(Rc::new(Vec::with_capacity(n))),
+            _ => KeyedRows::Large(Directory::default()),
+        };
+        Ok(())
     })
 }
 
@@ -953,8 +952,9 @@ fn descend<V: Clone>(
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
     mut owned: Option<impl FnMut(&str, SlotId) -> bool>,
     literals: Option<StyleOf<V>>,
-    refreshed: &[(Rc<str>, Refreshed<V>)],
+    siblings: Option<&Siblings<V>>,
 ) -> Result<(), CoreFault> {
+    let refreshed = siblings.map(Siblings::refreshed).unwrap_or_default();
     // One recent slot per bucket for this walk only. A collision costs a miss.
     let mut peers = [None; 32];
     let mut blocks: [Option<Prepared>; 8] = [const { None }; 8];
@@ -1063,6 +1063,9 @@ fn descend<V: Clone>(
         }
     }
     if partial {
+        if let Some(parts) = siblings {
+            replaced.paths.extend_from_slice(&parts.retired);
+        }
         *next = previous.staged_sites(&replaced.paths, &replaced.fields, core::mem::take(next));
     }
     Ok(())

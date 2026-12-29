@@ -56,7 +56,7 @@ Verbs:
   dev              Preview the app with live reload and platform shortcuts.
   fmt              Format a Contract source file without changing literal spelling.
   lsp              Serve Contract editors over standard input and output.
-  check            Check Contract files and host admission or emit editor grammars.
+  check            Check Contract and hosts or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
   build            Build for web, desktop or mobile.
@@ -1277,7 +1277,7 @@ Its result, when it passes:
       ]
     },
     "url": {
-      "description": "Loopback URL served by `exact dev`, or null under `--once`.",
+      "description": "Web preview URL from `EXACT_DEV_PUBLIC_URL` or the loopback default. Null when no web server starts, including under `--once`.",
       "type": [
         "string",
         "null"
@@ -1427,25 +1427,26 @@ Its result, when it passes:
 ### `check`
 
 ```text
-exact check: Check Contract files and host admission or emit editor grammars.
+exact check: Check Contract and hosts or emit editor grammars.
 
-Usage: exact check [host] [path] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
-Checks the entry and imports. Omit the host to check configured hosts and
-add --strict for preview. Use --stdin with --stdin-as for editor buffers.
+Checks imports and configured hosts by default. Use --strict for preview
+and --stdin with --stdin-as for editor buffers.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
-Target: <path>, optional. Contract file or app folder (default app.contract).
+Target: <path>, optional. File or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
-  --host-pack <string>  optional. Host pack that has to hold the app.
+  --host-pack <string>  optional. Required host pack.
+  --jobs <integer>  optional. Web thread limit including the active caller (max 8).
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
-  --release             Check release requirements for data providers, streams and packaging. Compile app.ts in release mode.
-  --unsigned            Check an unsigned device build.
-  --stdin               Read Contract from stdin.
-  --overlays-stdin      Read web editor buffers as JSON from stdin.
+  --release             Check release providers, streams and packaging. Compile app.ts for release.
+  --unsigned            Unsigned device build.
+  --stdin               Contract on stdin.
+  --overlays-stdin      Read web buffers as JSON on stdin.
   --grammar-textmate    Emit TextMate grammar JSON.
   --grammar-treesitter  Emit Tree-sitter grammar.js.
 Global flags: --json, --strict, --help.

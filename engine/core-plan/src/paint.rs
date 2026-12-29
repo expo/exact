@@ -858,6 +858,7 @@ fn reads_body_cold<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
 fn is_paint_style<const ROWS: u32>(b: BindingsRow) -> bool {
     use crate::support::{binding, unread_style, Lower};
     b.kind == BindingKind::Style
+        && !crate::support::browser_only(&b)
         && !unread_style::<ROWS>(b.id)
         && !matches!(binding(b.kind, b.id), Some(Lower::Style(_)))
 }
@@ -1215,6 +1216,10 @@ impl<'a> Reader<'a> {
     pub fn drops_several(&self, declaration: u32) -> bool {
         let list = exact_plan::NodesId(declaration);
         crate::lists::drops_several(self.plan, &self.plan.node(list))
+    }
+
+    pub fn list_across(&self, id: SlotId) -> bool {
+        self.windows.is_some_and(|w| w.across(id))
     }
 
     pub fn list_total_count(&self, id: SlotId) -> Option<u32> {

@@ -2814,8 +2814,10 @@ through another folder and back, as in `../other/../words/list.txt`. If a
 macro reads hidden files or tests of the crate that calls it, give that
 crate a build script, so that an update notices a change to them.
 
-The provider compiles only inside the app, where `super::api` exists. Put
-logic that you want to test with `cargo test` in a crate of its own.
+The provider compiles only inside the app, where `super::api` exists.
+`exact check` does not compile it, so `exact build` or `exact dev` is the
+first to show an error in its Rust. Put logic that you want to test with
+`cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
 its own thread and takes one call at a time. On macOS, Linux and Windows,
@@ -2830,9 +2832,16 @@ the host logs a panic that retires the provider under the tag `Exact`. To
 include the line, set a panic hook in the provider. A panic that escapes
 the operation retires the provider, so the module’s remaining calls in that
 session fail too. A panic inside `context.later` fails only that call.
-Save files under
-`context.data_dir()`, which belongs to this module of this app. Create the
-directory first. On Windows, `context.app_window()` is the app’s window, for
+Save files in the module's own folder in this app. `context.data_dir()`
+returns it as `Result<&Path, String>`, and you create it before you write:
+
+```rust
+let folder = context.data_dir()?;
+std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+std::fs::write(folder.join("take.wav"), &bytes).map_err(|e| e.to_string())?;
+```
+
+On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
@@ -2846,7 +2855,7 @@ they are a `Vec<u8>`. Call such an operation from `app.ts`, where they are a
 `Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory. On
 Android that is enough for a photo of 3 MB and an answer of the same size. On
 iOS, macOS and the web, where bytes cross as text, keep each of the two to about
-1 MB, also for a provider in Swift. Keep a larger file under `context.data_dir()` and
+1 MB, also for a provider in Swift. Keep a larger file in the folder that `context.data_dir()?` gives and
 pass its name. Linux and Windows refuse a module whose operations use `bytes`.
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
@@ -4325,6 +4334,42 @@ and exported view `item-entry`.
   `pub struct ItemEntry`. Build the GTK control in `new(events: Events)`,
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
+
+On iOS and macOS, a view can place Contract children. Declare one unnamed
+`slot` in `modules/card/module.contract` and add `"local/card"` to `packages`
+in `app.json`.
+
+```contract
+module:
+  view glass-card:
+    prop title: string
+    slot
+```
+
+Import `glass-card` with `use glass-card from "local/card"`. Put the children
+under the tag in the app’s `view` and keep their actions in Contract.
+
+```contract
+glass-card title="Total" width="100%" height=220:
+  button "Add one" press=add width="100%" height=44
+```
+
+In the [card provider](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/apple/Card.swift),
+override `slotChange(_ assigned: [ExactSlotted])`. Exact calls it after the
+first props and when children enter, move or leave. Each keyed row keeps
+its `id` and its `view` across moves. Place each view once in the order
+received. Exact detaches a departing view even if the provider retains it.
+
+In [SwiftUI](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/ios/Face.swift),
+use `ForEach(assigned) { child in ExactSlottedView(child) }`. In UIKit
+or [AppKit](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/macos/Face.swift),
+add `child.view` as a subview. During layout, call
+`child.view.sizeThatFits(CGSize(width: available, height: 0))` and place
+the view at the returned size. The first fit uses the last known height.
+Exact lays out the child at the offered width and requests layout again
+if its size changes. Until the card places them, children stack at the
+card’s width, even while the provider is loading. Other hosts can use
+the same declaration with their own provider if the card has no children.
 
 For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in

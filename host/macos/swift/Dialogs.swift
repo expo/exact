@@ -288,9 +288,10 @@ final class MacDialogHost {
   }
 
   func retirePresentations() {
-    for id in openAlerts.keys { dismissDialog(id, notifyClose: false) }
+    for opening in stack.reversed() {
+      dismissDialog(opening.node, notifyClose: false, retiring: true)
+    }
     toggles.removeAll()
-    for id in Array(openPopovers.keys) { dismissDialog(id, notifyClose: false, retiring: true) }
     lastDismissal = nil
   }
 
@@ -309,7 +310,14 @@ final class MacDialogHost {
         (host?.dialogHostStorage as? MacDialogHost)?.leavePopover(page)
       }
     }
+    // AppKit owns the popover window, so it bypasses ExactWindow.makeFirstResponder.
+    let focus =
+      macFocusPairs
+      ? window.observe(\.firstResponder) { [weak host] window, _ in
+        MainActor.assumeIsolated { host?.responderChanged(in: window) }
+      } : nil
     opening.detach = { [weak self, weak window] in
+      focus?.invalidate()
       NotificationCenter.default.removeObserver(resigned)
       page.removeTrackingArea(area)
       window?.acceptsMouseMovedEvents = moves

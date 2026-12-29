@@ -87,6 +87,16 @@ impl Window {
         }
     }
 
+    fn hide(&mut self) {
+        self.tiles.hide(&mut Textures {
+            next: &mut self.next,
+            aside: &mut self.aside,
+            takes: self.takes,
+            made: vec![],
+            sides: vec![],
+        });
+    }
+
     /// One refresh with node 5's content moved down. Gives the height of each tile drawn, and the
     /// frame if there was one.
     fn plan(&mut self, scrolled: i32) -> (Vec<u32>, Option<Frame>) {
@@ -427,6 +437,25 @@ fn a_tile_that_the_system_took_is_drawn_again() {
 }
 
 #[test]
+fn a_page_that_is_hidden_holds_no_memory_and_shows_the_same_afterwards() {
+    for takes in [false, true] {
+        let mut window = Window::new(&rows(100, &[]));
+        window.takes = takes;
+        window.rest(0);
+        let tiles = |window: &Window| {
+            let tiles = window.layers[0].tiles.iter();
+            tiles.map(|tile| (tile.at, tile.edges)).collect::<Vec<_>>()
+        };
+        let before = tiles(&window);
+        window.hide();
+        window.hide();
+        assert_eq!(window.aside.len(), window.textures);
+        assert_eq!(window.rest(0) > 0, takes);
+        assert_eq!(tiles(&window), before);
+    }
+}
+
+#[test]
 fn a_page_rests_until_it_is_scrolled_or_shown_again() {
     let page = rows(100, &[]);
     let mut window = Window::new(&page);
@@ -678,6 +707,28 @@ fn a_picture_is_kept_until_the_tiles_near_the_screen_show_it() {
     assert!(!window.busy);
     window.rest(-TILE);
     assert!(window.pictures <= 2);
+}
+
+#[test]
+fn a_page_at_rest_lets_go_of_the_pictures_in_its_tiles() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    // Not while a tile waits for one.
+    assert!(window.tiles.forget().commands.is_empty());
+    window.rest(0);
+    window.tiles.show(&album(40)).unwrap();
+    window.rest(0);
+
+    let kept = window.pictures;
+    let frame = window.tiles.forget();
+    let [made, ended] = pictures::made(&frame);
+    assert_eq!((made, ended), (0, kept));
+    window.submit(&frame);
+    window.pictures = 0;
+    // What shows is drawn already.
+    let (drawn, _) = window.plan(0);
+    assert!(drawn.is_empty() && window.wanted.is_empty());
+    assert!(window.tiles.forget().commands.is_empty());
 }
 
 /// Such a host keeps no tile that is scrolled away, and a scroll back draws it without making its

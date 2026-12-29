@@ -18,7 +18,7 @@ import android.view.WindowManager;
 import java.util.IdentityHashMap;
 
 public class ExactSurfaceActivity extends Activity implements SurfaceHolder.Callback {
-    private static final long BOUNDARY_FINGERPRINT = 0xbbe7fba77d854d6eL;
+    private static final long BOUNDARY_FINGERPRINT = 0xa152ee6532f0b001L;
 
     static {
         System.loadLibrary("exact_surface");
@@ -42,6 +42,7 @@ public class ExactSurfaceActivity extends Activity implements SurfaceHolder.Call
     private static native void nativeTrimMemory(long handle, int level);
     private static native boolean nativeTouch(long handle, MotionEvent event);
     private static native boolean nativeKey(long handle, KeyEvent event);
+    private static native void nativeShake(long handle);
 
     private long handle;
     private long nextHolder;
@@ -49,6 +50,9 @@ public class ExactSurfaceActivity extends Activity implements SurfaceHolder.Call
     private SurfaceView view;
     private boolean ready;
     private AlertDialog failureDialog;
+    private final ExactShake shake = new ExactShake(this, () -> {
+        if (ready && handle != 0) nativeShake(handle);
+    });
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -87,6 +91,7 @@ public class ExactSurfaceActivity extends Activity implements SurfaceHolder.Call
             if (isDestroyed() || isFinishing() || failureDialog != null) return;
             ready = failure == null;
             if (ready) return;
+            shake.close();
             failureDialog = new AlertDialog.Builder(this)
                     .setMessage(failure)
                     .setPositiveButton(android.R.string.ok, null)
@@ -94,6 +99,10 @@ public class ExactSurfaceActivity extends Activity implements SurfaceHolder.Call
             failureDialog.setOnDismissListener(dialog -> finish());
             failureDialog.show();
         });
+    }
+
+    private void onNativeShakeWanted(boolean wanted) {
+        getMainExecutor().execute(() -> shake.want(wanted));
     }
 
     private float density() {
@@ -141,6 +150,7 @@ public class ExactSurfaceActivity extends Activity implements SurfaceHolder.Call
     }
 
     @Override protected void onPause() {
+        shake.resumed(false);
         if (handle != 0) nativePause(handle);
         super.onPause();
     }
@@ -148,9 +158,11 @@ public class ExactSurfaceActivity extends Activity implements SurfaceHolder.Call
     @Override protected void onResume() {
         super.onResume();
         if (handle != 0) nativeResume(handle);
+        shake.resumed(true);
     }
 
     @Override protected void onDestroy() {
+        shake.close();
         if (view != null) {
             view.setOnApplyWindowInsetsListener(null);
             view.setOnTouchListener(null);
@@ -166,6 +178,7 @@ public class ExactSurfaceActivity extends Activity implements SurfaceHolder.Call
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (handle != 0) nativeWindowFocus(handle, focused);
+        shake.focused(focused);
     }
 
     @Override public void onTrimMemory(int level) {

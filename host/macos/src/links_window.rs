@@ -62,7 +62,7 @@ struct MacPickerFocus {
 @inline(__always) func rememberPickerMenu(_ host: SessionView?, _ item: UInt32, _ button: () -> (UInt32, UInt32)?) {}
 "#);
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
-        else "@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
+        else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
     let retains_window = selected.account.is_some()
         || selected.keep_running
         || selected.status_items
@@ -594,6 +594,16 @@ extension ExactWindow {
         (true, false) => "typealias AppPointerInput = GestureSessionHost\n",
         (false, false) => "typealias AppPointerInput = MacPointerInput\n",
     });
+    if selected.swipes {
+        swift_sources!(swift; selected.long_presses => [include_str!("../swift/Hold.swift")]
+            else r#"struct MacHoldClock {
+  func time(_ sample: Double) -> Double { sample }
+  func prepare(_ spec: inout String) {}
+  func cancel() {}
+  func update(_ input: MacSwipeInput) {}
+}
+"#);
+    }
     swift_sources!(swift; selected.swipes => [
         optional(!selected.reorder, "typealias GestureSessionHost = MacGestureInput\n"),
         include_str!("../swift/SwipeInput.swift")
@@ -601,6 +611,10 @@ extension ExactWindow {
   @inline(__always) func swiped(_ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> CGRect { frame }
 }
 "#);
+    if selected.archive_plan.hover_look {
+        exact_apple_tool::build::hover_look::emit(false, header, swift);
+        swift.push_str(include_str!("../swift/HoverLook.swift"));
+    }
     swift_sources!(swift; selected.hover => [
         include_str!("../swift/Hover.swift"),
         "@MainActor func macHoverControlNode(_ view: NSView) -> UInt32? {\n",
@@ -687,6 +701,7 @@ struct MacPointerInput {
       return
     }
 "#]);
+    swift_sources!(swift; selected.app_region => ["    if startsRegionDrag(event) { return }\n"]);
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
     // A Control-click opens a context menu before a control takes it as a press.
     let menus = (selected.context_menus || selected.external_links) && selected.native_hints;
@@ -799,6 +814,7 @@ struct MacPointerInput {
 }
 "#] else "@inline(__always) func holdWorkerEdits(_ session: UnsafeMutableRawPointer, _ edits: MacTextReplacement) -> (() -> Void)? { nil }\n";
             true => [include_str!("../swift/WorkerWindowUpdates.swift")];
+            selected.archive_plan.restart_session => [include_str!("../swift/WorkerRestart.swift")];
             !selected.dialogs => ["@inline(__always) func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {}\n"];
             true => ["@MainActor func applyWorkerHostCommand(_ host: SessionView, _ update: AppWindowUpdates.Update, _ reveal: inout MacReveal) {\n"];
             selected.ordered_keys => ["  if update.kind == 9 { return host.shortcutInput.finish(host, update.request, prevented: update.arg != 0) }\n"];

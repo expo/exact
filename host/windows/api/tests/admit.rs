@@ -4,6 +4,8 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/events.rs"]
+mod events;
 #[path = "admit/motion.rs"]
 mod motion;
 
@@ -1401,6 +1403,21 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
         refusals.contains("Sample rows cannot answer a stream"),
         "{refusals}"
     );
+}
+
+#[test]
+fn a_picture_source_sends_its_header() {
+    let photo = |shape: &str, value: &str| {
+        plan(&format!(
+            "source thumb(token: string) -> {shape}:\n  url \"https://photos.example/a\"\n  header \"Authorization\" \"{value}\"\ncomponent App:\n  resource picture = thumb(\"t\")\n  view:\n    text \"Photo\"\n"
+        ))
+    };
+    let (app, _) = hello();
+    let image = photo("Image", "Bearer {token}");
+    assert_eq!(admit(&image, &app).unwrap(), Runner::Standard);
+    assert!(refused(&photo("string", "Bearer {token}")).contains("Windows cannot send"));
+    let secret = photo("Image", "Bearer {secret:token}");
+    assert!(admit(&secret, &app).is_err());
 }
 
 #[test]

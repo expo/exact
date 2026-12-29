@@ -5,10 +5,14 @@ use exact_diag::Diagnostic;
 use exact_plan::{asm::Asm, builder::PlanBuilder, DerivesId, Opcode, TypeKind, TypesId, Value};
 use std::path::Path;
 
+#[path = "app_data_client.rs"]
+pub(crate) mod client;
 #[path = "app_data_esm.rs"]
 pub(crate) mod esm;
 #[path = "app_data_rust.rs"]
 mod rust;
+#[path = "app_data_rust_module.rs"]
+pub(crate) mod rust_module;
 #[path = "app_data_rust_plan.rs"]
 pub(crate) mod rust_plan;
 #[path = "app_data_snapshot.rs"]
@@ -100,7 +104,13 @@ pub(crate) fn specialize(
     let Some(name) = names.first().map(String::as_str) else {
         return Ok(None);
     };
-    if let Some(package) = manifest["rust"]["module"]["package"].as_str() {
+    let client = client::Client::read(manifest, app)?;
+    // Trusted sources run the crate in the page, beside app.ts. Without app.ts it runs once, here.
+    let in_page = crate::modules::app_sources(manifest) && app.join(MODULE).is_file();
+    if let Some(package) = manifest["rust"]["module"]["package"]
+        .as_str()
+        .filter(|_| !in_page)
+    {
         let (plan, digest) = rust::specialize(compiled, map, app, name, package)?;
         *compiled = plan;
         return Ok(Some(Input::Wasm(digest)));
@@ -153,7 +163,7 @@ pub(crate) fn specialize(
             }
         }
         esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-        return Ok(Some(Input::Owned(esm::AppModule::owned(names))));
+        return Ok(Some(Input::Owned(esm::AppModule::owned(names, client))));
     }
     let path = resolve(&app.join(MODULE))
         .map_err(|_| carrier("no specialisable app.ts for this resource"))?;
@@ -163,6 +173,7 @@ pub(crate) fn specialize(
     let bytes = esm::read_module(&path, MODULE).map_err(|reason| ineligible(&reason))?;
     // A runner can replace even a call whose arguments are fixed at publication.
     let try_count_bake = !test_hooks
+        && client.is_none()
         && names.len() == 1
         && compiled.mutations.is_empty()
         && bytes.len() as u64 <= MODULE_BYTES;
@@ -212,8 +223,10 @@ pub(crate) fn specialize(
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve, private)
-        .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
+    let (inputs, module) = esm::prepare(
+        app, &path, bytes, &names, client, compiled, resolve, private,
+    )
+    .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
     Ok(Some(Input::TypeScript(inputs, module)))
 }
 /// Check the first frame over its keyed answers, then finish folding in the same builder.
@@ -427,30 +440,12 @@ fn fold(
     for page in &mut folded.resource_pages {
         page.resource = position(page.resource)?;
     }
-    rekey_pages(&mut folded)?;
+    folded.rekey_pages()?;
     crate::resource::sources::renumber_guards(&mut folded, |id| {
         positions[id as usize].map(|place| place.0)
     });
     folded.validate().map_err(|error| error.to_string())?;
     Ok(folded)
-}
-
-/// Give each page chain the identity of its expressions as they now stand. Distinct reads can
-/// become one, or none, when their values are fixed.
-pub(crate) fn rekey_pages(plan: &mut exact_plan::Plan) -> Result<(), &'static str> {
-    for i in 0..plan.resource_pages.len() {
-        let page = &plan.resource_pages[i];
-        let key = exact_plan::bytecode::page_query_key(plan, page.resource, page.next_expr)?;
-        let key = key.finish();
-        if plan.code(page.query_key_expr) != key {
-            plan.resource_pages[i].query_key_expr = exact_plan::Code {
-                offset: plan.code_len() as u32,
-                len: key.len() as u32,
-            };
-            plan.code_mut().extend(key);
-        }
-    }
-    Ok(())
 }
 
 fn constant(b: &mut PlanBuilder, name: &str, ty: TypesId, value: &Value) -> DerivesId {

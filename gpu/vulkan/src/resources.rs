@@ -201,7 +201,7 @@ impl Texture {
     }
 
     /// A texture in memory that the window system shows.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "linux"))]
     pub fn in_layer(
         cx: &Rc<ffi::Context>,
         desc: &TextureDesc,
@@ -1040,10 +1040,10 @@ impl<M: Mode> GraphicsQueue<M> {
             pending: pass_delta,
         };
         use Command::*;
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "linux"))]
         let slots =
             TexturePlacements::plan_excluding(frame, |id| self.layer_memory.contains_key(&id));
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "linux")))]
         let slots = TexturePlacements::plan(frame);
         let mut staged = Objects::default();
         let mut pending = Vec::new();
@@ -1083,7 +1083,7 @@ impl<M: Mode> GraphicsQueue<M> {
                             .map_err(fail)?,
                     ))
                 }
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "linux"))]
                 CreateTexture(_, d) if self.layer_memory.contains_key(&id) => Object::Texture(
                     Rc::new(Texture::in_layer(cx, d, &self.layer_memory[&id]).map_err(fail)?),
                 ),
@@ -1272,7 +1272,7 @@ impl<M: Mode> GraphicsQueue<M> {
             &mut pending,
             &mut staged,
         )?;
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "linux"))]
         self.layer_memory
             .retain(|id, _| !staged.contains_key(&(Kind::Texture as u32, *id)));
         Ok(staged)

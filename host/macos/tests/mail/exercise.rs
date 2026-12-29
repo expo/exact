@@ -46,6 +46,13 @@ pub(in super::super) fn exercise_list_fixture(
             fs::write(dir.join("assets").join(name), include_bytes!("clip.mp4")).unwrap();
         }
         fs::write(dir.join("assets/broken.mp4"), "no film").unwrap();
+        if case == "VideoControls" {
+            fs::write(
+                dir.join("assets/cover.png"),
+                include_bytes!("assets/sender.png"),
+            )
+            .unwrap();
+        }
         if case == "VideoPart" {
             fs::write(
                 dir.join("assets/numbers.mp4"),
@@ -62,6 +69,9 @@ pub(in super::super) fn exercise_list_fixture(
     });
     if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
+    }
+    if case == "Region" {
+        manifest["host"]["macos"]["window"]["trafficLights"] = false.into();
     }
     if case == "Cancel" {
         manifest["host"]["macos"]["workspace"] = serde_json::json!({
@@ -88,7 +98,12 @@ pub(in super::super) fn exercise_list_fixture(
         // A background window draws its dialogs inside itself.
         matches!(
             case,
-            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments" | "Closing"
+            "Protocol"
+                | "VideoPicture"
+                | "DoubleClick"
+                | "TitleSegments"
+                | "Closing"
+                | "WorkerRestart"
         ),
     )
 }

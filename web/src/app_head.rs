@@ -336,7 +336,7 @@ pub(super) fn emit(
             ));
         }
         add(site, path)?;
-        Ok(format!("/{}", site.fingerprints[path].published_path))
+        Ok(format!("/{}", site.fingerprints[path].published_path()))
     };
     let web = &m["host"]["web"];
     let mut sources = crate::chunk_api::HeadSources::default();

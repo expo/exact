@@ -727,8 +727,6 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             link = list::select(p, parent, link);
         }
         links.regions = Some(link);
-        let mut image = Image::<DATA>::new(&state, &changes);
-        image.questions = Some(&questions);
         let mut keyed = link
             .kept
             .and_then(|k| (k.rows)(program.as_ref()))
@@ -755,12 +753,21 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             keyed = Some(0);
             links.regions = Some(link);
         }
+        // Window selection tests the committed cells directly when reconciling keys.
+        state.project_fields = DATA
+            && p.resources.iter().any(|r| p.type_(r.ty).fields.len > 1)
+            && !(cfg!(exact_list_selection)
+                && (windowed || !regions.is_empty())
+                && crate::lists::uses_selection(p));
+        let mut image = Image::<DATA>::new(&state, &changes);
+        image.questions = Some(&questions);
         let positions =
             (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
             rows::Program::new::<SELECT>(&state, links, program.as_ref(), positions, &publish_row)
         });
         let unwritten = LocalWrites::new();
+        image.project_fields = state.project_fields;
         image.siblings = (keyed.is_none() || beside.is_some()).then(Box::default);
         let mut render = |sites: Option<&core::cell::RefCell<_>>| {
             let hook = list::forest::row_hook::<SELECT>(sites);
@@ -780,7 +787,16 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         // Keep the renderer's vtable and the pending windows' destructors behind the same link.
         let ((rows, live, kept), windows) =
             if const { SELECT & crate::WINDOWS != 0 } && !regions.is_empty() {
-                let windows = Windows::new(regions, state.graph.clock_source() + 1, window_link);
+                let fields = if state.project_fields {
+                    p.fields.len()
+                } else {
+                    0
+                };
+                let windows = Windows::new(
+                    regions,
+                    state.graph.clock_source() + 1 + fields,
+                    window_link,
+                );
                 let unchanged = BTreeSet::new();
                 let sites = core::cell::RefCell::new(windows.sites(
                     base.expect("window link"),
@@ -871,6 +887,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             journal.append(&mut image.turn.journal);
             shared = image.shared;
             let forms = if SELECT & crate::BOUND_STYLE != 0
+                // A Boolean font shorthand marker is already a typed property.
+                && b.kind == exact_plan::BindingKind::Style
                 && (paint || matches!(field, Field::Style(..)))
                 && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none()
             {

@@ -9,11 +9,13 @@ import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} fro
 const HTML = /\.html?$/i;
 const hashes = "(?: 'sha256-[A-Za-z0-9+/]{43}=')";
 const origin = ' (?:https?|wss?)://[a-zA-Z0-9.\\[\\]:-]+';
+// A `net.websocket` grant can also name a scheme, or every host below a domain.
+const sockets = ' wss?:(?://\\*\\.[a-zA-Z0-9.:-]+)?';
 const policyShape = head => new RegExp(
   "^script-src 'self'" + hashes + "*( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
   + "; worker-src (?:'none'|'self'(?: blob:)?|blob:); object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
+  + (head ? "(?:; connect-src 'self'(?:" + origin + '|' + sockets + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
   + "(?![\\s\\S])");
 
 /** Whether scripts can have `blob:` addresses. Workers and pictures have lists of their own. */
@@ -219,8 +221,8 @@ export function staticPublication(dist) {
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
   const gestures = [...files.keys()].some(file => /^motion\.[0-9a-f]{12}\.wasm$/.test(file));
-  // A worker runs the module of a provider written in Rust.
-  const rust = [...files.keys()].some(file => /^exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}\.wasm$/.test(file));
+  // A worker runs the module of a provider or of the app's sources, written in Rust.
+  const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
   const shape = policyShape(!!result.head_policies);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
