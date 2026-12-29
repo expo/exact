@@ -355,10 +355,17 @@ pub(super) fn calls<'a>(plan: &'a Plan, code: Code, scope: &Scope) -> &'a [Call]
 
 impl Call {
     /// The outermost call that starts at `pc` and that the page prints as a call.
-    pub(super) fn at<'a>(plan: &Plan, calls: &'a [Self], pc: usize) -> Option<&'a Self> {
-        let first = calls.partition_point(|call| call.start < pc);
-        let mut here = calls[first..].iter().take_while(|call| call.start == pc);
-        here.find(|call| selected(plan)[call.body].is_some())
+    pub(super) fn at<'a>(plan: &Plan, calls: &mut &'a [Self], pc: usize) -> Option<&'a Self> {
+        while let Some((call, rest)) = calls.split_first() {
+            if call.start > pc {
+                break;
+            }
+            *calls = rest;
+            if call.start == pc && selected(plan)[call.body].is_some() {
+                return Some(call);
+            }
+        }
+        None
     }
 
     /// The call as script, or `None` to print its body here: every argument is known, so the
@@ -370,18 +377,25 @@ impl Call {
         ordered: bool,
         traps: &mut bool,
     ) -> Checked<Option<(Entry, bool)>> {
-        let mut args = Vec::with_capacity(self.args.len());
-        for &(op, id) in &self.args {
-            args.push(match op {
-                Opcode::LoadLocal => locals.get(id as usize).ok_or("function argument")?.clone(),
-                _ => entry(format!("p{id}"), false),
-            });
+        use std::fmt::Write;
+        let mut args = String::new();
+        let mut known = true;
+        let mut projected = false;
+        for (index, &(op, id)) in self.args.iter().enumerate() {
+            if index != 0 {
+                args.push(',');
+            }
+            if op == Opcode::LoadLocal {
+                let local = locals.get(id as usize).ok_or("function argument")?;
+                known &= local.value.is_some();
+                projected |= local.failure || local.needs_resource_projection;
+                args.push_str(&local.js);
+            } else {
+                known = false;
+                write!(args, "p{id}").unwrap();
+            }
         }
-        if args.iter().all(|arg| arg.value.is_some())
-            || args
-                .iter()
-                .any(|arg| arg.failure || arg.needs_resource_projection)
-        {
+        if known || projected {
             return Ok(None);
         }
         let bodies = bodies(plan).expect("a noted call");
@@ -391,7 +405,6 @@ impl Call {
         *traps |= function.traps;
         let helpers = &plan.facts.expr_helpers;
         helpers.set(helpers.get().union(function.helpers));
-        let args = crate::resource::comma(args.iter().map(|arg| arg.js.as_str()));
         let result = bodies.all[self.body].result;
         Ok(Some((
             typed(format!("{name}({args})"), result),
