@@ -165,6 +165,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`reading-editor`](#put-readings-above-a-sentence) | Standalone iOS | None | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
@@ -1347,6 +1348,36 @@ and clears a selection in it.
 The [example](schema/src/local/install/reading-text/sentence.contract)
 also hides the readings again. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
+
+To edit the sentence in a standalone iOS app, run
+`exact module install reading-editor`. Give each reading the start
+and exclusive end of its base in UTF-16 code units from the start of
+the sentence. Keep the ranges in order, with no overlap.
+
+```contract
+use reading-editor from "local/reading-editor"
+use ReadingDocument, Reading from "local/reading-editor"
+
+component Editor:
+  state doc = ReadingDocument(text="🌱生の声を生かす", readings=[
+    Reading(start=2, end=3, reading="なま"),
+    Reading(start=6, end=7, reading="い"),
+  ], revision=0)
+  action edit(value: ReadingDocument):
+    doc = value
+  view:
+    reading-editor(document=doc, changed=edit, width="100%", height=180)
+```
+
+Inserting 今 before the first 生 moves both readings. Replacing just
+the second 生 removes only its reading. Undo restores both the text
+and the readings. The editor sends one document when conversion ends.
+
+Store the document you receive, including its revision. To replace it
+from the app, use a higher integer revision. The editor applies that
+replacement after conversion and clears its undo history. If the user
+chooses Undo during conversion, the editor discards the draft and any
+queued replacement, then undoes the last committed edit.
 
 ## Select text in a photo
 

@@ -347,12 +347,14 @@ extension SessionView {
         revision.chrome.compactMap { row -> UInt32? in
           let old = chrome(row.node)
           guard ((old?.bar ?? 2) == 2) != (row.bar == 2) else { return nil }
-          if old != nil, row.bar != 2, row.scroll != 0,
+          if row.bar != 2, row.scroll != 0,
             scrollInsets.routes[row.scroll] == .some(row.node),
             let list = views[row.scroll] as? UIScrollView
           {
             let position = ViewportScrollInsets.Position(list)
-            if !position.top { barReaders.append((row.scroll, list, position)) }
+            if !position.top || scrollInsets.cover {
+              barReaders.append((row.scroll, list, position))
+            }
           }
           return row.node
         }
@@ -818,6 +820,11 @@ extension SessionView {
     #endif
     applyInputGates(gates, snapshot, effectiveInert, inputInert, projectHidden)
     #if NAV_CHROME
+      let paneBarChanged = joining(joins) {
+        syncArrangements(self, revision, moved: navChanged) {
+          syncRouteBarSettings(self, revision, navChanged)
+        }
+      }
       let coverage =
         whole
         ? Set(views.keys)
@@ -828,7 +835,8 @@ extension SessionView {
           && (touched.contains { snapshot.node($0)?.kind == SceneKind.nativeview.rawValue }
             || removals.contains { $0.table == SceneTable.nativeviewdata.rawValue }))
       let chromeChanged =
-        navChanged || !replaced.isEmpty || !revision.chrome.isEmpty || nativeScrollChanged
+        paneBarChanged || navChanged || !replaced.isEmpty || !revision.chrome.isEmpty
+        || nativeScrollChanged
         || removals.contains { $0.table == SceneTable.chrome.rawValue }
       itemRoutes.formUnion(readoutRoutes)
       // A wrapper can change groups, or the name of a tab list, without changing any button row.
@@ -849,7 +857,6 @@ extension SessionView {
       applyNavigationChrome(
         changed: chromeChanged, coverage: coverage, itemRoutes: itemRoutes, gates: gates,
         nodesRemoved: !removed.isEmpty, touched: touched, ancestors: ancestors)
-      syncRouteBarSettings(self, revision, navChanged)
       syncScrollEdgeBars(self, revision, chromeChanged || !reordered.isEmpty || !removed.isEmpty)
       #if SCROLL && VIEWPORT
         for (id, list, position) in barReaders where views[id] === list {
@@ -858,6 +865,7 @@ extension SessionView {
       #endif
       let titleCoverageChanged = chromeChanged || !coverage.isEmpty
     #else
+      joining(joins) { syncArrangements(self, revision) }
       let titleCoverageChanged = false
     #endif
     // Selecting the bar's scroll view can supply both native insets. Only
@@ -928,7 +936,6 @@ extension SessionView {
     #endif
     syncReorderScene()
     syncTabBarHostHook(self)
-    joining(joins) { syncArrangements(self, revision) }
     settleLinkedHosts(self, revision, snapshot, touched.union(gates), frameSet.union(scrolls))
     slideRows(self, rowMoves)
     refreshNativeFrames(self, whole, displayChanges, movedSubtrees)
@@ -1029,6 +1036,12 @@ private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 private func syncRouteBarSettings(_: some UIView, _: Revision, _: Bool) {}
 private func syncScrollEdgeBars(_: some UIView, _: Revision, _: Bool) {}
 private func syncArrangements(_: some UIView, _: Revision) {}
+private func syncArrangements(_: some UIView, _: Revision, moved: Bool, routeBars: () -> Void)
+  -> Bool
+{
+  routeBars()
+  return false
+}
 private func syncControllerMargins(_: some UIView, _: Revision, _: Bool) {}
 private func followVisibleCaret(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }
 private func placeFieldAgain(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }

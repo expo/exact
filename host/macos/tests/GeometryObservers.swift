@@ -115,13 +115,16 @@ func exact_session_native(
   return true
 }
 
-func exact_session_run_shown(_ session: UnsafeMutableRawPointer, _ ran: inout Bool) -> Bool {
+func exact_session_run_shown_with_delivery(
+  _ session: UnsafeMutableRawPointer, _ ran: inout Bool, _ delivered: inout Bool
+) -> Bool {
   let scene = Unmanaged<Snapshot>.fromOpaque(session).takeUnretainedValue()
   guard !scene.worker else { return true }
   ran = true
   // Each successful run clears any unread refusal from the previous callback.
   scene.error = scene.attempts.last == scene.failing ? "CommitRefused" : ""
-  return scene.error.isEmpty
+  delivered = scene.error.isEmpty
+  return delivered
 }
 
 class Flipped: NSView {
@@ -336,8 +339,8 @@ final class SessionView: SessionViewBase {
   host.apply(true)
   host.expect(["size"])
   precondition(host.takes == 1 && scene.attempts == [2, 3] && scene.reported == ["CommitRefused"])
-  // Other native events still report admission when the run refuses.
-  precondition(postAppNativeEvent(host.session!, scene.node(2)!, 8, "", scene))
+  // Admission alone cannot confirm a refused native event.
+  precondition(!postAppNativeEvent(host.session!, scene.node(2)!, 8, "", scene))
   precondition(host.sessionError() == "CommitRefused")
 }
 

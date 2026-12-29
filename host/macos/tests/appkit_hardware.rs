@@ -804,6 +804,14 @@ fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<
     let root = home.path().canonicalize().unwrap();
     let result = launch_window(&root, name, args);
     let stderr = String::from_utf8_lossy(&result.stderr);
+    if name == "ListInputReceipt" {
+        assert_eq!(
+            stderr.matches("exact-macos refusal:").count(),
+            1,
+            "{stderr}"
+        );
+        assert!(stderr.contains("CommitRefused"), "{stderr}");
+    }
     if name == "ListProtocol" && result.status.success() {
         assert!(stderr.contains("CommitRefused"), "{stderr}");
     }
