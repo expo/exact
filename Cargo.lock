@@ -1810,6 +1810,8 @@ dependencies = [
 name = "exact-apple-keychain"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-keychain",
+ "exact-engine-carrier",
  "exact-grants",
  "libc",
  "tempfile",
@@ -2622,6 +2624,8 @@ dependencies = [
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-fs",
+ "exact-grants",
  "exact-logic-abi",
  "exact-module-schema",
  "exact-plan",
@@ -4736,6 +4740,7 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "memmap2",
 ]
 
 [[package]]

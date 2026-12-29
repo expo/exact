@@ -84,6 +84,45 @@ fn only_an_app_query_selects_the_data_crate() {
 }
 
 #[test]
+fn a_grant_that_a_watch_cannot_serve_is_refused_by_name() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("app");
+    let write = |path: &str, text: &str| {
+        let path = app.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.pulse","name":"Pulse"},"watch":{"component":"Pulse","source":"watch.contract"},"rust":{"module":{"package":"pulse-logic"}}}"#,
+    );
+    write(
+        "watch.contract",
+        "component Pulse:\n  resource rate = rate() as shape string\n  view:\n    text rate\n",
+    );
+    write("logic/Cargo.toml", "[package]\nname = \"pulse-logic\"\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\npulse-data = { path = \"../data\" }\nexact-logic-abi = { path = \"../../sdk/logic/abi\" }\n");
+    write(
+        "logic/src/lib.rs",
+        "exact_logic_abi::export!(pulse_data::Heart, pulse_data::Heart);",
+    );
+    write("data/Cargo.toml", "[package]\nname = \"pulse-data\"\n[dependencies]\nexact-data-seam = { path = \"../../sdk/data/seam\" }\n");
+    let entry = contract::Manifest::read(&app).unwrap().watch().unwrap();
+    let entry = entry.unwrap();
+    for line in ["secret.keep token", "fs.read app:/data"] {
+        write(
+            "data/src/lib.rs",
+            &format!("fn grants(&self) -> &str {{\n    \"{line}\"\n}}\n"),
+        );
+        let errors = compile(&app, &entry).err().unwrap();
+        let refusal = format!("A watch app cannot serve `{line}`");
+        assert!(
+            errors.iter().any(|e| e.message.contains(&refusal)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn a_companion_can_require_the_iphone_app() {
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path();

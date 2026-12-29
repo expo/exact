@@ -326,6 +326,7 @@ selection_flags! {
         header_default: true [hint] from selection::header_default(plan),
         bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
+        bar_groups: false,
         bar_placement: false,
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
