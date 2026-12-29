@@ -132,6 +132,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             _ => reply,
         };
         self.name_window_account(ticket, &reply);
+        let changes_account = self.test_work.is_some()
+            && matches!(
+                self.books.held[&ticket].1.url.as_str(),
+                "exactSignIn" | "exactSignOut"
+            );
         let mut saved = None;
         let landed = self
             .engine
@@ -149,6 +154,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 let answered = matches!(&reply, Reply::Called(Ok(_)));
                 self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));
                 self.record_test_failure(ticket, verdict);
+                if changes_account {
+                    self.reread_account();
+                }
                 if answered {
                     self.post_reminder(ticket);
                 }

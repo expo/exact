@@ -190,6 +190,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(|d| d.enable_accounts())
     }
 
+    /// Forget the answer to `exactAccount` that account mode keeps for the login.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub fn forget_account_answer(&mut self) {
+        if let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) {
+            data.forget_account_answer();
+        }
+    }
+
     /// Return the 32-hex-digit account header seal when account mode is active.
     pub fn account_seal(&self) -> Option<&str> {
         if !DATA {

@@ -17,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/account_tests.rs"]
+mod account_tests;
 #[path = "test_driver_tests/activities_tests.rs"]
 mod activities_tests;
 #[path = "test_driver_tests/burst_tests.rs"]

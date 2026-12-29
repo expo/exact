@@ -480,6 +480,13 @@ book! {
         }
     }
 
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    fn forget_account_answer(&mut self) {
+        if let Some(acc) = self.account.as_deref_mut() {
+            acc.cached = None;
+        }
+    }
+
     /// The ticket of the next request.
     fn next_ticket(&self) -> u64 {
         self.next

@@ -1,6 +1,9 @@
 //! Kept credentials for one hostless test (LLP 1172.009 E5, E12): each test starts with its
 //! own empty store, which a reload keeps (LLP 1172.009.000 D6).
+use crate::test_faults::SUBJECT;
 use contract::SecretNames;
+use exact_js_value::Shape;
+use exact_plan::Value;
 use std::{cell::OnceCell, collections::BTreeMap, path::PathBuf};
 
 #[derive(Default)]
@@ -9,6 +12,8 @@ pub(crate) struct Secrets {
     /// Read when the account or a request first needs a secret.
     names: OnceCell<Result<SecretNames, String>>,
     store: BTreeMap<String, String>,
+    /// Whether somebody is signed in to an app that names no `auth.secret`.
+    unnamed: bool,
 }
 
 /// Why a request was not signed.
@@ -58,12 +63,48 @@ impl Secrets {
 
     pub fn signed_in(&self) -> Result<bool, String> {
         let account = self.names()?.account.as_ref();
-        Ok(account.is_some_and(|name| self.present(name)))
+        Ok(account.map_or(self.unnamed, |name| self.present(name)))
+    }
+
+    /// Sign in or out as the test's own `answer` to `source` says: by its `ok`, or by its `code`
+    /// in an app that does not declare `ok`.
+    pub fn follow(&mut self, source: &str, shape: &Shape, answer: &[u8]) -> Result<(), String> {
+        let code = match source {
+            "exactSignIn" => "signed_in",
+            "exactSignOut" => "signed_out",
+            _ => return Ok(()),
+        };
+        let (Shape::Record(fields), Ok(Value::Record(values))) = (shape, Value::from_bytes(answer))
+        else {
+            return Ok(());
+        };
+        let read = |name| {
+            let index = fields.iter().position(|(field, _)| field == name)?;
+            values.get(index)
+        };
+        let done = match read("ok") {
+            Some(ok) => *ok == Value::Bool(true),
+            None => read("code").and_then(Value::as_str) == Some(code),
+        };
+        match (done, source) {
+            (false, _) => Ok(()),
+            (true, "exactSignIn") => self.sign_in(),
+            (true, _) => self.sign_out(),
+        }
+    }
+
+    fn sign_in(&mut self) -> Result<(), String> {
+        match self.names()?.account.clone() {
+            Some(name) => drop(self.store.entry(name).or_insert_with(|| SUBJECT.into())),
+            None => self.unnamed = true,
+        }
+        Ok(())
     }
 
     pub fn sign_out(&mut self) -> Result<(), String> {
-        if let Some(name) = self.names()?.account.clone() {
-            self.store.remove(&name);
+        match self.names()?.account.clone() {
+            Some(name) => drop(self.store.remove(&name)),
+            None => self.unnamed = false,
         }
         Ok(())
     }

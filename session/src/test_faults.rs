@@ -195,9 +195,21 @@ impl Prefixes {
     }
 }
 
+/// The subject that a test signs in without an answer of its own.
+pub(crate) const SUBJECT: &str = "fixture";
+
 fn call_reply(shape: &Shape, json: &str) -> Result<Reply, String> {
     let value = exact_js_value::from_json_text(json, shape)?;
     Ok(Reply::Called(Ok(value.to_bytes())))
+}
+
+/// The reply of an account source with the fields of `json` that the app declares.
+fn account_reply(shape: &Shape, json: &str) -> Result<Reply, String> {
+    let mut answer: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    if let (Shape::Record(fields), Some(answer)) = (shape, answer.as_object_mut()) {
+        answer.retain(|name, _| fields.iter().any(|(field, _)| field == name));
+    }
+    call_reply(shape, &answer.to_string())
 }
 
 /// What an account source answers in a test, which starts signed out.
@@ -245,7 +257,7 @@ pub fn offline_account(plan: &exact_plan::Plan) -> Result<HashMap<String, Reply>
     let mut replies = HashMap::new();
     for (name, row, json) in account_sources(plan) {
         let shape = Shape::from_plan(plan, row.ty)?;
-        replies.insert(name.to_owned(), call_reply(&shape, json)?);
+        replies.insert(name.to_owned(), account_reply(&shape, json)?);
     }
     Ok(replies)
 }
@@ -839,11 +851,9 @@ impl Table {
         self.answers.clear();
         let mut sources = plan.sources.iter();
         if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
-            if self.secrets.signed_in()? {
-                let shape = Shape::from_plan(plan, row.ty)?;
-                let json = r#"{"state":"signed-in","subject":"fixture","error":""}"#;
-                self.signed_in = Some(call_reply(&shape, json)?);
-            }
+            let shape = Shape::from_plan(plan, row.ty)?;
+            let json = format!(r#"{{"state":"signed-in","subject":"{SUBJECT}","error":""}}"#);
+            self.signed_in = Some(account_reply(&shape, &json)?);
         }
         for (name, shape) in &mut self.call_shapes {
             let source = renamed.get(name.as_str()).copied().unwrap_or(name);
@@ -1046,10 +1056,9 @@ impl Table {
             return Ok(None);
         };
         let reply = match source {
-            "exactAccount" => self.signed_in.as_ref().unwrap_or(reply),
+            "exactAccount" if self.secrets.signed_in()? => self.signed_in.as_ref().unwrap_or(reply),
             "exactSignOut" => {
                 self.secrets.sign_out()?;
-                self.signed_in = None;
                 reply
             }
             _ => reply,
@@ -1111,6 +1120,9 @@ impl Table {
                 armed.accept();
                 let at = armed.at;
                 self.answers.insert(ticket, at);
+                if let Err(why) = self.follow_account(release, &reply) {
+                    self.error(why);
+                }
                 if let Some(work) = work {
                     self.hits.push(Hit { work, reply });
                 }
@@ -1121,6 +1133,17 @@ impl Table {
             }
         }
         true
+    }
+
+    /// Keep the account that the test's own answer to a sign-in or a sign-out leaves.
+    fn follow_account(&mut self, release: Release<'_>, reply: &Reply) -> Result<(), String> {
+        let (Release::Call(source), Reply::Called(Ok(answer))) = (release, reply) else {
+            return Ok(());
+        };
+        match self.call_shapes.get(source) {
+            Some(Some(shape)) => self.secrets.follow(source, shape, answer),
+            _ => Ok(()),
+        }
     }
 
     fn lookup<'a>(&mut self, release: Release<'a>) -> Option<(&mut Armed, &'a str)> {

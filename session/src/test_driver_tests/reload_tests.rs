@@ -200,7 +200,7 @@ test "unconfigured":
 }
 
 #[test]
-fn seeded_collection_launch_checks_the_clock_and_refuses_stored_settings() {
+fn seeded_collection_launch_checks_the_clock_and_the_stored_settings() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(
         dir.0.join("app.json"),
@@ -246,7 +246,7 @@ test "fixed offset":
   reload
   expect text "clock" == "31000 540 Asia/Tokyo"
 test "collection setting":
-  stored draft "old note"
+  stored draft 1
 "#,
     )
     .unwrap();
@@ -258,7 +258,7 @@ test "collection setting":
     assert!(rows[2].1.is_empty());
     let error = &rows[3].1[0];
     assert!(
-        error.contains("stored") && error.contains("collection"),
+        error.contains("stored") && error.contains("string"),
         "{error}"
     );
 }

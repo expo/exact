@@ -168,7 +168,7 @@ pub(super) struct MountKey {
 }
 
 fn step_between(count: &mut u64, digest: &mut u64, (at_turn, record): &(usize, Between)) {
-    if matches!(record, Between::Reread) {
+    if matches!(record, Between::Reread | Between::RereadAccount) {
         *digest = crate::digest_fmt(*digest, format_args!("{at_turn} reread"));
     } else if let Some(op) = record.call() {
         *count += u64::from(matches!(op, Op::Studio { .. }));
@@ -739,6 +739,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if self.engine.reread() {
             self.absorb(None);
             self.between.push((self.journal.len(), Between::Reread));
+        }
+    }
+
+    /// Ask again who is signed in, as a host does after a sign-in or a sign-out.
+    pub(super) fn reread_account(&mut self) {
+        if self.engine.reread_account() {
+            self.absorb(None);
+            let at = self.journal.len();
+            self.between.push((at, Between::RereadAccount));
         }
     }
 
