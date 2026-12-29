@@ -9,6 +9,8 @@ function bindReorder(w, root) {
   const ids = new Map(), values = [null], preview = new Map();
   const steps = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   let drag, frame = 0, dirty, last;
+  // Rows can move under a held one without a scroll.
+  const changes = new MutationObserver(()=>{dirty=true;});
 
   function intern(value) {
     if (!ids.has(value)) ids.set(value, values.push(value)-1);
@@ -32,6 +34,7 @@ function bindReorder(w, root) {
     if (!drag) return;
     cancelAnimationFrame(frame);
     frame = 0;
+    changes.disconnect();
     clear();
     if (drag.pressed !== undefined) {
       if (drag.pressed === null) drag.grip.removeAttribute('aria-pressed');
@@ -159,9 +162,10 @@ function bindReorder(w, root) {
     const lists = group ? root.querySelectorAll('[data-reordergroup]') : [from];
     for (const n of lists) {
       if (!n.$reorderdrop || (n.dataset.reordergroup || '') !== group || !n.id || n.closest('[inert]')) continue;
+      const rail = [...n.children].find(el=>el._windowRail);
+      changes.observe(/*sections{*/drag.card || /*}else{*//*}sections*/rail || n, {childList:true});
       /*tiles{*/if (drag.grid) return drag.grid.measure(n, [...n.children]/*exits{*/.filter(el=>!('exactLeaving' in el.dataset))/*}else{*//*}exits*/);
-      /*}else{*//*}tiles*/const rail = [...n.children].find(el=>el._windowRail);
-      if (!n.getClientRects().length) continue;
+      /*}else{*//*}tiles*/if (!n.getClientRects().length) continue;
       const box = n.getBoundingClientRect(), rows = /*sections{*/drag.card ? [...drag.card.children].filter(row=>row.firstElementChild?.dataset.reorderfor===named(n)) : /*}else{*//*}sections*/[...(rail || n).children];
       const top = box.y + n.clientTop;
       w.m_order_list(intern(n), group ? 1 : 0, rail ? /*widgets{*/rail._windowSize ?? /*}else{*//*}widgets*/rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
