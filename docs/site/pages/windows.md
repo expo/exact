@@ -248,9 +248,9 @@ component Player:
 - Give it to the root of one route, and only the windows of that route move this way.
 - A control, a field, selectable text and a scroll bar inside keep their own drag. So does a box that can take the focus or that listens for a pointer, a swipe or a double-click. Other text moves the window.
 - `app-region="no-drag"` on a box inside takes that box out, such as the space between small buttons.
-- A box with `press` and a `label` take every press on them, so they cannot have the attribute. Write it on the box around them.
+- A click on the strip still fires `press`, and a double-click fires `dblclick`. In the title bar, a double-click keeps the system action. Put `app-region="no-drag"` on a button to keep clicks inside the strip.
 - The value can change with state, such as `app-region=(locked ? "no-drag" : "drag")`.
-- `app-region` is a CSS property. On the web it works in an installed app that [covers its title bar](../../@main/contract/reference/APP-JSON.md) and does nothing in a tab. There the browser also takes a drag over selectable text, so put `app-region="no-drag"` on a box around it. iOS ignores it. `exact check` refuses it for Android, Linux and Windows.
+- `app-region` is a CSS property. On the web it works in an installed app that [covers its title bar](../../@main/contract/reference/APP-JSON.md) and does nothing in a tab. There the browser also takes a drag over selectable text, so put `app-region="no-drag"` on a box around it. iOS and Android ignore it. `exact check` refuses it for Linux and Windows.
 
 ## Window size and relaunch
 

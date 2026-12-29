@@ -286,14 +286,17 @@ impl Modules {
                 modules.needs_activation = true;
                 continue;
             } else if pkg == NOTIFICATIONS {
-                let has = |slice: &str| reached.iter().any(|(p, s)| p == pkg && s == slice);
+                let shows = exact_module_schema::local::hears_reminders(plan).is_some();
+                let has = |slice: &str| {
+                    slice == "local" && shows || reached.iter().any(|(p, s)| p == pkg && s == slice)
+                };
                 let others = ["local", "push", "events"].into_iter().any(has);
                 let mut entry = "exact-pkg/notifications/notifications.mjs";
                 if has("local") {
-                    let local = include_bytes!(
-                        "../../modules/packages/notifications/web/notifications.mjs"
-                    );
-                    assets.insert(entry.into(), local.to_vec());
+                    let local =
+                        include_str!("../../modules/packages/notifications/web/notifications.mjs");
+                    let local = select_template(local, "show", shows);
+                    assets.insert(entry.into(), local.into_bytes());
                 }
                 if has("push") {
                     let worker =
@@ -984,6 +987,36 @@ pub(crate) fn handler(
     local::handler(plan, h, handler)
 }
 
+/// The functions that run the root's actions for the events of packages, by extension and event.
+/// The module host calls one with the event's arguments.
+pub(crate) fn events(plan: &Plan) -> Result<String, String> {
+    let mut rows = String::new();
+    for event in &plan.module_events {
+        let action = plan.action(event.action);
+        let extension = page_name(plan.str(event.extension), plan.str(event.package));
+        let name = plan.str(event.declared);
+        let shapes = local::shapes(plan, event.action, 0)?;
+        let params = (0..action.params.len).map(|i| format!("p{i}"));
+        let params = params.collect::<Vec<_>>().join(",");
+        let mut scope = crate::expr::Scope::default();
+        scope.action = Some(event.action);
+        scope.turns = plan.facts.development || crate::resource::transactional(plan);
+        scope.ordered = true;
+        scope.shares_fns = true;
+        let body = crate::expr::lower(plan, action.body, &scope)?;
+        rows.push_str(&format!(
+            "{}:(...sent)=>{{const args=$modHost.decode(sent.slice(0,{}),{shapes},{});if(!args)return;const [{params}]=args;turn(({})=>{{{body}}});}},",
+            quote(&format!("{extension}.{name}")),
+            action.params.len,
+            quote(&format!("exact:event:{name}")),
+            crate::window_mode::argument(plan),
+        ));
+    }
+    Ok(optional(!rows.is_empty(), || {
+        format!("const moduleEvents={{{rows}}};\n")
+    }))
+}
+
 pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     if !plan.facts.modules.enabled() {
         return String::new();
@@ -1191,10 +1224,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure ['+moduleCode(v)+'] '+v.message);")
     });
     let sample = sample.replace("LOG", &log);
+    let events = match plan.module_events.is_empty() {
+        true => "{}",
+        false => "moduleEvents",
+    };
     // Start the import after the session script returns. Otherwise V8 can reparse
     // that script to find the source positions of the callers on the stack.
     format!(
-        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{events},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
         {command}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
         function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
@@ -1283,6 +1320,9 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     if package == MEDIA_PROVIDER {
         // The view shares its camera with `takePhoto`.
         "media"
+    } else if package == NOTIFICATIONS {
+        // The event carries its schema digest but shares the session that posted the reminder.
+        "notifications"
     } else if package.starts_with("local/") && !extension.starts_with("local/") {
         package
     } else {

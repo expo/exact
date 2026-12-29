@@ -42,6 +42,14 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_sidebar(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    use exact_core_plan::BindingKey;
+    plan.bindings.iter().any(|b| b.is_prop(exact_schema::PropId::ListStyle) && b.direct_text(plan) == Some("sidebar")).then_some((
+        "prop.listStyle",
+        r#"Build a standalone UIKit app for `listStyle="sidebar"`. On this host use `listStyle="inset-grouped"`."#,
+    ))
+}
+
 pub fn unlinked_pane_choice(plan: &Plan) -> Option<(&'static str, &'static str)> {
     plan.pane_slots().next().is_some().then_some((
         "paneHidden",

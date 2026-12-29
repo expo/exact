@@ -177,6 +177,7 @@ struct Calls<'a> {
 struct Title {
     /// Its text, or `None` if it has no single one.
     text: Option<Expr>,
+    control: bool,
     place: Place,
     span: Span,
 }
@@ -393,8 +394,9 @@ fn bind(
             let inside = instance;
             let kind = crate::warnings::names::kind(tag, attrs);
             if let Some(id) = attr(attrs, "id").map(id_of) {
-                let text = if kind.is_none()
-                    && children.is_empty()
+                let text = if let Some((_, by_content)) = kind {
+                    own_name(attrs, children, by_content, span, &id)
+                } else if children.is_empty()
                     && crate::tags::tag(tag).and_then(|t| t.positional)
                         == Some(exact_kernel_style::PropId::Text)
                 {
@@ -412,7 +414,12 @@ fn bind(
                 let titles = found.titles.entry(id).or_default();
                 // Two show that the ID is not one element's. More count only for the warning.
                 if titles.len() < 2 || titles.iter().all(|title| title.span != span) {
-                    titles.push(Title { text, place, span });
+                    titles.push(Title {
+                        text,
+                        control: kind.is_some(),
+                        place,
+                        span,
+                    });
                 }
             }
             let named = kind.is_some() && attr(attrs, "aria-labelledby").is_some();
@@ -452,6 +459,31 @@ fn bind(
     }
 }
 
+/// On a return to a control, read its own name without following the reference again.
+fn own_name(
+    attrs: &[Attr],
+    children: &[Node],
+    by_content: bool,
+    span: Span,
+    id: &str,
+) -> Option<Expr> {
+    let Expr::Str(ids, _) = untyped(attr(attrs, "aria-labelledby")?) else {
+        return None;
+    };
+    if !ids.split_ascii_whitespace().any(|word| word == id) {
+        return None;
+    }
+    let label = attr(attrs, "aria-label").map(flat);
+    if !by_content || matches!(&label, Some(Expr::Str(s, _)) if !s.is_empty()) {
+        return label;
+    }
+    let caption = crate::a11y_merge::caption(children, span).map(|e| flat(&e));
+    match (label, caption) {
+        (Some(name), Some(text)) => Some(fallback(name, text)),
+        (name, text) => name.or(text),
+    }
+}
+
 /// The elements that each ID in the attribute `from` names.
 fn references(
     attrs: &[Attr],
@@ -459,7 +491,16 @@ fn references(
     titles: &BTreeMap<String, Vec<Title>>,
 ) -> Option<Vec<Vec<Title>>> {
     let reference = attr(attrs, from)?;
-    let named = |id: &str| titles.get(id).cloned().unwrap_or_default();
+    let own = attr(attrs, "id").map(id_of);
+    let named = |id: &str| {
+        let mut found = titles.get(id).cloned().unwrap_or_default();
+        if let [title] = found.as_mut_slice() {
+            if title.control && (from != "aria-labelledby" || own.as_deref() != Some(id)) {
+                title.text = None;
+            }
+        }
+        found
+    };
     Some(match untyped(reference) {
         Expr::Str(ids, _) => (ids.split_ascii_whitespace()).map(named).collect(),
         _ => vec![named(&id_of(reference))],

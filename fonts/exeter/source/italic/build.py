@@ -9,6 +9,7 @@ from spacing import accents, pairs, context_pairs, room
 import latin
 from figures import draw_figures
 import signs
+import extension
 from fontTools.fontBuilder import FontBuilder
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 
@@ -22,6 +23,7 @@ def build(features='',out='font.ttf'):
     fb.setupGlyphOrder(list(drawings))
     fb.setupCharacterMap(encoding)
     glyphs = {n: convert(p) for n,(_,p) in drawings.items()}
+    composites(glyphs)
     fb.setupGlyf(glyphs)
     fb.setupHorizontalMetrics({n:(w,getattr(glyphs[n],'xMin',0))
                                for n,(w,_) in drawings.items()})
@@ -1214,6 +1216,7 @@ def space_letters():
             space(n,left,right)
 space_letters()
 latin.draw_short_hooks()
+extras = extension.draw(globals())
 NARROW=.95
 for n in [n for u,n in encoding.items() if unicodedata.category(chr(u))=='Lu']:
     w,p=drawings[n]
@@ -1240,16 +1243,18 @@ put('\u2007',adv('one.tab'),po.Path())
 put('\u2008',adv('.'),po.Path())
 put('\u200a',100,po.Path())
 
+extras.finish()
+
 def layout():
-    lines=['languagesystem DFLT dflt;', 'languagesystem latn dflt;', 'feature ccmp {']
+    lines=['languagesystem DFLT dflt;', 'languagesystem latn dflt;',
+           'languagesystem grek dflt;', 'languagesystem cyrl dflt;',
+           extras.classes(), 'feature ccmp {', extras.dotless()]
     for c in latin.short_hooks:
         lines.append(f"  sub {glyphname(c)}' [j {glyphname('ĵ')}] by {latin.before_j(c)};")
     lines+=['} ccmp;','feature kern {']
-    for (a,b),v in sorted((pairs | context_pairs).items()):
-        if v:
-            lines.append(f'  pos {glyphname(a)} {glyphname(b)} {v};')
+    lines.extend(extras.kerning(pairs | context_pairs))
     everything=' '.join(sorted([*encoding.values(),*map(latin.before_j,latin.short_hooks)]))
-    lines+=['  lookup room {']
+    lines+=['  lookup room {', '    lookupflag IgnoreMarks;']
     for amount in sorted(set(room.values())):
         lines.append('    pos [%s] [%s] %d;' % (' '.join(glyphname(c) for c in room if room[c]==amount),everything,-amount))
     lines+=['  } room;']
@@ -1257,6 +1262,7 @@ def layout():
     for c in '0123456789':
         lines.append('  sub %s by %s.tab;' % (glyphname(c),glyphname(c)))
     lines.append('} tnum;')
+    lines.extend(extras.positions())
     return '\n'.join(lines)
 
 if __name__=='__main__':

@@ -102,7 +102,9 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     FocusWindow,
     HideWindow,
     CloseWindow,
-    SetWindowOpacity(u32),
+    SetWindowOpacity(u32, u32),
+    SetWindowAlwaysOnTop(bool),
+    SetWindowIgnoreMouseEvents(bool),
     SetPageZoom(u64),
     /// The window enters or leaves full screen.
     Fullscreen(bool),
@@ -765,14 +767,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
                     SetPageZoom(page_zoom(*value))
                 }
-                ("setWindowOpacity", [Value::Number(value)]) => {
+                ("setWindowAlwaysOnTop", [Value::Bool(on)]) => SetWindowAlwaysOnTop(*on),
+                ("setWindowIgnoreMouseEvents", [Value::Bool(on)]) => {
+                    SetWindowIgnoreMouseEvents(*on)
+                }
+                ("setWindowOpacity", [Value::Number(value), rest @ ..]) => {
+                    let duration = fade_duration(rest);
                     // Refuse before rounding a value just outside the range back into it.
                     let opacity = if (0.0..=1.0).contains(value) {
                         *value as f32
                     } else {
                         f32::NAN
                     };
-                    SetWindowOpacity(opacity.to_bits())
+                    SetWindowOpacity(opacity.to_bits(), duration.to_bits())
                 }
                 (name, args) => {
                     let command = if Self::HOST_REVEALS && name == "scrollIntoView" {
@@ -1413,7 +1420,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 HideWindow => Some(HideWindow),
                 CloseWindow => Some(CloseWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
-                SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
+                SetWindowOpacity(bits, ms) => Some(SetWindowOpacity(bits, ms)),
+                SetWindowAlwaysOnTop(on) => Some(SetWindowAlwaysOnTop(on)),
+                SetWindowIgnoreMouseEvents(on) => Some(SetWindowIgnoreMouseEvents(on)),
                 Fullscreen(on) => Some(Fullscreen(on)),
                 #[cfg(exact_motion_transaction)]
                 StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),

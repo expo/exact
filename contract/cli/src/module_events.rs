@@ -12,18 +12,14 @@ use contract_syntax::scope::{Kind, Scope};
 use contract_syntax::{Attr, Expr, File, ModuleKind, Node};
 use std::collections::HashMap;
 
-/// Authored attribute names eligible to bind a module event.
-pub(crate) fn outer_event_names(
+/// Authored attributes eligible to bind a module event.
+pub(crate) fn outer_attributes(
     component: &contract_syntax::Component,
-) -> impl Iterator<Item = &str> {
-    component
-        .view
-        .iter()
-        .flat_map(|node| match node {
-            Node::Element { attrs, .. } => attrs.as_slice(),
-            _ => &[],
-        })
-        .map(|attr| attr.name.as_str())
+) -> impl Iterator<Item = &Attr> {
+    component.view.iter().flat_map(|node| match node {
+        Node::Element { attrs, .. } => attrs.as_slice(),
+        _ => &[],
+    })
 }
 
 /// Resolve event attributes through their file's scope (LLP 1091 D1/D2),
