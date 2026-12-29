@@ -243,6 +243,7 @@ final class MacWindowImages {
 }
 
 @inline(__always) private func symbolValue<T>(_ style: T?) -> UInt32 { 0 }
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
 @inline(__always) private func symbolScale<T>(_ style: T?) -> UInt32 { 0 }
 @inline(__always) private func symbolPaint<T>(_ style: T?, _ tint: NSColor?) -> NSImage
   .SymbolConfiguration?

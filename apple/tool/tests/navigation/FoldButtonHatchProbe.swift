@@ -162,9 +162,6 @@ final class PlatformScroll: UIScrollView {}
 final class SceneScroll: UIScrollView { weak var host: SessionView? }
 final class SceneProgressView: UIProgressView {}
 final class SceneActivityIndicator: UIActivityIndicatorView {}
-func scaledSymbol(_ font: UIImage.SymbolConfiguration?, _: UInt32) -> UIImage.SymbolConfiguration? {
-  font
-}
 
 final class SceneImageView: UIImageView { func cancelImage() {} }
 typealias RowRecyclePlan = [(old: UInt32, new: UInt32)]

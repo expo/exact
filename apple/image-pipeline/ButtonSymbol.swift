@@ -118,6 +118,7 @@ extension SessionView {
   }
 }
 
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
 @inline(__always) private func symbolScale<T>(_: T?) -> UInt32 { 0 }
 
 /// An app whose buttons can show a spinner links the concrete overload.

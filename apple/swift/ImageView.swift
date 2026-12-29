@@ -2,14 +2,7 @@ import UIKit
 
 private func variableSymbol<T>(_: String, _: T, _: UIImage.SymbolConfiguration?) -> UIImage? { nil }
 
-/// The scale picks another drawing of the symbol. The font keeps its point size.
-func scaledSymbol(_ font: UIImage.SymbolConfiguration?, _ scale: UInt32)
-  -> UIImage.SymbolConfiguration?
-{
-  guard scale != 0, let scale = UIImage.SymbolScale(rawValue: Int(scale)) else { return font }
-  let scaled = UIImage.SymbolConfiguration(scale: scale)
-  return font?.applying(scaled) ?? scaled
-}
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
 
 @inline(__always) private func updateBorrowedPicture<T>(_: T) {}
 
@@ -27,8 +20,8 @@ final class SceneImageView: UIImageView {
   #endif
   var edgeBindings: [NSLayoutConstraint] = []
   private var backdrop: (UIView, UIImageView)?
-  private var symbolValue: UInt32 = 0
-  private var symbolScale: UInt32 = 0
+  // The variable value uses 30 bits. The remaining two hold the optical scale.
+  private var symbolKey: UInt32 = 0
   var imageEdges: UInt32 = 0 {
     didSet { if imageEdges != oldValue { remountEdges() } }
   }
@@ -201,8 +194,8 @@ final class SceneImageView: UIImageView {
     clearImageScopeTint()
     clearLoadFailure()
   }
-  func shows(symbol: String, _ font: UIFont?) -> Bool {
-    symbolFont == font && source.utf8.elementsEqual(symbol.utf8)
+  func shows(symbol: String, _ font: UIFont?, _ scale: UInt32) -> Bool {
+    symbolFont == font && symbolKey >> 30 == scale && source.utf8.elementsEqual(symbol.utf8)
   }
   /// UIKit draws a symbol again when its image or size changes. A view whose next item shows
   /// the same symbol keeps both and drops the rest of what the leaving item set. The entering
@@ -242,6 +235,7 @@ final class SceneImageView: UIImageView {
     cancelImageRequest()
     deferredLazySize = nil
     symbolFont = nil
+    symbolKey = 0
     (source, displayedImage, pixels, natural) = ("", nil, .zero, .zero)
   }
   func retireImage(keepingDisplay: Bool) {
@@ -310,12 +304,12 @@ final class SceneImageView: UIImageView {
       }
       if source.isEmpty { onNatural?(nil) }
     }
+    let key = symbolValue | symbolScale << 30
     let fontChanged =
-      kind == 2 && (self.symbolFont != symbolFont || self.symbolScale != symbolScale)
-    if kind == 2, !source.isEmpty, changed || fontChanged || self.symbolValue != symbolValue {
+      kind == 2 && (self.symbolFont != symbolFont || symbolKey >> 30 != symbolScale)
+    if kind == 2, !source.isEmpty, changed || fontChanged || symbolKey != key {
       self.symbolFont = symbolFont
-      self.symbolValue = symbolValue
-      self.symbolScale = symbolScale
+      symbolKey = key
       let configuration = scaledSymbol(
         symbolFont.map { UIImage.SymbolConfiguration(font: $0) }, symbolScale)
       func symbol() -> UIImage? {

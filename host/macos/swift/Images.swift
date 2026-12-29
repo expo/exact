@@ -757,14 +757,7 @@ final class MacImageLoader {
   }
 }
 
-/// The scale picks another drawing of the symbol. The font keeps its point size.
-func scaledSymbol(_ font: NSImage.SymbolConfiguration, _ scale: UInt32)
-  -> NSImage.SymbolConfiguration
-{
-  // AppKit accepts zero as a scale here and then aborts when it draws.
-  guard scale != 0, let scale = NSImage.SymbolScale(rawValue: Int(scale)) else { return font }
-  return font.applying(.init(scale: scale))
-}
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
 
 @inline(__always) private func updateBorrowedPicture<T>(_: T) {}
 
@@ -799,11 +792,13 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
   private var renderedTint: CGColor?, tintColor: NSColor?, symbolAppearance: NSAppearance?
   var symbolPaintConfiguration: NSImage.SymbolConfiguration?
-  var symbolScale: UInt32 = 0
   private var requestedWeight = NSFont.Weight.regular
   private struct SymbolDrawing: Equatable {
     let size: CGSize
-    let fit, value, symbolScale: UInt32
+    // The variable value uses 30 bits. The remaining two hold the optical scale.
+    let fit, symbolKey: UInt32
+    var value: UInt32 { symbolKey & 0x3fff_ffff }
+    var symbolScale: UInt32 { symbolKey >> 30 }
     let pointSize, scale: CGFloat
     let weight: NSFont.Weight
     let appearance: NSAppearance
@@ -916,7 +911,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       (source, kind, fit) = ("", 0, 0)
     }
     (tintColor, symbolPaintConfiguration, symbolAppearance, onNatural) = (nil, nil, nil, nil)
-    (requestedPointSize, requestedWeight, symbolScale, axHidden) = (0, .regular, 0, false)
+    (requestedPointSize, requestedWeight, axHidden) = (0, .regular, false)
     if !axLabel.isEmpty {
       axLabel = ""
       setAccessibilityLabel(nil)
@@ -929,7 +924,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: NSColor?, drawing: NSAppearance? = nil,
     generation: UInt32 = 0, label: String, symbolPointSize: CGFloat? = nil,
-    symbolWeight: NSFont.Weight = .regular, symbolValue: UInt32 = 0, replace: Bool = false,
+    symbolWeight: NSFont.Weight = .regular, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,
+    replace: Bool = false,
     hintSize: CGSize = .zero, scale: CGFloat, loader: MacImageLoader,
     onNatural: ((CGSize?) -> Void)?
   ) {
@@ -967,7 +963,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
         symbolPointSize ?? NSFont.systemFontSize, symbolWeight
       )
       return renderSymbol(
-        source, tint: tint, hintSize: hintSize, value: symbolValue, replace: replace)
+        source, tint: tint, hintSize: hintSize, symbolKey: symbolValue | symbolScale << 30,
+        replace: replace)
     }
     if !changed { displayImage(natural) }
     // The scene configures a recycled view before placing its new frame.
@@ -1060,7 +1057,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
 
   private func renderSymbol(
-    _ name: String, tint: NSColor?, hintSize: CGSize, value: UInt32, replace: Bool
+    _ name: String, tint: NSColor?, hintSize: CGSize, symbolKey: UInt32, replace: Bool
   ) {
     let pointSize = requestedPointSize
     let drawing = symbolAppearance ?? effectiveAppearance
@@ -1068,7 +1065,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let placed = superview != nil && bounds.width > 1 && bounds.height > 1
     let size = placed || hintSize.width <= 1 || hintSize.height <= 1 ? bounds.size : hintSize
     let next = SymbolDrawing(
-      size: size, fit: fit, value: value, symbolScale: symbolScale, pointSize: pointSize,
+      size: size, fit: fit, symbolKey: symbolKey, pointSize: pointSize,
       scale: displayScale, weight: requestedWeight,
       appearance: drawing, tint: tint, paint: symbolPaintConfiguration,
       direction: userInterfaceLayoutDirection)
@@ -1083,8 +1080,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       if !replace, let previous = symbolDrawing, previous.paint == nil, next.paint == nil,
         previous.size == size, previous.fit == fit, previous.pointSize == pointSize,
         previous.weight == requestedWeight, previous.scale == displayScale,
-        previous.direction == next.direction, previous.value == next.value,
-        previous.symbolScale == next.symbolScale,
+        previous.direction == next.direction, previous.symbolKey == next.symbolKey,
         previous.tint?.cgColor.alpha == 1, let tint, let image = currentImage, natural != .zero
       {
         let result = tintedRasterImage(image, tint: tint.cgColor)
@@ -1190,7 +1186,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       && (bounds.size != lastSymbolBounds || displayScale != symbolDrawing?.scale)
     {
       return renderSymbol(
-        source, tint: tintColor, hintSize: bounds.size, value: symbolDrawing?.value ?? 0,
+        source, tint: tintColor, hintSize: bounds.size, symbolKey: symbolDrawing?.symbolKey ?? 0,
         replace: imageLayer.isHidden)
     }
     if rasterTarget != nil && bounds.width > 0 && bounds.height > 0 { sizeRaster(bounds.size) }

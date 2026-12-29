@@ -134,7 +134,6 @@ final class ImageLoader {
   weak var landing: UIScrollView?
   var landingBounds = CGRect.zero
 }
-func scaledSymbol(_ font: UIImage.SymbolConfiguration?, _ scale: UInt32) -> UIImage.SymbolConfiguration? { font }
 final class SceneImageView: UIView {
   var checks = 0
   var hasDeferredLazyLoad: Bool {
@@ -154,7 +153,7 @@ final class SceneImageView: UIView {
   var displayedImage: UIImage?
   func resetRecycledImage() {}
   func keepRecycledSymbol() {}
-  func shows(symbol: String, _ font: UIFont?) -> Bool { false }
+  func shows(symbol: String, _ font: UIFont?, _ scale: UInt32) -> Bool { false }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
     loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?, symbolValue: UInt32,

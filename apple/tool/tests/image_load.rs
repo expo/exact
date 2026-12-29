@@ -309,14 +309,19 @@ struct ImageLoadMain {
     let snap = host.snapshot!
     let view = SceneImageView()
     var last: UInt32 = 20
-    func rebind(_ source: String, kind: UInt32 = 2, font: UIFont? = nil) {
+    func rebind(_ source: String, kind: UInt32 = 2, font: UIFont? = nil, scale: UInt32 = 0) {
       let next = last + 1
       snap.nodes[next] = ExactSceneNode(node: next, generation: 1)
       snap.names[next] = "Delete"
       snap.fonts[next] = font
+      snap.styles[next] = ExactSceneImageStyle(symbol_rendering: scale << 3)
       snap.setSource(next, kind: kind, source: source)
       view.imageBlur = (4, { _, _, _ in nil })
       host.resetRecycledImage(last, view, next: next)
+      if scale != 0 {
+        let sameScale = snap.styles[last]?.symbol_rendering == scale << 3
+        check((view.displayedImage != nil) == sameScale, "the recycled star ignored its scale")
+      }
       // The host's common reset clears the leaving item's name.
       (view.accessibilityLabel, view.isAccessibilityElement) = (nil, false)
       last = next
@@ -343,6 +348,11 @@ struct ImageLoadMain {
     check(drawn != nil, "the symbol was not drawn")
     rebind("star")
     check(view.layer.contents.map { $0 as AnyObject } === drawn, "the same symbol was drawn again")
+    rebind("star", scale: 1)
+    let small = host.pendingImageSizes[last]!.0.width
+    rebind("star", scale: 3)
+    check(host.pendingImageSizes[last]!.0.width > small, "a recycled star kept the small width")
+    rebind("star", scale: 3)
     let star = view.image
     rebind("heart")
     check(view.image != nil && view.image != star, "the leaving item's symbol stayed")
@@ -1031,6 +1041,8 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "scaledSymbol",
+        "symbolScale",
         "variableSymbol",
         "variableButtonSymbol",
         "updateAssetPriority",

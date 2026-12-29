@@ -194,10 +194,13 @@ extension MacImageLoader {
     parent.addSubview(view)
     var reports: [CGSize] = []
     var generation: UInt32 = 0
-    func configure(_ scale: CGFloat, _ tint: NSColor = .red, label: String = "Star") {
+    func configure(
+      _ scale: CGFloat, _ tint: NSColor = .red, label: String = "Star", symbolScale: UInt32 = 0
+    ) {
       view.configure(
         source: "sf/star.fill", kind: 2, fit: 2, tint: tint, generation: generation, label: label,
-        scale: scale, loader: loader, onNatural: { if let size = $0 { reports.append(size) } })
+        symbolScale: symbolScale, scale: scale, loader: loader,
+        onNatural: { if let size = $0 { reports.append(size) } })
       view.layout()
     }
     for scale: CGFloat in [2, 1, 2] {
@@ -239,8 +242,7 @@ extension MacImageLoader {
     precondition(pixels() == red, "symbol kept the old paint mode")
     let plain = reports.last!
     func scaled(_ scale: UInt32) -> CGSize {
-      view.symbolScale = scale
-      configure(2)
+      configure(2, symbolScale: scale)
       return reports.last!
     }
     let config = NSImage.SymbolConfiguration(pointSize: NSFont.systemFontSize, weight: .regular)
