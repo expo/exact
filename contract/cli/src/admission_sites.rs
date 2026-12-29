@@ -833,6 +833,14 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        let visit = sites.visit_visible.filter(|_| plan.visits_follow_split());
+        if let Some(span) = visit.filter(|_| !crate::module_targets::can_read_split(target)) {
+            errors.push(refusal(
+                "route-split-target",
+                span,
+                Plan::VISIT_SPLIT_REMEDY.into(),
+            ));
+        }
         if let Some((name, span)) = &sites.pane_choice {
             let name = format!("`{name}`");
             errors.extend(crate::module_targets::pane_choice_refusal(
