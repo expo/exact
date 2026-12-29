@@ -176,6 +176,14 @@
       "adapterSources": {
         "android": [
           "android/GoogleSignIn.kt"
+        ],
+        "ios": [
+          "swift/ExactSignInGoogle.swift",
+          "swift/GoogleProvider.swift"
+        ],
+        "macos": [
+          "swift/ExactSignInGoogle.swift",
+          "swift/GoogleProvider.swift"
         ]
       },
       "grants": [

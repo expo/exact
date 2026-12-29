@@ -115,10 +115,8 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   public static func hashNonceSha256Hex(_ rawNonce: String) throws -> String {
     let bytes = Array(rawNonce.utf8)
     guard (16...256).contains(bytes.count) else {
-      throw ModuleCallError.invalidArgument(
-        field: "nonce",
-        detail: "nonce must be 16..=256 bytes"
-      )
+      throw ModuleCallError.custom(
+        code: "InvalidNonce", message: "Pass a nonce of 16 to 256 bytes.")
     }
     let digest = SHA256.hash(data: Data(bytes))
     return digest.map { String(format: "%02x", $0) }.joined()
@@ -429,7 +427,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         got.path == want.path
       else {
         throw ModuleCallError.custom(
-          code: "CallbackMismatch",
+          code: "SignInFailed",
           message: "Google callback does not match the registered redirect URI"
         )
       }
@@ -438,21 +436,25 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         let matches = items.filter { $0.name == name }
         if matches.count > 1 {
           throw ModuleCallError.custom(
-            code: "CallbackMismatch",
+            code: "SignInFailed",
             message: "Google callback carries duplicate `\(name)` parameter"
           )
         }
         return matches.first?.value
       }
+      guard let state = try singleValue("state"), constantTimeEqual(state, expectedState) else {
+        throw ModuleCallError.custom(
+          code: "SignInFailed", message: "Google callback state mismatch")
+      }
       if let error = try singleValue("error") {
         if error == "access_denied" {
           throw ModuleCallError.cancelled(requestId: requestId)
         }
-        throw ModuleCallError.custom(code: "ProviderError", message: "Google returned \(error)")
-      }
-      guard let state = try singleValue("state"), constantTimeEqual(state, expectedState) else {
-        throw ModuleCallError.custom(
-          code: "StateMismatch", message: "Google callback state mismatch")
+        if error == "login_required" || error == "account_selection_required" {
+          throw ModuleCallError.custom(
+            code: "AccountUnavailable", message: "Choose a Google account and try again.")
+        }
+        throw ModuleCallError.custom(code: "SignInFailed", message: "Google refused sign-in.")
       }
       guard let code = try singleValue("code"), !code.isEmpty else {
         throw ModuleCallError.custom(
@@ -579,7 +581,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       let (data, response) = try await tokenSession.data(for: request)
       guard (response as? HTTPURLResponse)?.statusCode == 200 else {
         throw ModuleCallError.custom(
-          code: "TokenExchangeFailed",
+          code: "SignInFailed",
           message: "Google token endpoint refused the authorization code"
         )
       }
@@ -637,7 +639,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
               resumeOnce(
                 .failure(
                   ModuleCallError.custom(
-                    code: "AuthSessionFailed",
+                    code: "SignInFailed",
                     message: error?.localizedDescription ?? "Google sign-in session failed"
                   )
                 )
@@ -654,7 +656,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
             resumeOnce(
               .failure(
                 ModuleCallError.custom(
-                  code: "AuthSessionStartFailed",
+                  code: "Unavailable",
                   message: "ASWebAuthenticationSession failed to start"
                 )
               )
