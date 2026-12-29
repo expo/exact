@@ -411,7 +411,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             } else {
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
-            finite_writes::finish_derive(plan, id, &mut body);
+            finite_writes::finish_derive(plan, id, &mut body, true);
             // Read each visit's slot once. The body can use it for every row of a list.
             for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
                 if plan.instance_value(slot) {
