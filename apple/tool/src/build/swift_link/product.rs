@@ -254,7 +254,7 @@ pub(super) fn link_and_finalize(
         hooks.date_suggestions, "date suggestions", "DateSuggestions.swift" => ["DateSuggestions"];
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
-        hooks.video, "video", "VideoView.swift" => ["SceneVideoView"];
+        hooks.video, "video", "VideoView.swift and VideoResolution.swift" => ["SceneVideoView", "VideoResolution", "videoResolution"];
         hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.app_http && !hooks.background_tasks.is_empty(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
@@ -267,6 +267,7 @@ pub(super) fn link_and_finalize(
         hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
+        hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["MotionList", "boxListMatrix", "boxPoint"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost"];

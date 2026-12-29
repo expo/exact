@@ -2168,9 +2168,27 @@ component App
 | `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
 | `navigatesuccess` | When the document has loaded. |
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
-| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page goes there without waiting for the action, and `exact check` refuses `preventDefault()` in the action. |
+| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page follows the link without waiting for the action unless the Android reader below stops it. |
 
 Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On Windows and Linux, `exact check` refuses these events on a document of the app. All three platforms leave the other fields empty.
+
+To keep a message visible on Android, use a `data:text/html` source with `sandbox=""` and call `preventDefault()` before any branch in the `navigate=` action. Android reads that decision before showing the message. The action can then choose which links to open in the browser.
+
+```contract
+component App
+  action follow(e: FrameNavigation)
+    preventDefault()
+    if e.destination == "https://example.com/"
+      openURL(e.destination)
+  view
+    iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" height=200 navigate=follow
+```
+
+The reader reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a path relative to the reader’s private address has no public destination. The reader blocks those links, automatic refreshes, forms and embedded frames without a report.
+
+No external page loads in the frame, so there is no server redirect to report. A `navigate(id, url)` command fails with `NotSupportedError`. Use `openURL` to leave the app or change `src` to show another message.
+
+Android refuses a conditional veto or a veto on a web page or scripted frame. Windows and Linux refuse a veto. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 

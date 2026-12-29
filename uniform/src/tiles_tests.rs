@@ -731,6 +731,20 @@ fn a_page_at_rest_lets_go_of_the_pictures_in_its_tiles() {
     assert!(window.tiles.forget().commands.is_empty());
 }
 
+#[test]
+fn a_page_that_is_cleared_lets_go_of_its_pictures() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    for key in &window.wanted {
+        window.tiles.give(*key, key.resample(&halves(4, 2)));
+    }
+    window.plan(0);
+    assert!(window.pictures > 0);
+    window.tiles.clear();
+    let frame = window.tiles.forget();
+    assert_eq!(pictures::made(&frame), [0, window.pictures]);
+}
+
 /// Such a host keeps no tile that is scrolled away, and a scroll back draws it without making its
 /// pictures again.
 #[test]
