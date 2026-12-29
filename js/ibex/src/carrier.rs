@@ -44,6 +44,8 @@ pub(crate) struct InstallHttp {
 struct Services {
     http: Option<std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>>,
     secrets: Option<crate::capsec_secrets::Bind>,
+    #[cfg(feature = "direct")]
+    direct: Option<Vec<exact_library_carrier::Library>>,
 }
 
 /// By import and operation: the package the plan links, the options and the reply.
@@ -322,6 +324,18 @@ impl IbexAppCarrier {
         Ok(self)
     }
 
+    /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
+    /// libraries, verifying every required direct function's SHA-256 type digest immediately.
+    #[cfg(feature = "direct")]
+    pub fn with_direct_libraries(
+        mut self,
+        libraries: Vec<exact_library_carrier::Library>,
+    ) -> Result<Self, String> {
+        self.services.direct = Some(libraries);
+        self.install_services(None)?;
+        Ok(self)
+    }
+
     fn install_services(&mut self, wake: Option<&str>) -> Result<(), String> {
         let module = crate::verified_module(&self.bytecode.bytes).map_err(|e| e.to_string())?;
         let fetch = if self.services.http.is_some() {
@@ -334,7 +348,25 @@ impl IbexAppCarrier {
         } else {
             Vec::new()
         };
-        if fetch.is_empty() && secrets.is_empty() {
+        #[cfg(feature = "direct")]
+        let direct_mints = if let Some(libraries) = &self.services.direct {
+            if module.direct.is_empty() {
+                None
+            } else {
+                let trailer = exact_js_api::direct::DirectTrailer::decode(&module.direct)
+                    .ok_or_else(|| {
+                        "Invalid direct-function metadata in app.ibc. Rebuild the app.".to_owned()
+                    })?;
+                Some(crate::capsec_direct::bind(&trailer, libraries)?)
+            }
+        } else {
+            None
+        };
+        #[cfg(not(feature = "direct"))]
+        let has_direct = false;
+        #[cfg(feature = "direct")]
+        let has_direct = direct_mints.is_some();
+        if fetch.is_empty() && secrets.is_empty() && !has_direct {
             return Ok(());
         }
         let lines = fetch.iter().chain(&secrets).cloned().collect::<Vec<_>>();
@@ -357,6 +389,15 @@ impl IbexAppCarrier {
         let mut resolver = crate::CapSecResolver::new(session.clone());
         if let Some(transport) = self.services.http.clone().filter(|_| !fetch.is_empty()) {
             resolver = resolver.with_gated_http(transport, gate.armed.clone());
+        }
+        #[cfg(feature = "direct")]
+        if let Some((app_mint, table_mint)) = direct_mints {
+            if let Some(mint) = app_mint {
+                resolver = resolver.with_direct_app(mint);
+            }
+            if let Some(mint) = table_mint {
+                resolver = resolver.with_direct_table(mint);
+            }
         }
         let bind = self.services.secrets.clone();
         let bind = bind.filter(|_| !secrets.is_empty());

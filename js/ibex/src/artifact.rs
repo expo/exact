@@ -31,6 +31,7 @@ pub(super) struct VerifiedModule<'a> {
     /// The `net.websocket` lines, for a session actor that names `WebSocket`.
     pub(super) sockets: Vec<String>,
     pub(super) secrets: Vec<String>,
+    pub(super) direct: Vec<u8>,
 }
 
 pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
@@ -58,6 +59,7 @@ pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, Runtim
         fetch,
         sockets,
         secrets: trailer.secrets,
+        direct: trailer.direct,
     })
 }
 

@@ -111,6 +111,12 @@ pub(super) struct CheckerWork {
     pub(super) secrets: bool,
     /// Whether a file imports more than types from `exact:secrets`.
     pub(super) keeps: bool,
+    pub(super) direct_app: bool,
+    pub(super) runtime_direct_app: bool,
+    pub(super) direct_imports: BTreeSet<String>,
+    pub(super) direct_wildcard: bool,
+    pub(super) table: bool,
+    pub(super) runtime_table: bool,
     pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
@@ -550,6 +556,8 @@ impl Stager<'_> {
                 self.work.env_reads.extend(refs.env_reads);
                 self.work.storage |= refs.storage;
             }
+            self.work.direct_imports.extend(refs.direct_imports);
+            self.work.direct_wildcard |= refs.direct_wildcard;
             let dir = rel.parent().unwrap_or_else(|| Path::new(""));
             for path_ref in refs.reference_paths {
                 self.resolve_relative(dir, &path_ref)?;
@@ -563,6 +571,10 @@ impl Stager<'_> {
                 self.work.runtime_http |= runtime && spec == crate::HTTP_CAPABILITY;
                 self.work.keeps |= runtime && spec == exact_js_admit::secrets::IMPORT;
                 self.work.secrets |= spec == exact_js_admit::secrets::IMPORT;
+                self.work.direct_app |= spec == crate::direct::APP_CAPABILITY;
+                self.work.runtime_direct_app |= runtime && spec == crate::direct::APP_CAPABILITY;
+                self.work.table |= spec == crate::direct::TABLE_CAPABILITY;
+                self.work.runtime_table |= runtime && spec == crate::direct::TABLE_CAPABILITY;
                 if spec.is_empty()
                     || spec.starts_with("node:")
                     || spec.starts_with("exact:")
@@ -1154,6 +1166,8 @@ struct ModuleRefs {
     storage: bool,
     /// Each module and whether the import survives type erasure.
     specifiers: Vec<(String, bool)>,
+    direct_imports: BTreeSet<String>,
+    direct_wildcard: bool,
     reference_paths: Vec<String>,
     reference_types: Vec<String>,
 }
@@ -1226,18 +1240,46 @@ impl<'a> Visit<'a> for ModuleRefs {
                     _ => true,
                 })
             });
+        if runtime && id == crate::direct::APP_CAPABILITY {
+            if let Some(rows) = &it.specifiers {
+                for spec in rows {
+                    match spec {
+                        ImportDeclarationSpecifier::ImportSpecifier(row)
+                            if !row.import_kind.is_type() =>
+                        {
+                            self.direct_imports
+                                .insert(row.imported.name().as_str().to_owned());
+                        }
+                        ImportDeclarationSpecifier::ImportSpecifier(_) => {}
+                        _ => self.direct_wildcard = true,
+                    }
+                }
+            }
+        }
         self.specifiers.push((id, runtime));
     }
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        let id = literal_string(&it.source);
         let runtime =
             !it.export_kind.is_type() && it.specifiers.iter().any(|s| !s.export_kind.is_type());
-        self.specifiers.push((literal_string(&it.source), runtime));
+        if runtime && id == crate::direct::APP_CAPABILITY {
+            for spec in &it.specifiers {
+                if !spec.export_kind.is_type() {
+                    self.direct_imports
+                        .insert(spec.local.name().as_str().to_owned());
+                }
+            }
+        }
+        self.specifiers.push((id, runtime));
     }
 
     fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
-        self.specifiers
-            .push((literal_string(&it.source), !it.export_kind.is_type()));
+        let id = literal_string(&it.source);
+        if !it.export_kind.is_type() && id == crate::direct::APP_CAPABILITY {
+            self.direct_wildcard = true;
+        }
+        self.specifiers.push((id, !it.export_kind.is_type()));
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {

@@ -115,6 +115,21 @@ pub(crate) fn refuse_unkept_secrets(
     })
 }
 
+/// A host without direct-function libraries cannot load a module that carries an `XD01` section.
+pub(crate) fn refuse_unbound_direct(
+    module: &VerifiedModule<'_>,
+    has_direct: bool,
+) -> Result<(), RuntimeFault> {
+    if module.direct.is_empty() || has_direct {
+        return Ok(());
+    }
+    Err(RuntimeFault::InvalidBytecode {
+        detail:
+            "This host cannot load `exact:app` or `exact:table`. Rebuild for a host with compiled app code."
+                .into(),
+    })
+}
+
 /// Shuts the gate again when the operation returns or unwinds.
 pub(crate) struct GateOpen(Option<CallGate>);
 
@@ -678,6 +693,7 @@ impl IbexEngine {
                 .as_ref()
                 .is_some_and(|gate| gate.secrets.is_some());
             refuse_unkept_secrets(&verified, keeps)?;
+            refuse_unbound_direct(&verified, self.install_policy.is_some())?;
             verified.grants = self.apply_grant_limit(verified.grants);
             if self.install_policy.is_none() {
                 self.ensure_module_cache(module, &verified)?;

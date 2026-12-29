@@ -2994,6 +2994,8 @@ dependencies = [
  "exact-js-intl-catalogue",
  "exact-js-intl-pack",
  "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
  "exact-plan",
  "getrandom 0.4.4",
  "ibex-bc",
@@ -3106,6 +3108,7 @@ dependencies = [
  "contract",
  "exact-grants",
  "exact-js-admit",
+ "exact-js-api",
  "exact-js-ibex-compile",
  "exact-js-prelude",
  "exact-module-schema",
@@ -3271,8 +3274,11 @@ version = "0.1.0"
 name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
+ "contract-syntax",
  "exact-grants",
+ "exact-js-api",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
  "toml",
 ]
@@ -3322,10 +3328,12 @@ dependencies = [
 name = "exact-library-session"
 version = "0.1.0"
 dependencies = [
+ "exact-app",
  "exact-engine-api",
  "exact-grants",
  "exact-js-ibex",
  "exact-library-carrier",
+ "exact-plan",
 ]
 
 [[package]]

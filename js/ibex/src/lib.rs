@@ -33,6 +33,8 @@ pub use artifact::{
 };
 pub mod capsec;
 pub mod capsec_carriers;
+#[cfg(feature = "direct")]
+pub mod capsec_direct;
 #[cfg(feature = "vm")]
 mod capsec_disclosure;
 #[cfg(feature = "vm")]
