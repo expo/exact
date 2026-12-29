@@ -578,8 +578,16 @@ fn world_drawables_follow_the_visible_bounds_until_rotation_ends() {
         ..view
             .find("  override func safeAreaInsetsDidChange()")
             .unwrap()];
+    let mount = view.split_once("  func mountIfNeeded()").unwrap().1;
+    let prepare =
+        &mount[mount.find("    guard handle").unwrap()..mount.find("    let wake =").unwrap()];
     let probe = include_str!("swift/WorldResize.swift")
-        .replace("  // WorldView layout", &format!("{fields}{layout}"));
+        .replace("    // Prepare drawable", prepare)
+        .replace("  // WorldView layout", &format!("{fields}{layout}"))
+        .replace(
+            "var pictureScale: CGFloat { 1 }",
+            "var pictureScale: CGFloat { ratio }",
+        );
     let mut swift = Command::new("xcrun")
         .args(["swift", "-"])
         .stdin(Stdio::piped())
@@ -592,5 +600,4 @@ fn world_drawables_follow_the_visible_bounds_until_rotation_ends() {
         .write_all(probe.as_bytes())
         .unwrap();
     assert!(swift.wait().unwrap().success());
-    assert!(view.contains("contentMode = .scaleAspectFit"));
 }

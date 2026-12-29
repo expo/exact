@@ -367,13 +367,18 @@ pub fn launch_interactive(
     launch_bundle(sim, &publication.bundle, &publication.identifier, url)
 }
 
-pub fn launch_bundle(
+/// Install `bundle` onto `sim` and launch it, returning the PID. With a URL it opens there in
+/// interactive live-clock mode. Without one it starts with no arguments, as from the Home Screen.
+pub fn launch_bundle<'a>(
     sim: &HumanSimulator,
     bundle: &Path,
     identifier: &str,
-    url: &str,
+    url: impl Into<Option<&'a str>>,
 ) -> Result<Option<u32>> {
-    launch_with_edits(sim, bundle, identifier, url, None)
+    match url.into() {
+        Some(url) => launch_with_edits(sim, bundle, identifier, url, None),
+        None => install_and_launch(sim, bundle, identifier, &[]),
+    }
 }
 
 pub fn launch_with_edits(
@@ -383,25 +388,32 @@ pub fn launch_with_edits(
     url: &str,
     edits: Option<&Path>,
 ) -> Result<Option<u32>> {
+    let mut arguments = vec!["--interactive", "--url", url];
+    if let Some(path) = edits {
+        arguments.extend([
+            "--edit-socket",
+            path.to_str().ok_or("invalid edit socket path")?,
+        ]);
+    }
+    install_and_launch(sim, bundle, identifier, &arguments)
+}
+
+fn install_and_launch(
+    sim: &HumanSimulator,
+    bundle: &Path,
+    identifier: &str,
+    arguments: &[&str],
+) -> Result<Option<u32>> {
     let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
     let stdout = crate::stage("installing and opening the app", || {
         simulator::simctl(&["install", &sim.udid, bundle])?;
-        let mut args = vec![
+        let launch = [
             "launch",
             "--terminate-running-process",
             &sim.udid,
             identifier,
-            "--interactive",
-            "--url",
-            url,
         ];
-        if let Some(path) = edits {
-            args.extend([
-                "--edit-socket",
-                path.to_str().ok_or("invalid edit socket path")?,
-            ]);
-        }
-        simulator::simctl(&args)
+        simulator::simctl(&[&launch, arguments].concat())
     })?;
     Ok(parse_launch_pid(&stdout))
 }

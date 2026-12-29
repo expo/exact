@@ -318,11 +318,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         name: &str,
         decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<exact_plan::Value>,
     ) -> Verdict {
+        self.module_delivery(package, name, true, decode)
+    }
+
+    /// A foreground delivery carries no user activation.
+    pub fn module_delivery(
+        &mut self,
+        package: &str,
+        name: &str,
+        activation: bool,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<exact_plan::Value>,
+    ) -> Verdict {
+        if !activation && self.window_page().hidden {
+            return Verdict::Dropped;
+        }
         let plan = &self.plan;
         let Some(event) = plan.module_events.iter().find(|e| {
             plan.str(e.package) == package
                 && plan.str(e.declared) == name
-                && plan.str(e.raised) == "activation"
+                && plan.str(e.raised) == if activation { "activation" } else { "emit" }
         }) else {
             return Verdict::Dropped;
         };
@@ -347,7 +361,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let before = self.dev_snapshot_slots();
         let mut windows = WindowCommit::default();
         let (verdict, writes) = self.fire_action(Some(action), &mut windows, |s| {
-            s.root_activation(action, arg.as_slice(), now)
+            if activation {
+                s.root_activation(action, arg.as_slice(), now)
+            } else {
+                s.module_event_at(action, arg.as_slice(), now)
+            }
         });
         self.collect_host_commands(None);
         self.apply_changes(windows);

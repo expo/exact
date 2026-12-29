@@ -428,9 +428,15 @@ impl Lowerer<'_> {
         // A synthetic token from a literal no colour row is known to read
         // (a `fn`'s, a state's) is dropped when it does not fold.
         let mut refused: Vec<(forma::Diagnostic, Vec<scan::Synthetic>)> = Vec::new();
-        let mut folding = fold(&design, &mut said.synthetic, &mut |d, synthetic| {
-            refused.push((d.clone(), synthetic.to_vec()))
-        });
+        let capture =
+            self.sites.is_some() && (file.design.is_some() || !file.package_designs.is_empty());
+        let trace = capture && design.tokens.iter().any(|t| !t.whens.is_empty());
+        let mut check = || {
+            fold(&design, &mut said.synthetic, &mut |d, synthetic| {
+                refused.push((d.clone(), synthetic.to_vec()))
+            })
+        };
+        let mut folding = if trace { forma::traced(check) } else { check() };
         let named =
             |(d, _): &(forma::Diagnostic, _)| d.line >= SYNTHETIC || d.id == "forma-name-reserved";
         if folding.is_none() && refused.iter().all(named) {
@@ -493,6 +499,13 @@ impl Lowerer<'_> {
         let (entries, scope) = bind(&mut sink, &folding, &synthetic, &profiled, &origin);
         self.inherited_dials = inherit::dials(&entries);
         self.theme = entries;
+        if let Some(sites) = self.sites.as_mut().filter(|_| capture) {
+            sites.design = Some(std::sync::Arc::new(crate::SiteDesign {
+                folded: folding,
+                app: file.design.as_ref().map(|d| d.source_id),
+                packages: package_sources,
+            }));
+        }
         scope
     }
 

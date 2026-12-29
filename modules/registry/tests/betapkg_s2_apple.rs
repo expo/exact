@@ -106,6 +106,7 @@ pub const SLICES: &[Slice] = &[
         swift: &[
             "swift/ExactNotifications.swift",
             "swift/NotificationPath.swift",
+            "swift/ReminderShows.swift",
         ],
     },
     Slice {

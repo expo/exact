@@ -235,3 +235,22 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
             .success());
     }
 }
+
+#[test]
+fn app_icon_uses_the_desktop_provider() {
+    let root = contract::root::sdk_root().join("modules/packages/app-icon/tests/settings");
+    let package = super::super::compile(&root, true).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let (files, _) = super::program(
+        &stage,
+        contract::root::sdk_root(),
+        package.runner,
+        "icon",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
+    assert!(main.contains("fixed_icon::package("));
+    assert!(files.files.contains_key("src/fixed_icon.rs"));
+}

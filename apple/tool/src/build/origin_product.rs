@@ -233,6 +233,7 @@ pub(super) fn account_archive<'a>(
         button_hints: hooks.button_hints,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        route_motion: hooks.route_motion,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
         focus_pairs: hooks.focus_pairs,
@@ -277,6 +278,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.route_motion
         || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
@@ -342,6 +344,7 @@ pub(super) fn command(
         (hooks.button_hints, "-advisory", "exact_advisory"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.route_motion, "-route-motion", "exact_route_motion"),
         (
             hooks.accessibility_actions,
             "-access-actions",

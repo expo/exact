@@ -6,6 +6,8 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 #[cfg(exact_accent_roles)]
 pub(crate) mod accents;
+#[cfg(exact_translate_math)]
+pub(crate) mod offsets;
 mod project;
 mod sites;
 mod structure;
@@ -74,6 +76,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_route_motion))]
+        if let Some(data) = carried_ref.and_then(|set| carried::column_text(set, PropId::Dataset)) {
+            let texts = data.with_str(exact_core_plan::page_motion::page_motion);
+            if texts.iter().any(Option::is_some) {
+                let [enter, exit] = crate::page_motion::resolve(&self.plan, node, texts)
+                    .map(|part| part.unwrap_or_default().1);
+                insert(
+                    sides,
+                    exact_scene::RouteMotion::new(node),
+                    format!("{enter}\n{exit}"),
+                );
+            }
+        }
         #[cfg(all(exact_native, exact_list_rotors))]
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
@@ -146,6 +161,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(paint) = &mut paint {
             self.round(core, row, paint);
         }
+        #[cfg(exact_translate_math)]
+        self.know_offset(row.id, paint.as_ref().and_then(|paint| paint.offset));
         #[cfg(exact_accent_roles)]
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]
@@ -1345,7 +1362,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             if kind == Kind::Text {
                 let [underline, through] =
                     (computed_style.as_deref()).map_or([None; 2], |s| s.line_inks());
-                let lines = u32::from(underline.is_some()) | u32::from(through.is_some()) << 1;
+                let offset = computed_style.as_deref().and_then(|s| s.underline_offset());
+                let lines = u32::from(underline.is_some())
+                    | u32::from(through.is_some()) << 1
+                    | u32::from(offset.is_some()) << 2;
                 if lines != 0 {
                     let [underline_light, underline_dark] = underline.unwrap_or_default();
                     let [through_light, through_dark] = through.unwrap_or_default();
@@ -1358,6 +1378,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                             underline_dark,
                             through_light,
                             through_dark,
+                            underline_offset: offset.unwrap_or_default(),
                         },
                     );
                 }

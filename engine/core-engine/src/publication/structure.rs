@@ -1230,6 +1230,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 },
             ));
         }
+        #[cfg(all(exact_native, exact_translate_math))]
+        self.settle_offsets(core, numbers, last, fresh);
         let compared = last.tables.sides.diff_node(
             u64::from(node),
             self.stacking,

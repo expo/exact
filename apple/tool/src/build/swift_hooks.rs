@@ -481,6 +481,7 @@ pub(super) struct SwiftHooks {
     pub route_zoom: bool,
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
+    pub route_motion: bool,
     pub drag_links: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -617,6 +618,7 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
     pub sdui: bool,
@@ -965,6 +967,7 @@ struct HistoryPop {
 "#,
         );
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
+        out.when(self.shaders, "@MainActor func isShaderCanvas(_ view: UIView) -> Bool { (view as? SurfaceView)?.isShader == true }\n");
         out.push_str("extension SessionView {\n");
         let field = [
             (self.field, "fieldFace(id);"),
