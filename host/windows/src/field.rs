@@ -143,6 +143,26 @@ pub(crate) struct Entry {
 
 pub(crate) const LIMIT: usize = 1 + cfg!(feature = "paired-fields") as usize;
 
+#[cfg(all(
+    any(windows, test),
+    any(feature = "paired-fields", feature = "picker-result")
+))]
+pub(crate) fn paired<T>(slots: &[std::cell::RefCell<Option<T>>]) -> bool {
+    slots.len() == 2 && slots.iter().all(|slot| slot.borrow().is_some())
+}
+
+#[test]
+#[cfg(feature = "paired-fields")]
+fn paired_shortcuts_require_both_editors() {
+    use std::cell::RefCell;
+    let editor = || RefCell::new(Some(()));
+    let empty = || RefCell::new(None);
+    assert!(paired(&[editor(), editor()]));
+    assert!(!paired(&[editor(), empty()]));
+    assert!(!paired(&[empty(), editor()]));
+    assert!(!paired(&[editor()]));
+}
+
 pub(crate) fn mount<C: Sources>(host: &mut Host<C>) -> Result<[Option<Entry>; LIMIT], String> {
     let mut entries: [Option<Entry>; LIMIT] = Default::default();
     if C::FIND_KEYS && (C::INPUTS != 1 || C::PICKER_SHORTCUT.is_some()) {

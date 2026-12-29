@@ -295,11 +295,7 @@ impl Port {
             return Ok(false);
         };
         #[cfg(any(feature = "picker-result", feature = "paired-fields"))]
-        let eligible = self
-            .children
-            .slots
-            .get(1)
-            .is_some_and(|c| c.borrow().is_some())
+        let eligible = crate::field::paired(&self.children.slots)
             && matches!(VIRTUAL_KEY(msg.wParam as u16), VK_F | VK_F3 | VK_ESCAPE);
         #[cfg(feature = "picker-result")]
         let eligible = eligible
