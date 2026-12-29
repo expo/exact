@@ -926,10 +926,10 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
     let app = br#"{"app":{"id":"com.example.deck","name":"Deck"}}"#;
     for (host, works) in [
         ("web", None),
-        ("ios", Some("a gated task's `after(ms, action)`")),
-        ("macos", Some("a gated task's `after(ms, action)`")),
-        ("android", Some("a gated task's `after(ms, action)`")),
-        ("linux", Some("a gated task's `after(ms, action)`")),
+        ("ios", None),
+        ("macos", None),
+        ("android", Some("call the action directly")),
+        ("linux", Some("call the action directly")),
         ("windows", Some("do what `next` does in this action")),
     ] {
         let files: [(&str, &[u8]); 2] = [("app.contract", source.as_bytes()), ("app.json", app)];

@@ -129,7 +129,9 @@ extension CAAnimation {
     self.owner = nil
   }
 
-  func painted(_ target: CALayer, reduced: Bool, still: Bool = false) {
+  func painted(
+    _ target: CALayer, reduced: Bool, still: Bool = false, observe: (CAAnimation) -> Void = { _ in }
+  ) {
     let shape = target as? CAShapeLayer
     let end = shape == nil ? target.backgroundColor : shape?.fillColor
     defer {
@@ -152,6 +154,7 @@ extension CAAnimation {
         transfer.clock.keyPath = path
         transfer.clock.beginTime =
           target.convertTime(transfer.instant, from: nil) - transfer.elapsed
+        transferMotion(transfer.clock)
         target.add(transfer.clock, forKey: Self.key)
       }
       return
@@ -172,6 +175,7 @@ extension CAAnimation {
     let animation = timing.animation(path, from: from, to: to, now: now, replacing: previous)
     guard animation.duration > 0 else { return cancel() }
     if timing.duration == 0 { animation.beginTime = now }
+    observe(animation)
     target.add(animation, forKey: Self.key)
   }
 }
@@ -198,3 +202,5 @@ func crossingRows(
   }
   return moved
 }
+
+@inline(__always) private func transferMotion<T>(_: T) {}
