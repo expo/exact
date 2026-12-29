@@ -236,7 +236,11 @@ impl Graph {
             let Some(def) = plan.def_frame(site.def) else {
                 continue;
             };
-            let shared_def = def_use_counts.get(site.def.0 as usize).copied().unwrap_or(0) > 1;
+            let shared_def = def_use_counts
+                .get(site.def.0 as usize)
+                .copied()
+                .unwrap_or(0)
+                > 1;
             let scope = self.scope(plan.caller_arm(site));
             for (id, prop) in frame.action_args.iter().zip(def.action_props.iter()) {
                 let binding = plan.component_use_action(id);

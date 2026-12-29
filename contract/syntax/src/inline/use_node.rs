@@ -35,7 +35,11 @@ pub(super) fn decided_arm(
         return None;
     }
     if large_file
-        || ctx.file.vnext().and_then(|v| v.target_platform.as_deref()).is_some()
+        || ctx
+            .file
+            .vnext()
+            .and_then(|v| v.target_platform.as_deref())
+            .is_some()
         || constant_in(ctx, written, &BTreeMap::new(), 0).is_none()
     {
         Some(selected)
@@ -52,12 +56,11 @@ enum InlineConst {
 }
 
 fn is_page_ident(ctx: &Ctx<'_>, name: &str) -> bool {
-    if ctx
-        .file
-        .components
-        .first()
-        .is_some_and(|root| root.resources.iter().any(|r| r.name == name && r.source == "exactPage"))
-    {
+    if ctx.file.components.first().is_some_and(|root| {
+        root.resources
+            .iter()
+            .any(|r| r.name == name && r.source == "exactPage")
+    }) {
         return true;
     }
     if ctx
@@ -67,10 +70,16 @@ fn is_page_ident(ctx: &Ctx<'_>, name: &str) -> bool {
     {
         return true;
     }
-    let comp_name = ctx.instances.get(ctx.instance as usize).map(|i| i.component.as_str());
+    let comp_name = ctx
+        .instances
+        .get(ctx.instance as usize)
+        .map(|i| i.component.as_str());
     if let Some(cn) = comp_name {
         if let Some(c) = ctx.file.components.iter().find(|c| c.name == cn) {
-            if c.resources.iter().any(|r| r.name == name && r.source == "exactPage") {
+            if c.resources
+                .iter()
+                .any(|r| r.name == name && r.source == "exactPage")
+            {
                 return true;
             }
         }
@@ -84,7 +93,10 @@ fn lookup_derive<'a>(ctx: &Ctx<'a>, name: &str) -> Option<&'a Expr> {
             return Some(&d.expr);
         }
     }
-    let comp_name = ctx.instances.get(ctx.instance as usize).map(|i| i.component.as_str())?;
+    let comp_name = ctx
+        .instances
+        .get(ctx.instance as usize)
+        .map(|i| i.component.as_str())?;
     let c = ctx.file.components.iter().find(|c| c.name == comp_name)?;
     c.derives.iter().find(|d| d.name == name).map(|d| &d.expr)
 }
@@ -119,7 +131,10 @@ fn eval_const(
         Expr::Member(obj, field, _) => {
             if field == "platform" {
                 if let Some(t) = target {
-                    if matches!(eval_const(ctx, obj, env, depth + 1), Some(InlineConst::Page)) {
+                    if matches!(
+                        eval_const(ctx, obj, env, depth + 1),
+                        Some(InlineConst::Page)
+                    ) {
                         return Some(InlineConst::Str(t.to_owned()));
                     }
                 }
