@@ -172,7 +172,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
     }
     for bits in (0..524288).chain([
-        524288, 1048576, 1572864, 2097152, 4194304, 8388608, 16777216, 33554432,
+        524288, 1048576, 1572864, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864,
     ]) {
         let code = Archive {
             paged: bits & 1 != 0,
@@ -197,6 +197,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             theme_modes: bits & 524288 != 0,
             confirm_leave: bits & 16777216 != 0,
             visit_visible: bits & 33554432 != 0,
+            swipe_groups: bits & 67108864 != 0,
             dials: bits & 1048576 != 0,
             text_size_limit: bits & 2097152 != 0,
             decoration_ink: bits & 4194304 != 0,

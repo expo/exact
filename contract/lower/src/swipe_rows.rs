@@ -3,6 +3,7 @@
 //! disabled state and test identifier from the row. In a grouped list
 //! the scroll owns the separator and the content owns the row insets.
 
+use crate::list_actions::SwipeButton;
 use crate::metrics::grouped as metric;
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, BinOp, Expr, Node, Span, StyleDecl, TemplatePart, VisitSpans};
@@ -71,7 +72,8 @@ pub(super) fn actions(
     tag: &str,
     attrs: &mut Cow<'_, [Attr]>,
     children: &[Node],
-    menu: &[Node],
+    cell: Option<&mut usize>,
+    menu: &[SwipeButton],
 ) -> Result<Option<Vec<Node>>, LowerError> {
     let Some(at) = attrs
         .iter()
@@ -133,6 +135,12 @@ pub(super) fn actions(
             return Err(invalid());
         }
     }
+    if let Some(class_len) = cell {
+        let Some(Node::Element { attrs: inner, .. }) = by_id.get_mut(&content) else {
+            return Err(invalid());
+        };
+        cell_padding(attrs.to_mut(), class_len, inner);
+    }
     if !menu.is_empty() {
         for id in &order {
             if id != &content && !by_id.contains_key(id) {
@@ -150,9 +158,43 @@ pub(super) fn actions(
         .map(Some)
 }
 
-fn menu_action(menu: &[Node], id: &str, at: Span) -> Result<Node, LowerError> {
+// Keep vertical padding on the scroll. Move both physical and logical insets
+// inside the content width, below the content's own declarations.
+fn cell_padding(outer: &mut Vec<Attr>, class_len: &mut usize, inner: &mut Vec<Attr>) {
+    if !outer.iter().any(|a| a.name.starts_with("padding")) {
+        return;
+    }
+    let mut moved = Vec::new();
+    let class = *class_len;
+    let mut place = |a: Attr, outer: &mut Vec<Attr>| match a.name.as_str() {
+        "padding-left"
+        | "padding-right"
+        | "padding-inline"
+        | "padding-inline-start"
+        | "padding-inline-end" => moved.push(a),
+        _ => outer.push(a),
+    };
+    for (i, a) in std::mem::take(outer).into_iter().enumerate() {
+        if let Some(sides) = (a.name == "padding")
+            .then(|| crate::class::longhands(&a, true))
+            .flatten()
+        {
+            for side in sides {
+                place(side, outer);
+            }
+        } else {
+            place(a, outer);
+        }
+        if i + 1 == class {
+            *class_len = outer.len();
+        }
+    }
+    inner.splice(0..0, moved);
+}
+
+fn menu_action(menu: &[SwipeButton], id: &str, at: Span) -> Result<Node, LowerError> {
     let mut matches = menu.iter().filter(|item| {
-        matches!(item, Node::Element { attrs, .. }
+        matches!(&item.node, Node::Element { attrs, .. }
             if crate::menus::literal(attrs, "id") == Some(id))
     });
     let invalid = || LowerError {
@@ -164,27 +206,52 @@ fn menu_action(menu: &[Node], id: &str, at: Span) -> Result<Node, LowerError> {
         ),
         span: at,
     };
-    let Some(Node::Element {
+    let candidate = matches.next().ok_or_else(invalid)?;
+    if matches.next().is_some() {
+        return Err(invalid());
+    }
+    if let Some(error) = &candidate.refusal {
+        return Err(error.clone());
+    }
+    let Node::Element {
         attrs,
         positional,
         children,
         instance,
         ..
-    }) = matches.next()
+    } = &candidate.node
     else {
         return Err(invalid());
     };
-    if matches.next().is_some() {
-        return Err(invalid());
-    }
     let mut rows = vec![
         n("flex-shrink", 0., at),
         s("align-items", "center", at),
         s("justify-content", "center", at),
         s("display", "flex", at),
         s("min-width", "5rem", at),
-        s("background-color", "-exact-secondary-background", at),
     ];
+    let destructive = last(attrs, "destructive");
+    let colour =
+        |name: &str, danger: &str, normal: &str| match destructive.as_ref().map(|a| &a.value) {
+            None | Some(Expr::Bool(false, _)) => s(name, normal, at),
+            Some(Expr::Bool(true, _)) => s(name, danger, at),
+            Some(condition) => {
+                let role = |value: &str| Box::new(Expr::Str(value.into(), at));
+                implied(
+                    name,
+                    Expr::Ternary(Box::new(condition.clone()), role(danger), role(normal), at),
+                    at,
+                )
+            }
+        };
+    rows.push(colour(
+        "background-color",
+        "-exact-system-red",
+        "-exact-secondary-background",
+    ));
+    if destructive.is_some() {
+        rows.push(colour("color", "-exact-swipe-delete-color", "-exact-label"));
+    }
     for a in attrs {
         match a.name.as_str() {
             // A swipe dispatches at the row site. The original press site
