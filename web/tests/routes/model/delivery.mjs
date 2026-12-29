@@ -92,7 +92,11 @@ function legacy(id, profile) {
   const tabs = id !== 'scalar';
   const development = profile === 'development';
   // The archived no-scroller session is assembled with the same selections as these fixtures.
+  // An action calculates a router with routeNext and assigns it through routeStore. The archived
+  // session has one move, which captures the entry at once.
   const capture = `
+function routeNext(...move){return routeMove(...move);}
+function routeStore(next){return next;}
 function routeCapture(){if(!published||traversing||publishing)return;
 const focus=routePath(document.activeElement);if(focus.length)navigation.updateCurrentEntry({state:{...current(),focus,focusVisit:routeTop()[0],focusFrame:routeOwner(document.activeElement)}});}
 function routeHeading(node=r,within=false){if(node.inert||node.hidden)return;within||=!!node.getAttribute('data-route-frame');if(within&&(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading'))return routeVisible(node)?node:null;for(const child of node.children){const heading=routeHeading(child,within);if(heading)return heading;}}

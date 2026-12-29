@@ -94,7 +94,7 @@ pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
 }
 
 // A condition or match subject can use the same string for a different purpose.
-fn result_arms(
+pub(crate) fn result_arms(
     value: &mut Expr,
     strip_types: bool,
     rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,

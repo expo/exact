@@ -890,8 +890,12 @@ fn prepare_inner(
     let all_tabs = tab_keys::select(&plan);
     plan.facts.tab_keys.clone_from(&all_tabs);
     let client_shell = plan.facts.route_options.client_shell;
+    // A page can have only one import map, and server-driven views need it for their modules.
+    // Their document policy also excludes the blob modules of a split.
+    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     // Live readers use a per-document policy. Split regions require a separate module policy.
     let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !uses_sdui
         && !client_shell
         && !plan.facts.replies.enabled();
     let cache_session = client_shell && standalone && !options.development;
@@ -916,9 +920,6 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
-    // SDUI's document policy excludes the blob modules used by transactional route splits, and its
-    // import map would be the second in a page of the data split.
-    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     if uses_sdui {
         collected
             .site_head
@@ -935,8 +936,7 @@ fn prepare_inner(
         snapshot.is_some(),
         literal_regions,
         request_regions,
-    ) && !uses_sdui
-        && can_split;
+    ) && can_split;
     let account = admission::auth::declared(&plan);
     let split_shell = cache_session && snapshot.is_none();
     census.data_regions = (full_documents || split_shell)
@@ -955,7 +955,7 @@ fn prepare_inner(
         && routed
         && !plan.facts.route_options.separate.is_empty()
         && !(census.split_regions || tx_split || census.data_regions)
-        && !(account || uses_sdui || height_drag::releases(&plan))
+        && !(account || height_drag::releases(&plan))
         && region_tx::only_weight(&plan);
     let tx_split = tx_split || census.weight_waived;
     census.tx_split = tx_split;
@@ -1191,12 +1191,16 @@ fn prepare_inner(
     )
     .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
     if uses_sdui {
+        let mut workers = plan.facts.modules.workers;
+        workers.own |= plan.facts.replies.reads() && manifest.get("web_source_worker").is_some();
         sdui::publish::attach(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
-            plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
-            plan.facts.modules.workers,
+            plan.facts.motion.links_wasm()
+                || plan.facts.app_module.links_wasm()
+                || plan.facts.replies.reads(),
+            workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }

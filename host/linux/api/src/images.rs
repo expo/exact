@@ -18,6 +18,9 @@ pub const SOURCE_PICTURE: &str = "picture:";
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Images {
+    #[cfg(feature = "picture-cache")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<Box<PictureCache>>,
     #[cfg(feature = "photos")]
     #[serde(skip)]
     pub photos: photos::Photos,
@@ -302,6 +305,10 @@ impl Images {
     }
 
     pub fn empty(&self) -> bool {
+        #[cfg(feature = "picture-cache")]
+        if self.cache.is_some() {
+            return false;
+        }
         self.files.is_empty() && self.documents.is_empty() && !self.remote()
     }
 

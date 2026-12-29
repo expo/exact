@@ -19,6 +19,7 @@ routes nav:
   docsModulesUseOneModuleInSeveralApps "/docs/modules/use-one-module-in-several-apps" render=build
   docsModulesInstallADeviceModule "/docs/modules/install-a-device-module" render=build
   docsModulesReadAHeartRateStrap "/docs/modules/read-a-heart-rate-strap" render=build
+  docsModulesShowAppleWatchHeartRateOnIphone "/docs/modules/show-apple-watch-heart-rate-on-iphone" render=build
   docsModulesRunACommandLineTool "/docs/modules/run-a-command-line-tool" render=build
   docsModulesHighlightTheSpokenText "/docs/modules/highlight-the-spoken-text" render=build
   docsModulesPutReadingsAboveASentence "/docs/modules/put-readings-above-a-sentence" render=build
@@ -35,6 +36,7 @@ routes nav:
   docsModulesImplementTheSameMemberOnEachHost "/docs/modules/implement-the-same-member-on-each-host" render=build
   docsModulesPinSwiftDependencies "/docs/modules/pin-swift-dependencies" render=build
   docsModulesReuseASwiftPackageResult "/docs/modules/reuse-a-swift-package-result" render=build
+  docsModulesTestASwiftProvider "/docs/modules/test-a-swift-provider" render=build
   docsModulesBuildForAPhone "/docs/modules/build-for-a-phone" render=build
   docsModulesBuildAWidget "/docs/modules/build-a-widget" render=build
   docsModulesAskForAccess "/docs/modules/ask-for-access" render=build

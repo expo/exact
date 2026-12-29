@@ -154,7 +154,7 @@ pub(super) fn link_and_finalize(
     );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     if let Some(archive) = &ctx.world_archive {
-        world::link(archive, &mut args);
+        world::link(archive, ctx.app_worlds, &mut args);
     }
     if let Some(object) = &ctx.uniform {
         args.push(object.display().to_string());
@@ -291,7 +291,7 @@ pub(super) fn link_and_finalize(
         hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
-        hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["MotionList", "boxListMatrix", "boxPoint"];
+        hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["boxListMatrix", "boxPoint"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost"];

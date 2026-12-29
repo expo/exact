@@ -912,8 +912,22 @@ fn menus_project_only_authored_commands() {
     // A menu that takes no keys from a list links none of the code for it.
     assert!(!sel_menu.list_menus && !menu_links.contains("captureKeys"));
     let list_plan = contract::compile(include_str!("mail/list-menus.contract")).unwrap();
-    let sel_list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
-    assert!(sel_list.list_menus && emit_links(&sel_list).1.contains("captureKeys"));
+    let mut list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
+    assert!(list.archive_plan.list_selection && list.list_menus && list.shortcuts);
+    for (menus, shortcuts) in [(true, true), (true, false), (false, true), (false, false)] {
+        list.list_menus = menus;
+        list.shortcuts = shortcuts;
+        let (_, links) = emit_links(&list);
+        assert_eq!(links.contains("captureKeys"), menus);
+        assert_eq!(
+            links.contains(include_str!("../swift/ListClipboard.swift")),
+            menus && shortcuts
+        );
+        assert_eq!(
+            links.contains("@inline(__always) func offersListEdit("),
+            !(menus && shortcuts)
+        );
+    }
 
     let hello_plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let sel_hello = select_for_plan(&hello_plan, &MacosAppConfig::defaults_for("hello"), true);
@@ -923,6 +937,7 @@ fn menus_project_only_authored_commands() {
     assert!(!hello_links.contains("ExactSceneMenuCommand"));
     assert!(hello_links.contains("@inline(__always) func syncMacKeyListeners("));
     assert!(!hello_links.contains("MacProjectionIndex"));
+    assert!(!hello_links.contains("offersListEdit"));
 }
 
 #[test]
