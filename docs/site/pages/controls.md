@@ -352,6 +352,46 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
+### Format a Markdown draft with a toolbar
+
+On the web and Linux, use the Markdown editor's `select` event to update a toolbar. Keep the draft in the editor's parent. The toolbar takes the active and unavailable formats and sends the chosen command back to the parent.
+
+```contract
+component Editor:
+  state body = "> A quoted passage\n\nSelect some words here."
+  state formats = ""
+  state unavailable = ""
+
+  action remember(selection: MarkdownSelection):
+    formats = selection.formats
+    unavailable = selection.unavailable
+
+  action apply(command: string):
+    if command == "bold":
+      format("body", "bold")
+    elif command == "italic":
+      format("body", "italic")
+    elif command == "quote":
+      format("body", "quote")
+
+  view:
+    column gap=8:
+      MarkdownToolbar(formats=formats, unavailable=unavailable, apply=apply)
+      textarea id="body" bind=body markup="markdown" select=remember aria-label="Draft" height=180
+
+component MarkdownToolbar(formats: string, unavailable: string):
+  event apply(command: string)
+  view:
+    row gap=6:
+      button "Bold" press=apply("bold") retainFocus=true aria-pressed=hasWord(formats, "bold") disabled=hasWord(unavailable, "bold")
+      button "Italic" press=apply("italic") retainFocus=true aria-pressed=hasWord(formats, "italic") disabled=hasWord(unavailable, "italic")
+      button "Quote" press=apply("quote") retainFocus=true aria-pressed=hasWord(formats, "quote") disabled=hasWord(unavailable, "quote")
+
+fn hasWord(words: string, word: string) -> bool = words.split(" ").includes(word)
+```
+
+Set `retainFocus=true` on the buttons so a press keeps the editor's selection. Use `aria-pressed` for active formats and disable commands named by `unavailable`, such as Bold inside a fenced code block. The editor continues to store the Markdown source. On Linux, block markers such as `>` stay visible while editing.
+
 ### Choose the keyboard type
 
 Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
