@@ -423,10 +423,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if operation == WRITE_IMAGE {
         let instead = match target {
             "ios" | "macos" => "show the picture in an `image` with an `id` and copy it with `copyImage(\"#picture\")`",
-            "windows" => "copy text with `copyText`, or write the picture from a Rust file of the app",
             _ => return None,
         };
-        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux and the web. On `{target}`, {instead}."));
+        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux, Windows and the web. On `{target}`, {instead}."));
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",

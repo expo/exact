@@ -183,6 +183,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
     }
+    if plan.has_pictures() {
+        protocol.push_str("-pictures");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }

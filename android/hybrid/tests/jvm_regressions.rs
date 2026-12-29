@@ -210,6 +210,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageDiskCacheTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SourcePicturesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameTabsTest.kt"));
@@ -1198,6 +1199,7 @@ object PlainStubParityTest {
             "ImageEventsStubKt.class",
             "LayoutPanStubKt.class",
             "images/LoadSizesStubKt.class",
+            "images/SourcePicturesStubKt.class",
         ] {
             assert!(compile_only.lines().any(|name| name == file), "{file}");
             fs::remove_file(classes.join("exact/android").join(file)).unwrap();
@@ -1252,6 +1254,7 @@ object PlainStubParityTest {
                 "ImageEventsStubKt",
                 "ImageResultsStubKt",
                 "LoadSizesStubKt",
+                "SourcePicturesStubKt",
                 "ImageDataStubKt",
                 "ImageDataKt",
                 "data:image/png;base64,",

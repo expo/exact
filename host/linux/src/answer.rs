@@ -102,8 +102,13 @@ impl HttpAnswer {
         }
     }
 
+    /// Whether nothing waits for the reply: the session ended, or no resource wants the picture.
     pub fn closed(&self) -> bool {
-        self.mailbox.strong_count() == 0
+        self.mailbox.strong_count() == 0 || self.picture().is_some_and(|picture| !picture.live())
+    }
+
+    pub(crate) fn picture(&self) -> Option<&exact_core_engine::Picture> {
+        self.capability.as_ref()?.picture.as_ref()
     }
 
     pub fn give(mut self, reply: Reply) {
