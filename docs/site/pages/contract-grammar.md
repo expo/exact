@@ -1950,6 +1950,8 @@ component App:
 
 `start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. iOS and macOS measure it for `contextmenu`, and the other pointer events have `none` there. The other hosts refuse it.
 
+On a web page in iOS Safari, `-webkit-touch-callout="none"` suppresses the menu that opens when you hold a link or an image. A tap still works. The setting applies to descendants. Set `-webkit-touch-callout="default"` on a child to restore the menu. Native hosts and browsers without this WebKit property ignore it. It leaves app menus declared with `contextPopover` and drag gestures alone.
+
 Give the element the matching `gesture`: `tap(taps=2)` for `dblclick`, `long-press(…)` for `longpress`, and `swipe(left)` or `swipe(right)` for the swipes. The web and iOS refuse the event without one. Android, Linux and macOS pass `exact check` without one, but do not send the event.
 
 On macOS, `dblclick` is the exception and needs no `gesture`. It works on a button, a box, a text, an image or an SVG, and `exact check macos` refuses it on other elements. If the element has a `gesture` for another event, add the tap to it, as in `gesture="swipe(left); tap(taps=2)"`. macOS does not send `longpress` even with a `gesture`.
@@ -2701,7 +2703,7 @@ and returns immediately.
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
 | `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
-| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web |
+| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, standalone iOS and macOS, Linux |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |

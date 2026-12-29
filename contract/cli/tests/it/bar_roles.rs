@@ -498,3 +498,71 @@ fn compact_tabs_need_visible_sibling_ids_on_ios() {
         refused("ios");
     }
 }
+
+#[test]
+fn window_commands_require_stable_ids_and_appkit() {
+    let view = r#"type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state selected = false
+  action archive:
+    selected = true
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail":
+        button "Archive" id="archive" press=archive
+        button "Share" id="share" press=archive
+"#;
+    let path = app("window-commands", "", "", view);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("macos").unwrap();
+    for host in ["ios", "windows", "linux", "android", "web"] {
+        let errors = check(host).err().expect("window toolbar outside macOS");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("route header") && e.message.contains("window")),
+            "{errors:?}"
+        );
+    }
+    let chosen = view.replace(
+        r#"toolbarPlacement="window""#,
+        r#"toolbarPlacement=(page.platform == "macos" ? "window" : "")"#,
+    );
+    std::fs::write(&path, chosen).unwrap();
+    for host in ["ios", "windows", "linux", "android", "web", "macos"] {
+        let contract::PortCompiled::Ordinary(plan, _) = check(host).unwrap() else {
+            unreachable!()
+        };
+        use exact_core_plan::BindingKey;
+        assert_eq!(
+            plan.bindings
+                .iter()
+                .any(|b| b.is_prop(exact_kernel_style::PropId::ToolbarPlacement)
+                    && b.direct_text(&plan) == Some("window")),
+            host == "macos"
+        );
+    }
+    for invalid in [
+        view.replace(
+            r#"toolbarPlacement="window""#,
+            r#"toolbarPlacement=(selected ? "window" : "")"#,
+        ),
+        view.replace(" id=\"mail\"", ""),
+        view.replace(" id=\"archive\"", ""),
+        view.replace("id=\"share\"", "id=\"archive\""),
+        view.replace("    main:", "    main:\n      column:")
+            .replace("      row", "        row")
+            .replace("        button", "          button"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        let errors = check("macos").err().expect("unstable window toolbar");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("toolbarPlacement")),
+            "{errors:?}"
+        );
+    }
+}

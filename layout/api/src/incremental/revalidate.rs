@@ -408,7 +408,9 @@ impl LayoutJob {
                         || self.was_kept_at_its_height(node)
                         // The box may have to be laid out at each width that resizes have left on
                         // record. The parent asks anew, and only at the width it has now.
-                        || obs.asked_at_several_widths(&self.state.arena) && self.is_large(node);
+                        || self.state.any_widths
+                            && obs.asked_at_several_widths(&self.state.arena)
+                            && self.is_large(node);
                     debug_assert!(
                         walked.is_none() || self.asked_by_accepted_layout(node, obs, true)
                     );

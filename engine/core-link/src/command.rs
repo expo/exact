@@ -193,6 +193,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
+    ("--has-source-pictures", exact_plan::Plan::has_pictures),
     ("--has-status-bar-style", link::plan_uses_status_bar_style),
     ("--has-swipe-rows", features::swipes::has_delete_rows),
     (

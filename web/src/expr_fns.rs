@@ -213,13 +213,13 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
         };
         let mut prints = vec![0usize; bodies.all.len()];
         for &code in &crate::active::reached(plan).codes {
-            let calls = bodies.calls.get(plan.code(code));
-            for call in calls
-                .into_iter()
-                .flatten()
-                .filter(|call| call.outer && live(plan, code))
-            {
-                prints[call.body] += 1;
+            let Some(calls) = bodies.calls.get(plan.code(code)) else {
+                continue;
+            };
+            if !calls.is_empty() && live(plan, code) {
+                for call in calls.iter().filter(|call| call.outer) {
+                    prints[call.body] += 1;
+                }
             }
         }
         // Measure each body with every call inside it printed as a call. The lengths and the
