@@ -915,6 +915,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.admitted.set_root_settings(store);
     }
 
+    /// The host chooses the subtitle style before opening its first window.
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    pub fn set_small_subtitle_scaling(&mut self, scales: bool) {
+        self.host.measure.scales = scales;
+    }
+
     /// Install the platform's fitted switch frame before the first open.
     #[cfg(exact_switch_control)]
     pub fn set_switch_size(&mut self, width: f32, height: f32) -> Result<(), &'static str> {

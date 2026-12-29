@@ -200,6 +200,7 @@ impl Recipe {
         let flags: Vec<_> = cfgs([
             (true, "exact_typography"),
             (true, "exact_native"),
+            (shared || app.button_subtitles, "exact_button_subtitles"),
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
@@ -261,6 +262,7 @@ impl Recipe {
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
+            (app.update_script, "exact_update_script"),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),

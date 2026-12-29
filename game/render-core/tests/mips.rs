@@ -151,9 +151,14 @@ fn sampler_anisotropic_emits_and_replays_anisotropy_and_panics_on_invalid() {
     }
 }
 
+enum GroundImage {
+    Mips(Vec<Vec<u8>>),
+    Mask(Vec<u8>),
+}
+
 struct Scenery {
     size: [u32; 2],
-    levels: Vec<Vec<u8>>,
+    image: GroundImage,
     batch: Option<Batch>,
 }
 
@@ -161,23 +166,38 @@ impl Producer for Scenery {
     fn register(&mut self, r: &mut Registrar<'_>) {
         r.name("yard scenery");
         r.look::<crate::common::yard::Ground>();
-        r.mip_texture(1, self.size, std::mem::take(&mut self.levels));
-        r.sampler(2, Filter::Nearest);
+        let fragment = match &mut self.image {
+            GroundImage::Mips(levels) => {
+                r.mip_texture(1, self.size, std::mem::take(levels));
+                r.sampler(2, Filter::Nearest);
+                "colour"
+            }
+            GroundImage::Mask(pixels) => {
+                r.r8_texture(1, self.size, std::mem::take(pixels));
+                r.sampler(2, Filter::Linear);
+                "mask"
+            }
+        };
         r.shader(
             r#"@group(1) @binding(1) var ground: texture_2d<f32>;
-@group(1) @binding(2) var nearest: sampler;
+@group(1) @binding(2) var ground_sampler: sampler;
 @vertex fn vertex(@location(0) corner: vec2f) -> @builtin(position) vec4f {
     return vec4f(corner, 0.5, 1.0);
 }
 @fragment fn colour(@builtin(position) p: vec4f) -> @location(0) vec4f {
-    let near = textureSampleLevel(ground, nearest, vec2f(0.5), floor(p.x));
-    let far = textureSample(ground, nearest, p.xy * vec2f(0.8, 0.25));
+    let near = textureSampleLevel(ground, ground_sampler, vec2f(0.5), floor(p.x));
+    let far = textureSample(ground, ground_sampler, p.xy * vec2f(0.8, 0.25));
     return select(near, far, p.x >= 3.0);
+}
+@fragment fn mask(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    // Three texel centres and the midpoint between the first two.
+    let uv = vec2f(select(p.x, 1.0, p.x > 3.0), p.y) / vec2f(3.0, 2.0);
+    return textureSample(ground, ground_sampler, uv);
 }"#,
         );
         let layout = [VertexFormat::Float32x2];
         let quad = r.geometry(&layout, crate::common::quad(1.0), None);
-        let pipeline = Pipeline::new(Role::Color, "vertex", &layout).fragment("colour");
+        let pipeline = Pipeline::new(Role::Color, "vertex", &layout).fragment(fragment);
         self.batch = Some(Batch::new(r.pipeline(pipeline), quad));
     }
     fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
@@ -195,11 +215,11 @@ impl Producer for Scenery {
     fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
 }
 
-fn scenery(size: [u32; 2], levels: Vec<Vec<u8>>) -> Renderer {
+fn scenery(size: [u32; 2], image: GroundImage) -> Renderer {
     let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
     renderer.add(Scenery {
         size,
-        levels,
+        image,
         batch: None,
     });
     renderer
@@ -245,7 +265,10 @@ fn seeded_bad_scenery_mips_fail_at_registration() {
         ([u32::MAX; 2], vec![4]),
     ] {
         let error = std::panic::catch_unwind(|| {
-            scenery(size, lengths.iter().map(|&n| vec![0; n]).collect());
+            scenery(
+                size,
+                GroundImage::Mips(lengths.iter().map(|&n| vec![0; n]).collect()),
+            );
         })
         .expect_err("invalid mip chain was accepted");
         assert!(
@@ -257,21 +280,94 @@ fn seeded_bad_scenery_mips_fail_at_registration() {
     }
 }
 
+const MASK: [u8; 6] = [0, 40, 80, 120, 160, 200];
+
+#[test]
+fn r8_upload_keeps_tight_rows_once_per_generation() {
+    use crate::common::{advance, stage, target, view};
+    let mut renderer = scenery([3, 2], GroundImage::Mask(MASK.to_vec()));
+    let (mut sim, mut view) = (stage(0), view(4, 2));
+    advance(&mut renderer, &mut sim, &mut [&mut view], 1);
+    for generation in [1, 2] {
+        if generation == 2 {
+            renderer.rebuild(generation);
+        }
+        let frame = renderer.frame(&sim, &view, 1.0, target(0, generation));
+        let mut writes = 0;
+        for command in &frame.commands {
+            if let Command::WriteTexture(texture, rect, bytes, pitch, layer) = command {
+                assert!(frame.commands.iter().any(|c| matches!(
+                    c, Command::CreateTexture(t, desc) if t == texture
+                        && desc.format == Format::R8Unorm && desc.layers == 0
+                )));
+                assert_eq!((rect.width, rect.height, *pitch, *layer), (3, 2, 3, 0));
+                assert_eq!(exact_gpu_device::arena(&frame, *bytes).unwrap(), MASK);
+                writes += 1;
+            }
+        }
+        assert_eq!(writes, 1);
+        let next = renderer.frame(&sim, &view, 1.0, target(0, generation));
+        assert!(!next
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::WriteTexture(..))));
+    }
+}
+
+#[test]
+fn seeded_bad_r8_images_fail_at_registration() {
+    for (size, length) in [
+        ([0, 1], 0),
+        ([1, 0], 0),
+        ([3, 2], 5),
+        ([3, 2], 7),
+        ([3, 2], 24),
+        ([(2 << 20) + 1, 1], (2 << 20) + 1),
+        ([65536, 65536], 0),
+    ] {
+        let error = std::panic::catch_unwind(|| {
+            scenery(size, GroundImage::Mask(vec![0; length]));
+        })
+        .expect_err("invalid R8 texture was accepted");
+        assert!(
+            error
+                .downcast_ref::<String>()
+                .is_some_and(|s| s.contains("R8") && s.contains("binding 1")),
+            "{size:?} {length}"
+        );
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn yard_ground_samples_authored_levels_at_distance_and_after_rebuild() {
+    let (base, middle, far) = ([120, 90, 60, 255], [41, 99, 53, 255], [66, 77, 88, 255]);
+    let renderer = scenery(
+        [5, 3],
+        GroundImage::Mips(vec![base.repeat(15), middle.repeat(2), far.to_vec()]),
+    );
+    check_ground(renderer, &[base, middle, far, far].repeat(2));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn yard_ground_filters_r8_before_and_after_rebuild() {
+    let renderer = scenery([3, 2], GroundImage::Mask(MASK.to_vec()));
+    check_ground(
+        renderer,
+        &[0, 40, 80, 20, 120, 160, 200, 140].map(|r| [r, 0, 0, 255]),
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_ground(mut renderer: Renderer, expected: &[[u8; 4]]) {
     use crate::common::{advance, device, make_target, view, yard};
     use exact_game_core::math::Pose;
     use exact_gpu_device::{Handle, PresentTarget};
 
-    let Some(mut gpu) = device::open("yard ground mips") else {
+    let Some(mut gpu) = device::open("yard ground") else {
         return;
     };
-    let (base, middle, far) = ([120, 90, 60, 255], [41, 99, 53, 255], [66, 77, 88, 255]);
-    let mut renderer = scenery(
-        [5, 3],
-        vec![base.repeat(15), middle.repeat(2), far.to_vec()],
-    );
     let (mut sim, mut view) = (yard::yard(), view(4, 2));
     yard::prop(&mut sim, 0, [255; 4], Pose::IDENTITY);
     advance(&mut renderer, &mut sim, &mut [&mut view], 1);
@@ -294,7 +390,7 @@ fn yard_ground_samples_authored_levels_at_distance_and_after_rebuild() {
             .commands
             .push(Command::ReadTexture { texture, into: 1 });
         let pixels = device::submit(&mut gpu, &frame).unwrap().unwrap();
-        assert_eq!(device::pixels(&pixels), [base, middle, far, far].repeat(2));
+        assert_eq!(device::pixels(&pixels), expected);
         let next = renderer.frame(&sim, &view, 1.0, target);
         assert!(!next.commands.iter().any(|c| matches!(
             c,
@@ -313,7 +409,7 @@ fn narrow_partial_chains_upload_each_row_once_and_leave_the_layer_queue_empty() 
         if height > 1 {
             levels.push(vec![23; height * 2]);
         }
-        let mut renderer = scenery([1, height as u32], levels.clone());
+        let mut renderer = scenery([1, height as u32], GroundImage::Mips(levels.clone()));
         let (mut sim, mut view) = (stage(0), view(4, 2));
         advance(&mut renderer, &mut sim, &mut [&mut view], 1);
         for generation in [1, 2] {
@@ -472,11 +568,27 @@ fn plain_textures_do_not_displace_a_mip_chain_or_streamed_layers() {
 }
 
 #[test]
+fn a_large_r8_mask_splits_at_whole_rows() {
+    let mut renderer = scenery([1024, 2049], GroundImage::Mask(vec![17; 1024 * 2049]));
+    for (y, height) in [(0, 2048), (2048, 1)] {
+        assert!(renderer.uploading_images());
+        let frame = renderer.upload();
+        assert!(
+            matches!(frame.commands.last(), Some(Command::WriteTexture(_, rect, _, 1024, 0))
+            if rect.y == y && rect.height == height)
+        );
+        assert_eq!(frame.bytes.len(), 1024 * height as usize);
+        assert!(frame.bytes.iter().all(|&b| b == 17));
+    }
+    assert!(!renderer.uploading_images());
+}
+
+#[test]
 fn immutable_uploads_bound_the_whole_set_and_restart_after_loss() {
     const LIMIT: usize = 2 << 20;
     let mut renderer = scenery(
         [1024, 513],
-        vec![vec![19; LIMIT + 4096], vec![27; 512 * 256 * 4]],
+        GroundImage::Mips(vec![vec![19; LIMIT + 4096], vec![27; 512 * 256 * 4]]),
     );
     for generation in 1..=3 {
         if generation != 1 {

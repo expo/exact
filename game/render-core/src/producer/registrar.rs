@@ -188,10 +188,38 @@ impl Registrar<'_> {
         self.registered.textures.push(Image {
             binding,
             size,
-            rgba,
+            pixels: rgba,
             levels: 1,
             texture: None,
-            write: Image::write::<false>,
+            write: |image, gpu, w, at, limit| {
+                image.write::<false>(gpu, w, at, limit, Format::Rgba8Unorm)
+            },
+        });
+    }
+
+    /// An immutable `R8Unorm` texture. Supply one byte per texel in tightly packed
+    /// rows, top first. Sample the red channel of a `texture_2d<f32>` with
+    /// `textureSample(mask, mask_sampler, uv).r` to get a value in [0, 1].
+    /// The renderer retains the bytes and uploads them once per device generation.
+    ///
+    /// # Panics
+    /// If either side is zero, the byte count differs from width × height,
+    /// a row exceeds 2 MiB or the image reaches 4 GiB.
+    pub fn r8_texture(&mut self, binding: u32, size: [u32; 2], pixels: Vec<u8>) {
+        let [width, height] = size;
+        let expected = width.checked_mul(height).map(|n| n as usize);
+        if size.contains(&0) || width as usize > IMAGE_BYTES || expected != Some(pixels.len()) {
+            crate::refusal::r8_texture(binding, width, height, pixels.len());
+        }
+        self.registered.textures.push(Image {
+            binding,
+            size,
+            pixels: Pixels::Bytes(pixels.into()),
+            levels: 1,
+            texture: None,
+            write: |image, gpu, w, at, limit| {
+                image.write::<false>(gpu, w, at, limit, Format::R8Unorm)
+            },
         });
     }
 
@@ -239,10 +267,12 @@ impl Registrar<'_> {
         self.registered.textures.push(Image {
             binding,
             size,
-            rgba: Pixels::Bytes(rgba.into()),
+            pixels: Pixels::Bytes(rgba.into()),
             levels: count,
             texture: None,
-            write: Image::write::<true>,
+            write: |image, gpu, w, at, limit| {
+                image.write::<true>(gpu, w, at, limit, Format::Rgba8Unorm)
+            },
         });
     }
 

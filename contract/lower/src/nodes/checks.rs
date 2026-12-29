@@ -159,6 +159,17 @@ impl Lowerer<'_> {
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;
+        if let Some(attr) = expanded.iter().find(|a| a.name == "-exact-scroller-style") {
+            if tag != "scroll"
+                || !matches!(&attr.value, contract_syntax::Expr::Str(value, _) if matches!(value.as_str(), "system" | "overlay"))
+            {
+                return crate::err(
+                    "lower-attr-value",
+                    r#"Use `-exact-scroller-style="overlay"` or `-exact-scroller-style="system"` on a `scroll`."#,
+                    attr.span,
+                );
+            }
+        }
         crate::overflow::check_clip_margin(tag, expanded)?;
         Ok(())
     }

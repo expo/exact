@@ -545,3 +545,13 @@ fn a_wakes_http_authority_does_not_authorize_secret_writes() {
     );
     assert!(store.items.lock().unwrap().is_empty());
 }
+
+#[test]
+fn an_update_requires_the_installed_secrets_binding() {
+    let (_, bytes) = module(&["secret.keep totp.entries"]);
+    let bytes = bytes.as_slice();
+    IbexAppCarrier::verify_update_load::<false, false>(bytes).unwrap_err();
+    IbexAppCarrier::verify_update_load::<true, false>(bytes).unwrap_err();
+    IbexAppCarrier::verify_update_load::<false, true>(bytes).unwrap();
+    IbexAppCarrier::verify_update_load::<true, true>(bytes).unwrap();
+}

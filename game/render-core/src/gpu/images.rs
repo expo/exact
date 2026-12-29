@@ -16,7 +16,7 @@ type WriteImage = fn(&mut Image, &mut Gpu, &mut Writer, &mut Cursor, usize) -> b
 pub(crate) struct Image {
     pub binding: u32,
     pub size: [u32; 2],
-    pub rgba: Pixels,
+    pub pixels: Pixels,
     pub levels: u32,
     pub texture: Option<Handle<Texture>>,
     pub write: WriteImage,
@@ -39,27 +39,39 @@ impl Image {
     }
 
     fn len(&self) -> usize {
-        match &self.rgba {
+        match &self.pixels {
             Pixels::Bytes(bytes) => bytes.len(),
             Pixels::Rows(_) => (self.size[0] * 4 * self.size[1]) as usize,
         }
     }
 
     /// Registration selects the writer so single-level games omit mip commands.
+    #[inline(always)]
     pub fn write<const MIPS: bool>(
         &mut self,
         gpu: &mut Gpu,
         w: &mut Writer,
         at: &mut Cursor,
         limit: usize,
+        format: Format,
     ) -> bool {
+        if !Self::fits(0, limit) {
+            let [width, height] = self.size;
+            if format == Format::R8Unorm {
+                crate::refusal::r8_texture(self.binding, width, height, self.len());
+            }
+            if !MIPS {
+                crate::refusal::texture(self.binding, width, height);
+            }
+            crate::refusal::mip_texture(self.binding, width, height, self.levels as usize);
+        }
         while at.mip < self.levels {
             let [width, height] = if MIPS {
                 self.size.map(|n| (n >> at.mip).max(1))
             } else {
                 self.size
             };
-            let pitch = width * 4;
+            let pitch = width * format.bytes_per_pixel();
             let room = limit.saturating_sub(w.bytes.len()) / pitch as usize;
             let rows = (height - at.row).min(room as u32);
             if rows == 0 {
@@ -68,7 +80,7 @@ impl Image {
             if at.offset == 0 {
                 let desc = TextureDesc {
                     size: extent(self.size),
-                    format: Format::Rgba8Unorm,
+                    format,
                     usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
                     samples: SampleCount::One,
                     layers: 0,
@@ -79,7 +91,7 @@ impl Image {
             let length = rows * pitch;
             let offset = w.bytes.len() as u32;
             let end = at.offset + length as usize;
-            match &self.rgba {
+            match &self.pixels {
                 Pixels::Bytes(bytes) => w.bytes.extend_from_slice(&bytes[at.offset..end]),
                 Pixels::Rows(generate) => generate(at.row, length as usize, &mut w.bytes),
             }
@@ -152,15 +164,7 @@ impl Gpu {
         image: &mut Image,
     ) -> (Handle<Texture>, Handle<TextureView>) {
         if self.images.is_none() {
-            if !Image::fits(w.bytes.len(), image.len()) {
-                crate::refusal::mip_texture(
-                    image.binding,
-                    image.size[0],
-                    image.size[1],
-                    image.levels as usize,
-                );
-            }
-            let limit = w.bytes.len() + image.len();
+            let limit = w.bytes.len().saturating_add(image.len());
             (image.write)(image, self, w, &mut Cursor::default(), limit);
         }
         let texture = image.texture.take().unwrap();
