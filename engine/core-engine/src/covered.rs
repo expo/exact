@@ -173,6 +173,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &self,
         read: impl FnOnce(&exact_scene::Snapshot) -> T,
     ) -> Option<T> {
+        self.with_input_scene_for(None, read)
+    }
+
+    #[cfg(exact_native)]
+    fn with_input_scene_for<T>(
+        &self,
+        target: Option<u32>,
+        read: impl FnOnce(&exact_scene::Snapshot) -> T,
+    ) -> Option<T> {
         let view = &self.view;
         let session = self.session.as_ref()?;
         let base = session.core().scene_base();
@@ -180,7 +189,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             && !view.status.recovering()
             && view.last.is_some()
             && (base.head == base.frozen.unwrap_or(base.acknowledged)
-                || self.pending_preserves_published_input(session, base.head, None))
+                || self.pending_preserves_published_input(session, base.head, target))
         {
             return Some(read(view.scene.snapshot()));
         }
@@ -292,8 +301,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(exact_native)]
         if self.view.status.dirty() && (self.view.sites.dialogs || self.view.sites.navigation) {
+            // An unpublished node can borrow coverage from its nearest published parent.
+            let target = self
+                .view
+                .numbers
+                .held(id)
+                .filter(|&n| n == node && self.view.scene.snapshot().item(n).is_some());
             return self
-                .with_input_scene(|scene| {
+                .with_input_scene_for(target, |scene| {
                     self.scene_inert(scene, self.published_node(scene, id, node))
                 })
                 .unwrap_or(true);

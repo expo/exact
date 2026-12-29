@@ -252,7 +252,7 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
 
     assert_eq!(h.apply(&Op::Press("block")), "(Queued, Accepted)");
     let before_block = h.engine.table_work().unwrap().pending_projected;
-    assert!(h.engine.navigable(other, NativeEvent::Activate).is_some());
+    compare(&h, other, port);
     assert_eq!(
         h.engine.table_work().unwrap().pending_projected,
         before_block
@@ -266,7 +266,7 @@ fn routed_virtualized_scroll_burst_skips_whole_scene_rebuilds_and_invalidates() 
 
     assert_eq!(h.apply(&Op::Press("disable")), "(Queued, Accepted)");
     let before_disable = h.engine.table_work().unwrap().pending_projected;
-    assert!(h.engine.navigable(other, NativeEvent::Activate).is_some());
+    compare(&h, other, port);
     assert_eq!(
         h.engine.table_work().unwrap().pending_projected,
         before_disable
