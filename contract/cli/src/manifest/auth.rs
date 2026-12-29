@@ -740,7 +740,13 @@ pub(crate) fn check_unsealed_headers(
             let mut headers = plan.fetch_parts(fetch.headers).filter(|(key, value)| {
                 key.eq_ignore_ascii_case("Authorization") || value.contains("{secret:")
             });
-            !source.streamed
+            // A source shared with a regular resource has `streamed` set to false.
+            let streamed = file.components.first().is_some_and(|root| {
+                root.resources.iter().any(|r| {
+                    r.source == source.name && manifest.json["event_streams"].get(&r.name).is_some()
+                })
+            });
+            !streamed
                 && name == secret
                 && exact_grants::origin_of(plan.str(fetch.url)).as_ref() == Ok(origin)
                 && headers.next().is_some_and(|(key, value)| {

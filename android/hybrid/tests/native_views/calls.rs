@@ -73,24 +73,27 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
             ));
             answer(&mut session, operation, "");
         }
+        // The mutation's `then` action runs before the account resource refreshes.
+        let immediate = session.take_http_requests();
+        assert_eq!(immediate.len(), usize::from(press == "login"));
         answer(&mut session, "exactAccount", subject);
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        let requests = session.take_http_requests();
-        if subject.is_empty() {
-            assert!(requests.is_empty());
-        } else {
-            assert_eq!(requests.len(), 1);
+        let gated = session.take_http_requests();
+        assert_eq!(gated.len(), usize::from(!subject.is_empty()));
+        for request in immediate.into_iter().chain(gated) {
+            assert!(request.headers.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("Authorization") && v == "\0auth.access_token"
+            }));
             assert!(session.complete_http(
-                requests[0].id,
+                request.id,
                 200,
                 vec![("Cache-Control".into(), "max-age=3600".into())],
                 br#"{"name":"reader"}"#.to_vec(),
                 tick
             ));
-            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-            assert!(requests[0].headers.iter().any(|(k, v)| {
-                k.eq_ignore_ascii_case("Authorization") && v == "\0auth.access_token"
-            }));
+            if let Some(delta) = session.take_and_acknowledge_delta() {
+                mirror.apply(&delta);
+            }
         }
         let state = mirror.by_test_id("state").unwrap();
         assert_eq!(

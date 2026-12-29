@@ -269,6 +269,44 @@ fn android_bearer_requires_the_declared_origin_and_header() {
 }
 
 #[test]
+fn android_bearer_refuses_a_source_shared_with_a_stream() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json").replacen(
+        '{',
+        r#"{"event_streams":{"event":{"on_event":"record"}},"#,
+        1,
+    );
+    let source = r#"
+type Account = { subject: string, state: string }
+source changes(reader: string) -> string:
+  url "https://example.org/{reader}"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+component App:
+  resource account = exactAccount() as shape Account
+  resource event = changes(account.subject) when account.state == "signed-in" as shape string else empty()
+  resource current = changes("today") as shape string
+  state last = ""
+  action record:
+    last = event
+  view:
+    text (last + current)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(dir.path().join("app.json"), app).unwrap();
+    std::fs::write(&path, source).unwrap();
+    let errors = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .err()
+        .expect("refuse the shared header");
+    assert!(
+        errors.iter().any(|e| e.id == "target-secret-header"),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
     let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
     let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");

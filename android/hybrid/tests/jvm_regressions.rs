@@ -37,6 +37,8 @@ use std::process::Command;
 #[path = "jvm/links.rs"]
 mod links;
 
+#[path = "jvm/account.rs"]
+mod account;
 #[path = "jvm/app_files.rs"]
 mod app_files;
 #[path = "jvm/app_http.rs"]

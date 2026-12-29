@@ -478,13 +478,16 @@ impl Session {
         };
         #[cfg(not(feature = "ibex-carrier"))]
         let reply = Reply::Called(result);
-        let verdict = self.engine.deliver(&cap, reply);
-        if self.local_calls.account_change == Some(id) {
+        let changed = self.local_calls.account_change == Some(id);
+        if changed {
             self.local_calls.account_change = None;
-            // A different login must not hit the earlier login's HTTP cache.
+            // A `then` action can issue a request during delivery.
             if self.engine.account_seal().is_some() {
                 self.engine.enable_accounts();
             }
+        }
+        let verdict = self.engine.deliver(&cap, reply);
+        if changed {
             let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
         }
         self.pump_loader(now_ms);

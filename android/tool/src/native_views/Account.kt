@@ -26,7 +26,7 @@ internal class Login(
         if (bearer == null || now >= expires) return null
         fun origin(url: String): Pair<String, Int>? {
             val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { return null }
-            if (uri.scheme != "https" || uri.rawUserInfo != null) return null
+            if (!uri.scheme.equals("https", true) || uri.rawUserInfo != null) return null
             val host = uri.host ?: return null
             val port = if (uri.port == -1) 443 else uri.port
             if (port !in 1..65535) return null
@@ -151,7 +151,7 @@ internal class Account(
         val expires = if (response.has("expires_in")) {
             val seconds = response.getLong("expires_in")
             require(seconds > 0)
-            Math.addExact(start, Math.multiplyExact(seconds, 1000L))
+            if (seconds > (Long.MAX_VALUE - start) / 1000) Long.MAX_VALUE else start + seconds * 1000
         } else Long.MAX_VALUE
         return try {
             val subject = identity(response, read(userInfo, null, bearer))

@@ -8,11 +8,15 @@ source profile() -> Profile:
 component App:
   resource account = exactAccount() as shape Account
   resource me = profile() when account.state == "signed-in" as shape Profile else empty(name="")
-  mutation attempt as shape Outcome
+  mutation attempt as shape Outcome then fetchProfile
+  mutation fetched as shape Profile
+  mutation ended as shape Outcome
+  action fetchProfile:
+    send fetched = profile()
   action login:
     send attempt = exactSignIn()
   action logout:
-    send attempt = exactSignOut()
+    send ended = exactSignOut()
   view:
     column:
       text account.state testId="state"
