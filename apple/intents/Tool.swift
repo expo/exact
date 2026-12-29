@@ -15,10 +15,10 @@ private enum ToolFailure: LocalizedError {
 
 @MainActor private func toolHost(start: Bool = false) -> SessionView? {
   guard let app = UIApplication.shared.delegate as? AppDelegate else { return nil }
-  let scenes = UIApplication.shared.connectedScenes
+  let scenes = UIApplication.shared.connectedScenes.compactMap { $0.delegate as? SceneDelegate }
   guard scenes.count <= 1 else { return nil }
   if let pending = app.pendingSession { return pending }
-  let window = (scenes.first?.delegate as? SceneDelegate)?.window
+  let window = scenes.first?.window
   // UIKit can connect a background scene without laying out its first window.
   if let screen = window?.rootViewController as? ScreenController, !screen.sessions.isEmpty {
     return screen.soleSession
@@ -68,7 +68,6 @@ extension ForegroundContinuableIntent {
   {
     try Task.checkCancellation()
     if toolHost(start: true)?.session == nil {
-      // Canvas and apps waiting for an origin or account need their foreground startup.
       if #available(iOS 26.0, *) {
         try await continueInForeground(alwaysConfirm: false)
       } else {
@@ -102,7 +101,7 @@ extension ForegroundContinuableIntent {
         if host.window != nil {
           host.take()
         } else {
-          saveWidgetValues(host, immediately: true)
+          finishWindowlessTurn(host)
         }
         reply.resume(returning: (value, failed))
       }
@@ -111,3 +110,22 @@ extension ForegroundContinuableIntent {
 }
 
 @MainActor private func saveWidgetValues<T>(_: T, immediately: Bool) {}
+
+@MainActor private func finishWindowlessTurn(_ host: SessionView) {
+  #if CLOCK && !RESIDENT
+    host.wake.rearm(host)
+  #endif
+  saveWidgetValues(host, immediately: true)
+}
+
+#if CLOCK && !RESIDENT
+  func finishWindowlessWake(_ host: SessionView) -> Bool {
+    MainActor.assumeIsolated {
+      guard (UIApplication.shared.delegate as? AppDelegate)?.pendingSession === host else {
+        return false
+      }
+      finishWindowlessTurn(host)
+      return true
+    }
+  }
+#endif

@@ -3,8 +3,8 @@ import Foundation
 
 class UIResponder: NSObject {}
 final class AppDelegate: UIResponder {
-  var count = 0
-  func allocateSessionId() -> Int {
+  var count: UInt64 = 0
+  func allocateSessionId() -> UInt64 {
     count += 1
     return count
   }
@@ -16,15 +16,57 @@ enum UIScreen {
 }
 final class SceneDelegate {
   var window: SceneDelegate? { self }
-  var delegate: AnyObject? { self }
+  var owned = true
+  var delegate: AnyObject? { owned ? self : nil }
   var rootViewController: AnyObject? = ScreenController()
 }
-final class ScreenController {
+class UIViewController: UIResponder {}
+final class ScreenController: UIViewController {
+  var rootedLaunch = true
+  let isPrimaryScene = true
+  var view: ScreenController { self }
+  func addSubview(_: SessionView) {}
   var location = "/"
   var restorationActivity: String? = "previous"
   func handled(_ location: String) {}
   var sessions: [SessionView] = []
   var soleSession: SessionView? { sessions.first }
+}
+func installAppTransport(_: ScreenController, _ view: SessionView) {
+  view.transport = TransportOwner()
+}
+func installIbexCarrier(_: ScreenController, _: SessionView) {}
+func followPage(_: ScreenController, _: SessionView) {}
+func followPlacedWidgets(_: SessionView) {}
+func followWatchState(_: SessionView) {}
+func adoptLaunchedModules(_: ScreenController, _: SessionView) {}
+func readyForClicks(_: SessionView) {}
+func launchWhenMounted(
+  _ screen: ScreenController, _ host: SessionView, _ launch: (ScreenController, SessionView) -> Void
+) {
+  launch(screen, host)
+}
+enum UIScene { static let willEnterForegroundNotification = Notification.Name("foreground") }
+extension Wake {
+  func recordInstalledWake(_: SessionView, _: @escaping () -> Void) {}
+  func keepsCanvasClockOwnership() -> Bool { false }
+  func allowsUnscopedCanvasWake() -> Bool { false }
+}
+func exact_session_live_clock(_: UnsafeMutableRawPointer, _ now: @escaping () -> Double) -> Bool {
+  engine.clock = now
+  return true
+}
+func exact_session_deadline(
+  _: UnsafeMutableRawPointer, _: Double, _ at: inout Double, _: inout Double
+) -> Bool {
+  guard let due = engine.due else { return false }
+  at = due
+  return true
+}
+func exact_session_wake(_: UnsafeMutableRawPointer, _ now: Double) -> Bool {
+  engine.fired = now
+  engine.due = nil
+  return true
 }
 final class UIApplication {
   static let shared = UIApplication()
@@ -56,7 +98,10 @@ final class SessionView {
   var window: AnyObject?
   var transport: TransportOwner?
   let session: UnsafeMutableRawPointer?
-  init(frame: CGRect, identity: Int, openAtCreation: Bool, exactApp: Int) {
+  init(
+    frame: CGRect, identity: UInt64, openAtCreation: Bool, exactApp: Int?, isPrimary: Bool = true,
+    rooted: Bool = false
+  ) {
     switch UIApplication.shared.startup {
     case .canvas: session = nil
     case .origin, .account: session = nil
@@ -65,12 +110,22 @@ final class SessionView {
     self.frame = frame
     viewport = frame.size
   }
-  func open(_ location: String) { engine.url = location }
+  let wake = Wake()
+  func sessionError() -> String { "timer" }
+  func refuse(_ reason: String) { fatalError(reason) }
+  func restoreWindowActivity(_: String) -> Bool { false }
+  func open(_ location: String, launching: Bool = false) {
+    _ = openAppSession(self, raw, location, launching: launching)
+  }
   func dispose() {}
   func setNeedsLayout() {}
   func take() { engine.frames.append(viewport) }
 }
 final class Engine {
+  var clock: () -> Double = { 0 }
+  var boot = 0.0
+  var due: Double?
+  var fired = 0.0
   var url = ""
   var kept: Data?
   var frames: [CGSize] = []
@@ -87,6 +142,7 @@ final class TransportOwner {
   func attach(session: UnsafeMutableRawPointer, changed: () -> Void) {}
   func openKept(location: String, kept: Data) -> Bool {
     guard engine.url.isEmpty else { return false }
+    engine.boot = engine.clock()
     engine.kept = kept
     engine.url = location
     return true
@@ -108,7 +164,9 @@ func exact_session_tool(
   _ s: UnsafeMutableRawPointer, _ a: UInt32, _ r: UInt32, _ f: UInt32,
   _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ value: inout Double, _ failed: inout Bool
 ) -> Int {
-  1
+  value = engine.clock()
+  engine.due = value + 1
+  return 1
 }
 func widgetFolder() -> URL? { folder }
 let widgetValues = [("note.values", ["note"], "count"), ("list.rows", ["list"], "items")]
@@ -139,29 +197,50 @@ func exact_session_widget_values(
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     try data.write(to: file)
     defer { try? FileManager.default.removeItem(at: folder) }
-    _ = try await Intent().callTool(1, 2, 3, ToolArguments())
+    let scene = SceneDelegate()
+    let screen = scene.rootViewController as! ScreenController
+    ui.connectedScenes = [scene]
+    guard toolHost() == nil else { exit(1) }
+    let before = hostNow()
+    guard toolHost(start: true) != nil else {
+      print("connected scene before layout")
+      exit(1)
+    }
+    let (time, _) = try await Intent().callTool(1, 2, 3, ToolArguments())
     let first = app.pendingSession!
+    check(
+      before <= engine.boot && engine.boot <= time && time <= hostNow(), "live clock before open")
+    if first.wake.timer != nil {
+      let limit = ContinuousClock.now + .seconds(2)
+      while engine.fired == 0 && ContinuousClock.now < limit { await Task.yield() }
+    }
+    check(engine.fired >= time + 1, "timer after tool")
     check(engine.kept == data, "cold kept read")
     for (name, value) in [("note.values", "1"), ("list.rows", "Book")] {
       let saved = try? Data(contentsOf: folder.appendingPathComponent(name))
       check(saved == Data(value.utf8), name)
     }
-    check(WidgetCenter.shared.kinds == ["note", "list"] && engine.frames.isEmpty, "reload")
+    check(
+      WidgetCenter.shared.kinds.sorted() == ["list", "note"] && engine.frames.isEmpty, "reload")
     ui.connectedScenes = [SceneDelegate(), SceneDelegate()]
     check(toolHost() == nil, "multiple scenes")
-    ui.connectedScenes = []
-    let screen = ScreenController()
+    ui.connectedScenes = [scene]
     screen.open("/note")
-    check(screen.restorationActivity == nil, "explicit URL overrides restoration")
+    check(
+      screen.restorationActivity == nil && !screen.rootedLaunch,
+      "explicit URL overrides restoration")
     let frame = CGRect(x: 0, y: 0, width: 480, height: 320)
     check(app.windowlessSession() === first && app.count == 1, "reuse")
     check(adoptPendingSession(AppDelegate(), frame) == nil, "other app")
-    check(adoptPendingSession(app, frame) === first && first.frame == frame, "handoff")
-    check(adoptPendingSession(app, frame) == nil, "second handoff")
-    first.transport = TransportOwner()
-    check(
-      openAppSession(first, raw, screen.location, launching: true) && engine.url == "/note",
-      "launch address")
+    screen.mountSessions(0..<1, location: screen.location) { _ in frame }
+    check(screen.soleSession === first && first.frame == frame && app.count == 1, "handoff")
+    check(app.pendingSession == nil, "second handoff")
+    check(engine.url == "/note", "launch address")
+    let external = SceneDelegate()
+    external.owned = false
+    ui.connectedScenes = [external, scene]
+    check(toolHost() === first, "unowned scene")
+    ui.connectedScenes = []
     first.take()
     if first.viewport != frame.size {
       first.viewport = frame.size

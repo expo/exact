@@ -328,13 +328,15 @@ class ScreenController: WindowScreen {
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
     for i in indices {
-      let area = frame(i)
-      let session =
-        adoptPendingSession(appDelegate, area)
-        ?? SessionView(
-          frame: area, identity: appDelegate?.allocateSessionId() ?? UInt64(i + 1),
-          openAtCreation: false,
+      let session: SessionView
+      if let pending = adoptPendingSession(appDelegate, frame(i)) {
+        session = pending
+      } else {
+        let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
+        session = SessionView(
+          frame: frame(i), identity: sessionId, openAtCreation: false,
           exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
+      }
       recordSession(&sessions, i, session)
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
@@ -426,12 +428,7 @@ class ScreenController: WindowScreen {
     return CGRect(x: area.minX, y: area.minY + h * CGFloat(index), width: area.width, height: h)
   }
   func open(_ location: String) {
-    // A scene connected for an intent can receive its URL before the first layout.
-    if sessions.isEmpty {
-      self.location = location
-      restorationActivity = nil
-      return
-    }
+    if deferIntentURL(self, location) { return }
     sessions.forEach { $0.open(location) }
     handled(location)
   }
@@ -596,7 +593,12 @@ class ScreenController: WindowScreen {
 #endif
 
 @inline(__always)
-private func adoptPendingSession<T: UIResponder>(_: T?, _: CGRect) -> SessionView? { nil }
+private func deferIntentURL<T: UIViewController>(_: T, _: String) -> Bool { false }
+
+@inline(__always)
+private func adoptPendingSession<T: UIResponder>(_: T?, _: @autoclosure () -> CGRect)
+  -> SessionView?
+{ nil }
 
 @inline(__always)
 private func recordSession<T>(_ sessions: inout [T], _: Int, _ session: T) {

@@ -18,7 +18,18 @@ extension AppDelegate {
     let view = SessionView(
       frame: UIScreen.main.bounds, identity: allocateSessionId(), openAtCreation: false,
       exactApp: sharedExactApp())
-    guard let raw = view.session, openWindowless(view, raw) else {
+    guard let raw = view.session else {
+      view.dispose()
+      return nil
+    }
+    #if CLOCK && !RESIDENT
+      guard exact_session_live_clock(raw, { hostNow() }) else {
+        view.dispose()
+        return nil
+      }
+      view.wake.live = true
+    #endif
+    guard openWindowless(view, raw) else {
       view.dispose()
       return nil
     }
@@ -27,11 +38,23 @@ extension AppDelegate {
   }
 }
 
-@MainActor func adoptPendingSession(_ app: AppDelegate?, _ frame: CGRect) -> SessionView? {
+// A scene connected for an intent can receive its URL before the first layout.
+@MainActor func deferIntentURL(_ screen: ScreenController, _ location: String) -> Bool {
+  guard screen.sessions.isEmpty else { return false }
+  screen.location = location
+  screen.restorationActivity = nil
+  screen.rootedLaunch = false
+  return true
+}
+
+@MainActor func adoptPendingSession(_ app: AppDelegate?, _ area: @autoclosure () -> CGRect)
+  -> SessionView?
+{
   guard let app, let view = app.pendingSession else { return nil }
   app.pendingSession = nil
   // Only the first open can hydrate kept answers, even if the file appears later.
   objc_setAssociatedObject(view, adoptionKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  let frame = area()
   view.frame = frame
   if view.viewport != frame.size, let raw = view.session {
     let size = frame.size
