@@ -314,7 +314,7 @@ pub(super) fn page_request_template(
     plan: &Plan,
     development: bool,
     delivery: bool,
-    [managed, bare, draft, preparation, hydrate]: [bool; 5],
+    [bare, draft, preparation, hydrate]: [bool; 4],
 ) -> String {
     let writes = delivery && !sources::read_only(plan);
     let handlers = delivery && !plan.mutation_failures.is_empty();
@@ -352,11 +352,10 @@ pub(super) fn page_request_template(
         // A live read's own ask is wanted without being the slot's active request.
         // Any other resource owns at most one pending request.
         "live" => crate::live_reads::enabled(plan),
-        // Host-managed pages and writes that can land later need the scheduler.
+        // Only a follow-up action or a queued send can become due.
         "scheduled" => {
             writes
-                && (managed
-                    || handlers
+                && (handlers
                     || crate::admission::auth::declared(plan)
                     || sources::queued(plan)
                     || plan.mutations.iter().any(|m| m.then.is_some()))

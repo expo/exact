@@ -569,6 +569,9 @@ fn build_at(
         delivery_json =
             delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
+        if let Some(archive) = &mut session_archive {
+            archive.update_script = ibex_carrier && delivery_json.is_some();
+        }
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
         {
@@ -1169,6 +1172,9 @@ fn build_at(
             &mut sources,
         );
         sources.applier_sources(&hooks, app == "notes");
+        if hooks.checks_script() {
+            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
+        }
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);

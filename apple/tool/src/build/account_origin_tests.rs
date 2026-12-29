@@ -944,6 +944,37 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     )
     .unwrap();
     assert!(super::selected(app.path()).unwrap().is_some());
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let account = origin.as_ref().unwrap();
+    assert!(account.account_sources);
+    for json in [None, Some(Vec::new())] {
+        let hooks = swift_hooks::SwiftHooks {
+            delivery: delivery::hooks(&json, &origin, None),
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("exact_ibex_update_loads("), json.is_some());
+        let archive = origin_product::account_archive("rust", account.archive, account, &hooks);
+        let (_, args) = delivery::archive_command(
+            catalogue::target(false),
+            "account-origin",
+            Some(archive),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_update_script")),
+            json.is_some()
+        );
+    }
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
@@ -1470,4 +1501,51 @@ fn account_archive_folders_distinguish_stream_rows_and_readers_on_both_hosts() {
             .len()
     });
     assert_eq!(distinct, [choices.len(); 2], "{paths:?}");
+}
+
+#[test]
+fn password_products_select_a_native_sheet_and_no_callback_scheme() {
+    let app = account_app(true);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["auth"] = serde_json::from_str(include_str!(
+        "../../../../contract/tests/fixtures/account/password-auth.json"
+    ))
+    .unwrap();
+    manifest["auth"]["tokenRequest"] = serde_json::json!({
+        "format":"json", "usernameField":"email", "subjectField":"user.id", "headers":{"apikey":"public-key"}
+    });
+    fs::write(&path, manifest.to_string()).unwrap();
+    let plan = collection(app.path()).unwrap();
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut args = Vec::new();
+    link(&mut args, true, origin.as_ref(), true).unwrap();
+    assert_eq!(args, ["-framework", "Security"]);
+    for (ios, field) in [
+        (true, "isSecureTextEntry = true"),
+        (false, "NSSecureTextField"),
+    ] {
+        let account = select_for(app.path(), &plan, ios).unwrap().unwrap();
+        assert_eq!(account.callback_scheme(), None);
+        let (line, grant) = account.record.split_once('\n').unwrap();
+        assert_eq!(grant, "auth.access_token");
+        let json = line.strip_prefix("password ").unwrap();
+        let config: exact_auth_oauth::AuthConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.grant, exact_auth_oauth::Grant::Password);
+        assert_eq!(
+            serde_json::to_value(config.token_request).unwrap(),
+            manifest["auth"]["tokenRequest"]
+        );
+        let swift = hooks(&account.record, false, &mut String::new(), ios);
+        assert!(swift.contains(field));
+        assert!(!swift.contains("startAuthSignIn("));
+    }
 }

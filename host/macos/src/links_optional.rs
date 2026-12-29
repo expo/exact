@@ -70,7 +70,7 @@ pub(crate) fn emit_optional_host_links(
     header: &mut String,
     swift: &mut String,
 ) {
-    let geometry = selected.scroll && selected.scroll_geometry;
+    let geometry = selected.scroll;
     let worker = geometry && selected.worker_engine;
     bindings! { header, swift, "exact_worker_";
         worker, "int32_t", "next_scroll_geometry",
@@ -78,14 +78,26 @@ pub(crate) fn emit_optional_host_links(
         worker, "int32_t", "update_scroll_geometry",
             "void *, uint64_t, ExactContentOwnerId, const ExactScrollMeasurement *" => "let exact_session_update_scroll_geometry";
     }
-    if geometry && selected.origin {
+    let captured_scroll = selected.captured.is_some() && !selected.native_hints && !worker;
+    if geometry && (selected.origin || captured_scroll) {
         let prefix = selected.view_prefix();
         exact_apple_tool::build::measured::bind_scroll(prefix, header, swift);
     }
     swift_sources!(swift; geometry => [
         optional(!worker, "let nextMacScrollGeometry = exact_session_next_scroll_sample\n"),
         include_str!("../swift/ScrollGeometry.swift"),
-        include_str!("../swift/GeometryClip.swift")
+        include_str!("../swift/GeometryClip.swift"),
+        r#"extension Snapshot {
+  func appliedGutters(_ id: UInt32) -> SIMD2<UInt8>? {
+    guard let node = node(id), let clip: ExactSceneClipRect = row(id, .cliprect) else { return nil }
+    let paint: ExactScenePaint = row(id, .paint) ?? ExactScenePaint()
+    let width = node.width - clip.width - paint.left - paint.right
+    let height = node.height - clip.height - paint.top - paint.bottom
+    func halfPoints(_ value: Float) -> UInt8 { UInt8(clamping: Int((value * 2).rounded())) }
+    return SIMD2(halfPoints(width), halfPoints(height))
+  }
+}
+"#
     ] else r#"
 typealias MacGeometryClip = NSClipView
 struct MacScrollGeometry {
@@ -775,10 +787,15 @@ struct MacSectionHeaders {
 "#,
         optional(selected.overscroll, "  scroll.overscrollY = extent?.overscroll_y ?? 0\n"),
         optional(selected.refresh, "  MacRefreshControl.sync(scroll, id, snapshot)\n"),
-        optional(selected.scroll_policy, r#"  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
-  scroll.setScrollPolicy(policy.map { row in
+        optional(selected.scroll_policy || selected.scroller_style, "  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)\n"),
+        if selected.scroller_style {
+            "  scroll.setScrollerStyle(overlay: (policy?.indicators ?? 0) & 4 != 0, launch: host.scrollGeometry.scrollerStyle)\n"
+        } else {
+            "  scroll.setScrollerStyle(overlay: false, launch: host.scrollGeometry.scrollerStyle)\n"
+        },
+        optional(selected.scroll_policy, r#"  scroll.setScrollPolicy(policy.map { row in
     MacScrollPolicy(
-      manual: row.mode == 4, automaticIndicators: row.indicators != 2,
+      manual: row.mode == 4, automaticIndicators: row.indicators & 3 != 2,
       content: NSEdgeInsets(
         top: CGFloat(row.content_top), left: CGFloat(row.content_left),
         bottom: CGFloat(row.content_bottom), right: CGFloat(row.content_right)),
@@ -1016,11 +1033,24 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
 }
+// A native dialog can open and close without a change to the header in the scene.
+@MainActor func refreshDialogToolbar(_ host: SessionView) {
+  guard let source = host.toolbarHostStorage as? MacToolbarHost, let win = host.window,
+    let snapshot = host.snapshot else { return }
+  installMacToolbar(host, snapshot, win, source, source, host.routeRoots.toolbarRoutes,
+    host.routeRoots.showBack, host.routeRoots.backRoute)
+"#,
+        optional(route_toolbars(selected), "  syncRouteToolbars(host, snapshot)\n"),
+        r#"
+}
 @MainActor private func installMacToolbar(_ host: SessionView, _ snapshot: Snapshot, _ win: NSWindow,
   _ source: MacToolbarHost, _ th: MacToolbarHost, _ activeRoutes: Set<UInt32>,
   _ showBack: Bool, _ backRoute: UInt32?) {
     let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
-    let actions = source.actions.values
+    var actions = source.actions.values
+    if macModalDialog(host) != nil {
+      for index in actions.indices { actions[index].item.enabled = false }
+    }
     let activeRoutes = source.routes(activeRoutes, in: snapshot)
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     func onPage(_ action: MacToolbarHost.Action) -> Bool {
@@ -1191,13 +1221,16 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         let accent = if tint { "appAccent" } else { "nil" };
         writeln!(swift, "@inline(__always) func macButtonAccent(_: Snapshot, _: UInt32) -> (light: UInt32, dark: UInt32)? {{ {accent} }}").unwrap();
     }
+    if !selected.archive_plan.images {
+        swift.push_str("typealias MacCaptionCell = NSButtonCell\n");
+    }
     swift_sources!(swift; button_face && selected.archive_plan.button_subtitles => [include_str!("../swift/ButtonSubtitle.swift")]
         else r#"struct MacButtonStack {
   var title: String { "" }
   @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
   @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
 }
-typealias MacTitleCell = NSButtonCell
+typealias MacTitleCell = MacCaptionCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }
 "#);
     swift_sources!(swift; button_face && selected.button_shape => [include_str!("../swift/ButtonShape.swift")]

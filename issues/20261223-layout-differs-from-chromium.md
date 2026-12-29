@@ -162,22 +162,15 @@ does not align blocks with `justify-self`, and where it differs from both the li
   follows the height of the row (CSS Flexbox 1 §4.5). In Chromium the row can be 0px wide around it: in a
   column that does not stretch, a row 87px high around `width: 20px; flex-basis: 0` at 3:1 is 20px wide
   here and in Firefox, and 0px there. In a row inside another row, all three can differ.
-- An automatic row stays as high as its content where a `max-height` cuts the grid. Chromium does this
-  too, but sizes the rows again, lower, where an image in an item has a percentage minimum height:
-  in a grid of at most 40px, a 30px text with `min-height: 0` above a box around such an image of 30px is
-  30px high here and in Firefox, and 10px there.
-  CSS Grid 2 §12.6 makes such rows lower in every grid, which neither browser does.
 - A percentage height without a basis gives a flex container or a grid with a ratio no minimum height
   from its content. This follows Chromium, as blocks do. CSS Sizing 4 §4.3 gives the minimum, and so
   does Firefox for blocks and grids.
-- In a block in a grid's row, a grid with `min-height: 100%` gives a box with a ratio in it its width
-  from the row's height. In a 320px grid of two `auto` columns, 40px by 60px beside such a block around
-  a square, the second column is 210px wide here and 140px in both browsers. CSS Grid 2 §12.1 step 3
-  sizes the columns again, once, if the rows change what an item contributes, and its note names an item
-  whose child has an `aspect-ratio`. Chromium does so with `height: 100%` in place of the minimum, and
-  gives the 210px then. Firefox gives no grid a width from its height.
 - Without a width, a grid takes the percentages of repeated tracks from its minimum width, as
   Chromium does. CSS Grid 2 §7.2.3.2 names no basis, and Firefox takes none.
+- A grid item keeps the width that it had before its row was sized, without its percentage `min-height`, also
+  where it has a height and a ratio. In Chromium one tree of 400,000 differs: a grid 80px high at 1:2 with
+  `min-height: 100%` and `repeat(auto-fit, minmax(30px, 1fr))` columns is 60px wide there, and 40px here and
+  in Firefox.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
 - An image keeps its natural size where no limit changes it (CSS 2.2 §§10.3.2, 10.6.2), also when that
   is a fraction of a pixel, as in some SVG files. Chromium takes the width back from the rounded height,
@@ -208,6 +201,33 @@ One case is wrong here, since Firefox agrees with Chromium: an image with `width
 percentage maximum, directly in a wrapping column that has a maximum height and is as wide as its content.
 The image of 40 by 20px at `max-width: 50%` is 20px wide in both browsers, and 7.5px here beside a box of
 15px.
+
+A second gap is a flex container in a flex container. A height that an item gets only after it was asked for its
+widths, from a row without a height or from the free space of a column, does not count for a percentage
+`min-height` of a grid in it (`HeightKnown::Late`). Exact follows this for the items of a grid, not for those of a
+flex container:
+
+```html
+<div style="display: flex; min-height: 100px">
+  <div style="display: flex">
+    <div><div style="display: grid; min-height: 100%"><img style="height: 100%"></div></div>
+```
+
+With an image of 40 by 20px the grid is 40px wide in both browsers and 200px here. Of 9,000 random pages made for
+such heights 9 differ through this. A cure was built and not kept:
+
+- The question for an item's layout must say that the height came late, in the general solver, and the fast path
+  must leave such an item to it. If any item with a percentage height and an image or a ratio counts, pages leave
+  the fast path, `chat-mac` of the benchmark trees among them. A count of the grids in question in `SubtreeHints`
+  prevents that: none of 204 pages leaves it.
+- With that count a resize costs 0.4 to 0.64% more on 5 of the 204 pages.
+- The fast path must decline items of rows too, not only of columns. A row of `min-height: 60px` around a flex
+  container of `width: 120px` stayed on it and came out too wide.
+- No test was found that fails if an edit does not tell the boxes above that such a grid came or went.
+
+Wrapping columns around a grid with a percentage `min-height` can have another width than in both browsers
+too: 5 of the same 9,000 pages. A column of `height: 60px` around a block and in it a grid, both with `min-height: 100%`, around a square,
+beside a box 50px high, gives the block 160px in both browsers and 190px here.
 
 Not settled, since all three differ and the specification leaves it open, one tree each unless it says
 otherwise:
