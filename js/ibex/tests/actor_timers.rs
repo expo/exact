@@ -21,6 +21,12 @@ export function watch() {
     return() { note("stop"); return {done: true}; }
   };
 }
+export function stalled() {
+  return {
+    next() { return new Promise(() => {}); },
+    return() { throw Error("retired pending read"); }
+  };
+}
 export function order() {
   setTimeout(note, 20, "c");
   setTimeout(note, 10, "a");
@@ -60,7 +66,8 @@ fn app() -> Carrier {
     let mut plan = PlanBuilder::new(0, 0);
     let text = plan.primitive(TypeKind::String);
     for name in [
-        "watch", "read", "order", "every", "again", "later", "broken", "spin", "many", "text",
+        "watch", "stalled", "read", "order", "every", "again", "later", "broken", "spin", "many",
+        "text",
     ] {
         plan.source(name, &[], text);
     }
@@ -222,6 +229,11 @@ fn an_actor_pulls_once_and_can_close_while_the_read_waits() {
     a.resume_read(&ticket, false);
     a.resume_read(&ticket, false);
     assert_eq!(call(&mut a, &app, "read"), "pull");
+    start(&mut a, &app, "stalled");
+    let (stalled, ActorRead::Open) = a.take_reads().pop().unwrap() else {
+        panic!()
+    };
+    a.resume_read(&stalled, false);
     assert_eq!(run(&mut a, 10.), 1);
     let (_, ActorRead::Value(bytes)) = a.take_reads().pop().unwrap() else {
         panic!()
@@ -234,4 +246,14 @@ fn an_actor_pulls_once_and_can_close_while_the_read_waits() {
     assert_eq!(run(&mut a, 20.), 1);
     assert!(a.take_reads().is_empty());
     assert!(a.take_replies().is_empty());
+
+    // Retiring the realm must close the other iterator even though next never settles.
+    a.retire();
+    let [(_, fault)] = a.take_diagnostics().try_into().unwrap();
+    assert!(
+        fault.to_string().contains("retired pending read"),
+        "{fault}"
+    );
+    let [(retired, _)] = a.take_replies().try_into().unwrap();
+    assert_eq!(retired, stalled);
 }
