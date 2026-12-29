@@ -512,12 +512,12 @@ pub(super) fn lower_ops(
                     let d = &plan.derives[id as usize];
                     let option = is_option(d.ty);
                     let mut read = crate::derive::call(plan, id, scope)?;
-                    // The root cannot change during a derive. Wait for the
-                    // first taken read so empty lists and short circuits
-                    // retain their refusal boundary.
+                    // A callback changes its arguments but keeps the enclosing
+                    // row. Read lazily so an empty list or skipped branch cannot
+                    // refuse. Development charges each read of a row's list steps.
                     if scope.pending_derives.is_some()
                         && !callbacks.is_empty()
-                        && d.owner.is_none()
+                        && (d.owner.is_none() || !plan.facts.development)
                         && !option
                     {
                         let name = format!("$d{id}");
@@ -720,9 +720,10 @@ pub(super) fn lower_ops(
                         item
                     })
                 }
-                Opcode::LoadIndex if scope.uses_route_frames(plan) => {
-                    Some(entry(format!("indices[{}]", id + scope.shift), true))
-                }
+                Opcode::LoadIndex if scope.uses_route_frames(plan) => Some(entry(
+                    format!("indices[{}]", scope.route_depth(i.args[0])),
+                    true,
+                )),
                 Opcode::LoadIndex => Some(entry(
                     frame.and_then(|f| f.1.clone()).ok_or_else(unlowered)?,
                     true,
@@ -750,7 +751,7 @@ pub(super) fn lower_ops(
                     let js = if (scope.flat || scope.shift > 0 || id > 0)
                         && scope.uses_route_frames(plan)
                     {
-                        format!("items[{}]", id + scope.shift)
+                        format!("items[{}]", scope.route_depth(i.args[0]))
                     } else {
                         name.clone().unwrap()
                     };
@@ -1270,7 +1271,11 @@ pub(super) fn lower_ops(
                 if scope.numeric_style.is_some() || scope.svg_length.is_some() {
                     next.style_input(plan, scope, i);
                 }
-                if ordered && i.op == Opcode::LoadDerive && crate::derive::read_may_refuse(plan, id)
+                // A direct return already evaluates the read once, in order.
+                if ordered
+                    && i.op == Opcode::LoadDerive
+                    && !matches!(ops, [_, ret] if ret.op == Opcode::Return)
+                    && crate::derive::read_may_refuse(plan, id)
                 {
                     materialize(format!("$v{}", i.pc), &mut next, &mut statements);
                 }

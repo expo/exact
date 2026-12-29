@@ -342,10 +342,13 @@ fn web(
 
 /// The program's entry. On another system it can only explain itself.
 pub fn main(runner: Runner) {
-    start(runner, |_, _, _| Ok(()));
+    start(runner, |_, _, _, _| Ok(()));
 }
 
-fn start(runner: Runner, link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>) {
+fn start(
+    runner: Runner,
+    link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
+) {
     #[cfg(windows)]
     window::main(runner, link);
     #[cfg(not(windows))]

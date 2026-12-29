@@ -533,6 +533,10 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "joined view function that references `indices` must emit it"
     );
     assert!(
+        !indexed_page.contains("[undefined,...items]"),
+        "a condition binds no item and can reuse the enclosing row"
+    );
+    assert!(
         indexed_page.contains(&button("Show items and indices")),
         "a label that mentions row variables does not read them"
     );

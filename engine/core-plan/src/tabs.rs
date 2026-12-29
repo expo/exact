@@ -492,7 +492,7 @@ impl Gate for Waiting<'_> {
             return Stand::Free;
         }
         if previous.made(path) || writes.contains_key(path) {
-            live.make(path.to_owned());
+            live.make(path);
             return Stand::Open;
         }
         self.sites.push(path.to_owned());
@@ -563,7 +563,7 @@ fn render(
                 gated::render(forest, p, scope, previous, &now, &mut gate, hook)?
             };
             if tabbed.root {
-                live.make(ROOT.to_owned());
+                live.make(ROOT);
             }
             (rows, live)
         };
@@ -573,7 +573,7 @@ fn render(
                 .siblings()
                 .is_some_and(|(parts, _)| !parts.is_empty() && (selects || !parts.is_partial()))
             {
-                live.make(ALL_MADE.to_owned());
+                live.make(ALL_MADE);
             }
             return Ok((rows, live));
         }

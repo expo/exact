@@ -107,11 +107,9 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
         return no.into();
     }
-    // A short-circuit branch keeps its left operand on the stack. Printing
-    // that operand twice doubles the script at each link in a chain.
-    // Keep the established spelling for a single test. Fold a conjunction
-    // when its operand already contains a branch.
-    if condition == no && (no.contains('?') || no.contains("||") || no.contains("&&")) {
+    // A short-circuit branch keeps its left operand on the stack.
+    // Read it once even when the first test decides the result.
+    if condition == no {
         return format!("({no}&&{yes})");
     }
     if negated == Some(no) {
@@ -296,15 +294,6 @@ pub(crate) fn event_arguments(
         }
         parameters.push(local);
         values.push(value);
-    }
-    if checks.is_empty() {
-        return parameters
-            .into_iter()
-            .zip(values)
-            .rev()
-            .fold(body, |body, (local, value)| {
-                format!("(({local})=>{{{body}}})({value});")
-            });
     }
     format!(
         "(({})=>{{{checks}{body}}})({});",
