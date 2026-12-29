@@ -722,10 +722,7 @@ pub(super) fn frame_health(
         .admit_frame_health_host(!shared_host)
         .map_err(Failure::check)?;
     Ok(if manifest.frame_health_core() {
-        concat!(
-            include_str!("../../../frame-health/UIUpdateCounts.swift"),
-            include_str!("../../../frame-health/FrameHealth.swift"),
-        )
+        include_str!("../../../frame-health/FrameHealth.swift")
     } else {
         ""
     })

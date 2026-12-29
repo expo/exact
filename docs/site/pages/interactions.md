@@ -1614,6 +1614,10 @@ component App:
 - On iOS, the button names the menu it closes with `popovertarget` and `popovertargetaction="hide"`. A long press opens the menu on a row. This declaration adds no swipe button or VoiceOver custom action.
 - On macOS, add `-exact-menu="edit"` to put Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
+On macOS, put `button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C"` in the list’s menu. Leave off `-exact-menu`. The standard **Edit > Copy** item and Command-C run `action copyCards(e: ListActionEvent)` with the selected keys in list order. Use `Meta+X` for Cut. Each command needs an enabled button and a selection in the focused list. A focused text field keeps its editing commands.
+
+The action writes the copy. For several cards, pass one [clipboard item](../../@main/modules/PACKAGES.md) per key to `writeItems`. Remove cut cards only after the write succeeds. On iPad, use an explicit Copy button. Neither host delivers typed items to a list on Paste.
+
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 
 ```contract
@@ -2350,9 +2354,17 @@ Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercan
 For a short tip, set `title` on the element. On a Mac, AppKit shows it. On an iPad, rest a mouse or trackpad pointer over the element for about two thirds of a second. Move to the next day to see its title. A press, a scroll or leaving the element hides the tip.
 
 ```contract
-row:
-  button "12" width=48 height=48 title="Tuesday, 12 May · 18 minutes" press=openDay
-  text "13" width=48 height=48 title="Wednesday, 13 May · No activity"
+component App:
+  state open = false
+  action openDay:
+    open = true
+  view:
+    column:
+      row:
+        button "12" width=48 height=48 title="Tuesday, 12 May · 18 minutes" press=openDay
+        text "13" width=48 height=48 title="Wednesday, 13 May · No activity"
+      if open:
+        text "18 minutes on Tuesday"
 ```
 
 Only the first day needs a `press` action. One tap opens it. On iPad the tip works on page elements with their own box, including plain text. It does not appear for a run inside a paragraph, on iPhone or on touch. For VoiceOver on iPad, use [`aria-description`](accessibility.md) on the control. Keep information everyone needs visible.

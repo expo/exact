@@ -184,6 +184,56 @@ fn seeded_reader_messages_require_the_live_source_and_fit_the_byte_limit() {
     assert_eq!(scene.row::<Text>(label).unwrap().1, boundary);
 }
 
+#[cfg(feature = "document-reader")]
+#[test]
+fn seeded_a_link_of_a_document_runs_its_action_and_spends_the_veto() {
+    let plan = contract::compile(
+        r#"component App:
+  state link = "none"
+  action follow(e: FrameNavigation):
+    preventDefault()
+    if e.destination != "https://example.invalid/skip":
+      link = `${e.destination} from ${e.url}`
+  view:
+    column:
+      text link
+      iframe "data:text/html,Mail" sandbox="" width=240 navigate=follow
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 12, host(VIEWPORT)).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let root = scene.item(scene.tables().roots[0]).unwrap();
+    let (label, page) = (root.children[0], root.children[1]);
+    let (target, site, source) = engine.webview_grant(page).unwrap();
+    for (source, name, changes) in [
+        ("data:text/html,Old", "old", false),
+        (&*source, "skip", false),
+        (&*source, "one", true),
+        (&*source, "two", true),
+    ] {
+        let link = format!("https://example.invalid/{name}");
+        engine
+            .webview_told(
+                (12, target, site, source),
+                exact_plan::EventKind::Navigate,
+                [false; 3],
+                ["about:blank", &link, "", "", ""],
+            )
+            .unwrap();
+        assert!(!engine.take_prevented(), "the veto of {name} is left");
+        if changes {
+            let shown = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+            let expected = format!("{link} from about:blank");
+            assert_eq!(scene.row::<Text>(label).unwrap().1, expected);
+        }
+    }
+}
+
 #[cfg(all(exact_native, exact_host_appkit, exact_document_commands))]
 #[test]
 fn commands_go_to_the_document_that_the_same_action_shows() {

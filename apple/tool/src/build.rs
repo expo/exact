@@ -850,13 +850,18 @@ fn build_at(
         }
         let archives = (session_archive, canvas_config);
         own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
-        let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
+        let frame_counts = exact_core_plan::host_facts::reads_frames(&plan);
+        let account_page = account
+            && origin
+                .as_ref()
+                .is_some_and(|o| o.archive.page || o.archive.frame_counts);
         let page = account_page
             || is_resident
             || session_archive.is_some_and(|archive| archive.page)
             || canvas_config.is_some_and(|canvas| canvas.page);
         own.emit_page(
             page,
+            frame_counts,
             worker_engine,
             account_page,
             &mut header,
@@ -893,6 +898,12 @@ fn build_at(
             sources.swift(true, "clip/ScrollPaint");
         }
         text_size_limit::emit(&hooks, companion, &mut header, &mut registry);
+        if frame_counts || manifest.frame_health_core() {
+            registry += concat!(
+                include_str!("../../frame-health/UIUpdateCounts.swift"),
+                include_str!("../../frame-health/UpdateLink.swift"),
+            );
+        }
         registry += frame_health;
         if hooks.surfaces && hooks.surface_colours {
             registry += surface::TRAITS;

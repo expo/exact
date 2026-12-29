@@ -14,6 +14,7 @@ pub enum Op {
         pan: f64,
         /// Repeat the clip without a gap until [`Op::End`].
         looped: bool,
+        ambient: bool,
     },
     Set {
         id: u64,
@@ -279,6 +280,7 @@ impl Voices {
             rate,
             pan: pan.unwrap_or(0.),
             looped,
+            ambient: text(7) == Some("ambient"),
         });
         if cut.is_finite() {
             ops.push(Op::End { id, at: cut });

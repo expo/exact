@@ -96,8 +96,9 @@ fn missing_method(host: &str, source: &str, text: &str) {
 }
 
 #[cfg(target_os = "macos")]
-const SWIFT: &str =
-    include_str!("../../../diag/fixtures/build.module-error/input/modules/reader/ios/Reader.swift");
+const SWIFT: &str = include_str!(
+    "../../../diag/fixtures/build.module-error/input/modules/reader/apple/Reader.swift"
+);
 
 #[cfg(target_os = "macos")]
 #[test]

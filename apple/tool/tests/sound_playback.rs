@@ -31,10 +31,25 @@ fn render(target: &str, flags: &[String]) {
         .unwrap();
     let errors = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{errors}");
-    let run = Command::new(bin).arg(tmp.path()).output().unwrap();
-    let output = [run.stdout, run.stderr].concat();
-    let output = String::from_utf8_lossy(&output);
-    assert!(run.status.success(), "{output}");
+    let run = |policy: &str| {
+        let run = Command::new(&bin)
+            .arg(tmp.path())
+            .arg(policy)
+            .output()
+            .unwrap();
+        let output = [run.stdout, run.stderr].concat();
+        let output = String::from_utf8_lossy(&output);
+        assert!(run.status.success(), "{policy}: {output}");
+    };
+    if target.contains("ios") {
+        std::fs::copy(
+            exact_apple_tool::root().join("host/macos/tests/mail/clip.mp4"),
+            tmp.path().join("clip.mp4"),
+        )
+        .unwrap();
+        run("exclusive");
+    }
+    run("mix");
 }
 
 #[test]

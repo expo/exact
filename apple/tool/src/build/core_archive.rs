@@ -153,6 +153,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
 fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
     let mut flags: Vec<&str> = Vec::new();
     let product = plan.product(linked);
+    let counter = plan.frame_counts && !plan.appkit_host;
     if product {
         flags.extend(REMAP);
     }
@@ -211,7 +212,8 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.screen_turn, "exact_screen_turn"),
         (plan.wall_clock, "exact_wall_clock"),
-        (plan.uikit.page, "exact_page"),
+        (plan.uikit.page || counter, "exact_page"),
+        (counter, "exact_frame_counts"),
         (plan.uikit.scene_capture, "exact_scene_capture"),
         (plan.uikit.activities, "exact_activities"),
     ]));
@@ -767,6 +769,7 @@ pub struct CoreArchivePlan {
     pub localized: bool,
     pub screen_turn: bool,
     pub wall_clock: bool,
+    pub frame_counts: bool,
     pub bundle_version: bool,
     pub share_results: bool,
     /// A `share` with an HTML version of its text.
@@ -1016,6 +1019,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.update_refusals, "exact_update_refusals"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
+        (mac && plan.frame_counts, "exact_zero_frames"),
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),
         (plan.popover_side, "exact_popover_side"),
