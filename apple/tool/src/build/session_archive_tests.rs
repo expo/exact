@@ -60,9 +60,10 @@ fn only_a_list_with_a_rotor_links_the_reader() {
 
 #[test]
 fn only_a_designated_button_links_the_system_action_responder() {
-    for (attr, selected) in [
-        ("", false),
-        (r#"-exact-accessibility-action="escape""#, true),
+    for (attr, selected, turns) in [
+        ("", false, false),
+        (r#"-exact-accessibility-action="escape""#, true, false),
+        (r#"-exact-accessibility-action="page-next""#, true, true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state n = 0\n  action stop:\n    n = 1\n  view:\n    button \"Stop\" press=stop {attr}\n"
@@ -77,6 +78,8 @@ fn only_a_designated_button_links_the_system_action_responder() {
             selected
         );
         assert_eq!(archive.accessibility_actions, selected);
+        assert_eq!(source.contains("override func accessibilityScroll("), turns);
+        assert_eq!(source.contains(".causesPageTurn"), turns);
         assert!(!hooks.shortcuts);
     }
 }
