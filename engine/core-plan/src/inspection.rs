@@ -34,6 +34,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Resolve the presenter here so the theme callback need not carry it as data.
     let target = target(links);
     let host = target.presenter();
+    events::check_emissions(p, host)?;
     let preview = links.preview(host);
     let file_targets = matches!(host, AppKit | UIKit)
         && cfg!(any(

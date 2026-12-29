@@ -317,3 +317,44 @@ source loadItem() -> Item:
     assert_eq!(engine.resize(host(390.).viewport), Verdict::Accepted);
     assert_eq!(engine.departing_visits(), &[visit]);
 }
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn reminder_show_does_not_start_a_user_move() {
+    // Picking another note by hand asks before leaving a draft. A timer or show
+    // follows the app's navigation without starting that user interaction.
+    let source = NOTES.replace(
+        "component App:",
+        r#"component App:
+  action arrived:
+    nav = open(nav, path("note", 2))"#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    let index = plan
+        .actions
+        .iter()
+        .position(|a| plan.str(a.name) == "arrived")
+        .unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    let package = "@exact/notifications";
+    let action = exact_plan::ActionsId(index as u32);
+    let interface = (package, package);
+    builder.module_event(interface, "notificationshow", action, "emit", 16, 0);
+    builder.module_event(interface, "notificationclick", action, "activation", 128, 0);
+    let plan = builder.finish().unwrap();
+    for (event, activated, expected) in [
+        ("notificationclick", true, "/notes/1"),
+        ("notificationshow", false, "/notes/2"),
+    ] {
+        let mut engine = CoreEngine::new(&plan, 1, host(900.)).unwrap();
+        engine.open("/notes/1").unwrap();
+        take_and_ack(&mut engine);
+        edit(&mut engine, "Draft");
+        assert_eq!(
+            engine.module_delivery(package, event, activated, |_, _| None),
+            Verdict::Accepted
+        );
+        assert_eq!(engine.departing_visits().len(), usize::from(activated));
+        assert_eq!(engine.url(), expected);
+    }
+}

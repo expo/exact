@@ -133,7 +133,15 @@ func lasting(_ checks: Checks) async {
     "a reminder at a set time shows at \(String(describing: center.next("exact.app.fast")))")
   let posted = center.lock.withLock { center.pending["exact.app.fast"]! }
   let presenter = center.delegate as! ExactNotificationsCenterRouter
-  let send = presenter.show(posted)
+  checks.that(
+    presenter.show(posted, remote: true, options: .banner) == nil,
+    "a push raised a local show")
+  for options: UNNotificationPresentationOptions in [[], .sound] {
+    checks.that(
+      presenter.show(posted, remote: false, options: options) == nil,
+      "a silent presentation raised a show")
+  }
+  let send = presenter.show(posted, remote: false, options: .list)
   send?()
   checks.that(
     shows == [["id": "fast", "title": "t", "body": "", "action": "", "reply": "", "data": "{}"]],

@@ -808,3 +808,46 @@ fn mac_clicks_reopen_the_window_and_preserve_routes() {
         ],
     );
 }
+
+#[test]
+#[ignore = "compiles the Mac reminder listener with swiftc"]
+fn retiring_window_drops_shows_before_teardown() {
+    let listener =
+        include_str!("../swift/NotificationShows.swift").replace("import ExactNotifications", "");
+    let probe = r#"
+import Foundation
+@MainActor final class SessionView {
+  var session: SessionView? { self }
+  var retired = false
+  let window: Int? = 1
+  var turns = 0
+  func take() {}
+}
+@MainActor func exactHearReminders(_ module: AnyObject, receive: @escaping @MainActor (Data) -> Void) {
+  receive(Data([1]))
+}
+@MainActor func exact_app_module_emit(_ view: SessionView, _: String, _: String,
+  _: UnsafePointer<UInt8>?, _: Int) -> Bool {
+  view.turns += 1
+  return true
+}
+@main struct Probe {
+  @MainActor static func main() {
+    let view = SessionView()
+    let module = ExactModule()
+    hearReminders(view, module)
+    view.retired = true
+    hearReminders(view, module)
+    precondition(view.turns == 1, "retired window received a show")
+    print("ok")
+  }
+}
+"#;
+    run_slice_probe(
+        "local",
+        &format!("import ExactAppModules\n{listener}"),
+        probe,
+        "retired-show",
+    )
+    .unwrap();
+}

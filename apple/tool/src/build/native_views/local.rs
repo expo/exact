@@ -656,7 +656,7 @@ impl Packages {
         }
         if !self.can_register() || self.launches() {
             let uses =
-                "slot, app.launch, app.spotlight, notifications that open a page, background tasks, launch files, temporary files or the playback level";
+                "slot, app.launch, app.spotlight, notificationshow, notifications that open a page, background tasks, launch files, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -758,7 +758,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, reminder paths, playback levels or app.spotlight");
+            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -1256,6 +1256,10 @@ impl Packages {
     fn add_host_sources(&self, sdk: &str, sources: &mut Vec<PathBuf>) {
         let host = root().join("apple/native-views");
         sources.push(host.join("NativeProviders.swift"));
+        if self.notification_shows {
+            sources
+                .push(root().join("modules/packages/notifications/swift/NotificationShows.swift"));
+        }
         if self.spotlight.is_some() {
             let folder = root().join("apple/spotlight");
             sources.push(folder.join("Spotlight.swift"));
@@ -1299,10 +1303,6 @@ impl Packages {
             let path = ctx.out.join("ProtocolRoutes.swift");
             fs::write(&path, swift).map_err(|e| e.to_string())?;
             sources.push(path);
-        }
-        if self.notification_shows {
-            sources
-                .push(root().join("modules/packages/notifications/swift/NotificationShows.swift"));
         }
         if self.notification_clicks && ctx.sdk_name == "macosx" {
             sources

@@ -512,6 +512,22 @@ pub const SEEDS: &[Seed] = &[
         edits: &[("    if destroyed {\n", "    if destroyed, packageId.isEmpty {\n")],
         message: "a destroyed camera session captured",
     },
+    Seed {
+        tag: "notifications-push-show",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ReminderShows.swift",
+        edits: &[("guard !remote, ", "guard ")],
+        message: "a push raised a local show",
+    },
+    Seed {
+        tag: "notifications-no-banner",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ReminderShows.swift",
+        edits: &[("!options.intersection([.banner, .list]).isEmpty,", "")],
+        message: "a silent presentation raised a show",
+    },
     // Teardown returns before a post that passed its check is swept.
     Seed {
         tag: "notifications-destroy-fence",

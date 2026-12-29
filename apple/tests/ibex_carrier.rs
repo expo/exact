@@ -1422,6 +1422,17 @@ fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
     };
     let mut session = worker_session(&plan.encode());
     let package = std::ffi::CString::new(plan.str(plan.module_events[0].package)).unwrap();
+    use exact_engine_api::Engine;
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(
+        session.acknowledge_revision(exact_engine_api::Acknowledgement {
+            session: revision.header.session,
+            revision: revision.header.revision,
+            generation: revision.header.generation,
+        })
+    );
     let body =
         br#"{"id":"gate","title":"Visitor","body":"Here","action":"","reply":"","data":"{}"}"#;
     let send = |session: &mut _, activation| unsafe {
@@ -1453,4 +1464,11 @@ fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
         .set_window_visibility(true, false)
         .unwrap();
     assert!(send(&mut session, false));
+    scene.apply(&session.take().unwrap()).unwrap();
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gateVisitorHere{}"));
 }
