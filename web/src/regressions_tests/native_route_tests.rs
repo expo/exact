@@ -83,3 +83,101 @@ component App:
     assert_eq!(work.native_route_actions.get(), 3);
     assert_eq!(work.native_route_timer_checks.get(), 2);
 }
+
+/// A page of a declared split shows the lists below it, so its proof covers them too.
+#[test]
+fn a_static_detail_counts_the_lists_beside_it() {
+    let source = r#"routes nav:
+  home "/" SPLIT render=build:
+    detail "/detail" render=build
+    sheet "/sheet" modal render=build
+  notfound render=build
+component App:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" position="relative" height=400:
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit="PANE" position="absolute" inset=0:
+            button `Count ${count}` press=more
+        if visit.name == "detail" || visit.name == "sheet":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
+            text visit.name
+        if visit.name == "notfound":
+          text "Missing"
+"#;
+    let button = "button `Count ${count}` press=more";
+    let proof = |split: &str, pane: &str, list: &str, url: &str| {
+        let source = source
+            .replace("SPLIT", split)
+            .replace("\"PANE\"", pane)
+            .replace(button, list);
+        let app = Path::new(".");
+        let (raw, map) =
+            contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
+        prove(&Plan::new(&raw), &map, app, url, None)
+    };
+    let fixed = "split width=240 minWidth=600";
+    let resized = "split width=240 minWidth=600 minPane=200 maxPane=500";
+    let text = "text \"Home\"";
+    let width = Proof::Refused(Reason::Unproved {
+        why: "split column width",
+    });
+    assert_eq!(proof(fixed, "\"none\"", text, "/detail"), Proof::Static);
+    let listed = proof(fixed, "\"none\"", button, "/detail");
+    assert!(
+        matches!(listed, Proof::Refused(Reason::Handler { .. })),
+        "{listed:?}"
+    );
+    assert_eq!(proof(resized, "\"none\"", text, "/detail"), width);
+    assert_eq!(proof(fixed, "\"300\"", text, "/detail"), width);
+    // A stack without a declared split shows a computed list only once its script runs.
+    for (pane, expected) in [("280", &width), ("none", &Proof::Static)] {
+        let computed = format!("(count == 0 ? \"{pane}\" : \"0\")");
+        assert_eq!(proof("", &computed, text, "/detail"), *expected);
+    }
+    // No one can use a list that hides its column or lies under a sheet.
+    assert_eq!(
+        proof(resized, "\"collapsed\"", button, "/detail"),
+        Proof::Static
+    );
+    assert_eq!(proof(resized, "\"none\"", button, "/sheet"), Proof::Static);
+}
+
+/// A divider needs the script even where no page has an action.
+#[test]
+fn a_divider_activates_an_app_of_static_pages() {
+    let source = r#"routes nav:
+  home "/" split Home width=240 minWidth=600 minPane=200 maxPane=500 render=build:
+    detail "/detail" Detail render=build
+  notfound Missing render=build
+component App:
+  view:
+    main position="relative" height=400:
+      outlet
+component Home:
+  view:
+    column position="absolute" inset=0:
+      link "Detail" href="/detail"
+component Detail:
+  view:
+    column position="absolute" inset=0:
+      text "Detail"
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
+    let divided = |source: &str| {
+        let (_temp, mut request) = super::fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["detail/index.html"]).unwrap();
+        html.contains("function routeSplitSyncRail(")
+    };
+    assert!(divided(source));
+    assert!(!divided(&source.replace(" minPane=200 maxPane=500", "")));
+}
