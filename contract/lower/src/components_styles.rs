@@ -163,7 +163,10 @@ impl<'a> Lowerer<'a> {
             let depth = frames.len();
             let mut inner = popover;
             match node {
-                Node::Element { attrs, .. } => inner = is_popover(attrs),
+                Node::Element { tag, attrs, .. } => {
+                    inner = is_popover(attrs);
+                    self.size_context(tag, attrs, frames);
+                }
                 Node::WithStyle { attrs, .. } => frames.push(attrs.clone()),
                 Node::Use {
                     name, args, span, ..
@@ -298,6 +301,7 @@ impl<'a> Lowerer<'a> {
             let depth = frames.len();
             match node {
                 Node::Children { .. } => places.push(flatten(frames)),
+                Node::Element { tag, attrs, .. } => self.size_context(tag, attrs, frames),
                 Node::WithStyle { attrs, .. } => frames.push(attrs.clone()),
                 Node::Use {
                     name,

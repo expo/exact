@@ -342,3 +342,62 @@ fn a_rolling_number_uses_the_numerals_capability() {
     let still = contract::compile("component A\n  view\n    text \"1,234\"\n").unwrap();
     assert!(!crate::exact_runner::uses(&still).has(Capability::Numerals));
 }
+
+#[test]
+fn native_control_sizes_follow_the_nearest_container() {
+    let r = boot(
+        r#"style Compact
+  -exact-control-size="mini"
+
+component App:
+  view:
+    column:
+      row class=Compact:
+        Edit()
+        button "Done" testId="done" -exact-control-size="regular"
+      button "Outside" testId="outside"
+      button "Mini" testId="mini" -exact-control-size="mini"
+
+component Edit:
+  view:
+    button "Edit" testId="edit"
+"#,
+    );
+    let size = |id| style_of(&r, id).control_size;
+    assert_eq!(size("edit"), size("mini"));
+    assert_ne!(size("edit"), size("done"));
+    assert_eq!(size("done"), size("outside"));
+}
+
+#[test]
+fn control_size_ranges_clamp_only_the_inherited_choice() {
+    let source = r#"component App:
+  state compact = true
+  view:
+    column -exact-control-size=(compact ? "mini" : "large"):
+      Actions()
+      input testId="field" aria-label="Title"
+      select testId="menu" aria-label="Status" -exact-control-size="small regular":
+        option "Open"
+      row -exact-control-size="extra-large":
+        button "Clamp" testId="clamp" -exact-control-size="small regular"
+      button "Small" testId="small" -exact-control-size="small"
+      button "Regular" testId="regular" -exact-control-size="regular"
+
+component Actions:
+  view:
+    row -exact-control-size="small regular":
+      button "Edit" testId="edit"
+      button "Done" testId="done" -exact-control-size="large"
+"#;
+    let r = boot(source);
+    let size = |id| style_of(&r, id).control_size;
+    assert_eq!(size("edit"), size("small"));
+    assert_eq!(size("menu"), size("small"));
+    assert_eq!(size("clamp"), size("regular"));
+    assert_eq!(size("field"), exact_kernel_style::ControlSize::Mini);
+    assert_eq!(size("done"), exact_kernel_style::ControlSize::Large);
+    let invalid = source.replace("small regular", "regular small");
+    let error = contract::compile(&invalid).unwrap_err();
+    assert!(error.to_string().contains("-exact-control-size"), "{error}");
+}
