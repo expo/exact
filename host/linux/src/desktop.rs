@@ -1275,8 +1275,11 @@ async fn session(
                 screen.fill(full);
                 continue;
             }
-            (keyboard.is_some() || frame.watch_keys == Some(true))
-                .then(|| (keydown::Mount::read(frame), &screen.escape))
+            let listen = keyboard.is_some() || frame.watch_keys == Some(true);
+            // A drawing observes the field directly in projected.watch.
+            #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+            let listen = listen && options.canvas_exit.is_none();
+            listen.then(|| (keydown::Mount::read(frame), &screen.escape))
         } else {
             None
         };
@@ -1319,6 +1322,7 @@ async fn session(
             keys.apply(&state, &mut keyboard, escape);
         }
     };
+    drop(keyboard);
     // The app no longer answers its icon or a later launch.
     #[cfg(feature = "tray")]
     drop(state.tray.take());

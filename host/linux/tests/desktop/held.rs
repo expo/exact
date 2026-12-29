@@ -264,7 +264,8 @@ fn a_key_can_focus_the_first_control_with_a_focus_style() {
 
 #[test]
 fn a_key_belongs_to_the_mounted_visit_and_generation() {
-    let host = motion::boot(include_str!("keys.contract"));
+    let source = include_str!("keys.contract");
+    let host = motion::boot(source);
     let field = target(&host, "draft");
     let press = |target: Target, name: &str| {
         let (reply, answer) = futures_channel::oneshot::channel();
@@ -316,6 +317,33 @@ fn a_key_belongs_to_the_mounted_visit_and_generation() {
         .controls
         .iter()
         .any(|c| c.title == "Keys jP"));
+
+    let hidden =
+        motion::boot(&source.replace("column tabindex", r#"column display="none" tabindex"#));
+    let field = target(&hidden, "draft");
+    assert!(!hidden.displayed(field.node));
+    assert!(!hidden.snapshot().display_none(field.node));
+    let (letter, mut answer) = press(field, "j");
+    replies(hidden, [Action::Presented(1), letter, Action::End]);
+    assert!(answer.try_recv().is_err(), "an ancestor hides this field");
+}
+
+#[cfg(feature = "context-menus")]
+async fn key_answer(
+    rx: &mpsc::Receiver<Action>,
+    visit: u64,
+    name: &str,
+) -> futures_channel::oneshot::Sender<bool> {
+    for _ in 0..250 {
+        for action in rx.try_iter() {
+            if let Action::Key(at, _, key, answer) = action {
+                assert_eq!((at, key.name.as_str()), (visit, name));
+                return answer;
+            }
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    panic!("the listener missed {name}");
 }
 
 #[cfg(feature = "context-menus")]
@@ -331,13 +359,15 @@ fn a_replacement_retires_delayed_defaults_and_the_key_listener() {
     let plain = source
         .replace(" keydown=key", "")
         .replace(" keydown=field", "");
-    let counter = Rc::new(Cell::new(0));
-    let observed = counter.clone();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let observed = events.clone();
     let capture = gtk4::EventControllerLegacy::new();
     capture.set_propagation_phase(gtk4::PropagationPhase::Capture);
     capture.connect_event(move |_, event| {
-        if event.event_type() == gdk::EventType::KeyPress {
-            observed.set(observed.get() + 1);
+        if let Some(key) = event.downcast_ref::<gdk::KeyEvent>() {
+            observed
+                .borrow_mut()
+                .push((key.keyval(), event.event_type()));
         }
         glib::Propagation::Proceed
     });
@@ -367,25 +397,21 @@ fn a_replacement_retires_delayed_defaults_and_the_key_listener() {
         hand.key("x").await;
         assert!(rx.try_iter().all(|a| !matches!(a, Action::Key(..))));
         mount(source, 2);
-        hand.click("1", "seed").await;
-        hand.focused("seed").await;
-        hand.key("x").await;
-        let answer = || async {
-            for _ in 0..250 {
-                for action in rx.try_iter() {
-                    if let Action::Key(visit, _, _, answer) = action {
-                        assert_eq!(visit, 2);
-                        return answer;
-                    }
-                }
-                glib::timeout_future(Duration::from_millis(20)).await;
-            }
-            panic!("the new listener missed the press");
-        };
-        answer().await.send(false).unwrap();
+        hand.click("1", "Before").await;
+        hand.focused("Before").await;
+        events.borrow_mut().clear();
+        hand.key("Tab").await;
+        key_answer(&rx, 2, "Tab").await.send(false).unwrap();
+        hand.focused("Mailbox").await;
+        hand.key("j").await;
+        key_answer(&rx, 2, "j").await.send(true).unwrap();
         hand.key("y").await;
-        let reply = answer().await;
-        assert_eq!(counter.get(), 2, "each permitted press reaches GTK once");
+        let reply = key_answer(&rx, 2, "y").await;
+        use gdk::{EventType::*, Key};
+        assert_eq!(
+            *events.borrow(),
+            [(Key::Tab, KeyPress), (Key::Tab, KeyRelease)]
+        );
         mount(&plain, 3);
         hand.click("1", "seed").await;
         hand.focused("seed").await;
@@ -419,4 +445,82 @@ fn secure_editors_keep_their_keys() {
             .unwrap();
         assert!(keydown::secure(&editor), "{tag} {editor:?}");
     }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn closing_retires_the_key_watch_before_the_window_is_destroyed() {
+    let mut state = semantics::button_window(mpsc::channel().0);
+    let mut watch = None;
+    let page = motion::boot(include_str!("keys.contract"));
+    let frame = replies(page, [Action::End]).remove(0);
+    let keys = keydown::Mount::read(&frame);
+    state.present(frame).unwrap();
+    let controllers = state.window.observe_controllers();
+    let before = controllers.n_items();
+    keys.apply(&state, &mut watch, &Rc::default());
+    assert_eq!(controllers.n_items(), before + 1);
+    drop(watch);
+    assert_eq!(controllers.n_items(), before);
+    state.window.destroy();
+}
+
+#[cfg(all(feature = "context-menus", feature = "reader"))]
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn tab_reaches_the_app_before_an_early_or_late_reader() {
+    use layers::tests::Hand;
+    glib::MainContext::default().block_on(async {
+        for early in [true, false] {
+            let (tx, rx) = mpsc::channel();
+            let mut state = semantics::button_window(tx.clone());
+            state.name = "Reader".into();
+            state.window.set_default_size(400, 300);
+            let host = motion::boot(
+                r#"component App:
+  state last = ""
+  action hear(k: string):
+    last = k
+  view:
+    button "Before" keydown=hear width=120 height=32
+"#,
+            );
+            let frame = replies(host, [Action::End]).remove(0);
+            let keys = keydown::Mount::read(&frame);
+            state.present(frame).unwrap();
+            state.window.present();
+            let hand = Hand::opened("Before").await;
+            let reader = reader::Mount::new(tx, Rc::default())
+                .widget()
+                .downcast::<gtk4::Overlay>()
+                .unwrap();
+            reader.set_child(Some(&Label::new(Some("Document"))));
+            reader.set_focusable(true);
+            reader.set_size_request(100, 40);
+            let button = layers::tests::labelled(hand.0.upcast_ref(), "Before")
+                .unwrap()
+                .parent()
+                .unwrap();
+            let fixed = button.parent().and_downcast::<Fixed>().unwrap();
+            let add = || fixed.put(&reader, 0., 200.);
+            if early {
+                add();
+            }
+            let mut watch = None;
+            keys.apply(&state, &mut watch, &Rc::default());
+            if !early {
+                add();
+            }
+            assert!(button.grab_focus());
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            key_answer(&rx, 1, "Tab").await.send(true).unwrap();
+            hand.key("Tab").await;
+            let next = key_answer(&rx, 1, "Tab").await;
+            hand.focused("Before").await;
+            next.send(false).unwrap();
+            hand.focused("Document").await;
+            hand.0.destroy();
+        }
+    });
 }

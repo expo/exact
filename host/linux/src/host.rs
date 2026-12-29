@@ -39,6 +39,7 @@ mod dialogs;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod focus;
+pub(crate) use focus::displayed;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;

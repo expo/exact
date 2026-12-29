@@ -124,6 +124,15 @@ pub(super) fn check_services(
         }
     }
     if let Drawers::Linked(providers) = drawers {
+        // A drawing observes only a focused editor's own keys.
+        if !providers.is_empty()
+            && p.nodes.iter().any(|node| {
+                node.node_type != NodeType::TextInput as u8
+                    && exact_core_plan::handles(p, &node, exact_plan::EventKind::Key)
+            })
+        {
+            return Err(presenter::KEYDOWN_REFUSAL.into());
+        }
         let mut arities = BTreeMap::new();
         for (name, arity) in providers {
             if arities.insert(name.as_str(), *arity).is_some() {

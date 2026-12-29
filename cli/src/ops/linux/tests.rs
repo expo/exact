@@ -191,7 +191,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
 }
 
 #[test]
-fn a_key_listener_requires_presenter_verification() {
+fn a_key_listener_or_tab_stop_requires_presenter_verification() {
     let source = r#"component App:
   state last = ""
   action key(k: string):
@@ -200,8 +200,13 @@ fn a_key_listener_requires_presenter_verification() {
     column keydown=key:
       text last
 "#;
-    let plan = contract::compile(source).unwrap();
-    assert!(super::plan_needs_verification(&plan));
+    let verified = |attribute| {
+        let plan = contract::compile(&source.replace("keydown=key", attribute)).unwrap();
+        super::plan_needs_verification(&plan)
+    };
+    assert!(!verified(""));
+    assert!(verified("keydown=key"));
+    assert!(verified("tabindex=0"));
 }
 
 /// An installed presenter can be older than the CLI, with the same protocol.

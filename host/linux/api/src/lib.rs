@@ -590,6 +590,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        if keydown(p) {
+            return Err(presenter::KEYDOWN_REFUSAL.into());
+        }
         let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()

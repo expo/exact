@@ -730,7 +730,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
-                    watch_keys: shown.is_none().then(|| host.watch_keys()),
+                    watch_keys: shown.is_none().then(|| api::keydown(plan)),
                     observed: observed || surface.engine.reads_points(),
                     #[cfg(feature = "commands")]
                     epoch,
@@ -1126,7 +1126,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                                 visit: *visit,
                                 node,
                                 generation,
-                            }) && !surface.view.snapshot.display_none(node)
+                            }) && crate::host::displayed(surface.view.snapshot, node)
                                 && surface
                                     .view
                                     .snapshot

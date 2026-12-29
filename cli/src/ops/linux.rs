@@ -473,8 +473,10 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
 
 /// Whether the plan uses what an installed presenter of the same protocol may not know.
 fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{vocab::PropId, BindingKey};
     api::field_groups(plan)
         || api::keydown(plan)
+        || plan.bindings.iter().any(|b| b.is_prop(PropId::TabIndex))
         || plan.reads_focus_pairs()
         || plan.reads_event_facts()
         || api::names_client(plan)

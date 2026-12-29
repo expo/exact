@@ -13,8 +13,21 @@ pub(super) struct Stroke {
 
 pub(super) struct Watch {
     keys: gtk4::EventControllerLegacy,
-    signals: [glib::SignalHandlerId; 2],
+    signals: Option<[glib::SignalHandlerId; 2]>,
+    task: glib::JoinHandle<()>,
     scope: Rc<Cell<Scope>>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.task.abort();
+        if let (Some(window), Some(signals)) = (self.keys.widget(), self.signals.take()) {
+            window.remove_controller(&self.keys);
+            for signal in signals {
+                window.disconnect(signal);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -53,12 +66,7 @@ impl Mount {
             return;
         }
         if self.listen == Some(false) {
-            if let Some(old) = watch.take() {
-                state.window.remove_controller(&old.keys);
-                for signal in old.signals {
-                    state.window.disconnect(signal);
-                }
-            }
+            *watch = None;
         } else if self.listen == Some(true) && watch.is_none() {
             *watch = Some(attach(state, escape.clone(), self.scope));
         }
@@ -73,7 +81,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     let editors = state.editors.clone();
     let input = state.input.clone();
     let scope = Rc::new(Cell::new(initial));
-    let current = Rc::downgrade(&scope);
+    let current = scope.clone();
     let owner = window.downgrade();
     let focus = Rc::new(Cell::new(0_u64));
     let serial = focus.clone();
@@ -83,7 +91,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
         let window = owner
             .upgrade()
             .filter(|w| w.is_active() && w.is_sensitive())?;
-        let scope = current.upgrade()?.get();
+        let scope = current.get();
         if scope.menu {
             return None;
         }
@@ -108,6 +116,8 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     });
     let weak = window.downgrade();
     let front = scope.clone();
+    #[cfg(feature = "transfers")]
+    let transfers = state.transfers.clone();
     keys.connect_event(move |_, event| {
         let Some(key) = event
             .downcast_ref::<gdk::KeyEvent>()
@@ -115,15 +125,18 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
         else {
             return Proceed;
         };
-        let press = event.event_type() == gdk::EventType::KeyPress;
-        if !press && !down.borrow_mut().remove(&key.keycode()) {
-            return Proceed;
-        }
-        let Some(t) = focused() else { return Proceed };
-        let stroke = if press {
+        let code = key.keycode();
+        let press = if event.event_type() == gdk::EventType::KeyPress {
+            let Some(owner) = focused() else {
+                return Proceed;
+            };
             let Some(window) = weak.upgrade() else {
                 return Proceed;
             };
+            #[cfg(feature = "transfers")]
+            if key.keyval() == gdk::Key::Escape && transfers.dragging() {
+                return Proceed;
+            }
             let field = gtk4::prelude::GtkWindowExt::focus(&window);
             if key.keyval() == gdk::Key::Escape && (front.get().hint || escape.owns(&window))
                 || editors.composing(&window)
@@ -134,28 +147,38 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
             let Some(name) = name(key.keyval()) else {
                 return Proceed;
             };
-            Some(Stroke {
-                name,
-                held: native::aim::held(event),
-                repeat: !down.borrow_mut().insert(key.keycode()),
-                locks: native::aim::locks(event),
-            })
-        } else {
+            Some((
+                owner,
+                Stroke {
+                    name,
+                    held: native::aim::held(event),
+                    repeat: !down.borrow_mut().insert(code),
+                    locks: native::aim::locks(event),
+                },
+            ))
+        } else if down.borrow_mut().remove(&code) {
             None
+        } else {
+            return Proceed;
         };
-        let _ = send.unbounded_send((t, event.clone(), stroke));
+        let _ = send.unbounded_send((code, event.clone(), press));
         Stop
     });
     // Intercept before the window's other controllers so they see a permitted key once.
     window.add_controller(keys.clone());
     // A release must not overtake its press. Run GTK's default before offering the
     // next press to the worker so a field's edit reaches the app first.
-    glib::spawn_future_local(async move {
-        while let Some((owner, event, stroke)) = events.next().await {
-            if target() != Some(owner) {
-                continue;
-            }
-            if let Some(stroke) = stroke {
+    let task = glib::spawn_future_local(async move {
+        // Tab and activation can move focus. Only a press GTK saw needs its release.
+        let mut replayed = HashSet::new();
+        while let Some((code, event, press)) = events.next().await {
+            if let Some((owner, stroke)) = press {
+                if !stroke.repeat {
+                    replayed.remove(&code);
+                }
+                if target() != Some(owner) {
+                    continue;
+                }
                 let (answer, prevented) = oneshot::channel();
                 if input
                     .send(Action::Key(owner.0, owner.1, stroke, answer))
@@ -166,8 +189,13 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
                 if prevented.await != Ok(false) || target() != Some(owner) {
                     continue;
                 }
+            } else if !replayed.remove(&code) {
+                continue;
             }
             if let Some(surface) = event.surface() {
+                if event.event_type() == gdk::EventType::KeyPress {
+                    replayed.insert(code);
+                }
                 replay.set(true);
                 // GdkSurface::event takes a G_TYPE_POINTER borrowed for the signal.
                 let pointer = event.as_ptr().cast::<std::ffi::c_void>();
@@ -178,7 +206,8 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     });
     Watch {
         keys,
-        signals: [moved, active],
+        signals: Some([moved, active]),
+        task,
         scope,
     }
 }
@@ -197,22 +226,32 @@ pub(super) fn secure(widget: &Widget) -> bool {
 
 fn name(key: gdk::Key) -> Option<String> {
     use gdk::Key as K;
-    match key {
-        K::Escape => Some("Escape".into()),
-        K::Insert | K::KP_Insert => Some("Insert".into()),
-        K::Menu => Some("ContextMenu".into()),
-        _ if (K::F1..=K::F35).contains(&key) => key.name().map(|s| s.to_string()),
-        _ => editing_name(key),
-    }
+    let name = match key {
+        K::Shift_L | K::Shift_R => "Shift",
+        K::Control_L | K::Control_R => "Control",
+        K::Alt_L | K::Alt_R => "Alt",
+        K::Hyper_L | K::Hyper_R => "Hyper",
+        K::Meta_L | K::Meta_R | K::Super_L | K::Super_R => "Meta",
+        K::ISO_Level3_Shift => "AltGraph",
+        K::Caps_Lock => "CapsLock",
+        K::Num_Lock => "NumLock",
+        K::Scroll_Lock => "ScrollLock",
+        K::Escape => "Escape",
+        K::Insert | K::KP_Insert => "Insert",
+        K::Menu => "ContextMenu",
+        _ if (K::F1..=K::F35).contains(&key) => return key.name().map(|s| s.to_string()),
+        _ => return editing_name(key),
+    };
+    Some(name.into())
 }
 
 pub(super) fn editing_name(key: gdk::Key) -> Option<String> {
     use gdk::Key as K;
     let name = match key {
-        K::Return | K::KP_Enter => "Enter",
+        K::Return | K::ISO_Enter | K::KP_Enter => "Enter",
         K::BackSpace => "Backspace",
         K::Delete | K::KP_Delete => "Delete",
-        K::Tab | K::ISO_Left_Tab => "Tab",
+        K::Tab | K::ISO_Left_Tab | K::KP_Tab => "Tab",
         K::Up | K::KP_Up => "ArrowUp",
         K::Down | K::KP_Down => "ArrowDown",
         K::Left | K::KP_Left => "ArrowLeft",
@@ -311,12 +350,50 @@ mod tests {
             hand.shows("Log jdialogkdialogEscape").await;
             hand.focused("Open").await;
             hand.key("ctrl+s").await;
-            hand.shows("Log jdialogkdialogEscapes!").await;
+            hand.shows("Log jdialogkdialogEscapeControls!").await;
             hand.click("1", "More").await;
             hand.focused("Inside").await;
             hand.key("Return").await;
-            hand.shows("Log jdialogkdialogEscapes!!").await;
+            hand.shows("Log jdialogkdialogEscapeControls!!").await;
             hand.focused("More").await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn enter_releases_in_the_dialog_it_opens() {
+        let name = "keydown::tests::enter_releases_in_the_dialog_it_opens";
+        let page = PAGE.replace(r#"k == "Enter""#, r#"k == "j""#).replace(
+            "        text `Card",
+            "        button \"Done\" width=100 height=32\n        text `Card",
+        );
+        in_window(name, contract::compile(&page).unwrap(), async {
+            let hand = Hand::opened("Open").await;
+            let open = layers::tests::labelled(hand.0.upcast_ref(), "Open").unwrap();
+            assert!(open.parent().unwrap().grab_focus());
+            let releases = Rc::new(Cell::new(0));
+            let seen = releases.clone();
+            let capture = gtk4::EventControllerLegacy::new();
+            capture.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            capture.connect_event(move |_, event| {
+                if event.event_type() == gdk::EventType::KeyRelease
+                    && event
+                        .downcast_ref::<gdk::KeyEvent>()
+                        .is_some_and(|key| key.keyval() == gdk::Key::Return)
+                {
+                    seen.set(seen.get() + 1);
+                }
+                Proceed
+            });
+            hand.0.child().unwrap().add_controller(capture);
+            hand.run(&["keydown", "Return"]).await;
+            hand.shows("Card Enter").await;
+            hand.focused("Done").await;
+            hand.run(&["keyup", "Return"]).await;
+            hand.key("k").await;
+            hand.shows("Card Enterdialogk").await;
+            assert_eq!(releases.get(), 1);
             hand.0.close();
         });
     }
@@ -359,4 +436,26 @@ mod tests {
             |app, plan| start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn names_follow_the_logical_key() {
+    use gdk::Key as K;
+    let cases = [
+        (K::ISO_Enter, "Enter"),
+        (K::KP_Tab, "Tab"),
+        (K::Shift_L, "Shift"),
+        (K::Control_R, "Control"),
+        (K::Alt_L, "Alt"),
+        (K::Super_R, "Meta"),
+        (K::Meta_L, "Meta"),
+        (K::Hyper_R, "Hyper"),
+        (K::ISO_Level3_Shift, "AltGraph"),
+        (K::Caps_Lock, "CapsLock"),
+        (K::Num_Lock, "NumLock"),
+        (K::Scroll_Lock, "ScrollLock"),
+    ];
+    let names = cases.map(|(key, _)| name(key).unwrap_or_default());
+    assert_eq!(names, cases.map(|(_, expected)| expected));
 }

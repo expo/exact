@@ -46,9 +46,6 @@ impl Surface<'_> {
 }
 
 pub(super) trait Backend {
-    fn watch_keys(&self) -> bool {
-        false
-    }
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     fn take_reload(&mut self) -> bool {
         false
@@ -178,10 +175,6 @@ pub(super) trait Backend {
 }
 
 impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
-    fn watch_keys(&self) -> bool {
-        api::keydown(self.engine.plan())
-    }
-
     fn finish(
         mut self,
         events: &std::sync::mpsc::Receiver<Action>,
