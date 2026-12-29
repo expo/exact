@@ -35,6 +35,8 @@ mod placed_cards;
 mod repeated_children;
 #[path = "compiled_components/reviewed.rs"]
 mod reviewed;
+#[path = "compiled_components/runs.rs"]
+mod runs;
 #[path = "compiled_components/scroller_roots.rs"]
 mod scroller_roots;
 #[path = "compiled_components/svg_tint_and_selective.rs"]

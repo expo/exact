@@ -857,23 +857,20 @@ impl LayoutDriver for CoreLayoutDriver {
                 "pending mount arguments changed"
             );
         }
+        let parent_meta = parent.and_then(|p| self.nodes.find(&slot_key(p)));
         let slotted = cfg!(exact_native_slots)
             && !kind.is_top_layer()
-            && parent
-                .and_then(|p| self.nodes.find(&slot_key(p)))
-                .is_some_and(|p| p.kind == LayoutKind::NativeView);
+            && parent_meta.is_some_and(|p| p.kind == LayoutKind::NativeView);
         let is_caption = kind == LayoutKind::Metadata
-            || parent
-                .and_then(|p| self.nodes.find(&slot_key(p)))
-                .is_some_and(|p| {
-                    captions_children(p.kind)
-                        || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
-                            && matches!(
-                                kind,
-                                LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::Image
-                            ))
-                        || p.is_caption
-                });
+            || parent_meta.is_some_and(|p| {
+                captions_children(p.kind)
+                    || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
+                        && matches!(
+                            kind,
+                            LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::Image
+                        ))
+                    || p.is_caption
+            });
         let grid = !is_caption && self.keeps_line_lengths(kind, style);
         let core::task::Poll::Ready(text) =
             TextEdit::poll(&mut self.text_edit, "mount", id, text, None, grid)?
@@ -898,7 +895,7 @@ impl LayoutDriver for CoreLayoutDriver {
             (None, None, Rc::new(style.clone()), root_space)
         } else {
             let parent_key = parent
-                .map(|p| self.key_of(p).ok_or(CoreFault::StaleSlot))
+                .map(|_| parent_meta.and_then(|p| p.key).ok_or(CoreFault::StaleSlot))
                 .transpose()?;
             let meta_space = match parent {
                 Some(p) if kind.is_top_layer() => {

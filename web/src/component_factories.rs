@@ -78,10 +78,12 @@ pub(crate) fn dynamic_style(
     if !reads_numeric_prop {
         return Ok(None);
     }
-    let (value, literal_length_arms) = expr::lower_with_literal_length_arms(plan, b.expr, scope)?;
-    if matches!(printer, Printer::Px | Printer::Length) && literal_length_arms {
-        return expr::finite(plan, b.expr, scope, leaf).map(|(css, _)| Some(css));
+    // Text can carry its own unit. The checked printer keeps it, as for a single use.
+    // A plain number style adds no unit, so its text prints as it is.
+    if !matches!(printer, Printer::Number) && expr::has_text_arm(plan, b.expr, scope, style_id)? {
+        return Ok(None);
     }
+    let value = expr::lower(plan, b.expr, scope)?;
     let prop = css_name(style_id);
     let expr = match printer {
         Printer::Px | Printer::Length => {

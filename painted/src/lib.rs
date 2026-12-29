@@ -191,6 +191,8 @@ pub struct Part<'a> {
     /// The tops of other parts, which this one leaves out with what is in them. The list has
     /// [`APART`] in the place of each.
     pub apart: &'a [u32],
+    /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
+    pub faded: &'a [(u32, f32)],
 }
 
 impl Part<'_> {
@@ -541,10 +543,8 @@ fn layered(_: &Snapshot, _: u32) -> bool {
 }
 
 /// The nearest node whose opacity is less than 1, this one or around it, and that opacity.
-#[cfg(exact_native)]
 fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
-    use exact_scene::Effect;
-    if s.rows::<Effect>().is_empty() {
+    if part.faded.is_empty() && !fades(s) {
         return None;
     }
     let mut around = std::iter::once(node).chain(part.around(s, node));
@@ -553,13 +553,30 @@ fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
         if part.top == Some(node) {
             return None;
         }
-        let (row, _) = s.row::<Effect>(node)?;
-        (row.opacity < 1.).then_some((node, row.opacity))
+        let known = part.faded.binary_search_by_key(&node, |(node, _)| *node);
+        let known = known.map_or_else(|_| opacity(s, node), |at| Some(part.faded[at].1));
+        known.filter(|by| *by < 1.).map(|by| (node, by))
     })
 }
 
+#[cfg(exact_native)]
+fn fades(s: &Snapshot) -> bool {
+    !s.rows::<exact_scene::Effect>().is_empty()
+}
+
+#[cfg(exact_native)]
+fn opacity(s: &Snapshot, node: u32) -> Option<f32> {
+    let row = s.row::<exact_scene::Effect>(node);
+    row.map(|(row, _)| row.opacity)
+}
+
 #[cfg(not(exact_native))]
-fn translucent(_: &Snapshot, _: Part, _: u32) -> Option<(u32, f32)> {
+fn fades(_: &Snapshot) -> bool {
+    false
+}
+
+#[cfg(not(exact_native))]
+fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
     None
 }
 

@@ -1176,11 +1176,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 #[cfg(exact_text_fit)]
                 Some(StyleId::Fit) if apple || host == AdmissionHost::Gtk => {
                     let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
-                    !sites::shrinks_lines(p, node_id, &b, runs)
+                    !sites::shrinks_lines(&opt_outs.mounts, node_id, &b, runs)
                         && !(apple && sites::shrinks_title(p, node_id))
                 }
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
+                Some(StyleId::Fit) => !sites::shrinks_one_line(&opt_outs.mounts, node_id, &b, leaf),
                 _ => false,
             };
             if refused && rule.is_some() {
