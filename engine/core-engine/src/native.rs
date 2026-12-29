@@ -220,11 +220,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 impl<const SELECT: u32> super::publication::Sites<SELECT> {
     pub(super) fn dialog_entry(
         &self,
-        core: &exact_core_plan::paint::Reader<'_>,
+        _core: &exact_core_plan::paint::Reader<'_>,
         host: &HostRow,
+        site: Site,
     ) -> Result<DialogEntry, String> {
         let links = self.native.copied();
-        let site = self.site(core, host.row.id).map(|(_, site)| site);
         let props = &host.row.properties;
         let alert = props
             .string(StringProperty::RoleTokens)
@@ -289,8 +289,8 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 },
                 #[cfg(exact_popover_side)]
                 side: if kind == 3 {
-                    let site = site.ok_or("missing popover site")?;
-                    core.paint(site.declaration, &host.row, [0.; 2])
+                    _core
+                        .paint(site.declaration, &host.row, [0.; 2])
                         .map_or(0, |paint| paint.popover_side)
                 } else {
                     0
@@ -307,7 +307,7 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
             if columns.is_some() {
-                entry.part = Some((props.clone(), site.is_some_and(|site| site.press)));
+                entry.part = Some((props.clone(), site.press));
             }
         }
         Ok(entry)
