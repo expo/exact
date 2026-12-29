@@ -936,6 +936,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (SIGN_IN, "apple", "signInWithApple" | "getAppleCredentialState") => {
             matches!(target, "ios" | "macos")
         }
+        (SIGN_IN, "google", "signInWithGoogle") => target == "android",
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (bluetooth::PACKAGE_ID, "core", _) | (sensors::PACKAGE_ID, "core", sensors::HINGE) => {
             matches!(target, "ios" | "android")
@@ -1283,6 +1284,25 @@ pub fn local_auth_provider(
         schema,
         &[(local_auth::CORE, local_auth::CALLS)],
         include_bytes!("../../registry/declarations/local-auth.json"),
+    )
+}
+
+pub fn sign_in_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+    target: Target,
+) -> Result<ModuleSchema, String> {
+    let calls: (&str, &[&str]) = match target {
+        Target::Android => ("google", &["signInWithGoogle"]),
+        _ => ("apple", &["signInWithApple", "getAppleCredentialState"]),
+    };
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[calls],
+        include_bytes!("../../registry/declarations/sign-in.json"),
     )
 }
 

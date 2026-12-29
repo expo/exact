@@ -1194,32 +1194,17 @@ Between your own changes, the player keeps what the viewer chose. A new
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
-accept `disablepictureinpicture`, and Android also accepts `poster`.
+accept `disablepictureinpicture` and `poster`.
 
-On Android, the `poster` picture shows until the video first plays or moves
-to another time and its player has drawn a frame. A new `src` shows it again
-until then.
-
-iOS and macOS refuse `poster`. In a standalone iOS or Mac app, lay an
-`image` over the video and hide it when `play` arrives. The image also covers
-the playback controls, so add a button that starts the video:
+On Android and in standalone iOS and Mac apps, the poster uses the video's
+`object-fit`. It stays until the video first plays or moves to another time
+and the player has a frame to show. Changing `src` restores the poster.
+If the picture fails to load, the video plays without it.
 
 ```contract
 component App:
-  state paused = true
-  state waits = true
-  action start:
-    paused = false
-  action ran:
-    waits = false
   view:
-    column:
-      box width=320 height=180 position="relative":
-        video src="https://example.com/movie.mp4" controls=true paused=paused width=320 height=180 play=ran
-        if waits:
-          image "https://example.com/cover.jpg" alt="" position="absolute" top=0 left=0 width=320 height=180 pointer-events="none"
-      if waits:
-        button "Play" press=start
+    video "assets/clip.mp4" poster="assets/cover.jpg" controls=true width=320 height=180
 ```
 
 `startTime` and `endTime` play one part of a video on the web and in a

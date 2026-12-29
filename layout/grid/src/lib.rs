@@ -723,13 +723,12 @@ impl GridFrame {
         if space.fixed[1] == spec.space.fixed[1] {
             return spec.stands != Stands::OnlyAtItsProvedHeight;
         }
-        let Some((target_h, definite)) = space.fixed[1] else {
+        let Some((target_h, _)) = space.fixed[1] else {
             return false;
         };
         let proved_only = match spec.stands {
             Stands::Unchanged => return false,
             Stands::AtItsHeight => false,
-            _ if !definite.0 => return false,
             _ => true,
         };
         let writing = self.geometry.as_ref().unwrap().writing;

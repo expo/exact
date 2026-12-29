@@ -118,3 +118,51 @@ fn a_row_starts_and_stops_stretching_a_row_around_vertical_text() {
         assert_fresh(page, &edits);
     }
 }
+
+/// A grid at its maximum height shrinks its rows only while an item asks vertical text in it for a
+/// width. The widths are the same either way, so no answer of the item tells the grid.
+#[test]
+fn rows_at_a_maximum_follow_whether_vertical_text_is_asked_for_its_width() {
+    let mut outer = style(Display::Grid);
+    outer.max_size[1] = px(60.);
+    let mut item = style(Display::Grid);
+    item.min_size[1] = px(30.);
+    let mut given = item.clone();
+    given.grid.columns = vec![GridTrackSize::Length(px(20.))];
+    let mut words = style(Display::Block);
+    words.writing.mode = WritingMode::VerticalRl;
+    words.size[1] = px(20.);
+    let mut limited = words.clone();
+    limited.size[1] = LengthValue::Auto;
+    limited.max_size[1] = px(20.);
+    limited.min_size[1] = px(20.);
+    let mut hidden = words.clone();
+    hidden.position = Position::Absolute;
+    let block = BoxStyle {
+        display: Display::Block,
+        ..item.clone()
+    };
+    let around = [item, given, block];
+    let inside = [words, limited, hidden];
+    let page = |a: &BoxStyle, b: &BoxStyle| {
+        let item = node(a.clone(), vec![text(b.clone(), 5)]);
+        node(style(Display::Block), vec![node(outer.clone(), vec![item])])
+    };
+    for a in &around {
+        for b in &inside {
+            assert_fresh(page(a, b), &[Edit::Move(3, 0, 0), Edit::Move(3, 2, 0)]);
+            for next in &around {
+                assert_fresh(
+                    page(a, b),
+                    &[Edit::Style(2, next.clone()), Edit::Style(2, a.clone())],
+                );
+            }
+            for next in &inside {
+                assert_fresh(
+                    page(a, b),
+                    &[Edit::Style(3, next.clone()), Edit::Style(3, b.clone())],
+                );
+            }
+        }
+    }
+}

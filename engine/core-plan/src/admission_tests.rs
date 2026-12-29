@@ -113,6 +113,8 @@ component App:
     for guard in [
         format!("{lookup} && editing"),
         format!("editing && {lookup}"),
+        format!(r#"{lookup} || (editing && {lookup})"#),
+        format!(r#"({either}) && {lookup}"#),
     ] {
         assert_eq!(ios(&guard, &whole), None);
         assert_eq!(ios(&guard, &choice("300", "120")), stops);

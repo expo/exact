@@ -477,6 +477,46 @@ for (const [name, source, later, keyed] of [
   } finally { rmSync(dir, {recursive: true, force: true}); }
 }, 60000);
 
+const trackedClock = injected + 'globalThis.pending=()=>[...queue.keys()];';
+
+test('a task that joins an armed deadline runs in declaration order', async () => {
+  await withClockPage('tied-deadline.contract', {}, async (page, url) => {
+    await page.addInitScript({content: trackedClock});
+    await page.goto(url);
+    await page.waitForFunction(() => !!document.querySelector('[data-testid=join]')?.onclick);
+    await page.evaluate('advance(10)');
+    await page.getByTestId('join').dispatchEvent('click');
+    expect(await page.evaluate('pending()')).toEqual([1]);
+    await page.evaluate('advance(20)');
+    expect(await page.getByTestId('log').textContent()).toBe('AB');
+  });
+}, 60000);
+
+test('only mounted rows fire at a shared deadline', async () => {
+  await withClockPage('tied-rows.contract', {}, async (page, url) => {
+    await page.addInitScript({content: trackedClock});
+    const remove = () => page.getByTestId('remove').dispatchEvent('click');
+    const removeFirst = async () => {
+      await page.goto(url);
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=remove]')?.onclick);
+      expect(await page.getByTestId('A').textContent()).toBe('Pending');
+      await remove();
+      expect(await page.getByTestId('A').count()).toBe(0);
+      expect(await page.evaluate('pending()')).toEqual([1]);
+    };
+    await removeFirst();
+    await page.evaluate('advance(20)');
+    expect(await page.getByTestId('log').textContent()).toBe('B');
+    expect(await page.getByTestId('B').textContent()).toBe('Done');
+
+    await removeFirst();
+    await remove();
+    expect(await page.evaluate('pending()')).toEqual([]);
+    await page.evaluate('advance(20);staleFire()');
+    expect(await page.getByTestId('log').textContent()).toBe('');
+  });
+}, 60000);
+
 const STORM = `component App:
   state turns = 0
   state answer = 0
