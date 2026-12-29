@@ -768,6 +768,14 @@
   {
    "property": "listRotor",
    "reason": "Remove `-exact-rotor` outside iOS."
+  },
+  {
+   "property": "scrollerStyle",
+   "reason": "Remove `-exact-scroller-style` to use the browser’s default scrollbars"
+  },
+  {
+   "property": "confirmLeave",
+   "reason": "Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."
   }
  ],
  "View": {

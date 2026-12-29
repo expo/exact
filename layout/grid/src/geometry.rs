@@ -865,7 +865,7 @@ impl ItemGeometry {
         Ok(())
     }
 
-    fn ratio_block_sizes(
+    pub(super) fn ratio_block_sizes(
         &self,
         style: &BoxStyle,
         edges: LayoutUnit,

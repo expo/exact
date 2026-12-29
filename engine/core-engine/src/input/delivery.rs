@@ -140,6 +140,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
             }
         };
+        #[cfg(exact_confirm_leave)]
+        if session.move_withheld() {
+            return Verdict::Accepted;
+        }
         let offset_only =
             kind == EventKind::Scroll && changed.is_empty() && session.commands().is_empty();
         self.append_writes(&changed, writes);
