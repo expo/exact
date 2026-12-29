@@ -33,7 +33,7 @@ impl Resident {
         !super::has_shader(plan)
             && !publication::supports_multiple_scenes(plan)
             && !bundle.join("canvas-drawers.json").exists()
-            && !bundle.join("app.ibc").exists()
+            && (!bundle.join("app.ibc").exists() || bundle.join(app_code::IOS_BUNDLED).exists())
     }
 
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
@@ -103,6 +103,7 @@ impl Resident {
         map: &contract::SourceMap,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
+        app_code::check_ios(app, manifest, false, false).map_err(Failure::check)?;
         reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
             Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
         reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
@@ -112,6 +113,7 @@ impl Resident {
                 let (draws, admission) = Self::admission(app, manifest, plan, map, true)?;
                 admission.finish()?;
                 if draws {
+                    app_code::check_ios(app, manifest, false, true).map_err(Failure::check)?;
                     check_canvas(plan)?;
                 }
                 InteractiveHost::Resident
@@ -591,6 +593,8 @@ fn inspect(
         classify::unlinked_list_selection(plan),
         classify::unlinked_geometry(plan),
         classify::unlinked_wakelock(plan),
+        classify::unlinked_brightness(plan),
+        classify::unlinked_scene_capture(plan),
         // Only the host that a person runs links the player.
         classify::unlinked_sounds(plan).filter(|_| !live_core),
         classify::unlinked_audio(plan),
