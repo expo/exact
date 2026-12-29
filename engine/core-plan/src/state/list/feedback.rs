@@ -1183,10 +1183,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             index.set_padding(leading, trailing);
             index.set_spacing(gap, next.options.estimate)?;
-            // After a width change mounted rows still have the old width.
-            // After a font or content height change they already have new frames,
-            // so measure them before they leave the window.
-            let new_width = old.port.is_none_or(|s| s.1 != width);
+            // At the start the initial rows already fit the port. Measure them before
+            // they leave the window. A first jump needs its own rows, and a width
+            // change leaves the mounted rows at the old width.
+            let new_width = old.port.map_or(offset != 0., |s| s.1 != width);
             let new_body = old.port.is_some_and(|s| s.2 != body);
             let reading = next.read_section(&index, offset - previous_leading);
             let new_height = old.options.percentage_height

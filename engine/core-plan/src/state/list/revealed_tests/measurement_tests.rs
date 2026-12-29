@@ -1028,3 +1028,26 @@ fn hidden_percentage_rows_leave_no_gap() {
     settle(&mut s, id, 0.);
     assert_eq!(s.window_extent(id), Some(0.));
 }
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn a_jump_uses_heights_from_the_initial_page() {
+    let (mut s, id) = uikit_list(
+        r#"component App:
+  view:
+    list virtualized=true listStyle="none" height=100 width=120 initial-item-count=4 estimated-item-height=100 id="cards" testId="window":
+      for i in range(40) key=i:
+        view height=(i == 3 ? 20 : 100)
+"#,
+        100,
+    );
+    let (at, target) = s.window_preparation(id).unwrap();
+    s.measure_window(id, at, target).unwrap();
+    drain(&mut s);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 920.);
+    assert_eq!(
+        s.window_row("cards", &Value::Number(10.), None),
+        Some((id, 920., 100.))
+    );
+}
