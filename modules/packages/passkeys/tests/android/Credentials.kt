@@ -35,9 +35,11 @@ class CreateCredentialRequest(val type: String, val data: Bundle, val query: Bun
     }
 }
 
-class CredentialOption(val type: String, val data: Bundle, val query: Bundle) {
+class CredentialOption(val type: String, val data: Bundle, val query: Bundle, val system: Boolean) {
     class Builder(private val type: String, private val data: Bundle, private val query: Bundle) {
-        fun build() = CredentialOption(type, data, query)
+        private var system = false
+        fun setIsSystemProviderRequired(value: Boolean) = apply { system = value }
+        fun build() = CredentialOption(type, data, query, system)
     }
 }
 

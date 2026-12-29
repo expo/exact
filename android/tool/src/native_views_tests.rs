@@ -236,9 +236,9 @@ component App:
 }
 
 mod manifest_tests;
-mod view_reach_tests;
 #[path = "native_views/protocol_tests.rs"]
 mod protocol;
+mod view_reach_tests;
 
 #[test]
 fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
@@ -685,8 +685,13 @@ fn passkeys_signal_through_generated_calls() {
     run_generated_calls("passkeys", "details", "exact.android.DetailsTestKt");
 }
 
+#[path = "native_views/sign_in_tests.rs"]
+mod sign_in;
+
 #[path = "native_views/language_model_tests.rs"]
 mod language_model;
+#[path = "native_views/push_answer_tests.rs"]
+mod push_answers;
 
 /// `ran_apart` for a test whose app also links libraries against the host's Kotlin.
 fn ran_with_kotlin(test: &str) -> bool {

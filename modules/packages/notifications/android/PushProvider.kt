@@ -154,14 +154,17 @@ class PushService : FirebaseMessagingService() {
                 ?: listOf("title", "body", "channelId", "tag").map(data::get)
         val (title, body, named, chosen) = fields.map { it?.ifEmpty { null } }
         val path = data["navigate"]?.takeIf { it.startsWith("/") }
-        if (PUSH_EVENTS) announce(title, body, chosen, data, path)
+        // The answer is for the service of a button, not for the page.
+        if (PUSH_EVENTS) announce(title, body, chosen, if (PUSH_ANSWERS == "") data else data - "answer", path)
         if (title == null && body == null) return
         if (QUIET_PUSH && path != null && quietPush(path)) return
         val channel = pushChannels.find { it.id == named }?.id ?: CHANNEL
         // Firebase uses the tag of a message in the same way, so both kinds of post replace each other.
         val tag = chosen ?: "exact.push.${message.messageId}"
-        getSystemService(NotificationManager::class.java)
-            .notify(tag, 0, note(this, channel, tag, title ?: label(this), body, path).build())
+        val heading = title ?: label(this)
+        val post = note(this, channel, tag, heading, body, path)
+        if (PUSH_ANSWERS != "") pushButtons(this, post, data, arrayOf(tag, channel, heading.toString(), body, path))
+        getSystemService(NotificationManager::class.java).notify(tag, 0, post.build())
     }
     private fun announce(title: String?, body: String?, tag: String?, data: Map<String, String>, path: String?) {
         val fields = arrayOf(title.orEmpty(), body.orEmpty(), tag.orEmpty(), JSONObject(data).toString(), path.orEmpty())

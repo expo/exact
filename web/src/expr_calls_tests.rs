@@ -548,8 +548,7 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "a button whose press only names `/items/` in an address should omit `const items=env.at(`"
     );
 
-    // 2. When `indices` IS referenced in a joined view function, `const indices=env.at(` is
-    // present there and absent from sibling view functions that do not reference `indices`.
+    // 2. A joined row and its index travel in the same frame.
     let indexed_src = routes_src.replace(
         "for i in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i}`",
         "for i, idx in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i} (${idx})`",
@@ -558,8 +557,8 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     let label = indexed_src.replace("text \"Open\"", "text \"Show items and indices\"");
     let indexed_page = crate::expr_tests::build(&label).unwrap();
     assert!(
-        indexed_page.contains("const indices=env.at("),
-        "joined view function that references `indices` must emit it"
+        indexed_page.contains("String(items[1])") && !indexed_page.contains("const indices="),
+        "the index follows the item in the captured frame"
     );
     assert!(
         !indexed_page.contains("[undefined,...items]"),

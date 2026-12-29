@@ -581,6 +581,8 @@ macro_rules! native_readers {
             mask: u8,
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
+            /// The Windows display owns link and dialog defaults. Its form runner also owns editors.
+            pub(crate) windows_display: Option<bool>,
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
@@ -611,6 +613,7 @@ macro_rules! native_readers {
                     mask: MASK,
                     sheet_headers: None,
                     style_snapshot: false,
+                    windows_display: None,
                     preview: false,
                     restart_session: false,
                     record_commands: false,
@@ -681,6 +684,11 @@ native_readers! {
 }
 
 impl NativeTables {
+    pub const fn with_windows_display(mut self, forms: bool) -> Self {
+        self.windows_display = Some(forms);
+        self
+    }
+
     /// Standalone Apple windows can replace their session in place.
     pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart();
     pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW.with_vertical_text();
@@ -1036,7 +1044,7 @@ fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
-/// Can the test of a visit's name take this arm? An unrelated condition can take either arm.
+/// Can the test of a visit's name take this arm? An unknown test can take either arm.
 #[cfg(not(exact_core_no_std))]
 fn allows_route(
     plan: &Plan,
@@ -1045,42 +1053,52 @@ fn allows_route(
     name: &str,
     yes: bool,
     budget: u8,
-) -> bool {
+) -> Option<bool> {
     use Opcode::{
-        BindLocal, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not, Str,
+        BindLocal, Bool, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not, Str,
     };
-    match ops {
+    Some(match ops {
         [(LoadItem, d, _), (Field, 1, _), (Str, id, _), (op @ (Eq | Ne), _, _)]
         | [(Str, id, _), (LoadItem, d, _), (Field, 1, _), (op @ (Eq | Ne), _, _)]
             if *d as usize == depth =>
         {
             (plan.str(StrId(*id as u32)) == name) == (yes == (*op == Eq))
         }
-        // Short-circuit && and || jump to the saved left operand when it decides the result.
-        [body @ .., (Jump, _, _), (LoadLocal, _, saved), (DropLocal, _, _)] if budget > 0 => {
-            let Some(at) = body
+        [.., (_, _, last)] if budget > 0 => {
+            // Only the outer choice jumps past the last instruction.
+            let end = ops
                 .iter()
-                .position(|&(op, target, _)| op == JumpIfFalse && target as usize == *saved)
-            else {
-                return true;
+                .position(|&(op, target, _)| op == Jump && target as usize > *last)?;
+            let no = &ops[end + 1..];
+            let other = no.first()?.2;
+            let at = ops[..end]
+                .iter()
+                .position(|&(op, target, _)| op == JumpIfFalse && target as usize == other)?;
+            let (left, and, right) = match (&ops[..at], &ops[at + 1..end], no) {
+                (left, right, [(Bool, 0, _)]) => (left, true, right),
+                (left, [(Bool, 1, _)], right) => (left, false, right),
+                // Earlier plans kept the deciding value in a local.
+                (left, [(DropLocal, ..), right @ ..], [(LoadLocal, ..), (DropLocal, ..)]) => {
+                    match left {
+                        [left @ .., (BindLocal, ..), (LoadLocal, ..)] => (left, true, right),
+                        [left @ .., (BindLocal, ..), (LoadLocal, ..), (Not, ..)] => {
+                            (left, false, right)
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => return None,
             };
-            let (left, and) = match &body[..at] {
-                [left @ .., (BindLocal, ..), (LoadLocal, ..)] => (left, true),
-                [left @ .., (BindLocal, ..), (LoadLocal, ..), (Not, ..)] => (left, false),
-                _ => return true,
-            };
-            let [(DropLocal, ..), right @ ..] = &body[at + 1..] else {
-                return true;
-            };
-            let allows = |part| allows_route(plan, part, depth, name, yes, budget - 1);
+            let allows =
+                |part| allows_route(plan, part, depth, name, yes, budget - 1).unwrap_or(true);
             if and == yes {
                 allows(left) && allows(right)
             } else {
                 allows(left) || allows(right)
             }
         }
-        _ => true,
-    }
+        _ => return None,
+    })
 }
 
 /// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
@@ -1127,7 +1145,9 @@ fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
             if let Some(depth) = around(region.arm).position(|(_, r)| r.kind == RegionKind::Each) {
                 let ops = operations(region.subject);
                 let yes = region.arms.iter().next() == Some(arm);
-                routes.retain(|r| allows_route(plan, &ops, depth, plan.str(r.name), yes, 32));
+                routes.retain(|r| {
+                    allows_route(plan, &ops, depth, plan.str(r.name), yes, 32).unwrap_or(true)
+                });
             }
         }
     }

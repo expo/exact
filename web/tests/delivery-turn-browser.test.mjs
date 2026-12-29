@@ -168,7 +168,8 @@ function check(readings) {
   for (const row of readings) {
     const {mode, size, bindings, turns, writes, observedWrites} = row;
     const base = readings.find(row => row.mode === mode && row.size === 0);
-    expect({bindings, turns, writes}).toEqual({bindings: 2, turns: 1, writes: 2});
+    // A release reads the answer's label in its row directly. Development counts every binding.
+    expect({bindings, turns, writes}).toEqual({bindings: mode === 'release' ? 1 : 2, turns: 1, writes: 2});
     expect(observedWrites).toEqual([['characterData', true], ['characterData', true]]);
     for (const metric of ['iterations', 'captures', 'kept', 'comparisons']) {
       expect(row[metric], `${mode}/${size}: ${metric}`).toBeLessThanOrEqual(base[metric]);
@@ -317,8 +318,8 @@ describe('resource delivery', () => {
   beforeAll(async () => {
     output = process.env.EXACT_DELIVERY_OUTPUT ?? (temp = mkdtempSync(join(tmpdir(), 'exact-delivery-')));
     if (temp) {
-      const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'turn-journey',
-        'delivery_'], {
+      const cargo = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+        'turn_journey::delivery_'], {
         env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_DELIVERY_OUTPUT: temp,
           EXACT_DELIVERY_OUTLET_OUTPUT: join(temp, 'outlet'),
           EXACT_DELIVERY_MOUNT_OUTPUT: join(temp, 'mount'),

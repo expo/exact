@@ -65,6 +65,46 @@ component App:
 }
 
 #[test]
+fn lazy_rows_restore_the_parent_id_suffix_on_return_and_throw() {
+    let runtime = super::super::runtime(
+        false,
+        (false, false),
+        false,
+        Selection {
+            element: true,
+            proven: true,
+            lazy: true,
+            ..Selection::default()
+        },
+        false,
+        Default::default(),
+        false,
+        (false, false),
+        (false, false, true, true),
+    )
+    .unwrap();
+    let check = r#"
+const $ids=['outer'];
+$ids.suffix='parent';
+const rows=windowEach([1,2],v=>v,(v,key)=>{
+  if($ids.suffix!=null||$ids.join('/')!=='outer/'+key)throw Error('wrong row scope');
+  $ids.suffix='child';
+  if(v===2)throw 'stop';
+  return [v];
+},[''],'n1',0,false);
+for(const [i,expected] of [1,'stop'].entries()){
+  let value;
+  try{value=windowResolve(null,rows[i])}catch(error){value=error}
+  if(value!==expected)throw Error('unexpected result '+value);
+  if($ids.suffix!=='parent'||$ids.join('/')!=='outer')throw Error('lost parent');
+}
+"#;
+    crate::tests::run_js(&format!(
+        "const r={{addEventListener(){{}}}};{runtime}{check}"
+    ));
+}
+
+#[test]
 fn page_windows_key_and_discover_only_the_appended_rows() {
     let selection = Selection {
         element: true,
@@ -82,7 +122,7 @@ fn page_windows_key_and_discover_only_the_appended_rows() {
         Default::default(),
         false,
         (false, false),
-        (false, false, false),
+        (false, false, false, false),
     )
     .unwrap();
     let check = r#"

@@ -320,19 +320,24 @@ fn build_at(
         sources.swift(hooks.colour_scopes, "swift/ColourScopes");
         sources.swift(hooks.document_head, "swift/Head");
         let mut owner = swift_hooks::owner_policy(&plan);
+        owner.enabled |= hooks.sidebar_content;
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
         owner.snap_changes |= reloadable && !canvas && origin.is_none();
         owner.scroll_drag_start |= owner.scroll_drag_end;
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
-        hooks.viewport =
-            is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;
+        let display_corner = enabled(exact_core_plan::uses_display_corner);
+        sources.swift(display_corner, "display-corner/DisplayCorner");
+        hooks.viewport = is_resident
+            || display_corner
+            || selection::viewport(&plan)
+            || fold_env
+            || owner.scroll_geometry;
         let search = enabled(selection::uikit_search);
         own.config.uikit.bar_menus |= reloadable;
         own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
         let header_controls = selection::headers::controls(&plan);
-        let wordmark = images && (reloadable || header_controls.wordmark);
         own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
         flags.nav_chrome |= own.config.uikit.title_editor;
         sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
@@ -394,18 +399,9 @@ fn build_at(
             .map_err(|(_, message)| Failure::check(message))?;
         commands.restart &= !is_resident;
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
-        own.config.copy_image = commands.copy_image;
-        own.config.share_results = commands.share_results;
-        own.config.uikit.url_results = commands.url_results;
-        own.config.share_html = commands.share_html;
-        own.config.share_preview = commands.share_preview;
-        own.config.show_picker = commands.show_picker;
+        commands.configure_archive(&mut own.config);
         own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
-        own.config.restart_session = commands.restart;
-        own.config.motion_results = commands.motion_results;
-        own.config.reveal_results =
-            commands.reveal_results || commands.selection_results || commands.motion_results;
-        own.config.text_ranges = commands.text_ranges;
+        hooks.canvas_capture = commands.canvas_capture;
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
@@ -478,7 +474,12 @@ fn build_at(
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
-        hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
+        hooks.surface_events =
+            hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
+        sources.swift(
+            hooks.focus_pairs && hooks.field && origin.is_none(),
+            "focus/FocusPairs",
+        );
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
@@ -526,17 +527,17 @@ fn build_at(
             || own.config.uikit.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         sources.swift(flags.nav_chrome, "swift/Chrome");
-        let segments = reloadable || header_controls.segments;
-        own.config.title_segments = flags.nav_chrome && segments;
+        let bar_select = hooks.select_control && (reloadable || header_controls.select);
+        sources.swift(flags.nav_chrome && bar_select, "controls/BarSelect");
+        own.config.title_segments = flags.nav_chrome && (reloadable || header_controls.segments);
         sources.swift(own.config.title_segments, "title/TitleSegments");
         sources.swift(
             hooks.radio_segments || own.config.title_segments,
             "controls/RepeatTap",
         );
-        sources.swift(flags.nav_chrome && wordmark, "title/Wordmark");
-        let title_view = flags.nav_chrome && wordmark
-            || own.config.title_segments
-            || own.config.uikit.leading_titles;
+        let wordmark = flags.nav_chrome && images && (reloadable || header_controls.wordmark);
+        sources.swift(wordmark, "title/Wordmark");
+        let title_view = wordmark || own.config.title_segments || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;
@@ -714,6 +715,11 @@ fn build_at(
             &mut header,
             &mut registry,
         )?;
+        if let Some(folders) =
+            capture_folders(&plan, &manifest.json, &app_worlds).map_err(Failure::check)?
+        {
+            registry += &capture_links(&folders, false);
+        }
         let moves = reloadable || crate::selection::block_moves(&plan);
         swift_hooks::link_markdown(
             markdown,
@@ -1191,6 +1197,7 @@ fn build_at(
             &mut registry,
             &mut sources,
         );
+        push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";

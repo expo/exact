@@ -90,3 +90,28 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     assert!(compiler.arg("-o").arg(&binary).status().unwrap().success());
     assert!(Command::new(binary).status().unwrap().success());
 }
+
+#[test]
+fn canvas_png_keeps_alpha_and_answers_in_command_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("capture");
+    let status = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-swift-version",
+            "5",
+            "../../apple/image-pipeline/ExactAppFiles.swift",
+            "../../apple/surface/swift/CanvasCapture.swift",
+            "tests/CanvasCaptureTest.swift",
+            "-o",
+        ])
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(binary)
+        .arg(dir.path())
+        .status()
+        .unwrap()
+        .success());
+}

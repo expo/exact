@@ -30,6 +30,7 @@ pub fn drawn_selector(rows: &Rows) -> String {
 /// What a plan passes to the surfaces: the arguments of each canvas, and the app's fonts.
 #[derive(Default)]
 pub struct Given {
+    pub(super) capture: bool,
     calls: Calls,
     /// Values of `exact_apple_world::surface::Face` in Rust.
     fonts: String,
@@ -38,8 +39,52 @@ pub struct Given {
 pub fn given(plan: &exact_plan::Plan, map: &contract::SourceMap) -> Given {
     Given {
         calls: map.surface_calls(plan),
+        capture: exact_core_plan::uses_canvas_capture(plan),
         fonts: fonts(plan),
     }
+}
+
+pub fn capture_folders(
+    plan: &exact_plan::Plan,
+    config: &serde_json::Value,
+    rows: &Rows,
+) -> std::result::Result<Option<Vec<String>>, String> {
+    use exact_surface_build::capture::{check, Drawing};
+    check(plan, config, Drawing::Surfaces(rows)).map_err(|why| why.message)
+}
+
+pub const CAPTURE_HEADER: &str = include_str!("../../../world/include/exact_world_capture.h");
+
+/// Use the image loader's app roots and send capture events through each host's native input.
+pub fn capture_links(folders: &[String], mac: bool) -> String {
+    let paths: Vec<_> = folders.iter().map(|folder| folder.as_bytes()).collect();
+    let (root, post) = if mac {
+        (
+            "(Bundle.main.bundleIdentifier ?? \"\", NSTemporaryDirectory())",
+            r#"
+    guard !retired, let session, let snapshot, let node = snapshot.node(id) else { return }
+    let target = ExactSceneTarget(revision: snapshot.header.revision, node: id, generation: node.generation)
+    _ = postAppNativeEvent(session, target, SceneNativeEvent.capture.rawValue, value, snapshot)
+    take()"#,
+        )
+    } else {
+        (
+            "nil",
+            r#"
+    guard let target = snapshot?.nativeTarget(id) else { return }
+    nativeInput(target, .capture, value: value)"#,
+        )
+    };
+    format!(
+        r#"
+extension SessionView {{
+  static let captureFiles = ExactAppFiles(home: NSHomeDirectory(), mac: {root})
+  static let captureFolders: [[UInt8]] = {paths:?}
+  func capturedCanvas(_ id: UInt32, _ value: String) {{{post}
+  }}
+}}
+"#
+    )
 }
 
 fn fonts(plan: &exact_plan::Plan) -> String {

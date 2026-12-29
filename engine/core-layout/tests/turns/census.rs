@@ -222,6 +222,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "note_content_height",
             "unrecorded",
             "start_run",
+            "look_for_changes",
             "lookup_cached",
             "reuse_slot",
             "reuse_child",
