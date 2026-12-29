@@ -66,23 +66,46 @@ import AVKit
   stream.updateVideoLayout()
   precondition(item.preferredMaximumResolution == CGSize(width: 1920, height: 1080))
   precondition(player.currentItem === item)
-  func play(_ name: String) {
-    stream.configure(source: "PLAYLIST_BASE/\(name)/master.m3u8", flags: 4, fit: 2, label: "")
+  let request = videoStartRequest(URL(string: "PLAYLIST_BASE")!)
+  precondition(!request.allowsConstrainedNetworkAccess && !request.allowsExpensiveNetworkAccess)
+  func play(_ name: String, best: Bool = false) {
+    let viewport = stream.frame.size
+    if name == "tiny" { stream.frame.size = .zero }
+    stream.configure(
+      source: "PLAYLIST_BASE/\(name)/master.m3u8", flags: best ? 4 | (1 << 11) : 4, fit: 2,
+      label: "", viewport: (viewport, scale))
     let next = stream.player!
+    let until = Date().addingTimeInterval(15)
+    while next.currentItem == nil {
+      precondition(Date() < until, "waiting for the master playlist")
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
     let current = next.currentItem!
-    let until = Date().addingTimeInterval(10)
     while !(next.currentTime().seconds > 0 && current.presentationSize.width > 0) {
       precondition(
         Date() < until && current.error == nil,
         "waiting for \(name), \(String(describing: current.error))")
       RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
+    if best && name != "encrypted" {
+      precondition(current.startsOnFirstEligibleVariant)
+      if name == "best" {
+        stream.resumeOrdinaryVideo()
+        precondition(next.currentItem !== current)
+        precondition((next.currentItem!.asset as? AVURLAsset)?.url.scheme == "http")
+      }
+      return
+    }
     precondition(!current.startsOnFirstEligibleVariant)
     precondition((current.asset as? AVURLAsset)?.url.scheme == "http")
   }
   play("large")
+  play("best", best: true)
+  play("slow", best: true)
   stream.frame.size = CGSize(width: 200 / scale, height: 300 / scale)
-  play("encrypted")
+  play("tiny", best: true)
+  stream.frame.size = CGSize(width: 200 / scale, height: 300 / scale)
+  play("encrypted", best: true)
   let screen = CGSize(width: 1920 / scale, height: 1080 / scale)
   #if os(macOS)
     let replacementQueue = stream.player!

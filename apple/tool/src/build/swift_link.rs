@@ -458,6 +458,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(own.config.playback.video_start, "video/VideoStart");
     sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");

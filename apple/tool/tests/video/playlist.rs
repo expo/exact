@@ -43,6 +43,7 @@ pub fn check(run: impl FnOnce(&str)) {
     let addr = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let mut requests = Vec::new();
+        let mut transfers = Vec::new();
         for socket in listener.incoming() {
             let mut socket = socket.unwrap();
             socket
@@ -87,7 +88,24 @@ pub fn check(run: impl FnOnce(&str)) {
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
-            ).and_then(|_| socket.write_all(body));
+            );
+            if path == "/slow/1080.ts" {
+                // Deliver less than a segment during its two seconds of playback.
+                let data = body.to_owned();
+                transfers.push(std::thread::spawn(move || {
+                    for chunk in data.chunks(1024) {
+                        if socket.write_all(chunk).is_err() {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                }));
+            } else {
+                let _ = socket.write_all(body);
+            }
+        }
+        for transfer in transfers {
+            transfer.join().unwrap();
         }
         requests
     });
@@ -118,6 +136,20 @@ pub fn check(run: impl FnOnce(&str)) {
         requests
             .iter()
             .any(|p| matches!(p.as_str(), "/large/360.ts" | "/large/1080.ts")),
+        "{requests:?}"
+    );
+    for name in ["best", "slow"] {
+        let prefix = format!("/{name}/");
+        assert_eq!(
+            requests.iter().find(|p| p.starts_with(&prefix)),
+            Some(&format!("{prefix}1080.ts")),
+            "{requests:?}"
+        );
+    }
+    assert!(requests.iter().any(|p| p == "/slow/360.ts"), "{requests:?}");
+    assert!(requests.iter().any(|p| p == "/tiny/360.ts"), "{requests:?}");
+    assert!(
+        !requests.iter().any(|p| p == "/tiny/1080.ts"),
         "{requests:?}"
     );
 }

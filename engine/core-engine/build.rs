@@ -88,6 +88,7 @@ fn main() {
     if env::var_os("CARGO_FEATURE_MOTION_RESULTS").is_some() {
         println!("cargo:rustc-cfg=exact_motion_results");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_video_start)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_poster)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
