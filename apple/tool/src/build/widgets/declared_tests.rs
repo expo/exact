@@ -811,8 +811,11 @@ component Reading:
     text title
 "#))?;
         let product = build_path(Options::development(true), name, &source, true)?;
-        let symbols = std::process::Command::new("nm").arg(product.executable).output()?;
-        assert!(String::from_utf8_lossy(&symbols.stdout).lines().any(|line| line.ends_with(writer)), "{name} lacks {writer}");
+        let map = ledger::product_link_map(&product)?;
+        assert!(
+            ledger::live_symbols(&map)?.contains(&writer.as_bytes()),
+            "{name} lacks {writer}"
+        );
     }
     Ok(())
 }
