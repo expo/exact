@@ -349,8 +349,18 @@ pub(super) fn live(
     site: usize,
     source: &str,
     scope: &Scope,
+    census: &mut crate::census::Census,
 ) -> Result<String, String> {
     let art = symbol(plan, source)?;
+    // A split route template can travel without the view's declarations.
+    let mut literal = |s: &str| {
+        let value = quote(s);
+        if scope.turns && !census.development && !census.region_template && !census.split_regions {
+            census.view_functions.literal(&value)
+        } else {
+            value
+        }
+    };
     plan.facts.live_rows.borrow_mut().file_mask |= art.mask.is_some();
     let hidden = symbol_control(plan, NodesId(site as u32)).live(plan, scope)?;
     let role = match hidden.as_deref() {
@@ -367,12 +377,12 @@ pub(super) fn live(
     let mask = art
         .mask
         .as_ref()
-        .map(|m| format!(",mask:{}", quote(m)))
+        .map(|m| format!(",mask:{}", literal(m)))
         .unwrap_or_default();
     Ok(format!(
         "viewBox:{},width:'1em',height:'1em'{role},'data-symbol':{}{mask}{mark}",
         quote(&art.view_box),
-        quote(&art.content)
+        literal(&art.content)
     ))
 }
 

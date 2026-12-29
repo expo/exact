@@ -689,15 +689,8 @@ impl<'a> NodeContext<'a> {
                             editor_rows = Some(keep(census, value.clone())?);
                         }
                         let expr = props::expression_scoped(
-                            plan,
-                            node_site,
-                            prop,
-                            b.expr,
-                            &value,
-                            tag,
-                            namespace,
-                            scope,
-                            || keep(census, value.clone()),
+                            plan, node_site, prop, b.expr, &value, tag, namespace, scope, census,
+                            keep,
                         )?;
                         if tag == "img" && prop == PropId::Loading {
                             attrs.insert(0, expr);

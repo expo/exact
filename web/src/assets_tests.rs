@@ -350,7 +350,7 @@ fn seeded_template_names_keep_the_image_checks() {
         r#"{"app":{"name":"Badges","id":"dev.exact.badges"},"web_image_templates":{"stamp":"assets/badge.svg","assets/seal":"assets/badge.svg","assets/badge":"assets/badge.svg","assets/plain":"assets/badge.svg"}}"#,
     )
     .unwrap();
-    let mut write = |image: &str| {
+    let write = |image: &str| {
         let source = format!(
             r#"component App:
   state on = false
@@ -463,6 +463,19 @@ component Badge(source: string):
         }
         options.fragment = None;
     }
+
+    write("image \"stamp\"\n        image \"stamp\"");
+    let release = crate::Build {
+        out: dir.path().join("release"),
+        development: false,
+        ..options.clone()
+    };
+    let result = crate::build_unmeasured(&release);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = fs::read_to_string(release.out.join("index.html")).unwrap();
+    let page = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(page.matches(r"\u003cimage href=").count(), 1);
+    assert_eq!(page.matches("center/var(--exact-mask-size)").count(), 1);
 
     // An icon lets the page check a name from live data. A URL written in the choice is known now.
     fs::create_dir_all(app.join("assets/icons")).unwrap();
