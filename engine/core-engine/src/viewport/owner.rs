@@ -23,7 +23,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// bit one selects the readable content guide. Bits two through five
     /// restrict regions to the requested families when nonzero. Bit six selects
     /// the arrangement of the pane around the view and bit seven the bar's guide.
-    /// Bit eight selects the local horizontal and vertical size classes.
+    /// Bit eight selects local size classes and bit nine the tab accessory environment.
     pub fn next_view_geometry(&self, cursor: &mut usize) -> Option<(ContentOwnerId, u16)> {
         if self.view.status.in_flight() || self.view.status.recovering() {
             return None;
@@ -55,7 +55,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         placement: u16,
     ) -> Verdict {
         let [arrangement, classes] = placement.to_le_bytes();
-        if classes & 15 > 2 || classes >> 4 > 2 {
+        if classes & 15 > 2 || (classes >> 4) & 3 > 2 || classes >> 6 > 2 {
             return Verdict::AppRefused;
         }
         let bands = regions.units();
