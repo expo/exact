@@ -4,6 +4,9 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/motion.rs"]
+mod motion;
+
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
 }
@@ -496,14 +499,32 @@ component App
 }
 
 #[test]
-fn the_rows_that_show_are_refused_with_what_windows_has() {
-    let why = refused(&plan(
-        "type Port = { visibleKeys: string[] }\ntype Seen = { scroll: Port? }\ncomponent App:\n  state words = [\"A\", \"B\"]\n  resource seen = exactGeometry(\"words\") as shape Seen\n  view:\n    list id=\"words\" virtualized=true height=80 estimated-item-height=40:\n      for word in words key=word:\n        text word\n",
-    ));
-    assert!(
-        why.contains("`visibleKeys`") && why.contains("`reachend`"),
-        "{why}"
+fn visible_keys_use_the_standard_window() {
+    let source = r#"type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  state words = ["A", "B"]
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=80 estimated-item-height=40:
+      for word in words key=word:
+        text word
+"#;
+    assert_eq!(
+        admit(&plan(source), &App::default()).unwrap(),
+        Runner::Standard
     );
+    // A decoded plan can bypass the compiler's check of the inner record.
+    let mut extra = plan(source);
+    let ty = extra.resources[0].ty;
+    let scroll = extra
+        .field(extra.type_(ty).fields.iter().next().unwrap())
+        .ty;
+    let port = extra.type_(scroll).elem.unwrap();
+    extra.types[port.0 as usize].fields.len = 2;
+    assert!(refused(&extra).contains("exactGeometry"));
+    let mixed = source.replace("scroll: Port?", "scroll: Port?, available: bool");
+    assert!(refused(&plan(&mixed)).contains("exactGeometry"));
 }
 
 #[test]

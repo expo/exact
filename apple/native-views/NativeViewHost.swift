@@ -11,6 +11,8 @@ import QuartzCore
   // A provider can register its own scene accessory. Keep the system configuration for it.
   @MainActor func ownsScene(_ scene: UISceneSession) -> Bool { scene.role == .windowApplication }
 
+  @MainActor private func nativeViewOwner(_: some UIView, _: UInt32) -> UIViewController? { nil }
+
   func isNativeViewContainer(_ view: UIView) -> Bool { view is SceneNativeViewContainer }
 
   @MainActor
@@ -61,7 +63,21 @@ final class SceneNativeViewContainer: ExactNativeView {
     #endif
   }
 
-  func updateFrames() { mount.events?.updateFrames() }
+  func updateFrames() {
+    #if os(iOS)
+      mount.requestPlacement()
+    #endif
+    mount.events?.updateFrames()
+  }
+
+  #if os(iOS)
+    private var readyOwner: UIViewController? {
+      guard let window, !bounds.isEmpty, let session, let owner = nativeViewOwner(session, nodeId),
+        !owner.isBeingDismissed, owner.viewIfLoaded?.window === window || owner.isBeingPresented
+      else { return nil }
+      return owner
+    }
+  #endif
 
   #if canImport(UIKit)
     private weak var session: SessionView?
@@ -73,7 +89,9 @@ final class SceneNativeViewContainer: ExactNativeView {
     }
 
     fileprivate var contentScrollView: UIScrollView? {
-      guard let scroll = instance?.contentScrollView, scroll.isDescendant(of: self) else {
+      guard mount.child != nil, let scroll = instance?.contentScrollView,
+        scroll.isDescendant(of: self)
+      else {
         return nil
       }
       return scroll
@@ -102,6 +120,18 @@ final class SceneNativeViewContainer: ExactNativeView {
 
     override func layoutSubviews() {
       super.layoutSubviews()
+      #if os(iOS)
+        // UIKit can still be forwarding appearance during didMoveToWindow.
+        if mount.contain(in: readyOwner) {
+          #if NAV_CHROME
+            if contentScrollView != nil {
+              DispatchQueue.main.async { [weak self] in
+                self?.session?.applyNavigationChrome(changed: true, coverage: [])
+              }
+            }
+          #endif
+        }
+      #endif
       fitChild()
     }
   #else
@@ -140,7 +170,7 @@ final class SceneNativeViewContainer: ExactNativeView {
   #endif
 
   func fitChild() {
-    if let child = instance?.view, child.frame != bounds {
+    if let child = mount.child, child.frame != bounds {
       child.frame = bounds
     }
   }

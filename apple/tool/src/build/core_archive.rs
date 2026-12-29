@@ -166,6 +166,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
+        (plan.app_socket, "exact_app_socket"),
         (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
         (!plan.data_actor.is_empty(), "exact_data_actor"),
@@ -248,6 +249,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.bar_axis, "exact_bar_axis"),
             (plan.back_display, "exact_back_display"),
             (plan.uikit.tab_placement, "exact_tab_placement"),
+            (plan.uikit.tab_customization, "exact_tab_customization"),
             (plan.uikit.compact_tabs, "exact_compact_tabs"),
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
@@ -324,6 +326,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_bar_axis"),
         (true, "exact_back_display"),
         (true, "exact_tab_placement"),
+        (true, "exact_tab_customization"),
         (true, "exact_compact_tabs"),
         (true, "exact_title_segments"),
         (true, "exact_sheet_stops"),
@@ -342,6 +345,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_popover"),
         (true, "exact_popovers"),
         (true, "exact_popover_anchor"),
+        (true, "exact_popover_rect"),
         (true, "exact_background_layers"),
         (true, "exact_shared_labels"),
         (true, "exact_box_edges"),
@@ -477,6 +481,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 pub struct UIKitFeatures {
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
+    pub(super) tab_customization: bool,
     pub(super) compact_tabs: bool,
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
@@ -596,6 +601,7 @@ pub struct CoreArchivePlan {
     pub text_popover: bool,
     pub modal_panels: bool,
     pub popover_anchor: bool,
+    pub popover_rect: bool,
     pub background_layers: bool,
     pub shared_labels: bool,
     pub box_edges: bool,
@@ -621,6 +627,8 @@ pub struct CoreArchivePlan {
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
+    /// The actor opens WebSockets.
+    pub app_socket: bool,
     /// The bytecode keeps secrets, so the session links the Keychain store.
     pub app_secrets: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
@@ -764,6 +772,7 @@ impl CoreArchivePlan {
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
         self.file_picker = hooks.file_picker;
         self.uikit.tab_placement = hooks.tab_placement;
+        self.uikit.tab_customization = hooks.tab_customization;
         self.uikit.compact_tabs = hooks.compact_tabs;
         self.mac_file_drops = hooks.file_drops;
         self.link_drags = hooks.link_moves;
@@ -798,6 +807,8 @@ impl CoreArchivePlan {
             Reach::Development
         } else if self.any_expression {
             Reach::Expressions
+        } else if self.uikit.delivery_check {
+            Reach::Updates
         } else {
             Reach::Plan
         };
@@ -914,6 +925,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.text_popover, "exact_text_popover"),
         (plan.modal_panels, "exact_popovers"),
         (plan.popover_anchor, "exact_popover_anchor"),
+        (plan.popover_rect, "exact_popover_rect"),
         (plan.background_layers, "exact_background_layers"),
         (plan.shared_labels, "exact_shared_labels"),
         (plan.box_edges, "exact_box_edges"),

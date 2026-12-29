@@ -27,6 +27,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_display)");
     println!("cargo:rustc-check-cfg=cfg(exact_tab_placement)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tab_customization)");
     println!("cargo:rustc-check-cfg=cfg(exact_compact_tabs)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
     println!("cargo:rustc-check-cfg=cfg(exact_sheet_stops)");
@@ -43,6 +44,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_rect)");
     println!("cargo:rustc-check-cfg=cfg(exact_dialog_backdrop)");
     println!("cargo:rustc-check-cfg=cfg(exact_full_size_sheets)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_keyframes)");

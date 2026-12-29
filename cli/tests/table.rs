@@ -24,6 +24,9 @@ mod ios_development;
 mod ios_filters;
 #[path = "table/lengths.rs"]
 mod lengths;
+#[cfg(target_os = "macos")]
+#[path = "table/mac_push.rs"]
+mod mac_push;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "table/macos_build.rs"]

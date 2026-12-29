@@ -197,7 +197,7 @@ mod state;
 pub use exact_core::layout_seam::{measured_button_size, read_border};
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
-pub use kinds::kinds;
+pub use kinds::{kinds, native_controls, plan_uses_inline_controls, plan_uses_text_control};
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
 pub use sites::{
@@ -300,7 +300,7 @@ pub fn unmounted_geometry(
     geometry::checked(plan, row, Some(geometry::project))
 }
 
-pub use state::geometry::{visible_keys_mismatch, visible_rows};
+pub use state::geometry::{geometry_scroll, visible_keys_mismatch, visible_rows};
 
 /// Maximum number of due items a single clock advance may fire.
 pub const TIMER_FIRE_LIMIT: usize = 4096;
@@ -1186,7 +1186,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
-                .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
+                .or_else(|| metadata(key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas)) && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(POINT_READS && matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) && support::POINT_KEYS.contains(&key)))
@@ -1437,8 +1437,8 @@ pub use state::{
     rows_beside, DeliveredRegion, DELIVERED,
 };
 pub use tabs::{
-    compact_parent, compact_tabs, tab_panels, tab_regions_with, tab_regions_without_windows,
-    TAB_REGIONS,
+    compact_parent, compact_tabs, customizable_tabs, tab_panels, tab_regions_with,
+    tab_regions_without_windows, TAB_REGIONS,
 };
 #[cfg(test)]
 use tests::{admit, boot, DYNAMIC};

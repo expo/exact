@@ -1,6 +1,6 @@
 //! Images that an edit gives a ratio, or takes it from, before they load. Such an image has no
 //! content width, but with a ratio it fills the width it is given.
-use super::images::{drawing, loaded, UNLOADED};
+use super::images::{drawing, loaded, video, UNLOADED};
 use super::*;
 
 const AUTO: LengthValue = LengthValue::Auto;
@@ -150,7 +150,7 @@ fn an_image_that_is_shown_or_gets_another_source_changes_the_boxes_around_it() {
         display: Display::None,
         ..style.clone()
     };
-    let sources = [UNLOADED, loaded(5, 4), drawing(4, 3)];
+    let sources = [UNLOADED, loaded(5, 4), drawing(4, 3), video(4, 2)];
     let styles = [open(None), open(wide()), least(None), least(wide())];
     let beside = [words(3), node(sized(px(30.), AUTO), vec![])];
     for style in &styles {
@@ -168,6 +168,7 @@ fn an_image_that_is_shown_or_gets_another_source_changes_the_boxes_around_it() {
                     Edit::Style(i, style.clone()),
                     Edit::Text(i, drawing(4, 3)),
                     Edit::Text(i, loaded(4, 3)),
+                    Edit::Text(i, video(4, 2)),
                     Edit::Text(i, drawing(4, 3)),
                     Edit::Text(i, UNLOADED),
                 ];

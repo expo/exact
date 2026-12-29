@@ -50,7 +50,24 @@ pub fn placement_seeds(read: impl Fn(&str) -> String) -> Vec<(&'static str, Seed
     let (side, named) = ("PopoverSide.swift", "PopoverAnchor.swift");
     let sides = side_seeds(&read(side)).into_iter().map(|seed| (side, seed));
     let boxes = named_box_seeds(&read(named)).into_iter();
-    sides.chain(boxes.map(|seed| (named, seed))).collect()
+    let file = "PopoverRect.swift";
+    let rect = read(file);
+    let rects = [
+        (
+            "bounds",
+            rect.replace("local.offsetBy(dx: bounds.minX, dy: bounds.minY)", "bounds"),
+            "word bounds",
+        ),
+        (
+            "once",
+            rect.replace("shown != popover.sourceRect", "false"),
+            "resized sidebar",
+        ),
+    ];
+    sides
+        .chain(boxes.map(|seed| (named, seed)))
+        .chain(rects.into_iter().map(|seed| (file, seed)))
+        .collect()
 }
 
 /// Mutations of the named box's file with the check that refuses each.

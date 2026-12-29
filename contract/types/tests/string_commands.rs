@@ -64,3 +64,23 @@ fn every_enum_member_must_be_a_root_font_size() {
         assert_eq!(refusal(state, call), Some("type-root-font-size"), "{state}");
     }
 }
+
+#[test]
+fn a_popover_rect_needs_a_source_and_an_opening_command() {
+    let rect = "DOMRect(x=20, y=32, width=64, height=18)";
+    for name in ["showPopover", "togglePopover"] {
+        let call = format!(r#"{name}("definition", source="page", sourceRect={rect})"#);
+        assert_eq!(refusal("number = 0", &call), None);
+        for bad in [
+            call.replace(r#"source="page", "#, ""),
+            call.replace(rect, r#""word""#),
+            call.replace(name, "hidePopover"),
+        ] {
+            assert_eq!(
+                refusal("number = 0", &bad),
+                Some("type-popover-command"),
+                "{bad}"
+            );
+        }
+    }
+}
