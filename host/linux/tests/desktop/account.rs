@@ -511,9 +511,10 @@ fn seeded_collection_markdown_picks_an_editor_before_the_first_visit() {
         };
         let (ordinary, plain) = compile("textarea").unwrap();
         assert_eq!(ordinary.provider(&plain), provider.base());
+        let (app, plan) = compile(r#"textarea markup="none""#).unwrap();
+        assert_eq!(app.provider(&plan), provider.base());
         for field in [
             r#"textarea markup="markdown""#,
-            r#"textarea markup="none""#,
             r#"textarea markup=(draft == "" ? "none" : "markdown")"#,
         ] {
             let (app, plan) = compile(field).unwrap();
