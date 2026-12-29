@@ -709,8 +709,8 @@ fn version_inputs(
             // The covered comparison uses the tail of the visible inputs.
             // Reuse the record if the visible view already compares it.
             Version::Membership(view) => view.contains(&slot),
-            // A text shares its parent's check, of the record or of this field.
-            // Another comparison would give it a cache entry of its own.
+            // Text normally compares the record. Match an enclosing field
+            // check so identical input lists can share one cache entry.
             Version::Text => !scope
                 .enclosing_kept
                 .as_deref()
@@ -809,10 +809,7 @@ fn visit_inputs(
     }
     Ok(deps)
 }
-pub(crate) fn node_inputs<'a>(
-    plan: &'a Plan<'_>,
-    site: NodesId,
-) -> impl Iterator<Item = Code> + 'a {
+fn node_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
     let bindings = plan.node(site).bindings;
     bindings
         .iter()

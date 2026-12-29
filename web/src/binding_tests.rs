@@ -47,6 +47,7 @@ component App:
     catalog = Catalog(label="Closed", products=[])
   view:
     column:
+      text `Matches ${catalog.products.filter(p => p == "Pen").length}`
       text catalog.label
       button "Close" press=close
       column:
@@ -70,17 +71,26 @@ component App:
     )
     .unwrap();
     assert_eq!(members.values, view);
-    let label = plan
+    let count = plan
         .nodes
         .iter()
         .position(|node| node.node_type == exact_kernel_style::NodeType::Text as u8)
         .unwrap();
-    let text = |scope: &Scope| row_plan(&plan, label, scope).unwrap().deps;
-    assert_eq!(text(&Scope::default()), ["s0"]);
-    // Inside a row that compares only the label, the text needs no entry of its own.
+    plan.facts.binding_graph.set(true);
+    let binding =
+        crate::projection::props::binding(&plan, count, exact_kernel_style::PropId::Text).unwrap();
+    let covers = |scope: &Scope| {
+        crate::leaf_updates::row_covers_value(&plan, scope, NodesId(count as u32), &binding)
+            .unwrap()
+    };
     let mut row = Scope::default();
-    row.enclosing_kept = Some("[s0?.[0]]".into());
-    assert_eq!(text(&row), ["s0?.[0]"]);
+    row.flat = true;
+    // Changing the label must not rerun the filter.
+    assert_eq!(row_plan(&plan, count, &row).unwrap().deps, ["s0"]);
+    assert!(!covers(&row));
+    row.enclosing_kept = Some("[s0?.[1]]".into());
+    assert_eq!(row_plan(&plan, count, &row).unwrap().deps, ["s0?.[1]"]);
+    assert!(covers(&row));
 }
 
 #[test]
