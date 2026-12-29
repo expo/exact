@@ -82,6 +82,9 @@ impl AppCalls {
                 return Ok(result);
             }
             AppCallRequest::Take => {}
+            AppCallRequest::Reread => {
+                engine.refresh_app_sources();
+            }
             AppCallRequest::Deliver { capability, reply } => {
                 result.work.keys += 1;
                 let held = self

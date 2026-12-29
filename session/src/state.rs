@@ -166,7 +166,9 @@ pub(super) struct MountKey {
 }
 
 fn step_between(count: &mut u64, digest: &mut u64, (at_turn, record): &(usize, Between)) {
-    if let Some(op) = record.call() {
+    if matches!(record, Between::Reread) {
+        *digest = crate::digest_fmt(*digest, format_args!("{at_turn} reread"));
+    } else if let Some(op) = record.call() {
         *count += u64::from(matches!(op, Op::Studio { .. }));
         *digest = crate::digest_fmt(*digest, format_args!("{:?}", (at_turn, op)));
     }
@@ -714,6 +716,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.journal_call(op);
         }
         Ok(answer)
+    }
+
+    /// Read the data source again, in the journal's order so that a replay asks the same.
+    pub(super) fn reread(&mut self) {
+        if self.engine.reread() {
+            self.absorb(None);
+            self.between.push((self.journal.len(), Between::Reread));
+        }
     }
 
     pub(super) fn journal_call(&mut self, op: Op) {

@@ -177,21 +177,14 @@ pub fn sort_by<T>(v: &mut [T], mut less: impl FnMut(&T, &T) -> bool) {
     }
 }
 
-/// Sorts in ascending order of the whole value: by [`sort_by`] on the web, and by the
-/// standard sort elsewhere, which is faster and needs no storage either.
+/// [`sort_by`] in ascending order of the whole value.
 pub fn sort<T: Ord>(v: &mut [T]) {
-    #[cfg(target_arch = "wasm32")]
     sort_by(v, |a, b| a < b);
-    #[cfg(not(target_arch = "wasm32"))]
-    v.sort_unstable();
 }
 
-/// [`sort`] in ascending order of a key.
-pub fn sort_by_key<T, K: Ord>(v: &mut [T], #[allow(unused_mut)] mut key: impl FnMut(&T) -> K) {
-    #[cfg(target_arch = "wasm32")]
+/// [`sort_by`] in ascending order of a key.
+pub fn sort_by_key<T, K: Ord>(v: &mut [T], mut key: impl FnMut(&T) -> K) {
     sort_by(v, |a, b| key(a) < key(b));
-    #[cfg(not(target_arch = "wasm32"))]
-    v.sort_unstable_by_key(key);
 }
 
 /// The scratch counting `rows` contact rows takes, at portable strides: a

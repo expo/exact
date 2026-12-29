@@ -54,7 +54,7 @@ pub mod faces;
 pub mod functions;
 pub mod gallery;
 mod grants;
-pub use grants::kept_names as kept_secret_names;
+pub use grants::{data_grants, kept_names as kept_secret_names};
 mod test_secrets;
 pub use test_secrets::{check_test_secrets, SecretNames};
 /// The Lean backend: a program as a term of `semantics/` (LLP-free; see

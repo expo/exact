@@ -15,6 +15,7 @@ func projectNativeNavigationItem(_ session: SessionView, _ controller: UIViewCon
   if controller === session.controllers[3] { session.projectedModal = controller }
   guard controller === session.controllers[2] else { return }
   let item = controller.navigationItem
+  if let module = session.moduleItem { item.rightBarButtonItem = module }
   session.projectedTint = item.rightBarButtonItem?.tintColor?.resolvedColor(
     with: UITraitCollection(userInterfaceStyle: .light))
   session.projectedBadge = item.leftBarButtonItem?.image != nil

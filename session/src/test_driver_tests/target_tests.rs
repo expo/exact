@@ -84,9 +84,20 @@ fn a_target_chooses_the_file_and_the_page_answer_together() {
     assert_eq!(passed.text, "macos: 1 tests, 0 failed");
     // Without the package's file, the statement names a call that the program does not have.
     let web = on(&dir, None, &["web"]);
-    assert!(web.findings[0]
-        .message
-        .contains("undeclared app source \"openBrowser\""));
+    let why = &web.findings[0].message;
+    assert!(why.contains("undeclared app source \"openBrowser\""));
+    let remedy = "The app has this call on macos: add `--target macos`";
+    assert!(why.contains(remedy), "{why}");
+    let misspelt = on(
+        &app(&MACOS.replace("\"openBrowser\"", "\"openBrwser\""), &[]),
+        None,
+        &["macos"],
+    );
+    let why = &misspelt.findings[0].message;
+    assert!(
+        why.contains("openBrwser") && !why.contains("--target"),
+        "{why}"
+    );
 
     // A failure looks for the name in the files of its own platform.
     let closed = MACOS.replace("  tap \"impl\"\n", "");

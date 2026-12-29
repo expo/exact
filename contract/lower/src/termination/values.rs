@@ -200,7 +200,7 @@ pub(super) struct Graph {
     order: Vec<Quantity>,
     /// Tried in this order, once a site has an unended split text.
     trials: Vec<Trial>,
-    open: HashMap<Quantity, Open>,
+    open: Vec<Option<Open>>,
     /// Every estimate where each open list has 1, 2, 4 and so on up to 65,536 rows.
     lengths: Vec<Vec<Option<u64>>>,
     /// The derive named by `repeated_derive` for each quantity.
@@ -221,7 +221,7 @@ impl Graph {
             remedies: Vec::new(),
             order: Vec::new(),
             trials: Vec::new(),
-            open: HashMap::new(),
+            open: vec![None; 2],
             lengths: Vec::new(),
             repeated: Vec::new(),
             causes: Vec::new(),
@@ -239,6 +239,7 @@ impl Graph {
         self.count(1);
         let id = self.terms.len();
         self.terms.push(term);
+        self.open.push(None);
         id
     }
 
@@ -280,15 +281,13 @@ impl Graph {
 
     pub(super) fn project(&mut self, of: Quantity, input: Input) -> Quantity {
         let id = self.add(Term::Project(of, input));
-        if self.open.contains_key(&of) {
-            self.open.insert(id, Open::Inside);
-        }
+        self.open[id] = self.open[of].map(|_| Open::Inside);
         id
     }
 
     /// Note that `q` is the length of a list.
     pub(super) fn list_length(&mut self, q: Quantity) {
-        self.open.entry(q).or_insert(Open::List);
+        self.open[q].get_or_insert(Open::List);
     }
 
     pub(super) fn repeat(&mut self, steps: Quantity, derive: DerivesId) -> Quantity {
@@ -444,8 +443,7 @@ impl Graph {
     pub(super) fn rows_at_limit(&mut self, q: Quantity) -> Option<u64> {
         if self.lengths.is_empty() {
             for power in 0..=LIST_STEP_LIMIT.ilog2() {
-                let open =
-                    |g: &Self, q| (g.open.get(&q) == Some(&Open::List)).then_some(1 << power);
+                let open = |g: &Self, q| (g.open[q] == Some(Open::List)).then_some(1 << power);
                 let sizes = self.estimates(None, open);
                 self.lengths.push(sizes);
             }

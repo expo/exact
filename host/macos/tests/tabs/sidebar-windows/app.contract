@@ -5,7 +5,12 @@ routes nav:
     focus "/focus"
   tab review "/review"
 
+type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
+
 component Sidebars:
+  resource bars = exactGeometry("reading-library") as shape Bars
+  derive sections = match bars.isTabBarShowingSections { case some(v) => (v ? "groups" : "flat"), case none => "absent" }
+  derive place = (bars.tabBarPlacement ?? "none") + " " + sections
   state added = 0
   action pick(name: string):
     nav = select(nav, name)
@@ -26,6 +31,7 @@ component Sidebars:
                   text e.name role="heading"
                   button "Add" press=add
                 column height="var(--exact-window-content-safe-area-inset-top, 1px)" testId=`title-${e.name}`
+                text place id=`reading-${e.name}` testId=`placement-${e.name}`
                 text `Added ${added}` testId=`added-${e.name}`
                 link href="/card" testId=`card-${e.name}`:
                   text "Open card"

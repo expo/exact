@@ -928,7 +928,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some(src) = carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Src))
             {
                 #[cfg_attr(not(exact_android_frames), expect(unused_mut))]
+                #[cfg(not(exact_reader_fetch))]
                 let mut text = src.try_string().map_err(fault)?;
+                #[cfg(exact_reader_fetch)]
+                let text =
+                    crate::carried::reader_source(carried_ref.unwrap(), src).map_err(fault)?;
                 // The name of a partition can change at run time. It follows the address, which
                 // is one line beside a partition.
                 #[cfg(exact_android_frames)]
@@ -1065,7 +1069,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let placed = false;
         if authored.is_some() || state.0 != 0 || placed {
             #[cfg(exact_native)]
-            if (cfg!(exact_host_appkit) || crate::native::UIKIT_BAR_MENUS)
+            if (cfg!(any(exact_host_appkit, exact_bar_groups)) || crate::native::UIKIT_BAR_MENUS)
                 && role == exact_scene::Role::Group as u32
             {
                 use exact_core::style_ir::{Display, FlexDirection};
@@ -1073,6 +1077,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     style.display == Display::Flex && style.flex_direction == FlexDirection::Row
                 }) {
                     state.0 |= exact_scene::state::HORIZONTALGROUP;
+                    if carried_ref
+                        .and_then(|s| carried::column_text(s, PropId::ToolbarPlacement))
+                        .is_some_and(|s| s.with_str(|word| word == "menu"))
+                    {
+                        state.0 |= exact_scene::state::COMPACTGROUP;
+                    }
                 }
             }
             if helpers::custom_segments::<SELECT>(role, row) {

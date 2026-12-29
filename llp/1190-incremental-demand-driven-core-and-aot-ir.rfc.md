@@ -1501,7 +1501,10 @@ key disables narrowing for the whole kept loop or window. Among
 siblings, numbered duplicate occurrences keep ordinary invalidation.
 The first occurrence and unique keys still use their typed identities.
 While a panel waits, sites that can contain a node the tab selection reads
-render again. If one call fills a shared component's slot with a tab, a list
+render again. A role matters if it can be `tab`, `tablist` or `tabpanel`. An unknown
+value can be any role. Selection reads `aria-controls` only on a tab or a
+node with `aria-selected`.
+If one call fills a shared component's slot with a tab, a list
 that calls the same component can render again even with a plain text fill.
 Unrelated sites can stand (`rows_stand_while_a_tab_waits`). A panel that
 starts to wait takes one complete pass first. Each selection pass reads the
@@ -1568,6 +1571,11 @@ skips eight labels until the enclosing item changes under the same key
 (`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
 A window that can affect tab selection still supplies its rows’
 panel facts. Check reachable component definitions and slot fills at mount.
+Each row keeps the five text properties used for tab selection as Contract
+values. Copying them into the selection tree reuses inline or shared text
+without allocating (`copying_tab_properties_keeps_inline_and_shared_text_without_allocating`).
+A panel fact occupies 144 bytes on 64-bit hosts
+(`a_tab_fact_has_no_window_path_storage`).
 
 A mounted window row can recheck up to 16 bindings and conditions in the
 row’s scope. Reuse requires equal values, the same cell reads and no
