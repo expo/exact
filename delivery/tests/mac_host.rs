@@ -342,15 +342,29 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
         .linked_capabilities
         .insert(format!("{MAC_HOST}.expression#{digest}"));
     let dir = fixture.dir.path();
-    std::fs::write(
-        dir.join("delivery.json"),
-        serde_json::to_vec(&candidate).unwrap(),
-    )
-    .unwrap();
     std::fs::write(dir.join("delivery-assets.json"), "{}").unwrap();
-    let why = mac_manifest(&installed, dir).unwrap_err().to_string();
-    assert!(
-        why.contains("expression") && !why.contains(&digest),
-        "{why}"
+    let refusal = |candidate: &DeliveryBootstrap| {
+        std::fs::write(
+            dir.join("delivery.json"),
+            serde_json::to_vec(candidate).unwrap(),
+        )
+        .unwrap();
+        mac_manifest(&installed, dir).unwrap_err().to_string()
+    };
+    candidate
+        .linked_capabilities
+        .insert(format!("{MAC_HOST}.expression_other"));
+    candidate
+        .linked_capabilities
+        .insert(format!("{MAC_HOST}.expressions#{digest}"));
+    let repeated = refusal(&candidate);
+    assert!(!repeated.contains(&digest), "{repeated}");
+    assert_eq!(
+        repeated.matches("the expression code").count(),
+        1,
+        "{repeated}"
     );
+    candidate.grants.insert("clipboard.write".into());
+    let grant = refusal(&candidate);
+    assert!(grant.contains("grant clipboard.write"), "{grant}");
 }

@@ -61,8 +61,11 @@ pub fn mac_manifest(installed: &DeliveryBootstrap, resources: &Path) -> Result<B
         plan_requirements: None,
     };
     if let Err(error) = check_envelope(&manifest, &configuration(installed).envelope) {
+        if !matches!(&error, Error::Envelope(reason) if reason.starts_with("capability ")) {
+            return Err(error);
+        }
         // One change can require several features, such as native hints and tooltips.
-        let mut missing = manifest
+        let missing = manifest
             .linked_capabilities
             .difference(&installed.linked_capabilities)
             .filter(|name| !name.starts_with(crate::MAC_PLAN))
@@ -74,12 +77,11 @@ pub fn mac_manifest(installed: &DeliveryBootstrap, resources: &Path) -> Result<B
                     feature.strip_prefix(".kind.").unwrap_or(name)
                 }
             })
-            .collect::<Vec<_>>();
-        missing.dedup();
+            .collect::<std::collections::BTreeSet<_>>();
         if !missing.is_empty() {
             return Err(invalid(format!(
                 "the installed Mac app lacks {}",
-                missing.join(", ")
+                missing.into_iter().collect::<Vec<_>>().join(", ")
             )));
         }
         return Err(error);

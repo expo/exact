@@ -72,6 +72,7 @@ fn numbered_settings(selected: &super::SelectedPlan) -> String {
 fn evaluator_features(
     selected: &super::SelectedPlan,
     plan: &exact_plan::Plan,
+    update: bool,
 ) -> Result<Vec<String>, String> {
     use sha2::{Digest, Sha256};
 
@@ -82,7 +83,17 @@ fn evaluator_features(
         .map(|kind| format!("kind.{kind}"))
         .collect();
     if selected.archive_plan.any_expression {
-        names.extend(exact_core_link::Reach::instructions(plan));
+        if update {
+            let mut required = std::collections::BTreeSet::new();
+            plan.each_code(&mut |row| {
+                required.extend(delivery::expression_instructions(&plan.code_at(row)));
+            });
+            for name in required {
+                names.push(name.ok_or("unknown instruction in Mac update")?);
+            }
+        } else {
+            names.extend(exact_core_link::Reach::instructions(plan));
+        }
     } else if exact_core_plan::needs_session(plan, &used, links.opcodes) {
         let mut bodies = std::collections::BTreeSet::new();
         plan.each_step_body(&mut |row| {
@@ -116,12 +127,13 @@ pub(crate) fn record_host(
     bundle: &std::path::Path,
     (plan, bytes): (&exact_plan::Plan, &[u8]),
     vectors: &[u8],
+    update: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     let Some(json) = bootstrap else {
         return Ok(None);
     };
     let mut linked = host_features(selected, plan);
-    linked.extend(evaluator_features(selected, plan)?);
+    linked.extend(evaluator_features(selected, plan, update)?);
     let names = linked.iter().map(String::as_str);
     delivery::record_mac_host(&json, names, bundle, (plan, bytes), vectors)
         .map(Some)
@@ -257,11 +269,11 @@ type Names = std::collections::BTreeSet<String>;
 /// What a build of `source` lists in its `delivery.json`.
 #[cfg(test)]
 fn recorded(source: &str, worlds: bool) -> Names {
-    recorded_with_evaluator(source, worlds, false)
+    recorded_with_evaluator(source, worlds, false, false)
 }
 
 #[cfg(test)]
-fn recorded_with_evaluator(source: &str, worlds: bool, any: bool) -> Names {
+fn recorded_with_evaluator(source: &str, worlds: bool, any: bool, update: bool) -> Names {
     let plan = contract::compile(source).unwrap();
     let mut config = crate::MacosAppConfig::defaults_for("mail");
     config.any_expression = any;
@@ -283,6 +295,7 @@ fn recorded_with_evaluator(source: &str, worlds: bool, any: bool) -> Names {
         fixture.dir.path(),
         (&plan, &bytes),
         &delivery::NO_VECTORS,
+        update,
     );
     let json: serde_json::Value = serde_json::from_slice(&json.unwrap().unwrap()).unwrap();
     serde_json::from_value(json["linked_capabilities"].clone()).unwrap()
@@ -316,7 +329,7 @@ component Home:
 "#;
     // Adding a route can renumber string operands. Let the evaluator
     // take those changes so this test isolates the numbered settings.
-    let build = |s: &str| recorded_with_evaluator(s, false, true);
+    let build = |s: &str| recorded_with_evaluator(s, false, true, false);
     let reason = "route settings, which only a new binary can change";
     for (source, setting) in [
         (sheets, "width=640"),
@@ -399,13 +412,19 @@ fn a_mac_update_needs_the_linked_expression_and_product_kinds() {
     button "Add" press=add
 "#;
     for any in [false, true] {
-        let build = |s: &str| recorded_with_evaluator(s, false, any);
-        let installed = build(source);
-        let edit = |from, to| stage(&installed, build(&source.replace(from, to)));
+        let installed = recorded_with_evaluator(source, false, any, false);
+        let candidate = |s: &str| recorded_with_evaluator(s, false, any, true);
+        let edit = |from, to| stage(&installed, candidate(&source.replace(from, to)));
         assert_eq!(edit("Add", "Plus"), "staged");
         let changed = edit("+ 1", "+ 2");
         if any {
             assert_eq!(changed, "staged");
+            let mut older = installed.clone();
+            assert!(older.remove("host.macos.v1.opcode.Sub"));
+            let needs_sub = candidate(&source.replace("+ 1", "- 1"));
+            let refusal = stage(&older, needs_sub);
+            assert!(refusal.contains("opcode.Sub"), "{refusal}");
+            assert_eq!(stage(&older, candidate(source)), "staged");
         } else {
             assert!(changed.contains("expression"), "{changed}");
         }
