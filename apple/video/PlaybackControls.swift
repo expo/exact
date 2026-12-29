@@ -6,12 +6,24 @@ import UIKit
 private final class VideoViewport: UIView {
   weak var host: SceneVideoView?
 
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if previous?.displayScale != traitCollection.displayScale, host?.fullScreenPicture === self {
+      host?.updateResolution()
+    }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     guard let host, let controller = host.controls as? AVPlayerViewController,
       superview === controller.contentOverlayView
     else { return }
-    host.fullScreenPicture = bounds.size == host.bounds.size ? nil : self
+    // AVKit can round the overlay and the inline box to different fractions of a point.
+    let scale = traitCollection.displayScale
+    let inline =
+      abs(bounds.width - host.bounds.width) * scale < 0.5
+      && abs(bounds.height - host.bounds.height) * scale < 0.5
+    host.fullScreenPicture = inline ? nil : self
     host.updateResolution()
   }
 }

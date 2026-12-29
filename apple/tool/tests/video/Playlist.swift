@@ -90,10 +90,11 @@ import AVKit
   }
   let inline = current.preferredMaximumResolution
   let screen = CGSize(width: 1920 / scale, height: 1080 / scale)
-  func checkScreen() {
+  func checkScreen(_ enter: () -> Void) {
     for mode: UInt32 in [4, 5] {
       stream.configure(
         source: "PLAYLIST_BASE/encrypted/master.m3u8", flags: 37, fit: mode, label: "")
+      enter()
       precondition(
         current.preferredMaximumResolution == CGSize(width: 1920, height: 1080),
         "full screen fit \(mode)")
@@ -105,9 +106,18 @@ import AVKit
     controller.view.layoutIfNeeded()
     let overlay = controller.contentOverlayView!
     let original = overlay.bounds
-    overlay.bounds.size = screen
-    overlay.layoutIfNeeded()
-    checkScreen()
+    checkScreen {
+      overlay.bounds.size = screen
+      overlay.layoutIfNeeded()
+    }
+    if #available(iOS 17, *) {
+      let viewport = stream.fullScreenPicture!
+      viewport.traitOverrides.displayScale = 2 * scale
+      viewport.updateTraitsIfNeeded()
+      precondition(current.preferredMaximumResolution == CGSize(width: 3840, height: 2160))
+      viewport.traitOverrides.remove(UITraitDisplayScale.self)
+      viewport.updateTraitsIfNeeded()
+    }
     overlay.bounds.size = .zero
     overlay.layoutIfNeeded()
     precondition(current.preferredMaximumResolution == .zero)
@@ -116,9 +126,10 @@ import AVKit
   #else
     let face = stream.controls as! AVPlayerView
     let original = face.frame
-    face.setFrameSize(screen)
-    face.delegate!.playerViewDidEnterFullScreen!(face)
-    checkScreen()
+    checkScreen {
+      face.setFrameSize(screen)
+      face.delegate!.playerViewDidEnterFullScreen!(face)
+    }
     face.setFrameSize(.zero)
     stream.updateResolution()
     precondition(current.preferredMaximumResolution == .zero)
