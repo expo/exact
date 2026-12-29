@@ -186,10 +186,15 @@ fn seeded_a_pressed_link_of_a_document_can_open_the_browser() {
     openURL(e.destination)
   action help:
     openURL("https://help.example/")
+  action chosen(value: string):
+    openURL(value)
   view:
     column:
       button "Help" press=help testId="help"
       input value="" aria-label="Find" submit=help testId="field"
+      select value="" change=chosen aria-label="Topic" testId="topic":
+        option "None" value=""
+        option "Mail" value="https://help.example/mail"
       iframe "data:text/html,Mail" sandbox="" height=200 testId="page" navigate=follow
 "#,
     )
@@ -239,6 +244,20 @@ fn seeded_a_pressed_link_of_a_document_can_open_the_browser() {
     host.press(host.find("help").unwrap()).unwrap();
     host.submit(host.find("field").unwrap()).unwrap();
     assert_eq!(host.take_links(), ["https://help.example/"; 2]);
+    #[cfg(feature = "commands")]
+    {
+        let node = host.find("topic").unwrap();
+        let choices = exact_core_engine::forms::Choices::read(&host.snapshot(), node);
+        let choice = choices.unwrap().options.remove(1);
+        let target = super::super::Target {
+            visit: 1,
+            node,
+            generation: host.live_generation(node).unwrap(),
+        };
+        let chosen = Action::Choose(target, 0, Box::new(choice));
+        host.input(chosen).unwrap();
+        assert_eq!(host.take_links(), ["https://help.example/mail"]);
+    }
 }
 
 #[path = "reader/display_tests.rs"]

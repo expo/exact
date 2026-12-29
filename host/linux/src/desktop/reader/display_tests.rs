@@ -1236,20 +1236,23 @@ fn seeded_a_page_without_the_library_names_the_package_and_logs_it_once() {
 #[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
 fn seeded_a_document_reports_its_links_and_stays() {
-    const PAGE: &str = r##"<style>body{margin:0}a,form,button{display:block;height:40px;margin:0}</style><meta http-equiv="refresh" content="0;url=HOME/refresh"><a href="HOME/link">Link</a><a href="HOME/window" target="_blank">Window</a><a href="page">Relative</a><a href="mailto:a@example.invalid">Mail</a><form action="HOME/get"><button>Get</button></form><form action="HOME/post" method="post"><button>Post</button></form><a href="#note">Note</a><div style="height:900px"></div><a id="note" href="HOME/end">End</a>"##;
+    const PAGE: &str = r##"<title>Invoice</title><style>body{margin:0}a,form,button{display:block;height:40px;margin:0}</style><meta http-equiv="refresh" content="0;url=HOME/refresh"><a href="HOME/link">Link</a><a href="HOME/window" target="_blank">Window</a><a href="page">Relative</a><a href="mailto:a@example.invalid">Mail</a><form action="HOME/get"><button>Get</button></form><form action="HOME/post" method="post"><button>Post</button></form><a href="#note">Note</a><div style="height:900px"></div><a id="note" href="HOME/end">End</a>"##;
     const APP: &str = r#"component App:
   state links = 0
   state link = "none"
+  state rest = ""
   state loads = 0
   action follow(e: FrameNavigation):
     preventDefault()
     links = links + 1
     link = `${e.destination} from ${e.url}`
+    rest = `${e.title} ${e.canGoBack} ${e.canGoForward} ${e.loading}`
   action loaded:
     loads = loads + 1
   view:
     column width="100%" height="100%":
       text `Pressed ${links} ${link}`
+      text `Rest:${rest}`
       text `Loads ${loads}`
       iframe "/mail.html" sandbox="" navigate=follow load=loaded width=400 height=300
 "#;
@@ -1292,6 +1295,7 @@ fn seeded_a_document_reports_its_links_and_stays() {
         glib::timeout_future(Duration::from_millis(500)).await;
         press(6.5).await;
         says(&format!("Pressed 4 {home}/end from about:blank")).await;
+        assert_eq!(text("Rest").as_deref(), Some("Rest: false false false"));
         assert_eq!(text("Loads").as_deref(), Some("Loads 1"));
         assert!(asked.lock().unwrap().is_empty(), "the server had a request");
         done.set(true);

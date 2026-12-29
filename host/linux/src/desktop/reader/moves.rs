@@ -256,19 +256,21 @@ impl Load {
 
     /// Where the page is. While another one is on its way, WebKit gives the address of that.
     fn here(&self) -> Option<Place> {
+        if !self.web() {
+            // A document of the app has no address, title or history to tell.
+            return Some(Place {
+                url: "about:blank".into(),
+                ..Place::default()
+            });
+        }
         let view = self.view()?;
         if loads(&view) && !self.moves.arrived.get() {
             return None;
         }
         let webkit = self.app.webkit().ok()?;
         let (back, forward) = webkit.ways(&view);
-        let address = match self.web() {
-            true => webkit.address(&view),
-            // Also after a step to a place in it.
-            false => Some("about:blank".into()),
-        };
         Some(Place {
-            url: address.unwrap_or_default(),
+            url: webkit.address(&view).unwrap_or_default(),
             title: webkit.title(&view).unwrap_or_default(),
             back,
             forward,

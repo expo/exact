@@ -896,14 +896,7 @@ impl<
             #[cfg(feature = "web-links")]
             if press && turn == 0 {
                 self.preview_file(&commands);
-                let asked = commands.iter().find(|(name, _)| name == "openURL");
-                if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
-                    #[cfg(feature = "reader")]
-                    if crate::web_address(address) {
-                        self.links.push(address.into());
-                    }
-                    self.browse(address);
-                }
+                self.open_url(&commands);
             }
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
