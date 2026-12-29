@@ -72,6 +72,7 @@ pub(super) fn limits(plan: &Plan) -> BTreeSet<u8> {
 
 #[derive(Default)]
 pub(super) struct Content {
+    shared: bool,
     date_languages: BTreeSet<String>,
     symbols: BTreeSet<(String, String)>,
     limits: BTreeSet<u8>,
@@ -81,21 +82,10 @@ pub(super) struct Content {
 /// Collect pre-capture faces, titles, and symbols for buttons that qualify for `ButtonMetrics`
 /// (`LLP 1258.004`). Buttons with custom face overrides or runtime text fall back to `CoreLeaf`.
 pub(super) fn content(plan: &Plan) -> Content {
-    let mut content = Content::default();
-    if exact_apple_stamp::kinds::date_button(plan) {
-        // The request carries the tag as the style keeps it.
-        let mut capture = |tag: &str| {
-            let tag = exact_schema::Language::parse(tag).tag().to_owned();
-            content.date_languages.insert(tag);
-        };
-        capture("");
-        for table in &plan.locales {
-            capture(plan.str(table.name));
-        }
-        for binding in plan.bindings.iter().filter(|b| b.is_prop(PropId::Lang)) {
-            exact_core_plan::closed_string_words(plan, &binding, &mut capture);
-        }
-    }
+    let mut content = Content {
+        date_languages: exact_apple_stamp::kinds::date_languages(plan),
+        ..Content::default()
+    };
     let mut cache = Default::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
     let eligible = mounts.button_metrics_eligible_nodes(true);
@@ -186,6 +176,14 @@ pub(crate) fn target_error(
 /// A product without a text size limit keeps the single snapshot and its callbacks.
 pub fn emit_snapshots(limits: &BTreeSet<u8>, sources: &mut Vec<PathBuf>, registry: &mut String) {
     emit_caption_type(limits, sources, registry, "SessionButtonSnapshot");
+    emit_capture(registry, "");
+}
+
+fn emit_capture(registry: &mut String, languages: &str) {
+    *registry += &format!(
+        "@MainActor func buttonCapture(_: UnsafeMutableRawPointer) throws -> ButtonEnvironment.Capture? {{\n\
+         {{ SessionButtonSnapshot(faces: admittedButtons, traits: $0, symbols: $1{languages}) }}\n}}\n"
+    );
 }
 
 fn emit_caption_type(
@@ -207,6 +205,13 @@ fn emit_caption_type(
 }
 
 impl Content {
+    pub(super) fn shared() -> Self {
+        Self {
+            shared: true,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn emit(
         self,
         worker: bool,
@@ -230,20 +235,26 @@ impl Content {
         if !self.titles.is_empty() {
             *registry += "  view.refreshButtonAppearance()\n";
         }
-        if !self.date_languages.is_empty() {
+        let dates = self.shared || !self.date_languages.is_empty();
+        if dates {
             *registry +=
                 "  for (id, face) in view.views { (face as? SceneDatePicker)?.apply(view, id) }\n";
         }
         *registry += "}\n";
-        if self.date_languages.is_empty() {
+        if !dates {
             emit_snapshots(&self.limits, sources, registry);
         } else {
             sources.swift(true, "glass/DateMetrics");
             emit_caption_type(&self.limits, sources, registry, "CaptionSnapshot");
-            let tags: Vec<_> = self.date_languages.into_iter().collect();
-            *registry += &format!(
-                "typealias SessionButtonSnapshot = DateMetrics\nlet dateLanguages = {tags:?}\n"
-            );
+            *registry += "typealias SessionButtonSnapshot = DateMetrics\n";
+            if self.shared {
+                sources.swift(true, "glass/SessionDates");
+                *header += "bool exact_session_date_languages(void *, void *, void (*)(void *, const uint8_t *, size_t));\n";
+            } else {
+                emit_capture(registry, ", languages: dateLanguages");
+                let tags: Vec<_> = self.date_languages.into_iter().collect();
+                *registry += &format!("let dateLanguages = {tags:?}\n");
+            }
         }
         let faces = self
             .titles

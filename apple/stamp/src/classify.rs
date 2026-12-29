@@ -1225,11 +1225,11 @@ fn classify_plan(
             None,
         );
     }
-    if crate::kinds::date_button(plan) {
+    if !template.date_metrics && crate::kinds::date_button(plan) {
         contract_reason(
             reasons,
             "date_metrics_required",
-            "Build from source to measure the localized date button before layout.",
+            "This host lacks localized date button measurements. Update the iOS host pack or build from source.",
         );
     }
     if exact_core_plan::needs_button_metrics(plan) {

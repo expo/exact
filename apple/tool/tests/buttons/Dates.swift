@@ -23,7 +23,8 @@ extension Probe {
         traits.preferredContentSizeCategory = category
         traits.displayScale = 3
       }
-      let snapshot = DateMetrics(faces: [:], traits: traits, symbols: [:])!
+      let snapshot = DateMetrics(
+        faces: [:], traits: traits, symbols: [:], languages: dateLanguages)!
       for tag in dateLanguages {
         for iso in ["2026-09-28", "2024-02-29", ""] {
           let calendar = Calendar(identifier: .gregorian)
@@ -119,7 +120,7 @@ extension Probe {
       }
       var key = "2026-09-28"
       return key.withUTF8 {
-        DateMetrics(faces: [:], traits: traits, symbols: [:])!.measure(
+        DateMetrics(faces: [:], traits: traits, symbols: [:], languages: dateLanguages)!.measure(
           ButtonFace(style: 0, size: 0), titleBytes: $0, symbol: .zero, width: -1)!.size
       }
     }

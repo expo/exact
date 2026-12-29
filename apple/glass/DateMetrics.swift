@@ -51,7 +51,8 @@ final class DateMetrics {
 
   @MainActor
   init?(
-    faces requested: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage]
+    faces requested: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage],
+    languages: [String]
   ) {
     let traits = textSizeTraits(traits)
     guard let buttons = CaptionSnapshot(faces: requested, traits: traits, symbols: symbols) else {
@@ -87,7 +88,7 @@ final class DateMetrics {
         return size
       }
       icon = fit(nil)
-      for tag in dateLanguages {
+      for tag in languages {
         let language = tag.isEmpty ? locale : Locale(identifier: tag)
         let size = fit(dateTitle("2000-09-28", language))
         guard let label = button.titleLabel, let font = label.font else { return }
@@ -103,7 +104,7 @@ final class DateMetrics {
           baseline: label.convert(CGPoint.zero, to: button).y + font.ascender)
       }
     }
-    guard captured.count == dateLanguages.count else { return nil }
+    guard captured.count == languages.count else { return nil }
     faces = captured
     empty = icon
   }

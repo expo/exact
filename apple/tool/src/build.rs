@@ -842,8 +842,12 @@ fn build_at(
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
-        if own.config.uikit.button_metrics {
-            let buttons = button_metrics::content(&plan);
+        if reloadable && !canvas || own.config.uikit.button_metrics {
+            let buttons = if reloadable {
+                button_metrics::Content::shared()
+            } else {
+                button_metrics::content(&plan)
+            };
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         let archives = (session_archive, canvas_config);

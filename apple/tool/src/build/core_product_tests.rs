@@ -172,6 +172,8 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_suggestions",
         "exact_arrangement",
         "exact_date_input",
+        "exact_date_metrics",
+        "exact_button_metrics",
         "exact_multiple_dates",
         "exact_search_tokens",
         "exact_color_input",
@@ -947,6 +949,34 @@ fn only_a_field_with_a_list_links_suggestions() {
             ("SliderTicks.swift", marks),
         ] {
             assert_eq!(sources.iter().any(|p| p.ends_with(file)), linked, "{file}");
+        }
+    }
+}
+
+#[test]
+fn resident_hosts_link_date_metrics() {
+    let (mut sources, mut header, mut links) = (Vec::new(), String::new(), String::new());
+    button_metrics::Content::shared().emit(false, &mut sources, &mut header, &mut links);
+    for file in [
+        "DateMetrics.swift",
+        "SessionDates.swift",
+        "ButtonEnvironment.swift",
+    ] {
+        assert!(
+            sources.iter().any(|source| source.ends_with(file)),
+            "{file}"
+        );
+    }
+    assert!(header.contains("exact_session_date_languages"));
+    assert!(links.contains("exact_session_button_metrics"));
+    assert!(!links.contains("let dateLanguages"));
+    for recipe in [
+        prebuilt::Recipe::LIVE,
+        prebuilt::Recipe::new(prebuilt::ResidentKind::Core),
+    ] {
+        let flags = recipe.rust_flags(true, None);
+        for flag in ["exact_date_metrics", "exact_button_metrics"] {
+            assert!(flags.contains(flag), "{flag}");
         }
     }
 }

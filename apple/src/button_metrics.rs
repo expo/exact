@@ -118,3 +118,27 @@ pub unsafe extern "C" fn exact_session_button_metrics(
         });
     session.record(result)
 }
+
+#[cfg(any(exact_core_dynamic, not(exact_core_product)))]
+#[path = "date_languages.rs"]
+mod dates;
+
+/// # Safety
+/// The caller holds the direct session exclusively. The callback copies each tag
+/// before it returns and does not reenter the session.
+#[cfg(any(exact_core_dynamic, not(exact_core_product)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_date_languages(
+    raw: *mut c_void,
+    context: *mut c_void,
+    emit: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+) -> bool {
+    let session = &mut *raw.cast::<SessionState<CoreEngine>>();
+    let Ok(loaded) = session.engine() else {
+        return false;
+    };
+    for tag in dates::date_languages(loaded.engine.plan()) {
+        emit(context, tag.as_ptr(), tag.len());
+    }
+    true
+}
