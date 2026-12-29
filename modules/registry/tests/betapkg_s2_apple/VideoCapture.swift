@@ -44,7 +44,9 @@ extension MovieCapture {
     try await perform { [self] in
       let session = capture!
       let device = (session.inputs[0] as! AVCaptureDeviceInput).device
-      checks.that(session.isRunning && (live == nil || live === session), "wrong preview session")
+      checks.that(
+        !device.locked && session.isRunning && (live == nil || live === session),
+        "wrong preview session")
       checks.that(device.position == (live == nil ? .back : .front), "wrong lens")
       checks.that(
         session.inputs.count == 2

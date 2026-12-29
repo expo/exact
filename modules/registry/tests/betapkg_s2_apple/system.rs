@@ -252,7 +252,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "media-video",
         dir: "media",
         file: "VideoProvider.swift",
-        edits: &[("close()\n        self.movie = nil", "self.movie = nil")],
+        edits: &[("close()\n        guard let movie", "guard let movie")],
         message: "stop held the microphone",
     },
     Seed {

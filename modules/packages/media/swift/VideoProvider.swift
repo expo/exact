@@ -206,6 +206,17 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     }
   }
 
+  private func camera(at position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+    #if os(macOS)
+      let cameras = AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
+        mediaType: .video, position: position)
+      return cameras.devices.first
+    #else
+      return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
+    #endif
+  }
+
   private func configure(_ session: AVCaptureSession, fallbackRotation: CGFloat) throws {
     session.beginConfiguration()
     let prior = session.sessionPreset
@@ -239,6 +250,11 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         session.commitConfiguration()
       }
     }
+    #if os(macOS)
+      // The session can reselect the format at startup unless the camera stays locked.
+      var locked: AVCaptureDevice?
+      defer { locked?.unlockForConfiguration() }
+    #endif
     let ready: () -> Bool
     do {
       #if os(iOS)
@@ -246,8 +262,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
       #endif
       let position: AVCaptureDevice.Position = options.facingMode == .environment ? .back : .front
       guard
-        let camera = live?.device ?? AVCaptureDevice.default(
-          .builtInWideAngleCamera, for: .video, position: position)
+        let camera = live?.device ?? camera(at: position)
           ?? AVCaptureDevice.default(for: .video),
         let mic = AVCaptureDevice.default(for: .audio)
       else { throw failed }
@@ -269,11 +284,25 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         session.sessionPreset = .inputPriority
       #endif
       let (format, duration) = try select(camera)
+      do {
+        try camera.lockForConfiguration()
+        #if os(macOS)
+          locked = camera
+        #else
+          defer { camera.unlockForConfiguration() }
+        #endif
+        camera.activeFormat = format
+        camera.activeVideoMinFrameDuration = duration
+        camera.activeVideoMaxFrameDuration = duration
+      }
+      func matches(_ actual: CMTime) -> Bool {
+        abs(duration.seconds / actual.seconds - 1) <= 0.01
+      }
       ready = {
         camera.isConnected && mic.isConnected && !video.availableVideoPixelFormatTypes.isEmpty
           && camera.activeFormat === format
-          && camera.activeVideoMinFrameDuration == duration
-          && camera.activeVideoMaxFrameDuration == duration
+          && matches(camera.activeVideoMinFrameDuration)
+          && matches(camera.activeVideoMaxFrameDuration)
       }
       video.setSampleBufferDelegate(self, queue: queue)
       audio.setSampleBufferDelegate(self, queue: queue)
@@ -325,11 +354,6 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
       }
     }
     guard let (_, format, duration) = best else { throw failed }
-    try camera.lockForConfiguration()
-    defer { camera.unlockForConfiguration() }
-    camera.activeFormat = format
-    camera.activeVideoMinFrameDuration = duration
-    camera.activeVideoMaxFrameDuration = duration
     return (format, duration)
   }
 

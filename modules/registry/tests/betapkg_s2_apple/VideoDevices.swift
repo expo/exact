@@ -57,13 +57,34 @@ final class AVCaptureDevice: NSObject {
   var activeVideoMinFrameDuration = CMTime.invalid
   var activeVideoMaxFrameDuration = CMTime.invalid
   init(_ position: Position) { self.position = position }
-  func lockForConfiguration() throws {}
-  func unlockForConfiguration() {}
+  private(set) var locked = false
+  func lockForConfiguration() throws { locked = true }
+  func unlockForConfiguration() { locked = false }
   static func `default`(
     _ type: AVFoundation.AVCaptureDevice.DeviceType, for media: AVMediaType, position: Position
-  ) -> AVCaptureDevice? { AVCaptureDevice(position) }
+  ) -> AVCaptureDevice? {
+    #if os(macOS)
+      position == .front ? AVCaptureDevice(.front) : nil
+    #else
+      AVCaptureDevice(position)
+    #endif
+  }
+  #if os(macOS)
+    struct DiscoverySession {
+      let devices: [AVCaptureDevice]
+      init(
+        deviceTypes: [AVFoundation.AVCaptureDevice.DeviceType], mediaType: AVMediaType,
+        position: Position
+      ) {
+        devices =
+          deviceTypes.contains(.external) && deviceTypes.contains(.continuityCamera)
+            && deviceTypes.contains(.builtInWideAngleCamera) && position == .back
+          ? [AVCaptureDevice(.back)] : []
+      }
+    }
+  #endif
   static func `default`(for media: AVMediaType) -> AVCaptureDevice? {
-    media == .audio ? AVCaptureDevice(.unspecified) : nil
+    media == .audio ? AVCaptureDevice(.unspecified) : AVCaptureDevice(.front)
   }
 }
 
@@ -137,7 +158,15 @@ final class AVCaptureSession: NSObject, @unchecked Sendable {
   var scenario: UInt64 = 0
   func startRunning() {
     isRunning = true
+    #if os(macOS)
+      let input = (inputs[0] as! AVCaptureDeviceInput).device
+      if !input.locked { input.activeFormat = input.formats.first }
+    #endif
     switch scenario {
+    case 5:
+      let camera = (inputs[0] as! AVCaptureDeviceInput).device
+      camera.activeVideoMinFrameDuration = CMTime(value: 1001, timescale: 30000)
+      camera.activeVideoMaxFrameDuration = camera.activeVideoMinFrameDuration
     case 15, 16:
       let device = (inputs[Int(scenario - 15)] as! AVCaptureDeviceInput).device
       device.isConnected = false
