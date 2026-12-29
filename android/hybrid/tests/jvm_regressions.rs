@@ -887,6 +887,7 @@ object PlainStubParityTest {
         "LaunchingApplicationStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
+        "ListStripStubKt.class",
         "LiveUpdateStubKt.class",
         "MarkdownFieldStubKt.class",
         "MaterialBackdropStubKt.class",

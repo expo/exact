@@ -525,7 +525,7 @@ class SceneState : CanvasOwner() {
             for (id in removedIds) {
                 scrollRequests?.remove(id)
                 val old = removeNodeEntry(id)
-                if (LIST_PLACEMENT && old != null) placements.remember(this, old, old.y, old.height, retiring = true)
+                if (LIST_PLACEMENT && old != null) placements.remember(this, old, retiring = true)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 if (SCROLL_SNAP) removeSnap(id)
@@ -653,14 +653,17 @@ class SceneState : CanvasOwner() {
 
             if ((mask and MASK_GEOM) != 0) {
                 val nextGeneration = buf.int
+                if (LIST_PLACEMENT && !isNew) placements.remember(this, node, retiring = node.generation != nextGeneration)
                 if (isNew || node.generation != nextGeneration) {
-                    if (LIST_PLACEMENT && !isNew) placements.remember(this, node, oldY, oldH, retiring = true)
                     val previous = savedMounts?.get(id)?.takeIf { it.generation == nextGeneration }
                     node.mountedAt = previous?.mountedAt ?: revision
                     node.inputToken = previous?.token
                 }
                 if (node.generation != nextGeneration && id in gestureNodeIds) gesturesChanged = true
-                if (LIST_PLACEMENT && node.generation != nextGeneration && placements.owns(node)) node.scrollY = 0f
+                if (LIST_PLACEMENT && node.generation != nextGeneration && placements.owns(node)) {
+                    if (LIST_STRIP) node.scrollX = 0f
+                    node.scrollY = 0f
+                }
                 node.generation = nextGeneration
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
@@ -674,9 +677,6 @@ class SceneState : CanvasOwner() {
                 node.y = buf.float
                 node.width = buf.float
                 node.height = buf.float
-                if (LIST_PLACEMENT && !isNew && oldGen == nextGeneration && (oldY != node.y || oldH != node.height)) {
-                    placements.remember(this, node, oldY, oldH)
-                }
                 node.scrollFlags = buf.get()
                 val geometry = node.scrollFlags.toInt()
                 node.inert = geometry and 1 != 0

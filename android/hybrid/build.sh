@@ -633,6 +633,7 @@ fi
 for option in \
     "$child_order:android_child_order" \
     "$has_placement:android_placement" \
+    "$has_list_strip:list_strip" \
     "$has_press_detail:press_detail" \
     "$has_exit_motion:exit_motion" \
     "$has_keyframes:android_keyframes" \
