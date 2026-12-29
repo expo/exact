@@ -196,8 +196,8 @@ fn key(
     ] {
         file(&mut h, &path)?;
     }
-    let dir = tools.checker.parent().ok_or(io::ErrorKind::NotFound)?;
-    for path in children(dir)? {
+    let library = check::library_dir(&tools.checker);
+    for path in library.map(children).transpose()?.unwrap_or_default() {
         if path
             .file_name()
             .and_then(|n| n.to_str())

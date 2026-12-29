@@ -227,6 +227,12 @@ fn seeded_bun_checker_confines_inputs_and_maps_diagnostics() {
     let err = check(0, &format!("{listed}{}\n", outside.display()), "").unwrap_err();
     assert!(err.message.contains("outside the staged sources"), "{err}");
 
+    // Bun carries its library, so a file beside it that looks like one is an input like any other.
+    let beside = tools_dir.path().join("lib.other.d.ts");
+    fs::write(&beside, "").unwrap();
+    let err = check(0, &format!("{listed}{}\n", beside.display()), "").unwrap_err();
+    assert!(err.message.contains("outside the staged sources"), "{err}");
+
     let row = "app.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.";
     let err = check(1, &format!("{row}\n{listed}"), "Found 1 error in 1 file\n").unwrap_err();
     assert_eq!(err.code, "contract-ts-typecheck");

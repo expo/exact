@@ -124,7 +124,7 @@ pub fn types(
             &work.mounts,
         ));
     }
-    let checker_dir = checker.parent().and_then(|p| p.canonicalize().ok());
+    let checker_dir = library_dir(checker).and_then(|p| p.canonicalize().ok());
     for line in listed {
         if line.is_empty() {
             continue;
@@ -140,7 +140,14 @@ pub fn types(
 }
 
 fn is_bun(checker: &Path) -> bool {
-    checker.file_stem().is_some_and(|name| name == "bun")
+    checker
+        .file_stem()
+        .is_some_and(|name| name.eq_ignore_ascii_case("bun"))
+}
+
+/// The folder of the standard library that the checker reads. Bun has it inside its executable.
+pub(super) fn library_dir(checker: &Path) -> Option<&Path> {
+    checker.parent().filter(|_| !is_bun(checker))
 }
 
 /// The checker at a path, or the first of that name on `PATH`.
@@ -149,7 +156,10 @@ pub(super) fn find(spec: &Path) -> Result<PathBuf, BuildError> {
         Some(spec.to_path_buf()).filter(|path| path.is_file())
     } else {
         let mut name = spec.as_os_str().to_owned();
-        if spec.extension().is_none_or(|ext| ext != EXE_EXTENSION) {
+        if spec
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case(EXE_EXTENSION))
+        {
             name.push(EXE_SUFFIX);
         }
         std::env::var_os("PATH").and_then(|path| {
