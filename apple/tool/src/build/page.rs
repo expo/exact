@@ -1,9 +1,36 @@
 //! Link the scene's visibility and focus where a plan reads them (LLP 1212.003 D3).
 
-use super::core_product::Selected;
+use super::{canvas, core_product::Selected, origin::Origin, session_archive::SessionArchive};
 use std::fmt::Write;
 
 impl Selected {
+    /// Link the page's visibility and the counts of its frames when the app reads them.
+    pub(super) fn link_page(
+        &self,
+        (plan, manifest): (&exact_plan::Plan, &contract::Manifest),
+        (worker, resident): (bool, bool),
+        (session, canvas, origin): (
+            Option<SessionArchive>,
+            Option<canvas::Configuration>,
+            Option<&Origin>,
+        ),
+        (header, registry): (&mut String, &mut String),
+    ) {
+        let frames = exact_core_plan::host_facts::reads_frames(plan);
+        if frames || manifest.frame_health_core() {
+            registry.push_str(include_str!("../../../frame-health/UIUpdateCounts.swift"));
+            registry.push_str(include_str!("../../../frame-health/UpdateLink.swift"));
+        }
+        let account = origin.is_some_and(|origin| {
+            origin.account.is_some() && (origin.archive.page || origin.archive.frame_counts)
+        });
+        let page = account
+            || resident
+            || session.is_some_and(|archive| archive.page)
+            || canvas.is_some_and(|canvas| canvas.page);
+        self.emit_page(page, frames, worker, account, header, registry);
+    }
+
     pub(super) fn emit_page(
         &self,
         selected: bool,

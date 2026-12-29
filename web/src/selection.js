@@ -49,10 +49,26 @@ function attachSelection(n,type,run){
     run({target:n,selection,stopPropagation(){}});
   });
 }
-document.addEventListener('selectionchange',e=>{
+/*hosted{*/// Chromium reports a selection in a field of a shadow tree to the document alone.
+let fieldReports=false;
+r.addEventListener('selectionchange',e=>{fieldReports||=e.isTrusted;},true);
+/*}else{*//*}hosted*/document.addEventListener('selectionchange',e=>{
   if(e.target!==document)return;
   const sel=document.getSelection();
-  const range=sel?.rangeCount?sel.getRangeAt(0):null;
+  /*hosted{*/let/*}else{*/const/*}hosted*/ range=sel?.rangeCount?sel.getRangeAt(0):null;/*hosted{*/
+  const root=r.getRootNode();
+  if(root.host){
+    const field=document.activeElement;
+    if(!fieldReports&&r.contains(field)&&field.matches('input,textarea'))
+      field.dispatchEvent(new Event('selectionchange',{bubbles:true}));
+    // `getRangeAt` reports the tree's host in place of the selected text.
+    const [part]=sel?.getComposedRanges?.({shadowRoots:[root]})??[];
+    if(part){
+      range=document.createRange();
+      range.setStart(part.startContainer,part.startOffset);
+      range.setEnd(part.endContainer,part.endOffset);
+    }
+  }/*}else{*//*}hosted*/
   for(const node of r.querySelectorAll('[data-exact-selection]')){
     if(node.dataset.markdownSourceSelection==='true')continue;
     let value=['',0,0,[]];

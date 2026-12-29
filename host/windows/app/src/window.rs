@@ -20,6 +20,10 @@ fn claim(app: &App, page: &mut Standard) -> Result<bool, String> {
             page.keep(folder, |text| alert("Exact", text))?;
             return Ok(true);
         }
+        #[cfg(feature = "login-item")]
+        if exact_windows::launched_at_login() {
+            return Ok(false);
+        }
         let process = std::fs::read_to_string(&owner).ok();
         if process.is_some_and(|id| id.parse().is_ok_and(exact_windows::raise)) {
             return Ok(false);

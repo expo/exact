@@ -423,9 +423,9 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            // `none` is the default, so no host reads it.
             "markup"
-                if tag == "textarea"
-                    && siblings.iter().any(|a| a.name == "atoms")
+                if (tags::paragraph(tag) || tag == "textarea")
                     && matches!(&a.value, Expr::Str(m, _) if m == "none") =>
             {
                 return Ok(())
