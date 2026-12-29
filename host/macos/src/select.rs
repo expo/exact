@@ -138,10 +138,7 @@ macro_rules! selection_flags {
                         ..Default::default()
                     },
                     $($($flag: $predicate,)?)*
-                    illustrations: $plan.nodes.iter().enumerate().filter_map(|(i, node)| {
-                        let (operation, path) = exact_core_link::reader::illustration($plan, &node)?;
-                        Some((i + 1, operation, path))
-                    }).collect(),
+                    illustrations: exact_apple_tool::build::reader::illustrations($plan),
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
