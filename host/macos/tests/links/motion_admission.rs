@@ -274,6 +274,14 @@ component App:
         let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
         assert_eq!(swift.contains("class MacTimelines"), enabled);
         assert_eq!(swift.contains("class MacSwipeInput"), enabled);
+        if enabled {
+            // A swipe and its return need only the consumers of the card that moved.
+            let follow = swift.split_once("func follow(_ source:").unwrap().1;
+            let body = follow.split_once("\n  }").unwrap().0;
+            assert!(!body.contains("rows[source]"), "{body}");
+            assert!(!swift.contains("view: ViewTimeline?)]]"));
+            assert!(!swift.contains("timelineMotionChanged"));
+        }
     }
     for (before, after, key) in [
         ("--grade x", "--grade y", "drag-timeline"),

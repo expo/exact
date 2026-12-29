@@ -1,10 +1,12 @@
 @MainActor final class MacTimelines {
   fileprivate var rows: [UInt32: TimelineBinding] = [:]
-  fileprivate var targets: [UInt32: [(node: UInt32, view: ViewTimeline?)]] = [:]
+  fileprivate var drags = MacDragTargets()
+  fileprivate var scrolls = MacScrollTargets()
 
   func remove(_ id: UInt32) {
     rows[id] = nil
-    targets[id] = nil
+    drags.remove(id)
+    scrolls.remove(id)
   }
 
   func update(_ id: UInt32, _ timeline: MotionTimeline?, _ specs: [MotionAnimSpec]) -> Bool {
@@ -15,21 +17,18 @@
   func drives(_ id: UInt32) -> Bool { (rows[id]?.timeline.consumer ?? 0) != 0 }
 
   func sync(_ host: SessionView, _ scene: Snapshot) {
-    targets.removeAll(keepingCapacity: true)
+    drags.reset()
+    scrolls.reset()
     guard !rows.isEmpty else { return }
     let resolve = timelineResolver(rows, scene, host)
     for (id, row) in rows where row.timeline.consumer != 0 {
-      guard let (source, view) = resolve(id, row.timeline.consumer),
-        rows[source]?.timeline.drag == true || host.views[source] is NSScrollView
-      else {
-        host.fades.seek(id, nil)
-        continue
+      if let (source, view) = resolve(id, row.timeline.consumer) {
+        if view == nil, rows[source]?.timeline.drag == true, drags.bind(id, source) { continue }
+        if scrolls.bind(id, source, view, host) { continue }
       }
-      targets[source, default: []].append((id, view))
+      host.fades.seek(id, nil)
     }
-    for source in targets.keys {
-      sampleMacScrollTimeline(host.views[source])
-    }
+    scrolls.sample(host)
   }
 }
 

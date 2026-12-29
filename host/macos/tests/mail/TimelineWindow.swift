@@ -3,6 +3,18 @@ import QuartzCore
 
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    // Change the preference in this process only.
+    let motion = class_getInstanceMethod(
+      NSWorkspace.self, #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion))!
+    var reduced = false
+    let read: @convention(block) (NSWorkspace) -> Bool = { _ in reduced }
+    let original = method_setImplementation(motion, imp_implementationWithBlock(read))
+    defer { imp_removeBlock(method_setImplementation(motion, original)) }
+    func reduceMotion(_ value: Bool) {
+      reduced = value
+      NSWorkspace.shared.notificationCenter.post(
+        name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    }
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView else { fatalError("missing window") }
     func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
@@ -47,9 +59,7 @@ extension ExactMacAppDelegate {
     func opacity(_ name: String, _ expected: CGFloat) {
       let actual = CGFloat(view(name).layer!.presentation()!.opacity)
       readings[name, default: []].append(actual)
-      check(
-        abs(actual - expected) < 0.02,
-        "\(name) at \(clip.bounds) was \(actual), expected \(expected)")
+      check(abs(actual - expected) < 0.02, "\(name) was \(actual), expected \(expected)")
     }
     let cards = (view("cards") as! SceneScrollView).contentView
     present()
@@ -123,6 +133,38 @@ extension ExactMacAppDelegate {
     // The same layout changed the card's insets to 10% and 40 points.
     sample(190, [50 / 240, 0, 0.5, 0])
     sample(260, [0.5, 0.5, 1, 0])
+
+    let beforeChange = host.snapshot!.header.revision
+    reduceMotion(true)
+    followMacSwipe(host, id("swipe"), 32)
+    present()
+    opacity("idle", 0.3)
+    opacity("drag", 0.5)
+    opacity("cover", 1)
+    opacity("bar", 1)
+    opacity("other", 0.3)
+    clip.setBoundsOrigin(CGPoint(x: 190, y: 0))
+    present()
+    opacity("cover", 1)
+    opacity("bar", 1)
+    reduceMotion(false)
+    present()
+    opacity("drag", 0.5)
+    opacity("cover", 50 / 240)
+    opacity("bar", 190 / 400)
+    check(host.snapshot!.header.revision == beforeChange, "motion setting changed the revision")
+
+    let port = view("cards") as! SceneScrollView
+    cards.scroll(to: CGPoint(x: 100, y: 0))
+    let paid = NSEdgeInsets(top: 0, left: 80, bottom: 0, right: 0)
+    port.additionalSafeAreaInsets = paid
+    port.setNavigationInsets(primary: true, creditLimit: paid, padding: paid)
+    check(port.documentCredit.left == 80 && cards.contentInsets.left == 0, "missing credit")
+    present()
+    opacity("b", 100 / 320)
+    cards.scroll(to: CGPoint(x: 160, y: 0))
+    present()
+    opacity("b", 0.5)
     check(!window.isKeyWindow, "window took focus")
     try! JSONEncoder().encode(readings).write(to: URL(fileURLWithPath: "report.json"))
   }

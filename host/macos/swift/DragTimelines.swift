@@ -1,7 +1,18 @@
+struct MacDragTargets {
+  var targets: [UInt32: [UInt32]] = [:]
+
+  mutating func reset() { targets.removeAll(keepingCapacity: true) }
+  mutating func remove(_ id: UInt32) { targets[id] = nil }
+  mutating func bind(_ id: UInt32, _ source: UInt32) -> Bool {
+    targets[source, default: []].append(id)
+    return true
+  }
+}
+
 extension MacTimelines {
   func refresh(_ host: SessionView) {
     guard let scene = host.snapshot else { return }
-    for source in targets.keys where rows[source]?.timeline.drag == true {
+    for source in drags.targets.keys {
       let gesture: ExactSceneGesture? = scene.row(source, .gesture)
       let x = gesture.map { CGFloat($0.tx) + host.swiped(.zero, source, scene).origin.x }
       follow(source, x ?? 0, host)
@@ -9,8 +20,8 @@ extension MacTimelines {
   }
 
   func follow(_ source: UInt32, _ x: CGFloat, _ host: SessionView) {
-    guard rows[source]?.timeline.drag == true, let consumers = targets[source] else { return }
-    for case (let id, nil) in consumers {
+    guard let consumers = drags.targets[source] else { return }
+    for id in consumers {
       host.fades.seek(id, rows[id]?.timeline.dragProgress(Double(x)), byFinger: true)
     }
   }

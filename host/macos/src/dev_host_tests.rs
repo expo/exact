@@ -428,3 +428,21 @@ fn only_lists_with_rotors_link_the_appkit_search_delegate() {
         );
     }
 }
+
+#[test]
+fn a_view_timeline_waits_for_a_scroller_in_a_dedicated_host() {
+    let config = MacosAppConfig::defaults_for("Cards");
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box height=100 animation="fade 1s linear both" animation-timeline="view()"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host = select_for_plan(&plan, &config, false);
+    assert!(host.widen(&config));
+    // Widening brings in scroll views, but the plan still has no scroll clock.
+    assert!(!host.scroll_timelines);
+    assert!(!emit_links(&host).1.contains("struct ViewTimeline {"));
+}

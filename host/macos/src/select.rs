@@ -674,7 +674,7 @@ selection_flags! {
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         timelines: false,
-        view_timelines: false,
+        view_timelines: false => "macViewTimelines",
         scroll_timelines: false,
         drag_timelines: false from exact_core_link::plan_uses_drag_timelines(plan),
         press_look: true [hint] from exact_core_link::plan_uses_press_feedback(plan),
