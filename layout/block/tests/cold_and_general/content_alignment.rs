@@ -193,3 +193,33 @@ fn content_that_moves_into_reach_scrolls() {
         assert_eq!([reach.width, reach.height], [500, 100].map(units));
     }
 }
+
+/// The room above content that moves up is no part of what can be scrolled to.
+#[test]
+fn unsafe_content_scrolls_only_as_far_as_its_boxes() {
+    if !SAFE_ALIGNMENT {
+        return;
+    }
+    let mut child = high(200.);
+    child.margin[0] = px(8.);
+    let mut low = aligned(AlignContent::UnsafeEnd);
+    (low.size[1], low.flex_shrink) = (px(20.), 0.);
+    let mut s = style(Display::Flex);
+    s.flex_direction = FlexDirection::ColumnReverse;
+    s.size = [px(200.), px(100.)];
+    s.overflow = [Overflow::Auto; 2];
+    // A box without an area shows nothing.
+    let mut narrow = high(5.);
+    narrow.size[0] = px(0.);
+    for before in [None, Some(high(0.)), Some(narrow)] {
+        let mut children = Vec::from_iter(before.map(|s| node(s, vec![])));
+        children.push(node(child.clone(), vec![]));
+        let page = node(s.clone(), vec![node(low.clone(), children)]);
+        for layout in LAYOUTS {
+            let tree = layout(&page);
+            assert_eq!(boxes(&tree).last(), Some(&[0., -180., 200., 200.]));
+            let scroll = tree.fragments[tree.root.0 as usize].scroll.as_deref();
+            assert_eq!(scroll.unwrap().overflow.height, units(200));
+        }
+    }
+}
