@@ -423,7 +423,7 @@ pub fn generate_swift6(
 ) -> Result<GeneratedFile, String> {
     let header = |label: &str| swift_header(schema, label, module_alias);
     let types =
-        |out: &mut String, types: &ReachableTypes| emit_swift_types(out, types, &BTreeSet::new());
+        |out: &mut String, types: &ReachableTypes| emit_swift_types(out, types, &BTreeMap::new());
     native_slice(schema, slice, &swift_native(&header, &types))
 }
 
@@ -437,16 +437,16 @@ pub fn generate_swift6_package(
     slices: &[&str],
     module_alias: &str,
 ) -> Result<Vec<GeneratedFile>, String> {
-    generate_swift6_provider(schema, slices, module_alias, &BTreeSet::new())
+    generate_swift6_provider(schema, slices, module_alias, &BTreeMap::new())
 }
 
-/// Swift keeps even unused protocol descriptors. Emit only the record protocols
-/// named by the provider's Swift sources.
+/// Swift keeps unused protocol descriptors. Each selected record maps to the
+/// Swift condition on its conformance, or an empty string for all builds.
 pub fn generate_swift6_provider(
     schema: &ModuleSchema,
     slices: &[&str],
     module_alias: &str,
-    records: &BTreeSet<String>,
+    records: &BTreeMap<String, String>,
 ) -> Result<Vec<GeneratedFile>, String> {
     let header = |label: &str| swift_header(schema, label, module_alias);
     let types = |out: &mut String, types: &ReachableTypes| emit_swift_types(out, types, records);
@@ -486,7 +486,7 @@ fn swift_header(schema: &ModuleSchema, label: &str, module_alias: &str) -> Strin
     out
 }
 
-fn emit_swift_types(out: &mut String, types: &ReachableTypes, records: &BTreeSet<String>) {
+fn emit_swift_types(out: &mut String, types: &ReachableTypes, records: &BTreeMap<String, String>) {
     for entity in &types.ids {
         writeln!(
             out,
@@ -505,7 +505,7 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes, records: &BTreeSet
     if types
         .shapes
         .iter()
-        .any(|s| records.contains(&s.name) && s.fields.iter().any(refers_to_fields))
+        .any(|s| records.contains_key(&s.name) && s.fields.iter().any(refers_to_fields))
     {
         out.push_str("public typealias _ExactFields = Fields\n\n");
     }
@@ -516,7 +516,7 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes, records: &BTreeSet
             swift_type_name(&s.name)
         )
         .unwrap();
-        emit_swift_fields(out, &s.fields, records.contains(&s.name));
+        emit_swift_fields(out, &s.fields, records.get(&s.name).map(String::as_str));
         writeln!(out, "}}\n").unwrap();
     }
 }
@@ -571,7 +571,7 @@ fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
 
 fn emit_swift_args(out: &mut String, schema: &ModuleSchema, name: &str, fields: &[FieldDecl]) {
     writeln!(out, "public struct {name}: Sendable, Equatable {{").unwrap();
-    emit_swift_fields(out, fields, false);
+    emit_swift_fields(out, fields, None);
     writeln!(out, "    public func validate() throws {{").unwrap();
     for f in fields {
         emit_swift_validation(out, schema, &f.name, &f.ty, f.optional);
@@ -596,7 +596,8 @@ fn refers_to_fields(field: &FieldDecl) -> bool {
     matches!(nested(&field.ty).last(), Some(TypeRef::Named { name }) if name == "Fields")
 }
 
-fn emit_swift_fields(out: &mut String, fields: &[FieldDecl], project: bool) {
+fn emit_swift_fields(out: &mut String, fields: &[FieldDecl], condition: Option<&str>) {
+    let project = condition.is_some();
     for f in fields {
         writeln!(
             out,
@@ -635,7 +636,10 @@ fn emit_swift_fields(out: &mut String, fields: &[FieldDecl], project: bool) {
         writeln!(out, "        self.{member} = {}", swift_member(value)).unwrap();
     }
     writeln!(out, "    }}").unwrap();
-    if project {
+    if let Some(condition) = condition {
+        if !condition.is_empty() {
+            writeln!(out, "    #if {condition}").unwrap();
+        }
         out.push_str("    public protocol Fields {\n");
         for f in fields {
             writeln!(
@@ -652,6 +656,9 @@ fn emit_swift_fields(out: &mut String, fields: &[FieldDecl], project: bool) {
             writeln!(out, "        self.{member} = fields.{member}").unwrap();
         }
         out.push_str("    }\n");
+        if !condition.is_empty() {
+            out.push_str("    #endif\n");
+        }
     }
 }
 

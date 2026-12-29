@@ -4078,8 +4078,9 @@ type LeftResult = { items: WordReply[] }
 ```
 
 In the Swift provider, declare that the package row supplies the fields
-of the reply. On iOS and macOS, naming `WordReply.Fields` selects a
-generated protocol and an initializer that copies each property by name.
+of the reply. List `WordReply.Fields` directly on the row or its extension.
+On iOS and macOS, Exact generates the protocol and initializer under
+the same `#if` conditions as the conformance.
 
 ```swift
 extension Lexicon.WordSummary: WordReply.Fields {}
@@ -4119,6 +4120,10 @@ extension Lexicon.WordSummary: WordReply.Fields {
 ```
 
 You can still use the labeled initializer for a custom conversion.
+
+If the reply also has a string property named `Fields`, use a typed key
+path after opting in. Write `let key: KeyPath<WordReply, String> = \.Fields`
+so Swift resolves the property even when it sees the nested protocol.
 
 If a package schema adds an **omittable** `tag`, the same call to
 `LeftResult(items: items)` rebuilds with `tag` set to `nil`. The initializer

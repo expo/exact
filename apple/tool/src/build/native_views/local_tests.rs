@@ -214,7 +214,7 @@ fn swift_record_protocols_follow_the_provider_sources_on_each_host() {
     fs::write(
         dir.join("module.contract"),
         "type Fields = { default: string }
-type Page = { words: Fields[] }
+type Page = { words: Fields[], Fields: string }
 module:
   view word-list:
     prop page: Page
@@ -229,6 +229,8 @@ module:
         &shared,
         r#"// Fields.Fields
 let example = "Page.Fields"
+let key = \Page.Fields
+let value = Other.Page.Fields
 extension Row: OtherFields.Fields, Page.FieldsExtra {}
 "#,
     )
@@ -249,10 +251,21 @@ extension Row: OtherFields.Fields, Page.FieldsExtra {}
     let ios = bindings(Target::Ios);
     assert_eq!(ios.matches("public protocol Fields").count(), 1);
     assert!(ios.contains("var `default`: String { get }"));
-    fs::write(shared, "extension Batch: Page.Fields {}").unwrap();
+    fs::write(
+        shared,
+        "#if os(iOS)
+extension Batch: Page.Fields {}
+#elseif os(macOS)
+extension Batch: Sendable,
+  Page.Fields {}
+#endif",
+    )
+    .unwrap();
     let mac = bindings(Target::Macos);
+    assert!(mac.contains("#if (os(iOS)) || !(os(iOS)) && (os(macOS))"));
     assert!(mac.contains("typealias _ExactFields = Fields"));
     assert!(mac.contains("var words: [_ExactFields] { get }"));
+    assert!(mac.contains("var Fields: String { get }"));
 }
 
 #[test]

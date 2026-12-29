@@ -3,6 +3,12 @@ import ExactModules
 import Foundation
 import Lexicon
 
+#if os(iOS)
+  extension LeftResult: LeftResult.Fields {}
+#else
+  extension LeftResult { enum Fields {} }
+#endif
+
 extension Lexicon.WordSummary: WordReply.Fields {}
 
 final class WordsModule: ExactModule {

@@ -477,19 +477,66 @@ pub(super) fn declares_controller(text: &str) -> bool {
     false
 }
 
-pub(super) fn record_protocols(text: &str, records: &mut std::collections::BTreeSet<String>) {
+/// Leave Swift in charge of evaluating build conditions. Each branch requires
+/// all earlier branches in the same chain to be false.
+fn swift_condition(line: &str, stack: &mut Vec<Vec<String>>) {
+    if let Some(test) = line.strip_prefix("#if") {
+        stack.push(vec![format!("({})", test.trim())]);
+    } else if line.starts_with("#endif") {
+        stack.pop();
+    } else if let Some(rest) = line.strip_prefix("#else") {
+        if let Some(branch) = stack.last_mut() {
+            branch.last_mut().unwrap().insert(0, '!');
+            if let Some(test) = rest.strip_prefix("if") {
+                branch.push(format!("({})", test.trim()));
+            }
+        }
+    }
+}
+
+pub(super) fn record_protocols(
+    text: &str,
+    records: &mut std::collections::BTreeMap<String, String>,
+) {
     if !text.contains("Fields") {
         return;
     }
     let code = swift_code(text);
-    let boundary = |c: char| !c.is_alphanumeric() && c != '_';
-    for (dot, _) in code.match_indices('.') {
-        let member = code[dot + 1..].trim_start().trim_start_matches('`');
-        if member.split(boundary).next() == Some("Fields") {
-            let owner = code[..dot].trim_end().trim_end_matches('`');
-            if let Some(name) = owner.rsplit(boundary).next() {
-                records.insert(name.to_owned());
-            }
+    let mut stack = Vec::new();
+    for section in code.split_inclusive(['{', '}']) {
+        for line in section.lines() {
+            swift_condition(line.trim_start(), &mut stack);
+        }
+        // Only a direct conformance selects a protocol. A key path such as
+        // \Reply.Fields can refer to a stored property with that name.
+        let Some(header) = section.strip_suffix('{') else {
+            continue;
+        };
+        let declaration = header
+            .split_whitespace()
+            .skip_while(|word| {
+                !matches!(
+                    *word,
+                    "extension" | "struct" | "class" | "enum" | "actor" | "protocol"
+                )
+            })
+            .take_while(|word| *word != "where")
+            .collect::<String>();
+        for parent in declaration.split([':', ',']).skip(1) {
+            let Some((record, "Fields" | "`Fields`")) = parent.split_once('.') else {
+                continue;
+            };
+            let condition = stack.concat().join(" && ");
+            records
+                .entry(record.trim_matches('`').to_owned())
+                .and_modify(|old| {
+                    if condition.is_empty() {
+                        old.clear();
+                    } else if !old.is_empty() && *old != condition {
+                        write!(old, " || {condition}").unwrap();
+                    }
+                })
+                .or_insert(condition);
         }
     }
 }

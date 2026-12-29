@@ -5,7 +5,7 @@ pub(super) fn swift_bindings(
     sources: &[PathBuf],
     bindings: &mut String,
 ) -> Result<(), String> {
-    let mut records = BTreeSet::new();
+    let mut records = BTreeMap::new();
     if local::app_owned(&schema.package_id) && !schema.shapes.is_empty() {
         for path in sources {
             let source =
