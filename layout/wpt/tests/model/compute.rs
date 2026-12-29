@@ -132,6 +132,7 @@ pub(super) fn compute(
             weight,
             line_height,
         };
+        let digit_style = digits::style(name, &rules, font, writing);
         let default = default_display(name).expect("admitted element");
         let mut display = get("display").map(display_from).unwrap_or(default);
         let table = tables::resolve(name, default, display, &rules, units, parent)?;
@@ -416,6 +417,12 @@ pub(super) fn compute(
                 }
                 "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height"
                 | "flex-basis" => {
+                    if let ("width", digits::Style::WidthInCh(count)) = (name.as_str(), digit_style)
+                    {
+                        let px = units.px(count * crate::ahem::SERIF_DIGIT_EM, "em")?;
+                        emit("width", &format!("{px}px"));
+                        continue;
+                    }
                     if let Some(keyword) = size_keyword(value) {
                         let axis =
                             usize::from(name.ends_with("height")) ^ usize::from(mode.is_vertical());
@@ -656,6 +663,7 @@ pub(super) fn compute(
             reading,
             unstyled: rules.is_empty(),
             only_margins: rules.keys().all(|key| flow::margin(key)),
+            digit_style,
             normal_flow_path: flow::normal_path(name, viewport, &rules),
             nested_grid_box,
             font,

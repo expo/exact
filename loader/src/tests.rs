@@ -628,6 +628,32 @@ fn loaded_settle_delivers_due_fault_answers_through_the_loader() {
     assert_eq!(loaded.engine.delivered.len(), 1);
 }
 
+#[test]
+fn outstanding_lists_each_waiting_request_until_its_answer_or_cancellation() {
+    let (mut l, mut e, mut w) = (Loader::new(32), Stub::default(), Wire::default());
+    // The second request joins the first on the wire. The third is one of its own.
+    let shared = issue(&mut l, &mut e, &mut w, "GET", false, 0);
+    issue(&mut l, &mut e, &mut w, "GET", false, 0);
+    let post = issue(&mut l, &mut e, &mut w, "POST", false, 0);
+    assert_eq!(w.started.len(), 2);
+    let listed = |l: &Loader<CapabilityInfo>| {
+        let work = l.outstanding().into_iter();
+        work.map(|w| (w.capability.ticket, w.method))
+            .collect::<Vec<_>>()
+    };
+    let row = |ticket, method: &str| (ticket, method.to_string());
+    assert_eq!(listed(&l), [row(1, "GET"), row(2, "GET"), row(3, "POST")]);
+    e.cancel_ticket(1);
+    l.pump(&mut e, &mut w, 0);
+    assert_eq!(listed(&l), [row(2, "GET"), row(3, "POST")]);
+    l.complete(&shared, answer("", "a"), 0);
+    l.pump(&mut e, &mut w, 0);
+    assert_eq!(listed(&l), [row(3, "POST")]);
+    l.complete(&post, answer("", "b"), 0);
+    l.pump(&mut e, &mut w, 0);
+    assert_eq!(listed(&l), []);
+}
+
 fn released_cancellation_check(seed: bool) -> Result<(), String> {
     let (mut l, mut e, mut w) = (Loader::new(32), Stub::default(), Wire::default());
     let a = issue(&mut l, &mut e, &mut w, "GET", false, 0);

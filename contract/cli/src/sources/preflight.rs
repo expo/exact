@@ -712,7 +712,7 @@ impl Loader<'_, '_> {
                 continue;
             };
             for host in crate::preflight::selected_targets(&manifest.json, target) {
-                if !matches!(host, "ios" | "macos") {
+                if !matches!(host, "android" | "ios" | "macos") {
                     self.declaration_diagnostics
                         .push(PreflightDiagnostic::unsupported_slot(
                             self.sources.path(span),

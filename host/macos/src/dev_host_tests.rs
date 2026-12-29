@@ -86,6 +86,8 @@ fn the_shared_host_restores_persisted_state() {
         "exact_date_input",
         "exact_color_input",
         "exact_file_input",
+        "exact_file_folders",
+        "exact_file_photos",
         "exact_file_cancel",
         "exact_file_error",
         "exact_interest",
@@ -171,10 +173,8 @@ component App:
     assert!(compatible, "{}", report["missing"]);
     // Its worker and player find out from the bundle whether the app has code and sounds.
     let (_, swift) = emit_links(&dynamic_dev_selection(&config.minimum_os));
-    assert!(swift.contains("macDeliveryIbc == nil && !macHasAppCode { return true }"));
-    assert!(
-        swift.contains("macDeliveryIbc == nil && !macHasAppCode { return macEditsSettled(host) }")
-    );
+    assert!(swift.contains("macDeliveryIbc == nil && !hasAppCode { return true }"));
+    assert!(swift.contains("macDeliveryIbc == nil && !hasAppCode { return macEditsSettled(host) }"));
     assert!(swift.contains("forResource: \"sounds\""));
     let (_, release) = emit_links(&select_for_plan(&app.plan, &config, true));
     assert!(!release.contains("macDeliveryIbc == nil") && !release.contains("\"sounds\""));
@@ -407,4 +407,24 @@ fn typechecks(host: &SelectedPlan, calls: bool) {
 fn the_shared_host_of_this_mac_skips_whole_program_optimization() {
     let host = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
     assert!(host.archive_plan.development && host.archive_plan.quick);
+}
+
+#[test]
+fn only_lists_with_rotors_link_the_appkit_search_delegate() {
+    let source = include_str!("../../../apps/apple-list/a-rotor.contract");
+    let plain = source.replace(
+        r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
+        "",
+    );
+    for (source, expected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let app = select_for_plan(&plan, &MacosAppConfig::defaults_for("trial"), true);
+        assert_eq!(app.archive_plan.list_rotors, expected);
+        assert_eq!(
+            emit_links(&app)
+                .1
+                .contains("NSAccessibilityCustomRotorItemSearchDelegate"),
+            expected
+        );
+    }
 }

@@ -29,6 +29,7 @@ impl CoreLayoutDriver {
             txn_active,
             rollback_count: _,
             releafed,
+            refixed: _,    // Read by the next flush.
             root_specs: _, // Empty between flushes.
             undo,
             meta_saved,
@@ -253,7 +254,7 @@ impl super::NodeMeta {
             return None;
         };
         let travel = bounds.overflow_width.saturating_sub(bounds.width);
-        let scrolls = self.kind == LayoutKind::Scroll && self.style.scrolls_left();
+        let scrolls = self.kind.is_scroll() && self.style.scrolls_left();
         (travel > 0 && scrolls).then_some(travel)
     }
     /// Where a scroll view that moves its content sideways shows it: the distance from the
@@ -269,8 +270,7 @@ impl super::NodeMeta {
         } else {
             across
         };
-        (self.kind == LayoutKind::Scroll && sideways)
-            .then_some((port.left.into(), port.width.into()))
+        (self.kind.is_scroll() && sideways).then_some((port.left.into(), port.width.into()))
     }
     pub(crate) fn root(
         space: Option<Constraints>,

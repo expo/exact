@@ -113,6 +113,8 @@ fi
 if [ -n "$version_name" ]; then
     set -- "$@" --version-name "$version_name"
 fi
+# Only the shell of a debuggable app can put an edited library into the app's own folder.
+if [ "$app_code_dev" = 1 ]; then set -- "$@" --debug-mode; fi
 "$build_tools/aapt2" link \
     -I "$android_jar" \
     --manifest "$stage/AndroidManifest.xml" \
@@ -195,6 +197,7 @@ fi
 if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
 if [ "$has_delivery" = 1 ]; then set -- "$@" --expect-delivery; fi
 if [ "$profile" = host-dev ]; then set -- "$@" --host-dev; fi
+if [ "$app_code_dev" = 1 ]; then set -- "$@" --expect-app-code-dev; fi
 if [ "$dev_host" = 1 ]; then set -- "$@" --all-features; fi
 check_offline_apk
 host_tool exact-android-tool "$@"

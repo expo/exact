@@ -1,7 +1,7 @@
 //! What crosses the transport as the engine's own records: a delivery names the capability
 //! it answers, a published revision arrives whole, and a reopen hands an engine client the
 //! work still outstanding.
-mod support;
+use crate::support;
 
 use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
 use exact_session::api::{Answer, Code, Op, Range, Why};

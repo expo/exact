@@ -34,7 +34,7 @@ admission! {
         // Screen requests stay refused unless the target links their respective consumers.
         Wakelock,
         Orientationlock,
-        // Android sets them on the window (`lookup_for`).
+        // Android sets both on the window. UIKit sets only brightness.
         Screencapture,
         Screenbrightness,
         // Only the selected UIKit player has a background policy reader.

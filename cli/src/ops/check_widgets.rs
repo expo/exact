@@ -6,8 +6,8 @@ use std::path::Path;
 pub(super) fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
     manifest["widgets"]
         .get(0)
-        .filter(|_| !matches!(host, "ios" | "android" | "preview"))?;
-    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app and an Android app have them: run `exact build ios` or `exact build android`.");
+        .filter(|_| !matches!(host, "ios" | "macos" | "android" | "preview"))?;
+    let message = format!("`widgets` in app.json has no effect on {host}. Build widgets with `exact build ios`, `exact build macos` or `exact build android`.");
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
 }
 

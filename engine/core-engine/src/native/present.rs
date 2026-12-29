@@ -170,7 +170,7 @@ pub(in super::super) fn present<const SELECT: u32>(
         side(sides, exact_scene::TextSelection::new(node, selection));
     }
     // AppKit shares a gesture bridge for swipes and pans.
-    if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))
+    if (!cfg!(exact_host_appkit) || cfg!(any(exact_mac_swipes, exact_pinch)))
         && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
     {
         record_gesture(sides, node, row, style, paint, presentation);
@@ -214,7 +214,7 @@ pub(in super::super) fn present<const SELECT: u32>(
         insert(sides, shadow, wire);
     }
     // An AppKit swipe moves the box from the place that its transform gives it.
-    if cfg!(exact_mac_swipes)
+    if cfg!(any(exact_mac_swipes, all(exact_host_appkit, exact_pinch)))
         || presentation.depth != 0
         || !sides.gestures.contains_key(&u64::from(node))
     {

@@ -44,7 +44,15 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
     fs::write(app.path().join("assets/readme.txt"), b"bundled").unwrap();
 
     let pack = TempDir::new().unwrap();
-    build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
+    let mut manifest = build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
+    let host = &mut manifest.hosts[0];
+    host.images = true;
+    host.required_privacy_apis.clear();
+    fs::write(
+        pack.path().join(HOST_MANIFEST_REL_PATH),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
     let out = TempDir::new().unwrap();
 
     let mut events = Vec::new();
@@ -136,6 +144,8 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
     let privacy = fs::read_to_string(res.bundle_path.join("PrivacyInfo.xcprivacy")).unwrap();
     assert!(privacy.contains("NSPrivacyAccessedAPICategorySystemBootTime"));
     assert!(privacy.contains("35F9.1"));
+    assert!(privacy.contains("NSPrivacyAccessedAPICategoryFileTimestamp"));
+    assert!(privacy.contains("C617.1"));
 
     // Verify per-step timings and start/done progress events.
     assert_eq!(res.build_record.steps.len(), 4);
@@ -181,6 +191,11 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
     assert_eq!(
         fs::read(sim_res.bundle_path.join("vectors.bin")).unwrap(),
         0u32.to_le_bytes()
+    );
+    // The simulator pack already declares the loader's clock reason.
+    assert_eq!(
+        fs::read_to_string(sim_res.bundle_path.join("PrivacyInfo.xcprivacy")).unwrap(),
+        privacy
     );
     let plist = fs::read_to_string(sim_res.bundle_path.join("Info.plist")).unwrap();
     assert_eq!(sim_res.product.identifier, "com.example.alder.ios");

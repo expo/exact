@@ -405,32 +405,7 @@ impl<'a> Pass<'a> {
             self.sites
                 .push((Site::State(slot), output.steps, scope.instances));
         }
-        let sources = self.graph.solve();
-        self.graph.count(self.sites.len());
-        let sites = self
-            .sites
-            .into_iter()
-            .map(|(site, steps, instances)| {
-                let mut bound = SiteBound {
-                    site,
-                    steps: self.graph.bound(steps, &sources),
-                    instances: self.graph.bound(instances, &sources),
-                    assumptions: Assumptions::AdmittedValues,
-                    remedies: Remedies::default(),
-                    row_remedies: self.graph.remedies(instances),
-                    rows: None,
-                    repeated: None,
-                };
-                if !bound.holds_for_all_admitted_values() {
-                    bound.remedies = self.graph.step_remedies(steps);
-                    bound.repeated = self.graph.repeated_derive(steps);
-                    if !matches!(bound.steps, Bound::AtMost(_)) {
-                        bound.rows = self.graph.rows_at_limit(steps);
-                    }
-                }
-                bound
-            })
-            .collect();
+        let sites = self.graph.bounds(self.sites);
         let iteration_sites = self.iterations.map_or(0, |sites| sites.len());
         let coverage = self.visited.map(|visits| visits.finish(plan));
         (sites, self.graph.work, iteration_sites, coverage)

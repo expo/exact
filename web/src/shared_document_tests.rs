@@ -134,3 +134,41 @@ fn shared_routes_emit_component_buttons_and_slot_fills_only_at_their_calls() {
     assert_ne!(templates["item"], templates["extra0"]);
     assert_eq!(shell.matches("<button").count(), 4);
 }
+
+/// A split records where it will edit the script while it prints it, so whether a list is
+/// shared has to be settled before the first of its readers is printed.
+#[test]
+fn split_documents_print_the_lists_that_their_derives_filter() {
+    let table = |name: &str| {
+        let items: Vec<_> = (0..8)
+            .map(|i| format!("Icon(key=\"{i}\", name=\"{name}.symbol.{i}\")"))
+            .collect();
+        format!("fn {name}() -> Icon[] = [{}]\n", items.join(", "))
+    };
+    let read = |derive: &str, name: &str, test: &str| {
+        format!(
+            "  derive {derive} = {name}().filter(x => x.key {test} `${{count}}`).map(x => x.name).join(\",\")\n"
+        )
+    };
+    let state = format!(
+        "  state count = 0\n{}{}{}",
+        read("a", "once", "=="),
+        read("b", "often", "=="),
+        read("c", "often", "!=")
+    );
+    let shown = "      text `${a} ${b} ${c}` testId=\"names\"\n      text `${c} ${b} ${a}`\n";
+    let source = format!(
+        "type Icon = {{ key: string, name: string }}\n{}{}{}",
+        table("once"),
+        table("often"),
+        shared(&format!("{BUTTON}{shown}"), "").replace("  state count = 0\n", &state)
+    );
+    let (result, shell) = publish(&source, ColdEntries::CompareDeferred, Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    assert!(result.result["regions"]["continuation"].is_string());
+    assert_eq!(shell.matches("const $list").count(), 1, "{shell}");
+    for name in ["once", "often"] {
+        let quoted = format!("\"{name}.symbol.7\"");
+        assert_eq!(shell.matches(&quoted).count(), 1, "{shell}");
+    }
+}

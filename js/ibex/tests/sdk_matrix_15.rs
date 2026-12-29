@@ -7,7 +7,7 @@
 //! tree (`js/ibex/sdk-matrix/`); with `S2_BUNDLES` naming them,
 //!
 //! ```sh
-//! S2_BUNDLES=<dir> cargo test --locked --release -p exact-js-ibex --test sdk_matrix_15 -- --ignored --nocapture
+//! S2_BUNDLES=<dir> cargo test --locked --release -p exact-js-ibex --test all sdk_matrix_15:: -- --ignored --nocapture
 //! ```
 //!
 //! runs all fifteen and compares each with `js/ibex/sdk-matrix-ledger.toml`. Set

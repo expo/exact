@@ -87,6 +87,26 @@ pub(super) fn resolve_packages(
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
         }
         let access = provider.access;
+        if schema.package_id == local::SIGN_IN {
+            let base = if schema.slice("google").is_some() {
+                let manifest = contract::Manifest::read(app)?;
+                let (server, ios) = local::google_clients(&manifest.json)?;
+                writeln!(
+                    bindings,
+                    "let googleServerClient = {server:?}\nlet googleIosClient = {ios:?}"
+                )
+                .unwrap();
+                "GoogleSignInModule"
+            } else {
+                "ExactModule"
+            };
+            let name = if schema.slice("apple").is_some() {
+                "SignInBase"
+            } else {
+                &provider_type
+            };
+            writeln!(bindings, "typealias {name} = {base}").unwrap();
+        }
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
         for name in &access.names {
             if target == Target::Ios
@@ -186,6 +206,23 @@ pub(super) fn resolve_packages(
         {
             // It shows the reminders of an earlier run while the app is in front.
             writeln!(result.start, "  start({module}Provider())").unwrap();
+        }
+        if local::app_owned(id)
+            && access
+                .names
+                .iter()
+                .any(|name| name == local::PUSH_REGISTRATION)
+        {
+            writeln!(
+                bindings,
+                "@MainActor public func {module}PushRegistration(_ module: ExactModule, _ result: Result<Data, Error>) {{ (module as? {provider_type})?.pushRegistration(result) }}"
+            )
+            .unwrap();
+            writeln!(
+                result.push_handlers,
+                "  if let module = resolve({module}Provider()) {{ {module}PushRegistration(module, result) }}"
+            )
+            .unwrap();
         }
         if access.names.iter().any(|name| name == local::SPOTLIGHT) {
             reject_if!(library.is_some() =>

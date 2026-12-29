@@ -2,6 +2,7 @@ use exact_diag::catalog::{Entry, FixtureFile, ENTRIES};
 use exact_diag::{ids, Applicability, Fix};
 use exact_op::{Outcome, Request};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 use crate::parse::{nearest, refusal, suggest};
 
@@ -32,6 +33,7 @@ pub fn run(request: &Request) -> Outcome {
             .iter()
             .map(summary)
             .chain(compiler_entries().map(|(id, body)| CompilerEntry::read(id, body).summary()))
+            .chain(web_entries().into_values())
             .collect();
         let widths = entries.iter().map(|entry| field(entry, "id").len());
         let width = widths.max().unwrap_or(0);
@@ -46,20 +48,23 @@ pub fn run(request: &Request) -> Outcome {
         if let Some((id, body)) = compiler_entries().find(|(id, _)| *id == name) {
             return CompilerEntry::read(id, body).explain();
         }
+        let mut web = web_entries();
+        if let Some(entry) = web.remove(name) {
+            let [title, note, doc] = ["title", "note", "doc"].map(|key| field(&entry, key));
+            let text = format!("{name}: {title}\n\n{note}\nReference: {doc}\n");
+            return Outcome::new(json!({ "entries": [entry] }), text);
+        }
         let (line, at) = super::target_at(request);
         let d = refusal(
             ids::EXPLAIN_UNKNOWN_ID,
             format!("no diagnostic has the id `{name}`"),
             line.token(at),
         )
-        .expected(if name.starts_with("web.") {
-            "a diagnostic id; the static web build's `web.*` ids are in web/REFERENCE.md#refusals"
-        } else {
-            "a diagnostic id"
-        })
+        .expected("a diagnostic id")
         .actual(format!("`{name}`"));
         let ids = ENTRIES.iter().map(|e| e.id.name);
-        let guess = nearest(name, ids.chain(compiler_entries().map(|(id, _)| id)));
+        let ids = ids.chain(compiler_entries().map(|(id, _)| id));
+        let guess = nearest(name, ids.chain(web.into_keys()));
         let d = suggest(d, &line, at, guess);
         let list = Fix::command(
             "List the ids",
@@ -89,6 +94,33 @@ fn compiler_entries() -> impl Iterator<Item = (&'static str, &'static str)> {
         .split("\n### `")
         .skip(1)
         .filter_map(|entry| entry.split_once('`'))
+}
+
+/// The web build's ids, from the refusals in its reference. An id has a row for each cause.
+fn web_entries() -> BTreeMap<&'static str, Value> {
+    let mut entries = BTreeMap::new();
+    let page = include_str!("../../../web/REFERENCE.md");
+    let rows = page.lines().filter_map(|row| row.strip_prefix("| `"));
+    for (id, row) in rows.filter_map(|row| row.split_once('`')) {
+        if !id.starts_with("web.") {
+            continue;
+        }
+        let warned = row.strip_prefix(" (warning)");
+        let severity = ["error", "warning"][usize::from(warned.is_some())];
+        let mut classes = ["environment", "usage"].into_iter();
+        let class = classes.find(|c| id.ends_with(c)).unwrap_or("finding");
+        let row = warned.unwrap_or(row).trim_matches([' ', ':', '|']);
+        let row = row.replacen(" | ", ": ", 1);
+        let title = format!("Web build {severity}");
+        let entry = entries.entry(id).or_insert_with(|| {
+            json!({
+                "id": id, "layer": "web", "class": class, "severity": severity,
+                "title": title, "note": "", "doc": "web/REFERENCE.md#refusals",
+            })
+        });
+        entry["note"] = json!(format!("{}{row}\n", field(entry, "note")));
+    }
+    entries
 }
 
 struct CompilerEntry<'a> {

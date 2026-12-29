@@ -295,7 +295,7 @@ impl Dialogs {
             // A row aims its shared menu on a hold, whether or not it handles a tap.
             if let Some(name) = context_id(props) {
                 let row = &item_at(id)?.node;
-                if row.kind == Kind::Box as u32
+                if (row.kind == Kind::Box as u32 || row.kind == Kind::Scroll as u32)
                     && row.flags & exact_scene::flag::NATIVECONTEXTMENU != 0
                 {
                     let target = result.nearest(reader, id, &name)?.ok_or(POPOVER_ERR)?;

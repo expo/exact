@@ -43,6 +43,7 @@ exact-kernel-style = { path = "../kernel/style" }
 exact-motion = { path = "../motion" }
 exact-module-schema = { path = "../modules/schema" }
 exact-js-ts-build = { path = "../js/ts-build" }
+exact-library-build = { path = "../app-library/build" }
 exact-pkg-clipboard = { path = "../modules/packages/clipboard" }
 exact-plan = { path = "../plan" }
 exact-plan-analysis = { path = "../plan/analysis" }

@@ -85,7 +85,7 @@ impl PreflightDiagnostic {
             file: file.into(),
             pointer: String::new(),
             name: Some(package.into()),
-            remedy: format!("`{target}` cannot place children in the `slot` of `{tag}`. Use a column around the view and its children on this target or build for iOS or macOS."),
+            remedy: format!("`{target}` cannot place children in the `slot` of `{tag}`. Use a column around the view and its children on this target or build for Android, iOS or macOS."),
             call: Some(Box::new((file.into(), span))),
             span: None,
         }
@@ -1005,6 +1005,7 @@ impl ModuleRequirements {
                 .values()
                 .chain(self.target_requirements.values())
                 .flat_map(|row| row.required_config_keys.iter().map(String::as_str))
+                .chain((name == local::SIGN_IN).then_some(local::GOOGLE_IOS_CLIENT))
                 .collect();
             for key in config.keys().filter(|key| !known.contains(key.as_str())) {
                 issues.unknown(key, known.iter().copied(), &config_path);

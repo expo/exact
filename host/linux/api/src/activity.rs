@@ -895,7 +895,7 @@ fn validate(
             continue;
         }
         if !viewport(p, r)
-            && (!matches!(name, "exactActivities" | "exactTime")
+            && (!matches!(name, "exactActivities" | "exactTime" | exact_plan::FRAMES)
                 || host_facts::project(p, r, &sample).is_none())
         {
             return Err(format!("unsupported activity resource {}", p.str(r.source)));

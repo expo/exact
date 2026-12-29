@@ -3,7 +3,7 @@
 use super::{swift_hooks::SwiftHooks, CapturedInputs, SwiftFiles};
 use crate::swift_sources;
 use exact_core_plan::BindingKey;
-use exact_pkg_webview::artifact_jail::{ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON};
+use exact_pkg_webview::artifact_jail::{WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES};
 use exact_plan::{EventKind, Plan};
 use exact_schema::{NodeType, PropId};
 use std::{fmt::Write, fs, path::Path, path::PathBuf};
@@ -13,6 +13,17 @@ pub fn listeners(plan: &Plan, event: EventKind) -> Vec<usize> {
     exact_core_plan::native_tables::listeners(plan, event)
         .filter(|(_, node)| node.node_type == NodeType::WebView as u8)
         .map(|(id, _)| id.0 as usize + 1)
+        .collect()
+}
+
+pub fn illustrations(plan: &Plan) -> Vec<(usize, String, String)> {
+    plan.nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, node)| {
+            let (operation, path) = exact_core_link::reader::illustration(plan, &node)?;
+            Some((i + 1, operation, path))
+        })
         .collect()
 }
 
@@ -38,6 +49,7 @@ pub fn bundle(documents: &[(usize, String)], resources: &Path) -> std::result::R
 /// What the declarations of an app ask of its reader. Each list holds declaration numbers.
 #[derive(Clone, Debug, Default)]
 pub struct Reader {
+    pub illustrations: Vec<(usize, String, String)>,
     pub loads: Vec<usize>,
     pub navigations: Vec<usize>,
     pub losses: Vec<usize>,
@@ -62,6 +74,7 @@ impl Reader {
     pub fn select(plan: &Plan) -> Option<Self> {
         let on = |event| listeners(plan, event);
         exact_core_link::reader::selected(plan).then(|| Self {
+            illustrations: illustrations(plan),
             loads: on(EventKind::Load),
             navigations: on(EventKind::Navigate),
             losses: on(EventKind::Navigateerror),
@@ -77,6 +90,7 @@ impl Reader {
     /// the `reader`, the `node`, its `id` and the `sessionID`.
     pub fn present(&self, answers: &Answers, swift: &mut String) {
         let Self {
+            illustrations,
             loads,
             navigations,
             losses,
@@ -87,6 +101,20 @@ impl Reader {
             prepared,
         } = self;
         let Answers { live, post, resize } = answers;
+        if !illustrations.is_empty() {
+            use exact_pkg_webview::artifact_jail::{READER_IMAGE_POLICY, READER_IMAGE_RULES};
+            swift.push_str("  reader.illustrations = nil\n  switch doc {\n");
+            for (doc, operation, path) in illustrations {
+                writeln!(swift, r#"  case {doc}:
+    reader.illustrations = {{ [weak host] in
+      ReaderImages(policy: {READER_IMAGE_POLICY:?}, rules: {READER_IMAGE_RULES:?}) {{ [weak host] path in
+        guard let host, {live}host.session == session else {{ throw CancellationError() }}
+        return try await host.readerImage(sessionID, id, node.generation, {operation:?}, source, {path:?}, path)
+      }}
+    }}"#).unwrap();
+            }
+            swift.push_str("  default: break\n  }\n");
+        }
         let (loaded, linked, lost, scripted) = (
             !loads.is_empty(),
             !navigations.is_empty(),
@@ -166,17 +194,13 @@ impl Reader {
             *prepared => ["    prepared: host.readerPreparation.next.take,\n"];
         }
         let passive =
-            ARTIFACT_SANDBOX_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");
+            WEBKIT_DOCUMENT_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");
         let csp = if scripted {
-            format!("scripted ? {ARTIFACT_SANDBOX_CSP:?} : {passive:?}")
+            format!("scripted ? {WEBKIT_DOCUMENT_CSP:?} : {passive:?}")
         } else {
             format!("{passive:?}")
         };
-        writeln!(
-            swift,
-            "    csp: {csp}, rules: {IOS_WK_BLOCK_ALL_RULE_LIST_JSON:?})"
-        )
-        .unwrap();
+        writeln!(swift, "    csp: {csp}, rules: {WEBKIT_DOCUMENT_RULES:?})").unwrap();
     }
 }
 
@@ -212,7 +236,7 @@ pub(super) fn emit(
     swift: &mut String,
 ) {
     if let (Some(reader), Some(inputs)) = (&hooks.reader, inputs) {
-        reader.emit_uikit(inputs, header, swift);
+        reader.emit_uikit(inputs, hooks.reader_edges, header, swift);
     }
 }
 
@@ -221,6 +245,12 @@ impl Reader {
     pub(super) fn attach(&self, commands: bool, sources: &mut Vec<PathBuf>) {
         sources.push(crate::root().join("modules/packages/webview/swift/ExactWebView.swift"));
         sources.swift(true, "reader/ReaderHost");
+        if !self.illustrations.is_empty() {
+            sources.swift(true, "reader/ReaderProvider");
+            sources.push(
+                crate::root().join("modules/packages/webview/swift/reader/ReaderImages.swift"),
+            );
+        }
         sources.swift(!self.navigations.is_empty(), "reader/ReaderLinkGate");
         sources.swift(self.place, "reader/ReaderPlace");
         sources.swift(commands, "reader/DocumentCommands");
@@ -229,6 +259,7 @@ impl Reader {
     pub(super) fn emit_uikit(
         &self,
         inputs: CapturedInputs,
+        edges: bool,
         header: &mut String,
         swift: &mut String,
     ) {
@@ -252,6 +283,13 @@ impl Reader {
   }
 "#,
         );
+        swift_sources!(swift; edges => [r#"  let edges: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
+  reader.covered = edges.map {
+    UIEdgeInsets(
+      top: CGFloat($0.content_top), left: CGFloat($0.content_left),
+      bottom: CGFloat($0.content_bottom), right: CGFloat($0.content_right))
+  } ?? .zero
+"#]);
         let resize = format!(
             "      if {prefix}webview_sizes(current, sessionID, &target, doc, width, height) {{ host.take() }}\n      return true\n"
         );

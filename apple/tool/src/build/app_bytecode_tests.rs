@@ -290,3 +290,100 @@ component App:
         assert!(!super::super::keeps_secrets(dir));
     }
 }
+
+#[test]
+fn app_rs_answers_its_own_sources_alone_or_beside_app_ts() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let source = dir.join("app.contract");
+    fs::write(
+        &source,
+        "component App:\n  resource a = fromRust() as shape string\n  resource b = fromTs() as shape string\n  view:\n    column:\n      text a\n      text b\n",
+    )
+    .unwrap();
+    let (plan, map) = contract::compile_path_mapped(&source).unwrap();
+
+    fs::write(
+        dir.join("app.rs"),
+        "use exact_app::{Answering, App, Table, Value};\nuse std::rc::Rc;\nstruct A;\nexact_app::export!(A: fromRust, fromTs);\n",
+    )
+    .unwrap();
+    assert!(resolve(dir, &plan, &map, false, false).unwrap().is_none());
+
+    fs::write(
+        dir.join("app.rs"),
+        "use exact_app::{Answering, App, Table, Value};\nuse std::rc::Rc;\nstruct A;\nexact_app::export!(A: fromRust);\n",
+    )
+    .unwrap();
+    let missing = resolve(dir, &plan, &map, false, false).unwrap_err();
+    assert!(missing.contains("fromTs"), "{missing}");
+    assert!(!missing.contains("fromRust"), "{missing}");
+
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    fs::write(
+        dir.join("app.ts"),
+        "export function fromTs() { return 'ok'; }\n",
+    )
+    .unwrap();
+    let bytes = resolve(dir, &plan, &map, false, false).unwrap().unwrap();
+    let mut carrier =
+        exact_js_ibex::IbexAppCarrier::from_bytes(&plan.encode(), bytes, Default::default())
+            .unwrap();
+    let reply = carrier
+        .invoke_bytes("fromTs", &Value::list(vec![]).to_bytes())
+        .unwrap()
+        .0;
+    assert_eq!(Value::from_bytes(&reply).unwrap(), Value::from("ok"));
+}
+
+#[test]
+fn kv_storage_calls_the_installed_module_in_a_confined_realm() {
+    use exact_engine_api::Reply;
+    use exact_module_schema::local::install;
+
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let example = crate::root().join("modules/schema/src/local/install/kv-storage");
+    for file in ["app.ts", "app.contract"] {
+        fs::copy(example.join(file), app.join(file)).unwrap();
+    }
+    fs::write(app.join("app.json"), r#"{"app":{"id":"dev.exact.kv","name":"Kv"},"packages":["local/kv-storage"],"grants":["storage.files"]}"#).unwrap();
+    for (name, text) in install::files("kv-storage").unwrap() {
+        let path = app.join("modules/kv-storage").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let contract::PortCompiled::Ordinary(plan, map) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "ios").unwrap()
+    else {
+        panic!()
+    };
+    let bytes = resolve(app, &plan, &map, false, false).unwrap().unwrap();
+    let config = exact_js_api::EngineConfig::default();
+    assert!(config.freeze_intrinsics);
+    let carrier = exact_js_ibex::IbexAppCarrier::from_plan(plan, bytes, config).unwrap();
+    for (source, persistent) in [("loadDraft", false), ("loadPreference", true)] {
+        let key = Value::str("note");
+        let mut call = carrier.start_local_call(source, &Value::list(vec![key.clone()]).to_bytes());
+        let [request] = &*call.take_requests() else {
+            panic!("missing {source} request")
+        };
+        assert_eq!(request.package, "local/kv-storage");
+        assert_eq!(request.operation, "getItem");
+        assert_eq!(
+            Value::from_bytes(&request.args).unwrap(),
+            Value::list(vec![Value::record(vec![key, Value::Bool(persistent)])])
+        );
+        call.complete(request.id, Ok(Value::Option(None).to_bytes()))
+            .unwrap();
+        let Some(Reply::Called(reply)) = call.take_reply() else {
+            panic!("missing {source} reply")
+        };
+        assert_eq!(Value::from_bytes(&reply.unwrap()).unwrap(), Value::str(""));
+    }
+}

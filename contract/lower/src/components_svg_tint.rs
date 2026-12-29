@@ -2,7 +2,7 @@
 //! Expanded style checks validate each color. Admission also needs a finite
 //! set of strings so web factories can format every alternative at build time.
 
-use contract_syntax::{Attr, Component, Expr, Node};
+use contract_syntax::{Attr, Component, Expr, File, Node};
 use contract_types::Ty;
 use exact_kernel_style::StyleId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,12 +125,19 @@ pub(crate) fn use_tint_proved(
 }
 
 /// Whether inlining a non-compiled self-contained `<svg>` child into a compiled parent body
-/// would introduce a non-proved `color=<prop>` binding inside that parent.
-pub(crate) fn has_inline_unproved_svg_tint(target: &Component, args: &[Attr]) -> bool {
+/// would introduce a non-proved `color=<prop>` binding inside that parent. `args` are as
+/// authored, so an omitted prop takes its declared default.
+pub(crate) fn has_inline_unproved_svg_tint(file: &File, target: &Component, args: &[Attr]) -> bool {
     if !is_self_contained_svg_component(target) {
         return false;
     }
     let prop_names: BTreeSet<&str> = target.props.iter().map(|p| p.name.as_str()).collect();
+    let proved = |prop: &str| {
+        let supplied = args.iter().find(|a| a.name == prop).map(|a| &a.value);
+        supplied
+            .or_else(|| file.prop_default(&target.name, prop))
+            .is_some_and(proved_tint_expr)
+    };
     Node::walk(&target.view).any(|node| {
         let Node::Element { tag, attrs, .. } = node else {
             return false;
@@ -141,10 +148,7 @@ pub(crate) fn has_inline_unproved_svg_tint(target: &Component, args: &[Attr]) ->
         attrs.iter().any(|a| {
             a.name == "color"
                 && matches!(strip_typed(&a.value), Expr::Ident(p, _) if prop_names.contains(p.as_str())
-                    && !args
-                        .iter()
-                        .find(|arg| arg.name == *p)
-                        .is_some_and(|arg| proved_tint_expr(&arg.value)))
+                    && !proved(p))
         })
     })
 }
