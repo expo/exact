@@ -529,6 +529,7 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        swift_link::vertical_sources(files, plan, false);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
         }

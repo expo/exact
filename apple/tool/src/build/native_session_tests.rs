@@ -1469,3 +1469,12 @@ fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
         .expect("missing checkbox");
     assert!(error.to_string().contains("checkbox"), "{error}");
 }
+
+#[test]
+fn embedded_writing_mode_links_the_column_presenter() {
+    let paragraph = plan(r#"text "今日" writing-mode="vertical-rl" height=130"#);
+    let bindings = host_without("").emit(&paragraph).unwrap();
+    for file in ["VerticalText.swift", "UIKitColumns.swift"] {
+        assert!(bindings.required_sources.iter().any(|p| p.ends_with(file)));
+    }
+}

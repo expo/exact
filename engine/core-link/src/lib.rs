@@ -748,7 +748,8 @@ fn link_product<const EMIT: bool>(
     let groups =
         selection && exact_core_plan::uses_selection_group(p, host == AdmissionHost::UIKit);
     let native_mask = native_mask | u8::from(groups) * plan::native_tables::PRESENTATION;
-    let vertical = host == AdmissionHost::AppKit && (any || has("style.writing_mode"));
+    let vertical = matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit)
+        && (any || has("style.writing_mode"));
     let restart = has("command.restartSession");
     let native =
         if !restart && !vertical && native_mask == 0 && !paragraphs && !groups && !sheet_headers {

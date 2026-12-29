@@ -704,8 +704,8 @@ impl NativeTables {
     }
 
     /// Standalone Apple windows can replace their session in place.
-    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart();
-    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW.with_vertical_text();
+    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart().with_vertical_text();
+    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW;
 
     /// Select only when the window owner can install a fresh engine and provider graph.
     pub const fn with_session_restart(mut self) -> Self {

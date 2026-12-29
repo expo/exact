@@ -266,7 +266,9 @@ component App:
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
     let (mac, _) = run("exact check macos", &files);
     assert_eq!(mac.exit_code, 0, "{:?}", mac.findings);
-    for host in ["ios", "android", "linux", "windows"] {
+    let (ios, _) = run("exact check ios", &files);
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
+    for host in ["android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         assert_eq!(out.exit_code, 1, "{host}");
         let sites: Vec<_> = out
@@ -296,6 +298,13 @@ fn writing_mode_on_mac_allows_selection_but_refuses_decoration() {
     text "今日" writing-mode="vertical-rl" {name}="{value}"
 "#
         );
+        let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+        assert_eq!(ios.exit_code, 1);
+        assert!(
+            ios.findings.iter().any(|d| d.message.contains(name)),
+            "{:?}",
+            ios.findings
+        );
         let (out, _) = run("exact check macos", &[("app.contract", source.as_bytes())]);
         if name == "user-select" {
             assert_eq!(out.exit_code, 0, "{:?}", out.findings);
@@ -311,7 +320,7 @@ fn writing_mode_on_mac_allows_selection_but_refuses_decoration() {
 }
 
 #[test]
-fn writing_mode_checks_ancestors_and_runs_on_mac() {
+fn writing_mode_checks_ancestors_and_runs_on_apple_hosts() {
     for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
         let attr = format!(r#"{name}="{value}""#);
         for (parent, block, child) in [
@@ -329,17 +338,29 @@ fn writing_mode_checks_ancestors_and_runs_on_mac() {
         strong "ABC" {child}
 "#
             );
-            let (out, _) = run("exact check macos", &[("app.contract", source.as_bytes())]);
-            if parent.is_empty() && child.is_empty() {
-                assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-            } else {
-                assert!(
-                    out.findings
-                        .iter()
-                        .any(|d| d.message.contains(name) && d.range.as_ref().unwrap().line == 4),
-                    "{source} {:?}",
-                    out.findings
-                );
+            for command in ["exact check ios", "exact check macos"] {
+                let (out, _) = run(command, &[("app.contract", source.as_bytes())]);
+                if parent.is_empty() && child.is_empty() {
+                    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+                } else {
+                    // UIKit refuses selection on a run before it checks the paragraph.
+                    let line = if command == "exact check ios"
+                        && name == "user-select"
+                        && !child.is_empty()
+                    {
+                        6
+                    } else {
+                        4
+                    };
+                    assert!(
+                        out.findings
+                            .iter()
+                            .any(|d| d.message.contains(name)
+                                && d.range.as_ref().unwrap().line == line),
+                        "{source} {:?}",
+                        out.findings
+                    );
+                }
             }
         }
     }
