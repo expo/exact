@@ -262,6 +262,8 @@ final class SessionView: UIView {
       var changeDrafts: [UInt32: FieldChangeDraft] = [:]
     #endif
     var composingFields: [UInt32: FieldComposition] = [:], postedRuns = 0
+  #elseif CAPTURED_SHOWN && CAPTURED_CLOCK
+    var postedRuns = 0
   #endif
   var applyingRevision = false, joinsLayout = false
   #if FIELD_KEYS

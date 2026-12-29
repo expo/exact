@@ -364,6 +364,9 @@ private func checkShown(
     }
     if host.failure != nil { failures.append("the stale wake displayed a refusal") }
 
+    // Drain the first edit synchronously, then queue another before either callback runs.
+    var receipts: [Bool] = []
+    host.runPosted(shown: true) { receipts.append($0) }
     var ran = false
     guard exact_session_run_shown(session, &ran), ran,
       try state(host).turns == stale.turns + 1
@@ -371,8 +374,17 @@ private func checkShown(
       throw NSError(
         domain: "the edit did not remain in the queue after the retired callback", code: 1)
     }
+    queued = false
+    let next = Array("arm".utf8).withUnsafeBufferPointer {
+      exact_session_text(session, &aimed, shown.authority.raw, $0.baseAddress, $0.count, &queued)
+    }
+    guard next, queued else { throw NSError(domain: "the second edit was not queued", code: 1) }
+    host.runPosted(shown: true) { receipts.append($0) }
+    try await settle(host)
+    if receipts != [false, true] {
+      failures.append("the drained edit took the next edit's receipt: \(receipts)")
+    }
     // A recorded edit can retire its engine arm. Read the new authority before firing.
-    host.take()
     guard let currentArm = host.wake.arm else {
       throw NSError(domain: "the pending deadline disappeared after the edit", code: 1)
     }

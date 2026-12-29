@@ -103,14 +103,12 @@ class MacInputArea: MacInputBase {
     if inserted.isEmpty, kind == "insertFromDrop" { kind = "deleteByDrag" }
     let record = "\(kind)\n\(macReplacement(inserted, caret, text, macTextName(selectionWatch)))"
     inserted = ""
-    guard
-      postAppNativeEventWithRequest(
-        session, target, SceneNativeEvent.rangereplacement.rawValue, 0, record, scene,
-        requireRun: true)
-    else { return false }
-    selectionWatch.reported(range)
+    let delivered = postAppNativeEventWithRequest(
+      session, target, SceneNativeEvent.rangereplacement.rawValue, 0, record, scene,
+      requireRun: true)
+    if delivered { selectionWatch.reported(range) }
     host.take()
-    return true
+    return delivered
   }
 }
 

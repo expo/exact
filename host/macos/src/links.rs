@@ -604,19 +604,32 @@ private func postShownInput(
   var queued = false
   guard send(&t, authority.raw, &queued) else { return false }
   guard queued else { return !requireRun }
-  var ran = false
-  let ok = exact_session_run_shown(session, &ran)
-  return acceptRun ? ok : !requireRun || (ok && (macCoreOffMain || ran))
+  if macCoreOffMain { return true }
+  var publish = false
+  var delivered = false
+  let ok = exact_session_run_shown_with_delivery(session, &publish, &delivered)
+  return acceptRun ? ok : !requireRun || delivered
 }
 func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {
   postShownInput(session, target, snapshot) { exact_session_press(session, &$0, $1, &$2) }
 }
-func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool {
-  postShownInput(session, target, snapshot, requireRun: true) { t, authority, queued in
-    Array(value.utf8).withUnsafeBufferPointer {
-      exact_session_text(session, &t, authority, $0.baseAddress, $0.count, &queued)
-    }
+@MainActor func postAppText(_ host: SessionView, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool {
+  guard let session = host.session, let authority = snapshot.authority else { return false }
+  var t = target
+  var queued = false
+  let ok = Array(value.utf8).withUnsafeBufferPointer {
+    exact_session_text(session, &t, authority.raw, $0.baseAddress, $0.count, &queued)
   }
+  guard ok && queued else { return false }
+  if macCoreOffMain { return true }
+  var publish = false
+  var delivered = false
+  if !exact_session_run_shown_with_delivery(session, &publish, &delivered) {
+    host.presentRefusal(host.sessionError())
+  }
+  // The caller takes a committed edit after updating the native draft.
+  if publish && !delivered { host.take() }
+  return delivered
 }
 func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {
   if let raw = exact_session_shown_identity(session) {
@@ -625,7 +638,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 }
 "#] else r#"
 @inline(__always) func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }
-@inline(__always) func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool { false }
+@inline(__always) @MainActor func postAppText(_ host: SessionView, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 "#);
         if captured.shown && selected.native_hints {

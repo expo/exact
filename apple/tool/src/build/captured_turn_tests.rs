@@ -38,6 +38,8 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
         );
         for entry in [
             "press",
+            "has_posted_run",
+            "run_shown_with_delivery",
             "traverse",
             "update_owner",
             "update_owner_with_keyboard",

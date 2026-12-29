@@ -158,15 +158,15 @@ extension SessionView {
     paste text: String, _ html: PasteHTML, files: [PastedFile], to field: ExactSceneNode
   ) -> Bool {
     guard let session, let snapshot, let node = snapshot.node(field.node),
-      node.generation == field.generation, acceptsMacEditor(node, snapshot),
-      postAppNativeEventWithRequest(
-        session,
-        ExactSceneTarget(
-          revision: snapshot.header.revision, node: node.node, generation: node.generation),
-        SceneNativeEvent.paste.rawValue, html.request,
-        PastedFile.payload(files, html.payload(text)), snapshot, requireRun: true)
+      node.generation == field.generation, acceptsMacEditor(node, snapshot)
     else { return false }
+    let delivered = postAppNativeEventWithRequest(
+      session,
+      ExactSceneTarget(
+        revision: snapshot.header.revision, node: node.node, generation: node.generation),
+      SceneNativeEvent.paste.rawValue, html.request,
+      PastedFile.payload(files, html.payload(text)), snapshot, requireRun: true)
     take()
-    return true
+    return delivered
   }
 }

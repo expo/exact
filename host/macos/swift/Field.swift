@@ -1175,7 +1175,8 @@ extension MacTextDraft {
     if macPostEdit(self, host, value) ?? host.deliverFieldText(nodeId: id, value: value) {
       return true
     }
-    lastAuthoredValue = previous
+    // A timer may have supplied a new controlled value during delivery.
+    if macSameUTF8(lastAuthoredValue, value) { lastAuthoredValue = previous }
     return false
   }
 
@@ -1240,12 +1241,12 @@ extension SessionView {
   @discardableResult
   func deliverFieldText(nodeId: UInt32, value: String) -> Bool {
     flushPendingFocusOut()
-    guard let session, let snapshot, let node = snapshot.node(nodeId),
+    guard let snapshot, let node = snapshot.node(nodeId),
       acceptsMacEditor(node, snapshot)
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppText(session, target, value, snapshot) else { return false }
+    guard postAppText(self, target, value, snapshot) else { return false }
     activateNativeModules(self)
     take()
     return true

@@ -108,6 +108,9 @@ impl CapturedInputs {
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
         let posted = links.native && self.shown;
+        if self.shown && self.clock && links.worker {
+            *swift += "@inline(__always) func exact_session_has_posted_run(_: UnsafeMutableRawPointer, _: Int) -> Bool { false }\n";
+        }
         let direct = links.native && !links.worker;
         let live_routes = direct && links.live_routes;
         let bytes_in = "void *, const uint8_t *, size_t";
@@ -165,7 +168,9 @@ impl CapturedInputs {
             (self.clock, session, "deadline", "bool", "void *, double, double *, double *, ExactArmedDeadline **"),
             (self.clock, publisher, "wake", "bool", "void *, const ExactArmedDeadline *, double, bool *"),
             (direct && self.shown, session, "alert_target", "bool", "void *, const ExactSceneTarget *"),
+            (self.shown && self.clock && !links.worker, publisher, "has_posted_run", "bool", "void *, size_t"),
             (self.shown, publisher, "run_shown", "bool", "void *, bool *"),
+            (self.shown, publisher, "run_shown_with_delivery", "bool", "void *, bool *, bool *"),
             (self.shown, publisher, "shown_identity", "ExactShownIdentity *", "void *"),
             (self.shown, publisher, "press", "bool", "void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *"),
             (self.shown, publisher, "text", "bool", "void *, const ExactSceneTarget *, const ExactShownIdentity *, const uint8_t *, size_t, bool *"),

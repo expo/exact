@@ -165,7 +165,7 @@ func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) 
 
 extension SessionView: UIContextMenuInteractionDelegate {
   fileprivate var canResolveMenuNow: Bool {
-    #if FIELD
+    #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
       postedRuns == 0
     #else
       true

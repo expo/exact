@@ -405,3 +405,41 @@ fn vertical_input() {
         );
     }
 }
+
+#[test]
+#[ignore = "runs the linked AppKit field and clock"]
+fn a_due_timer_can_retire_a_mac_field() {
+    super::exercise_list_fixture(
+        false,
+        "InputReceipt",
+        r#"component App:
+  state draft = ""
+  state expired = false
+  action expire:
+    expired = true
+    draft = "closed"
+  action edit(value: string):
+    draft = value
+  task alarm mount:
+    after(60000, expire)
+  view:
+    column:
+      input value=draft input=edit disabled=expired aria-label="Name" testId="draft"
+      text draft testId="label"
+"#,
+        r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let host = sessionView, !macCoreOffMain, let session = host.session,
+      let id = host.testIds.first(where: { $0.value == "draft" })?.key,
+      let label = host.testIds.first(where: { $0.value == "label" })?.key
+    else { fatalError("missing field or label") }
+    precondition(host.deliverFieldText(nodeId: id, value: "first"))
+    precondition(host.snapshot?.text(label) == "first")
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 120_000 }))
+    precondition(!host.deliverFieldText(nodeId: id, value: "late"))
+    precondition(host.snapshot?.text(label) == "closed")
+  }
+}"#,
+    );
+}
