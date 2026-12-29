@@ -743,7 +743,7 @@ fn a_pulled_scroller_is_stretched_as_android_does() {
 }
 
 /// Core Animation, asked to draw the layers that hold the tiles, draws the page. It may round once
-/// more where a tile is over another colour.
+/// more where a tile is over another colour. The GPU draws the page before in the same work.
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires a GPU and its shader compiler"]
@@ -757,12 +757,16 @@ fn layers_of_tiles_show_the_page() {
             (own, 2, true),
         ]
     };
+    let mut before = None;
     for (own, scale, lends) in OWN.iter().flat_map(each) {
         let page = page(&list(own.name), scale);
         let size = own.size.map(|side| side * scale);
         let mut layers = layers::Layers::open(size, scale);
         layers.lends = lends;
         layers.show(&page);
+        if let Some((page, size)) = before.replace((page.clone(), size)) {
+            layers.draw_too(&page, size, scale);
+        }
         let there = scrolled(own.name, &page, scale);
         let still: &dyn Fn(u32) -> [i32; 2] = &still;
         for (step, moved) in [still, &there, still].into_iter().enumerate() {
@@ -793,14 +797,19 @@ fn layers_of_tiles_show_the_page() {
 fn tiles_in_the_colours_of_a_display_look_the_same_on_it() {
     // SAFETY: Core Graphics' name lives as long as the process.
     let p3 = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceDisplayP3 })).unwrap();
+    let mut before = None;
     for own in &OWN {
         let page = page(&list(own.name), 2);
         let size = own.size.map(|side| side * 2);
         let [ours, theirs] = [true, false].map(|converted| {
             let mut layers = layers::Layers::on(&p3, converted, size, 2);
             layers.show(&page);
+            if let Some((page, size)) = &before {
+                layers.draw_too(page, *size, 2);
+            }
             layers.look(&pictures(), scrolled(own.name, &page, 2))
         });
+        before = Some((page, size));
         let wrong = differing(&ours, &theirs, size[0], 1);
         let exact = differing(&ours, &theirs, size[0], 0).len();
         eprintln!("{} in P3: {exact} pixels a step off", own.name);
@@ -816,8 +825,12 @@ fn tiles_in_the_colours_of_a_display_look_the_same_on_it() {
 
 /// A page drawn wrongly must fail the check that the right one passes.
 fn refused(name: &str, wrong: impl Fn(&mut Read), fault: impl Fn(&mut Page)) {
+    refused_at(&[1, 2], name, wrong, fault);
+}
+
+fn refused_at(scales: &[u32], name: &str, wrong: impl Fn(&mut Read), fault: impl Fn(&mut Page)) {
     let mut screen = Screen::open();
-    for scale in [1, 2] {
+    for &scale in scales {
         let size = size(name, scale);
         let mut list = list(name);
         let right = page(&list, scale);
@@ -928,6 +941,24 @@ fn seeded_picture_with_square_corners_is_refused() {
         }
     };
     refused("picture", |_| (), square);
+}
+
+/// The page's largest picture is enlarged only at twice the size.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_picture_that_is_not_enlarged_is_refused() {
+    let same = |page: &mut Page| {
+        let enlarged = |item: &&mut Item| matches!(item, Item::Image(it) if it.enlarged.is_some());
+        let mut found = 0;
+        for item in page.items.iter_mut().filter(enlarged) {
+            if let Item::Image(image) = item {
+                image.enlarged = None;
+                found += 1;
+            }
+        }
+        assert_eq!(found, 1);
+    };
+    refused_at(&[2], "picture", |_| (), same);
 }
 
 fn every_glyph(change: impl Fn(&mut Glyph)) -> impl Fn(&mut Page) {

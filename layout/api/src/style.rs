@@ -129,6 +129,15 @@ impl LengthValue {
     pub fn is_auto(&self) -> bool {
         matches!(self, Self::Auto)
     }
+    /// An authored percentage, where 10,000 basis points are `100%`. `0%` and `100%` are exact as
+    /// fractions, and get the form that a solver compares with where it has a shorter way for them.
+    pub const fn from_basis_points(basis_points: i32) -> Self {
+        match basis_points {
+            0 => Self::Percent(0.),
+            10_000 => Self::Percent(1.),
+            _ => Self::AuthoredPercent(AuthoredPercentage::from_basis_points(basis_points)),
+        }
+    }
     fn has_nan(self, calc: &CalcTable) -> bool {
         match self {
             Self::Px(n) | Self::Percent(n) => n.is_nan(),

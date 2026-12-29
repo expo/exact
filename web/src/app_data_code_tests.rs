@@ -1077,6 +1077,8 @@ const refused = [
   ['PUT', 'X-HTTP-Method-Override', 'TRACE', 'X-HTTP-Method-Override'],
   ['PUT', 'Bad Name', '1', 'Bad Name'],
   ['PUT', 'X-Line', 'a\r\nb', 'X-Line'],
+  ['PUT', 'X-End', 'a\r\n', 'X-End'],
+  ['PUT', 'X-Bell', 'a\x07b', 'X-Bell'],
   ['TRACE', 'Authorization', 'Bearer tok', 'TRACE'],
 ];
 

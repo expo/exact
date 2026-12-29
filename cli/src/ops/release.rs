@@ -966,6 +966,12 @@ fn build_mobile(
     let app_drop = app_drop(request, ios, profile);
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
+        if exact_android_tool::app_code::present(&request.cwd) {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CHECK_FINDING,
+                "Android cannot use app.rs with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
+            )]);
+        }
         if let Some(refusal) = super::check::browser_refusal(request, manifest) {
             return refusal;
         }

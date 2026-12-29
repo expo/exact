@@ -1095,6 +1095,15 @@ impl LayoutDriver for CoreLayoutDriver {
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
+                || cfg!(exact_button_metrics)
+                    && (matches!(
+                        kind,
+                        LayoutKind::Date | LayoutKind::Checkbox | LayoutKind::Select
+                    ) && meta.style.text_limit() != style.text_limit()
+                        || kind == LayoutKind::Select
+                            && (meta.style.direction != style.direction
+                                || meta.style.button_configuration()[1]
+                                    != style.button_configuration()[1]))
                 || cfg!(exact_host_appkit)
                     && (field_padding(kind, &meta.style) != field_padding(kind, style)
                         || matches!(kind, LayoutKind::Field | LayoutKind::Select)

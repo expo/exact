@@ -8,7 +8,7 @@
 //!
 //! Declare the presenters that you link. The emitter refuses a plan that needs one you
 //! did not declare, as well as `format` and route animations. Your host must exclude
-//! selects, sliders, switches, pickers, video and element animations. It also observes
+//! selects, sliders, switches, checkboxes, pickers, video and element animations. It also observes
 //! wall-clock changes if a plan reads the time and checks the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
@@ -218,6 +218,11 @@ impl Host {
             &mut sources,
             &own,
         )?;
+        if need.checkbox {
+            return Err(Failure::check(
+                "Use the standalone UIKit app builder for an input of type `checkbox`. The embedded host has no checkbox presenter.",
+            ));
+        }
         need.select_gestures(plan, &own, None);
         need.gesture_commits = plan
             .nodes
@@ -429,6 +434,7 @@ impl Host {
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
+        hooks.symbol_scale = hooks.images && selection::symbol_scale(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
         hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
         hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);
