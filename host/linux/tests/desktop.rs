@@ -239,7 +239,10 @@ fn seeded_desktop_controls_survive_packaging() {
         "tier2-text",
     ] {
         let (dir, plan) = app(name);
-        if let Err(e) = describe(&dir, &plan, false).and_then(|a| decode(&encode(&a, &plan)?)) {
+        if let Err(e) = describe(&dir, &plan, false)
+            .map_err(String::from)
+            .and_then(|a| decode(&encode(&a, &plan)?))
+        {
             failures.push(format!("{name}: {e}"));
         }
     }

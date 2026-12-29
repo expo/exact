@@ -11329,7 +11329,7 @@ This plan is for another platform. Rebuild it for ….
 ### `target-account-unsupported`
 
 ```text
-app.json auth.kind `password` is not yet supported on `…`. It signs in on Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it
+app.json auth.kind `password` is not yet supported on `…`. It signs in on iOS, macOS and Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it
 ```
 
 ### `target-secret-header`
