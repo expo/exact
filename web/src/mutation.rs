@@ -523,6 +523,7 @@ pub(crate) fn script(
         bare,
         direct,
         app_mutations,
+        copies: crate::commands::orders_sent_copies(plan),
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
