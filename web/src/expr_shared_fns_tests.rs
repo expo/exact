@@ -550,6 +550,42 @@ component App:
 }
 
 #[test]
+fn a_shared_split_spends_the_list_budget_of_its_action() {
+    let html = build(
+        r#"fn tags(line: string) -> string[] =
+  line.split(",").filter(tag => tag != "none of these").map(tag => `tag ${tag}`)
+component App:
+  state line = "a,b"
+  state all: string[] = []
+  view:
+    column:
+      text `${all.length}` testId="total"
+      button "Add" press=add
+      button "Fill" press=fill
+      button "Long" press=long
+  action add:
+    all = all.concat(tags(line)).concat(tags(line + ",c"))
+  action fill:
+    line = range(9000).map(i => "x").join(",")
+  action long:
+    all = all.concat(tags(line)).concat(tags(line))
+"#,
+    )
+    .unwrap();
+    assert_eq!(html.matches("none of these").count(), 1);
+    let press = |presses: &[usize]| {
+        let clicks: String = presses
+            .iter()
+            .map(|index| format!("b[{index}].onclick({{stopPropagation(){{}}}});"))
+            .collect();
+        format!("{html}<script>{{const b=document.currentScript.parentElement.children[0].children;{clicks}}}</script>")
+    };
+    let result = pages(&[press(&[1]), press(&[2, 3])], &["total".to_owned()]);
+    assert_eq!(result[0]["total"], "5");
+    assert_eq!(result[1]["total"], "0");
+}
+
+#[test]
 fn a_page_that_calls_each_function_once_keeps_its_bytes() {
     let source = r#"fn long(name: string, n: number) -> string =
   n > 10 ? `${name} has more than ten items in the list` : `${name} has ${n.toFixed(2)} items`
