@@ -709,7 +709,7 @@ impl View {
     /// Takes the pictures that the workers have made.
     fn take(&mut self) {
         let surfaces = &mut self.surfaces;
-        self.workers.give(|key, pixels| {
+        self.workers.give(usize::MAX, |key, pixels| {
             let asked = surfaces.values_mut();
             let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
             let Some(first) = asked.next() else { return };

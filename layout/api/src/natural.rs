@@ -613,10 +613,14 @@ fn finds_breaking_column(
     kids.any(|&ch| in_flow(tree.style(ch)) && finds_breaking_column(tree, ch, left, capped, in_row))
 }
 
+const WRAPPING_COLUMN_SLOT: u8 = 6;
+const BREAKS_SLOT: u8 = 7;
+const MAY_CHANGE_SLOT: u8 = 9;
+
 /// Whether a wrapping column is in the flow of `node`, itself included. A search that finds none
 /// keeps that for every box it looked into, so that all searches together look into each once.
 pub fn holds_wrapping_column(tree: &dyn LayoutTree, arena: &FragmentArena, node: NodeKey) -> bool {
-    const SLOT: u8 = 6;
+    const SLOT: u8 = WRAPPING_COLUMN_SLOT;
     // The hint includes every wrapping column.
     let can_hold = |node| {
         let info = tree.node_info(node);
@@ -661,7 +665,7 @@ pub fn breaks_at_content_height(
         finds_breaking_column(tree, node, &mut left, false, false)
             && (left != 0 || holds_wrapping_column(tree, arena, node))
     };
-    tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, 7, find)
+    tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, BREAKS_SLOT, find)
 }
 
 /// Whether the height of `node`, once definite, can widen a box with a ratio in it, give the
@@ -804,7 +808,46 @@ pub(crate) fn may_change_at_content_height(
             || (tree.children(node).iter())
                 .any(|&child| may_change_at_content_height(tree, arena, child))
     };
-    tree.hints(node).unproven_natural_height != 0 && arena.known(tree, node, 9, find)
+    tree.hints(node).unproven_natural_height != 0 && arena.known(tree, node, MAY_CHANGE_SLOT, find)
+}
+
+/// Looks once for what [`breaks_at_content_height`] and [`may_change_at_content_height`] would
+/// each look for in `node`, and if there is none of it keeps that as the answer of both. The
+/// search passes over a box of which it is kept, so boxes asked from the inside out are each
+/// looked into once. In a first layout, keeping the answers of every box costs more than it saves.
+/// Returns whether there is none.
+pub(crate) fn keep_that_none_changes(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    const NONE: u32 =
+        1 << (2 * WRAPPING_COLUMN_SLOT) | 1 << (2 * BREAKS_SLOT) | 1 << (2 * MAY_CHANGE_SLOT);
+    fn none(tree: &dyn LayoutTree, arena: &FragmentArena, gen: u64, node: NodeKey) -> bool {
+        let info = tree.node_info(node);
+        // The hints include all that is looked for.
+        if info.hints.unproven_natural_height == 0 && info.hints.intrinsic_depends_on_block == 0 {
+            return true;
+        }
+        if !info.children.is_empty() && arena.natural_bits(node, gen) & (NONE | NONE << 1) == NONE {
+            // Each compares what is kept with a new search.
+            debug_assert!(
+                !holds_wrapping_column(tree, arena, node)
+                    && !breaks_at_content_height(tree, arena, node)
+                    && !may_change_at_content_height(tree, arena, node)
+            );
+            return true;
+        }
+        !wraps_as_column(info.style)
+            && stays_at_its_height(info.style)
+            && tree.text_style(node).properties.is_none()
+            && (info.children.iter()).all(|&child| none(tree, arena, gen, child))
+    }
+    let gen = (tree.natural_gen()).filter(|&gen| none(tree, arena, gen, node));
+    if let Some(gen) = gen {
+        arena.set_natural_bits(node, gen, NONE, false);
+    }
+    gen.is_some()
 }
 
 /// Whether the content of `node`, laid out at its content height, is the same once that height

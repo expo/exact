@@ -670,8 +670,27 @@ fn sidebar_sections(bar: u32, parent: u32, rows: &TabRows<'_>, tables: &mut Tabl
         return;
     };
     for (order, &section) in item(column).children.iter().enumerate() {
-        if visible(section).is_none() {
+        let Some(_row) = visible(section) else {
             continue;
+        };
+        // Bits 10 through 12 identify whole scene subtrees. Their controls stay live
+        // in their own pane, so they do not share the section cover.
+        #[cfg(any(not(exact_core_product), exact_sidebar_content))]
+        {
+            let props = &_row.properties;
+            let slot = match props.string(StringProperty::SemanticTag) {
+                Some(tag) if tag == "header" => 1024,
+                Some(tag) if tag == "footer" => 2048,
+                _ if placed(section, "bottom") && props.has_role_token("toolbar") => 4096,
+                _ => 0,
+            };
+            if slot != 0 {
+                side(
+                    &mut tables.sides,
+                    TabBarItem::new(section, bar, order as u32, slot),
+                );
+                continue;
+            }
         }
         let Some((_, label)) = tables.sides.labels.get(&u64::from(section)) else {
             continue;

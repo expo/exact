@@ -5,6 +5,8 @@ use crate::sites::{node_bindings, BindingKey};
 mod census;
 mod events;
 mod literals;
+#[cfg(not(exact_core_no_std))]
+mod pages;
 mod plan_checks;
 mod resources;
 mod selected;
@@ -800,27 +802,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         #[cfg(not(exact_core_no_std))]
         if uikit && native_tables::page_fits(p, &n) {
-            let last = |style| {
-                n.bindings
-                    .iter()
-                    .filter(|&id| p.binding(id).is_style(style))
-                    .last()
-            };
-            let height = last(StyleId::Height).filter(|&id| {
-                !matches!(p.binding(id).direct_text(p), Some("auto" | "fit-content"))
-            });
-            let full_min = last(StyleId::MinHeight).filter(|&id| {
-                p.binding(id)
-                    .direct_text(p)
-                    .and_then(|s| {
-                        ["%", "dvh", "svh", "lvh", "vh"]
-                            .iter()
-                            .find_map(|unit| s.strip_suffix(unit))
-                    })
-                    .and_then(exact_core::style_ir::literal::basis_points)
-                    .is_some_and(|n| n >= 10_000)
-            });
-            if let Some(id) = height.or(full_min) {
+            if let Some(id) = pages::fixed_height(p, &n) {
                 let key = "navigationDetent.page-height";
                 site(NodeBinding(node_id, id), key);
                 a.count_str(key, 1, true);

@@ -467,6 +467,7 @@ fn solve_simple_flex_items(
                     }
                     let child_id = resolve_flex_child_container(
                         it,
+                        &cinfo,
                         n,
                         &probe_space,
                         prev,
@@ -787,6 +788,7 @@ fn solve_simple_flex_items(
                     let held = cold.hold_general(interim.is_some());
                     let child_id = resolve_flex_child_container(
                         it,
+                        &tree.node_info(it.node),
                         idx,
                         &child_space,
                         prev,
@@ -922,6 +924,7 @@ fn solve_simple_flex_items(
                 child_layout_space(space.env, m, it, !content_height, Some(final_cross));
             let child_id = resolve_flex_child_container(
                 it,
+                &tree.node_info(it.node),
                 idx,
                 &child_space,
                 prev,

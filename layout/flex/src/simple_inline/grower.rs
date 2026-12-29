@@ -272,7 +272,17 @@ pub(super) fn lay_out_grower(
         it.target = unit(left);
         let space = child_layout_space(env, m, it, true, None);
         let id = resolve_flex_child_container(
-            it, idx, &space, prev, None, ctx, calc, cold, budget, depth,
+            it,
+            &tree.node_info(it.node),
+            idx,
+            &space,
+            prev,
+            None,
+            ctx,
+            calc,
+            cold,
+            budget,
+            depth,
         )?;
         let settled = it.read_layout(arena, id, cs);
         guard.set(idx, id);
@@ -293,7 +303,17 @@ pub(super) fn lay_out_grower(
         space.percent_basis = m.item_basis;
         let again = guard.ids[idx];
         let id = resolve_flex_child_container(
-            it, idx, &space, prev, again, ctx, calc, cold, budget, depth,
+            it,
+            &tree.node_info(it.node),
+            idx,
+            &space,
+            prev,
+            again,
+            ctx,
+            calc,
+            cold,
+            budget,
+            depth,
         )?;
         // An earlier layout has its records. Those of the run just given up would replace them.
         if ran && it.obs_serial == 0 {

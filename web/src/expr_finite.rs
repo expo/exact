@@ -533,6 +533,11 @@ pub(super) fn finite_lower(
         unfolded_cache: HashMap<(u32, u32), Entry>,
     }
 
+    // Literal sharing marks are removed before publication.
+    fn printed_len(js: &str) -> usize {
+        js.len() - js.matches('\0').count()
+    }
+
     fn visit<'a>(
         value: &Entry,
         dimension: bool,
@@ -545,7 +550,8 @@ pub(super) fn finite_lower(
             let cond_key = condition.key();
             if let Some(taken) = condition.taken {
                 let chosen = visit(if taken { yes } else { no }, dimension, path, cx, map)?;
-                cx.scope.spend(condition.printed_len() + chosen.len())?;
+                cx.scope
+                    .spend(condition.printed_len() + printed_len(&chosen))?;
                 return Ok(condition.select(&chosen, &chosen));
             }
             if dimension {
@@ -564,7 +570,7 @@ pub(super) fn finite_lower(
             }
             // A cached derive can still double the result at each join.
             cx.scope
-                .spend(condition.printed_len() + yes.len() + no.len())?;
+                .spend(condition.printed_len() + printed_len(&yes) + printed_len(&no))?;
             Ok(condition.select(&yes, &no))
         } else if let Some(value) = &value.value {
             map(value)
