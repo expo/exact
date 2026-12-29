@@ -165,7 +165,7 @@ export function assertKindCeilings(kinds, allow = {}, wasm, functions = []) {
 }
 export const refusalSources = (game, development = false) => [
   ['game/data/src/refusal.rs', 8], ['game/session/src/refusal.rs', 77], ['game/2d/src/refusal.rs', 39],
-  ['game/render-core/src/refusal.rs', 74], ['game/collide/src/refusal.rs', 18], ['game/kinematic/src/refusal.rs', 8],
+  ['game/render-core/src/refusal.rs', 75], ['game/collide/src/refusal.rs', 18], ['game/kinematic/src/refusal.rs', 8],
   ['game/steer/src/refusal.rs', 18], ['game/camera/src/refusal.rs', 21], ['game/clips/src/refusal.rs', 45], ['game/replay/src/refusal.rs', 119],
   ['game/store/src/lending.rs', 1], ['game/store/src/refusal.rs', 6], ['game/core/src/scratch.rs', 1], ['game/core/src/present/scopes.rs', 5], ['game/core/src/content.rs', 11], ['game/scene/src/refusal.rs', 18], ['game/input/src/refusal.rs', 3], ['game/input/src/errors.rs', 8], ['game/mesh/src/refusal.rs', 1],
   ['game/core/src/save/migration.rs', 2], ...(development ? [['game/core/src/save.rs', 2]] : []), ['game/render-core/src/lit.rs', 2],
@@ -680,7 +680,7 @@ async function buildPage(argv, game, place) {
   else assert.deepEqual(wasmImports, [], 'wasm has no imports');
   if (!development) assertNoNames(wasm, sidecar, game.namesHeld?.[toolchain.kind] ?? [], toolchain.name);
   const frameRate = development || game.frameRate;
-  const messages = protocolOf(JSON.parse(await readFile('game/web/messages.json', 'utf8')), [...(heard ? ['sound'] : []), ...(bridge ? ['bridge'] : []), ...(game.away ? ['away'] : []), ...(game.devices ? ['devices'] : []), ...(game.pointerLock || game.wheel ? ['pointerLock'] : []), ...(development && game.looks ? ['looks'] : []), ...(development ? ['development'] : []), ...(frameRate ? ['frames'] : [])]);
+  const messages = protocolOf({ ...JSON.parse(await readFile('game/web/messages.json', 'utf8')), ...game.messages }, [...(heard ? ['sound'] : []), ...(bridge ? ['bridge'] : []), ...(game.away ? ['away'] : []), ...(game.devices ? ['devices'] : []), ...(game.pointerLock || game.wheel ? ['pointerLock'] : []), ...(development && game.looks ? ['looks'] : []), ...(development ? ['development'] : []), ...(frameRate ? ['frames'] : [])]);
   const protocol = rows => `// Generated from messages.json.\nexport const messages = ${JSON.stringify(rows)};\n`;
   const tables = await Promise.all(refusalSources(game, development).map(async ([path, n]) => refusalTable(await readFile(path, 'utf8'), n)));
   const refusals = Object.assign({}, ...tables);

@@ -160,6 +160,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if reads_formats(plan) {
         protocol.push_str("-formats");
     }
+    if super::remote::asks_by_post(plan) {
+        protocol.push_str("-posts");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }
@@ -810,7 +813,7 @@ fn a_select_takes_headings_and_second_lines_and_a_textarea_no_rows() {
 "#;
     assert_eq!(check(live), Ok(()));
     let field = "      textarea bind=kind rows=3 aria-label=\"Notes\"\n";
-    assert!(check(field).unwrap_err().contains("Rows"));
+    assert!(check(field).unwrap_err().contains("`rows`"));
 }
 
 #[test]

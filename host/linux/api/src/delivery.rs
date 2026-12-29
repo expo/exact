@@ -187,7 +187,7 @@ pub fn product(
     p: &Plan,
     dev: bool,
     release: Option<Release<'_>>,
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     #[cfg(feature = "wall-clock")]
     let timed = services::needs_clock(p);
     #[cfg(not(feature = "wall-clock"))]

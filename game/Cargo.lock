@@ -1642,6 +1642,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-stage"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-web",
+]
+
+[[package]]
 name = "exact-game-starter-2d"
 version = "0.1.0"
 dependencies = [
