@@ -220,3 +220,46 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
         _ => DefWindowProcW(window, message, w, l),
     }
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_hidden_start_with_only_a_status_item() -> windows_core::Result<()> {
+    use super::{ended, isolated, packaged, process, until, Path, Window};
+    const PAGE: &str = r#"type Page = { visibilityState: string, restores: number }
+component App:
+  resource page = exactPage() as shape Page
+  action show:
+    focus()
+  action quit:
+    close()
+  view:
+    column:
+      button "Open" -exact-menu="status" press=show
+      text `${page.visibilityState} ${page.restores}`
+      button "Quit" press=quit
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> windows_core::Result<()> {
+        assert!(isolated::private(desktop)?);
+        let taskbar = Taskbar::open(desktop);
+        let exe = program.to_str().unwrap();
+        for click in [false, true] {
+            let (process, pid) = process::launch(desktop, exe, "", None, None, Some(SW_HIDE))?;
+            let window = Window::found(process, pid, false)?;
+            let icon = until("the icon", || taskbar.icon());
+            window.shows("hidden 0");
+            assert!(!IsWindowVisible(window.hwnd).as_bool());
+            if click {
+                icon.send(CLICK);
+            } else {
+                ended(&process::start(desktop, exe, "")?.0)?;
+            }
+            window.wait_visible(true);
+            window.shows("visible 1");
+            window.press("Quit")?;
+            ended(&window.process)?;
+            assert!(taskbar.icon().is_none());
+        }
+        Ok(())
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

@@ -384,3 +384,23 @@ fn standalone_apple_apps_admit_an_audio_range() {
         }
     }
 }
+
+#[test]
+fn best_start_is_an_apple_video_preference() {
+    for host in ["ios", "macos", "android", "web", "linux", "windows"] {
+        let out = check(host, &[r#"-exact-video-start="best""#]);
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        } else {
+            assert_eq!(out.exit_code, 1);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("-exact-video-start")
+                        && f.message.contains("Remove")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}

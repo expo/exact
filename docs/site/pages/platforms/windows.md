@@ -294,7 +294,7 @@ This page takes the stills when the person presses Ctrl+Shift+F9, lays each one 
 
 ```contract
 use GlobalShortcut, globalShortcut from "local/global-shortcuts"
-use Snapshot, captureScreens from "local/screen-capture"
+use Snapshot, captureScreens, releaseScreens from "local/screen-capture"
 
 type Size = { width: number }
 type Page = { visibilityState: string }
@@ -304,6 +304,8 @@ component App:
   resource keys = globalShortcut(keys="Control+Shift+F9") as shape GlobalShortcut
   resource window = exactViewport() as shape Size
   resource page = exactPage() as shape Page
+  mutation released as shape bool then dismiss on failed(e):
+    hideWindow()
   mutation taken as shape Snapshot then show
     on failed(e):
       focus()
@@ -319,6 +321,8 @@ component App:
   action pick(left: number, top: number, size: number, e: MouseEvent):
     picked = `Pixel ${left + floor(e.offsetX * size + 0.5)}, ${top + floor(e.offsetY * size + 0.5)}`
   action leave:
+    send released = releaseScreens()
+  action dismiss:
     hideWindow()
   view:
     column position="absolute" inset=0:
@@ -341,7 +345,29 @@ component App:
 
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
-The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. With DirectWrite, only `press` reports fractional offsets. Hit testing and `pointerdown`, `pointermove` and `pointerup` use whole layout cells. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
+The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. DirectWrite uses whole layout cells for hit testing. The `pointerdown`, `pointermove`, `pointerup` and `press` events report fractional offsets. Finish a drag with the offsets from `pointerup` because the pointer can travel beyond the last move. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
+
+### Save an existing screenshot
+
+To save an existing PNG without opening a picker, run `exact module install screenshots`. In `app.json`, give the app permission to read the source and create files in Screenshots. For this example, set `"grants": ["fs.read app:/data/shot.png", "fs.write screenshots:/"]`. Write `fs.write screenshots:/` exactly as shown, with one space. The file must already exist in the app’s data folder.
+
+```contract
+use saveScreenshot from "local/screenshots"
+
+component App:
+  mutation result as shape string
+  action save:
+    send result = saveScreenshot(path="app:/data/shot.png", destination="screenshots:/Shot.png")
+  view:
+    column:
+      button "Save" press=save disabled=pending(result)
+      if failed(result):
+        text "Save failed"
+      else:
+        text (result ?? "")
+```
+
+Windows supplies the current Screenshots folder on each save, including when it points to OneDrive. Give `destination` a single file name after `screenshots:/`. The result is `"saved"` for a new file or `"exists"` if the name was taken. The first file stays intact. Other errors fail the mutation.
 
 ### Mark a region
 
@@ -386,7 +412,9 @@ In the page above, add `Region` below `App`, and put `Region(size=size)` after t
 
 The picture shows what the displays show, without the pointer. Hide your own window first, as the page does. A window that [protects its content](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), as some video players and password managers do, is black or missing. On an HDR display the colors are those Windows gives to programs without HDR. An `image` shows a still of 3840 by 2160. It can show a larger one of up to 16 megapixels if the PNG is at most 32 MiB, and none of 7680 by 4320.
 
-The module takes a picture only when your page calls it. The files are in the app's folder under `%LOCALAPPDATA%`. Windows deletes them at the next call and when the app ends, also after a crash. If the computer loses power, the next call deletes what is left.
+Call `releaseScreens()` on cancel or after a successful copy or save. It closes the module's handles to the last capture without taking a picture. It returns true if it held any stills and false otherwise. Done and Escape wait for the call to finish and hide the window even if the call fails. If saving fails, skip the call so the person can retry.
+
+Windows deletes each PNG in the app's folder under `%LOCALAPPDATA%` when its last handle closes. The next `captureScreens()` call or process exit also closes the handles, even if capture fails or the app crashes. After a power loss, the next capture cleans up any remaining files.
 
 ### How long it takes
 
@@ -415,7 +443,7 @@ $to.Dispose(); $copy.Dispose()
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
-| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `transition="none"`, and [`scale`](../motion.md#animate-a-change-with-transition) with one factor or one for each axis, which changes at once | Animations, other transitions, `translate`, `rotate`, `transform`, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
@@ -427,9 +455,13 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The picture stays in memory while its resource holds it.
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
 
-To keep the picture on the disk instead, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+```sh
+cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
+```
+
+For a file you manage yourself, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 
 ```ts
 import { fetch } from "exact:http";
@@ -499,7 +531,7 @@ component App:
       iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
 ```
 
-With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 

@@ -42,6 +42,8 @@ crates forbid unsafe code and declare no Cargo features.
   Only that record is committed. Retired indices have keyed tombstones; neither
   live entries nor tombstones are walked per frame. Old generations are refused
   by comparing the handle generation before looking up its index.
+- A bind group can outlive its buffers, textures and samplers. A draw or dispatch
+  that reads a group with a destroyed resource is refused.
 - Creation commands execute in backend validation, internal-error and allocation
   scopes before any writes, passes, destruction or presentation. A refusal drops
   every created object and the metadata changes. A repaired frame can reuse those

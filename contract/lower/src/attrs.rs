@@ -94,7 +94,7 @@ pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
 }
 
 // A condition or match subject can use the same string for a different purpose.
-fn result_arms(
+pub(crate) fn result_arms(
     value: &mut Expr,
     strip_types: bool,
     rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
@@ -423,9 +423,9 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            // `none` is the default, so no host reads it.
             "markup"
-                if tag == "textarea"
-                    && siblings.iter().any(|a| a.name == "atoms")
+                if (tags::paragraph(tag) || tag == "textarea")
                     && matches!(&a.value, Expr::Str(m, _) if m == "none") =>
             {
                 return Ok(())
@@ -790,11 +790,12 @@ impl Lowerer<'_> {
         match target {
             tags::AttrTarget::Shorthand => self.bind_shorthand(a, scope, locals, font, bindings)?,
             tags::AttrTarget::Flex => {
+                let whole = self.literal_derives(&a.value, scope);
                 for (index, row) in [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis]
                     .into_iter()
                     .enumerate()
                 {
-                    let value = values::flex_component(&a.value, index)?;
+                    let value = values::flex_component(&whole, index)?;
                     let component = Attr { value, ..a.clone() };
                     let (code, ty) = self.typed_code(&component.value, scope, locals)?;
                     if index < 2 && ty.is_string() {

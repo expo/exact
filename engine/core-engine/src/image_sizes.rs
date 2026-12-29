@@ -217,7 +217,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Result<(), String> {
         if self.webview_current(session, target, resource, source) {
             let record = crate::input::frames::navigation(state, texts);
-            self.companion_event(target.node, event, Some(record))?;
+            let done = self.companion_event(target.node, event, Some(record));
+            // The host has already decided where the page goes, so no later event hears this.
+            if let Some(session) = self.session.as_mut() {
+                session.drain_named_commands("preventDefault");
+            }
+            done?;
         }
         Ok(())
     }

@@ -505,12 +505,17 @@ component Gym:
     std::fs::remove_file(app.path().join("delivery.json")).unwrap();
     let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
-    let findings = run("check ios --strict");
-    assert!(findings.is_empty(), "{findings:?}");
+    write("delivery.json", "{}");
+    refused("macos", "Remove delivery.json or the Mac widgets");
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
+    for cmd in ["check ios --strict", "check macos --strict"] {
+        let findings = run(cmd);
+        assert!(findings.is_empty(), "{cmd}: {findings:?}");
+    }
     for (cmd, said) in [
         (
             "check web",
-            "no effect on web. An iPhone app and an Android app have them",
+            "no effect on web. Build widgets with `exact build ios`, `exact build macos`",
         ),
         (
             "build ios --sdk device --sign-identity me --provisioning-profile gym",

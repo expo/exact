@@ -468,7 +468,13 @@ fn check_web(
         .and_then(|_| request.integer("jobs"))
         .and_then(|n| usize::try_from(n).ok())
         .and_then(std::num::NonZeroUsize::new);
-    exact_static_web::check_session_with_jobs(path, session, &jobs)
+    let mut findings = exact_static_web::check_session_with_jobs(path, session, &jobs);
+    if request.flag("strict") {
+        findings.retain(|d| {
+            d.id != ids::CHECK_WARNING.name || d.actual.as_deref() != Some(exact_plan::FRAMES)
+        });
+    }
+    findings
 }
 
 fn check_report(
@@ -897,6 +903,15 @@ fn check_report(
             cwd: &request.cwd,
             host,
         };
+        if request.verb == "check"
+            && !request.flag("strict")
+            && exact_core_plan::host_facts::reads_frames(&plan)
+        {
+            findings.push(Diagnostic::new(
+                ids::CHECK_WARNING,
+                contract::frame_counts_note(host),
+            ));
+        }
         if host == "macos" && exact_core_plan::text_size_limit(&plan) {
             let key = "style.max_text_size";
             let message = "macOS ignores `-exact-max-text-size` because Exact uses a fixed body size there. Keep the limit for iOS or omit it on macOS.";
@@ -1446,7 +1461,10 @@ fn test_steps(
     target: &str,
     host: Option<&str>,
 ) -> (bool, Vec<(contract_syntax::Span, String)>) {
-    let host_step = host.is_some() && (text.contains("burst") || text.contains("fail"));
+    let host_step = host.is_some()
+        && (text.contains("burst")
+            || text.contains("fail")
+            || (text.contains("drag") && text.contains("release")));
     if !host_step && !text.contains("stored") {
         return (false, vec![]);
     }

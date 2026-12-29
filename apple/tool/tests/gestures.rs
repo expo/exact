@@ -12,7 +12,11 @@ mod ui;
 #[test]
 #[ignore = "opens a list menu on an owned iOS simulator"]
 fn list_menu_targets_the_held_row_or_its_selection() -> Result<()> {
-    drag_test("gestures/list-menu", "w2-list-actions-ios", "testListMenu")
+    drag_test(
+        "gestures/list-menu",
+        "w3-swipe-shared-action",
+        "testListMenu",
+    )
 }
 
 #[test]
@@ -358,6 +362,16 @@ fn a_pager_keeps_its_page_when_the_phone_turns() -> Result<()> {
         "turned-pager",
         ["testPagerKeepsItsPage", "testSeededPagerLosesItsPage"],
         &[lost("pager"), lost("cards"), lost("mirrored")],
+    )
+}
+
+#[test]
+#[ignore = "swipes a strip and drags a clip with real touches on an owned simulator"]
+fn reorder_a_horizontal_strip() -> Result<()> {
+    drag_test(
+        "gestures/strip-reorder",
+        "w2-strip-reorder",
+        "testStripReorder",
     )
 }
 

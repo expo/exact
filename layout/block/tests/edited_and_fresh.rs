@@ -26,6 +26,10 @@ mod declined;
 mod edges;
 #[path = "edited_and_fresh/empty_containers.rs"]
 mod empty_containers;
+#[path = "edited_and_fresh/environments.rs"]
+mod environments;
+#[path = "edited_and_fresh/filled_columns.rs"]
+mod filled_columns;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
 mod fitted_boxes;
 #[path = "edited_and_fresh/fitted_positioned.rs"]

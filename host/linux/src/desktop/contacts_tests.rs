@@ -739,3 +739,174 @@ fn seeded_a_pointer_names_what_holds_it_in_a_real_window() {
     let name = "contacts::tests::seeded_a_pointer_names_what_holds_it_in_a_real_window";
     in_window(name, contract::compile(HOLDS).unwrap(), use_holds());
 }
+
+const LIFTED: &str = r#"component App:
+  state log = ""
+  action down(id: string, e: PointerEvent):
+    log = `${log}${id}:down ${round(e.offsetX)},${round(e.offsetY)} ${e.target}; `
+  action move(id: string, e: PointerEvent):
+    if e.buttons == 1:
+      log = `${log}${id}:move ${round(e.offsetX)}; `
+  action up(id: string):
+    log = `${log}${id}:up; `
+  action lost(id: string):
+    log = `${log}${id}:cancel; `
+  action ask(id: string):
+    preventDefault()
+    log = `${log}${id}:menu; `
+  action over(on: bool):
+    log = `${log}${on ? "in" : "out"}; `
+  action further(e: PointerEvent):
+    showModal("card")
+  view:
+    column width=400 height=400:
+      box id="outer" width=200 height=60 margin-top=20 pointerdown=down("outer") pointermove=move("outer") pointerup=up("outer") pointercancel=lost("outer") contextmenu=ask("outer"):
+        text "Outer"
+        box id="badge" position="fixed" left=250 top=200 width=60 height=30:
+          text "Badge"
+        box position="fixed" left=250 top=240 width=60 height=30 pointerdown=down("own"):
+          text "Own"
+      button "Open" commandfor="card" command="show-modal" width=100 height=30
+      button "Second" commandfor="next" command="show-modal" width=100 height=30
+      text `Log ${log}.`
+      dialog id="card" aria-label="Card" pointerdown=down("card") pointerup=up("card") contextmenu=ask("card") hover=over:
+        text "Inside" id="words" width=200 height=40
+        button "Close" commandfor="card" command="close"
+      dialog id="next" aria-label="Next" pointerdown=further pointercancel=lost("next"):
+        text "Beside" width=200 height=40
+        button "Back" commandfor="next" command="close"
+"#;
+
+const BADGE: f32 = 200.;
+const OWN: f32 = 240.;
+
+async fn use_lifted() {
+    let hand = Hand::opened("Badge").await;
+    // The fixed box is written in the outer one, and drawn away from it.
+    at(&hand, BADGE, [255., 5.], &["mousedown", "1"]).await;
+    let mut log = "outer:down 255,185 badge; ".to_owned();
+    logs(&hand, &log).await;
+    at(&hand, BADGE, [275., 5.], &[]).await;
+    log += "outer:move 275; ";
+    logs(&hand, &log).await;
+    hand.run(&["mouseup", "1"]).await;
+    log += "outer:up; ";
+    logs(&hand, &log).await;
+    at(&hand, BADGE, [255., 5.], &["click", "3"]).await;
+    log += "outer:menu; ";
+    logs(&hand, &log).await;
+    // A fixed box that hears the press keeps it.
+    at(&hand, OWN, [255., 5.], &["click", "1"]).await;
+    log += "own:down 5,5 outer; ";
+    logs(&hand, &log).await;
+    // A dialog hears what is pressed in it, each time that it opens.
+    for _ in 0..2 {
+        hand.click("1", "Open").await;
+        hand.shows("Inside").await;
+        hand.click("1", "Inside").await;
+        log += "in; card:down 100,20 words; card:up; ";
+        logs(&hand, &log).await;
+        hand.click("3", "Inside").await;
+        log += "card:menu; ";
+        logs(&hand, &log).await;
+        hand.click("1", "Close").await;
+        log += "card:down 31,57 card; card:up; out; ";
+        logs(&hand, &log).await;
+    }
+    // One dialog that replaces another ends the press.
+    hand.click("1", "Second").await;
+    hand.shows("Beside").await;
+    let words = labelled(hand.0.upcast_ref(), "Beside").unwrap();
+    hand.over(&words, 0.5, &["mousedown", "1"]).await;
+    hand.shows("Inside").await;
+    log += "next:cancel; in; ";
+    logs(&hand, &log).await;
+    hand.run(&["mouseup", "1"]).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_dialog_and_a_fixed_child_tell_of_a_press_in_a_real_window() {
+    let name =
+        "contacts::tests::seeded_a_dialog_and_a_fixed_child_tell_of_a_press_in_a_real_window";
+    in_window(name, contract::compile(LIFTED).unwrap(), use_lifted());
+}
+
+const DATE: f32 = 240.;
+
+const CONTROLS: &str = r#"component App:
+  state log = ""
+  action say(what: string):
+    log = `${log}${what}; `
+  view:
+    column width=400 height=440:
+      box width=200 height=60 pointerdown=say("down") contextmenu=say("menu"):
+        text "Outer"
+        input type="checkbox" aria-label="Check" position="fixed" left=250 top=200 width=40 height=30
+        input type="range" value=50 aria-label="Level" position="fixed" left=250 top=240 width=100 height=30
+        select aria-label="Size" position="fixed" left=250 top=280 width=100 height=30:
+          option "Small" value="s"
+          option "Large" value="l"
+        input value="Field" aria-label="Field" position="fixed" left=250 top=320 width=100 height=30
+        textarea value="Area" aria-label="Area" position="fixed" left=250 top=360 width=100 height=60
+        input type="checkbox" role="switch" aria-label="Loud" position="fixed" left=20 top=200 width=60 height=30
+        input type="date" value="2028-02-01" aria-label="Date" position="fixed" left=20 top=240 width=150 height=40
+        box position="fixed" left=20 top=300 width=100 height=30 pointer-events="none":
+          text "Ignored"
+      text `Log ${log}.`
+"#;
+
+fn first<T: IsA<Widget>>(widget: &Widget) -> Option<Widget> {
+    if widget.is::<T>() && widget.is_mapped() {
+        return Some(widget.clone());
+    }
+    std::iter::successors(widget.first_child(), WidgetExt::next_sibling)
+        .find_map(|child| first::<T>(&child))
+}
+
+async fn use_fixed_controls() {
+    let hand = Hand::opened("Outer").await;
+    let root: &Widget = hand.0.upcast_ref();
+    let field = labelled(root, "Field");
+    let area = first::<gtk4::TextView>(root);
+    let presses = [
+        (first::<gtk4::CheckButton>(root), "1"),
+        (first::<gtk4::Switch>(root), "1"),
+        (first::<gtk4::Scale>(root), "1"),
+        (first::<gtk4::DropDown>(root), "1"),
+        (field.clone(), "1"),
+        (area.clone(), "1"),
+        // A field keeps its edit menu too.
+        (field, "3"),
+        (area, "3"),
+    ];
+    for (control, button) in presses {
+        hand.click_in(button, &control.unwrap(), 0.5).await;
+        hand.key("Escape").await;
+    }
+    // The frame around the text of a `textarea` is a part of the field.
+    let frame = first::<gtk4::TextView>(root).and_then(|w| w.parent());
+    hand.click_in("1", &frame.unwrap(), 0.).await;
+    // A date opens its calendar only for a release over it.
+    at(&hand, DATE, [60., 20.], &["mousedown", "1"]).await;
+    at(&hand, 0., [300., 20.], &["mouseup", "1"]).await;
+    // Nor does the box hear a press that its fixed child ignores.
+    hand.click("1", "Ignored").await;
+    hand.click("3", "Ignored").await;
+    // The log would show the press of a control before this one.
+    hand.click("1", "Outer").await;
+    logs(&hand, "down; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_fixed_control_keeps_its_press_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_fixed_control_keeps_its_press_in_a_real_window";
+    in_window(
+        name,
+        contract::compile(CONTROLS).unwrap(),
+        use_fixed_controls(),
+    );
+}

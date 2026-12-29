@@ -169,7 +169,7 @@ pub(crate) fn reader_actions(
             if tag == "button"
                 && word(attrs, "-exact-menu").is_some_and(contract_syntax::selection_menu)
             {
-                let valid = matches!(host, None | Some("ios"))
+                let valid = matches!(host, None | Some("ios" | "macos"))
                     && passive
                     && id.is_some_and(|s: &str| !s.is_empty())
                     && word(attrs, "aria-controls") == id
@@ -188,7 +188,7 @@ pub(crate) fn reader_actions(
                 if !valid {
                     return Err(contract_lower::LowerError {
                         id: "lower-menu-placement",
-                        message: r#"`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button."#.into(),
+                        message: r#"`-exact-menu="selection"` on a reader requires iOS or macOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button."#.into(),
                         span: menu.span,
                     });
                 }
