@@ -393,6 +393,7 @@ fn element_reveal_only_links_with_a_scroll_command() {
         ("n = n + 1", false),
         (r#"scrollIntoView("end")"#, true),
         (r#"scrollBy("port", 0, -20.5)"#, true),
+        ("scrollBy(0, 120)", true),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -411,6 +412,10 @@ fn element_reveal_only_links_with_a_scroll_command() {
         assert!(selected.scroll);
         assert_eq!(selected.host_commands, enabled);
         assert_eq!(selected.reveal, enabled);
+        assert_eq!(
+            selected.archive_plan.page_scroll,
+            action == "scrollBy(0, 120)"
+        );
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("func revealOffset("), enabled);
         let product =

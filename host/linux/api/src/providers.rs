@@ -145,9 +145,6 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         return Err("Missing Linux module binding".into());
     };
     if app.provider(plan) != Provider::Providers
-        || (plan.modules.is_empty()
-            && plan.views.is_empty()
-            && !exact_core_plan::clipboard_writer_required(plan))
         || plan
             .views
             .iter()

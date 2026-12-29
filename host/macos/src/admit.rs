@@ -81,6 +81,8 @@ pub(crate) fn collection_product(
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
     let collection = &compiled.plan;
+    reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
+        "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
     let Some(account) = account_origin::select(dir, collection)? else {
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)

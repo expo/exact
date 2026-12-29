@@ -1,9 +1,10 @@
-use super::lengths::{open_results, Source, Text};
-use super::{
-    calc, in_column, is_length, math, needs_link, BindingKey, BindingsRow, Column, Declaration,
-    Plan, StyleId, StyleValue, Value,
-};
-use exact_plan::ActionsId;
+use crate::lengths::{open_results, Source, Text};
+use crate::style::{in_column, is_length, math};
+use crate::{Declaration, StyleValue};
+use exact_core_plan::BindingKey;
+use exact_kernel_style::style::{calc, metrics::Column};
+use exact_kernel_style::StyleId;
+use exact_plan::{ActionsId, BindingsRow, Plan, Value};
 use std::borrow::Cow;
 
 #[derive(Default)]
@@ -194,7 +195,7 @@ pub(crate) fn open_lengths<'a>(
         }
     }
     #[cfg(exact_route_results)]
-    for (value, action, applied) in super::returned_lengths::returned_values(plan, index) {
+    for (value, action, applied) in crate::returned_lengths::returned_values(plan, index) {
         let Some(text) = value.as_str() else { continue };
         if !needs_link(plan, binding, &value) {
             continue;
@@ -258,4 +259,14 @@ fn names_function(text: &str) -> bool {
             .iter()
             .any(|function| function.eq_ignore_ascii_case(name))
     })
+}
+
+/// Whether the product's reader for live values cannot take this value of a length.
+fn needs_link(plan: &Plan, binding: &BindingsRow, value: &Value) -> bool {
+    let live = match StyleId::from_bit(binding.id.into()) {
+        Some(StyleId::LineHeight) => exact_core_plan::themed_line_height,
+        Some(id) if is_length(id) => exact_core_plan::parse_scalar_open,
+        _ => return false,
+    };
+    live(plan, binding, value).is_none()
 }

@@ -592,7 +592,7 @@ component App
   saved; only the log says so. Keep data that must survive in a source
   (`contract vocab files-and-grants`). Only the root persists. A test's `reload` keeps
   it; so does a drive with `--storage s1` (web: and `--keep-storage`).
-- `forget units` in an action removes it (web, Linux).
+- `forget units` in an action removes it. With `restore`, only this window or tab forgets the choice.
 - `state open = false restore` keeps it with its window or tab instead.
 
 More: `contract vocab persisted-setting`
