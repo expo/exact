@@ -139,6 +139,32 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
 
+### Rename the title on iOS
+
+On iPhone and iPad, a person can rename a page from its title. In place of the heading, put a text field directly in the route's first `header`:
+
+```text
+header:
+  input type="text" toolbarPlacement="title" value=name change=rename aria-label="Deck name"
+```
+
+- Write `type="text"` and `toolbarPlacement="title"` as literals. The field also needs `value`, `change` and an `aria-label` that is not blank.
+- The field is the title, so the `header` takes no other heading. A `role="tablist"` also needs the title's place, so put it below the `header`.
+- `change` runs once for each rename, with the new name. It does not run if the person cancels, leaves the name as it was, or enters a blank name.
+- While the field has `disabled=true` or `readonly=true`, the title offers no Rename. Use this while a save is running.
+
+The other hosts refuse `toolbarPlacement="title"`. For an app that also runs there, [choose by platform](contract.md#use-another-file-on-one-platform), with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). Give their `header` a heading, and put the field in the page:
+
+```text
+header:
+  if page.platform == "ios":
+    input type="text" toolbarPlacement="title" value=name change=rename aria-label="Deck name"
+  else:
+    h2 name
+if page.platform != "ios":
+  input type="text" value=name change=rename aria-label="Deck name"
+```
+
 ### Show the current choice in the header
 
 Put a single-choice `select` before the heading for a leading item or after it for a trailing item. iOS shows a pop-up in the navigation bar and macOS shows one in the window toolbar. Android, Linux, Windows and the web keep the control in the page.
@@ -229,6 +255,20 @@ In a native header on macOS or iOS, write `button "Undo" -exact-visibility-prior
 On iOS 16 and later, `button "Done" toolbarPlacement="pinned-trailing" press=done` stays at the trailing edge of the header, past search and More. Keep the pinned group small because it cannot move into More. Use `button "Archive" toolbarPlacement="overflow" press=archive` for a command that belongs only in More. A disabled command stays in the menu. On macOS use a high priority for Done and an explicit menu for Archive.
 
 On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
+
+To let iOS collapse related header buttons into one menu when space is short, put them in a named group. The menu takes its title from the `aria-label`:
+
+```text
+header:
+  h2 "Article"
+  row role="group" aria-label="Text size":
+    button "Smaller" press=smaller
+    button "Larger" press=larger
+```
+
+Add `toolbarPlacement="menu"` to the `row` to show the menu at every width. Write this value and the `aria-label` as literals. Put only action buttons directly in the group, without an `if` or `for` around them.
+
+The other hosts refuse `toolbarPlacement="menu"`. On macOS, Android, Linux and the web, use a button with a `popovertarget` that opens a menu. Windows refuses that menu too, so keep the buttons in the group without `toolbarPlacement` there.
 
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
 
@@ -519,7 +559,26 @@ column toolbarPlacement="sidebar":
 
 The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 
-The web, Android, Linux and Windows refuse the word, so an app for them too writes `toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`. For a Mac that keeps the row in the page, leave `"macos"` out.
+The web, Android, Linux and Windows refuse `sidebar-adaptable`, so an app for them too writes `toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`. For a Mac that keeps the row in the page, leave `"macos"` out.
+
+A page can hide its own copy of these links while the sidebar shows the sections. Give an element in the tab's page an `id`, and read the bar from there:
+
+```text
+type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
+
+component Library:
+  resource bars = exactGeometry("library") as shape Bars
+  view:
+    column id="library":
+      if !(bars.isTabBarShowingSections ?? false):
+        link "Birds" href="/deck/birds"
+```
+
+- On iOS, `tabBarPlacement` is `"top"`, `"bottom"`, `"leading"`, `"trailing"` or `"sidebar"`. On macOS it is `"sidebar"` while the sidebar of the window shows the tabs.
+- `isTabBarShowingSections` is true while an iPad sidebar shows sections, also if a section is closed. For any other visible bar or sidebar it is false. A Mac sidebar has no sections.
+- Both are `none` before iOS 18, while the native bar or sidebar is hidden, and for an element outside the page of the selected tab. On macOS they are also `none` while the tabs stay in the page.
+
+The web, Android, Linux and Windows refuse these two fields. So do an iOS app with a `canvas` and a UIKit app of your own that embeds an Exact session. For an app that also runs on the other hosts, put this `Library` in `library.ios.contract` and one that always shows the link in `library.contract`, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
 
 [Recipe: tabs](../../@main/contract/reference/docs/recipes/tabs.md) has a tab bar that shrinks as the page scrolls.
 

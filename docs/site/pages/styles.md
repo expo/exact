@@ -622,6 +622,28 @@ A press eases `opacity` and `scale` in and out over 120 ms, or changes them at o
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 
+### Colour a selected row like the system
+
+Use `SelectedItem` for the fill of a selected row and `SelectedItemText` for the text on it:
+
+```contract
+component App:
+  state active = "Inbox"
+  action pick(name: string):
+    active = name
+  view:
+    column:
+      for name in ["Inbox", "Sent"] key=name:
+        button press=pick(name) aria-pressed=(active == name) background-color=(active == name ? "SelectedItem" : "transparent"):
+          text name color=(active == name ? "SelectedItemText" : "CanvasText")
+```
+
+- On macOS, the row has the system's emphasized selection colours in the window that takes the keys, and the quieter ones in every other window. Moving the focus inside the window changes neither.
+- On the web, the browser chooses the two colours.
+- iOS, Android, Linux and Windows show a blue fill, with white text in light mode and black text on a lighter blue in dark mode.
+
+In a Windows contrast theme, the selected row takes the theme's window and text colours, like the rows around it. Mark it in another way too, such as with a symbol.
+
 ## Parts
 
 A part block styles a piece of an element that has no element of its own. Write it like a state, with two colons: `::placeholder:`.
