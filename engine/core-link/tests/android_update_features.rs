@@ -59,6 +59,7 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("list virtualized=true display=\"flex\" height=40 estimated-item-width=40:\n        for i in range(9) key=i:\n          box width=40 height=40", "--has-list-strip"),
         ("text \"b\" text-decoration=\"underline\"", "--has-text-decoration"),
         ("text \"b\" text-decoration=\"underline red\"", "--has-text-line-ink"),
+        ("text \"b\" text-decoration=\"underline\" text-underline-offset=4", "--has-text-line-ink"),
         ("text \"b\" text-box-trim=\"trim-both\"", "--has-text-box"),
         ("text \"b\" line-height=\"-exact-gap(4px)\"", "--has-line-room"),
         ("text \"b\" letter-spacing=3", "--has-font-typography"),

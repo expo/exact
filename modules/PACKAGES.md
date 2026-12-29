@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 30 standard packages, named `@exact/<name>`. Their
+Exact includes 31 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -27,9 +27,9 @@ a host that cannot link these providers.
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. The same Android and Linux apps can copy a picture
-  with `writeImage`. Android can also mark a copy as sensitive, and iOS
-  can let one expire.
+  with `clipboardKinds`. The same Android and Linux apps, and Windows
+  apps, can copy a picture with `writeImage`. Android can also mark a copy
+  as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
@@ -65,8 +65,8 @@ a host that cannot link these providers.
   can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
   [`@exact/dictionary`](#exactdictionary).
-- Standalone Android apps without collections can use
-  [`@exact/app-icon`](#exactapp-icon).
+- Standalone iOS and Android apps without collections can change their icon
+  with [`@exact/app-icon`](#exactapp-icon).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`, and read `pushEvents`.
@@ -85,7 +85,9 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, Contract cannot call any standard package.
+On **Windows**, `writeImage` [copies a picture](#copy-a-picture-by-its-address).
+`appIcon()` reports that the app keeps its original icon. A call to
+`setAppIcon` fails because Windows keeps the icon fixed.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -104,7 +106,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
-| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
@@ -140,7 +142,8 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the web and Android `shader` surface from `@exact/shader`, the
+`@exact/pencil`, the `shader` surface from `@exact/shader` on the web and Android
+and for still pictures on iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and
 `playbackLevel` streams from `@exact/media`, the `networkChanges` stream from
 `@exact/device`, the `hingeChanges` stream from `@exact/sensors`, the `state`,
@@ -338,8 +341,11 @@ Each row includes the grants of the part of the package it belongs to.
 ### `@exact/app-icon`
 
 Let a person choose the app's icon on iOS or Android. Use a standalone app
-without collections. Build iOS alternate icons with Xcode. `exact check`
-refuses the package on every other host.
+without collections. Build iOS alternate icons with Xcode. On macOS,
+Linux, Windows and the web, `appIcon()` returns `available = false`, `icon = none`
+and an empty `icons` list. Hide the choices with `if now.available` as below.
+On these hosts `setAppIcon` fails because the icon is fixed. tvOS refuses
+the package.
 
 List the icons in `app.json`. Each needs a PNG:
 
@@ -377,7 +383,7 @@ component Settings:
 ```
 
 `AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
-`none` for the app's own icon, and `icons` has the names from `app.json`.
+`none` for the app's own icon, and on iOS and Android `icons` has the names from `app.json`.
 Without `alternate_icons`, `available` is `false` unless iOS still has a retired
 icon selected. In that case the person can restore the original.
 
@@ -489,6 +495,11 @@ For a file, grant read access to its folder, for example
 still shows the shot. Each viewfinder keeps its own shot. These session
 pictures need no file grant. Changing the folders that Vision may read
 requires a new binary.
+
+| Operation | Options | Result |
+|---|---|---|
+| `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
+| `detectText` | `image: string` | `DetectedText` |
 
 ```contract
 use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
@@ -813,7 +824,7 @@ To copy a mounted element on iOS or macOS, use the built-in
 [`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
 The host takes the picture and writes the PNG.
 
-To copy a picture by its address on Android, Linux or the web, use
+To copy a picture by its address on Android, Linux, Windows or the web, use
 [`writeImage`](#copy-a-picture-by-its-address).
 
 All six targets refuse a Contract import of `writePng` with
@@ -882,9 +893,11 @@ link and names it in a warning. It stops if Contract names the picture. A Window
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On Windows, leaving the window or copying something
 else while a picture loads cancels the copy.
-`writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
-whether the copy failed. The clipboard then keeps what it had. On Android
-and the web, the error's `code` is one of these:
+
+`writeImage` has no reply in Contract. On Windows, call it only from a
+Contract action. On Android and the web, `await` it in `app.ts` to learn
+whether the copy failed. A failed copy leaves the clipboard unchanged
+and reports one of these values in the error's `code`.
 
 | Code | Reason |
 |---|---|
@@ -1161,8 +1174,8 @@ follows its network connection. Add `"@exact/device"` to `packages` in
 `app.json`. On Android, an app with `getInfo`, `getNetwork` or
 `networkChanges` also needs
 `permissions["android.permission.ACCESS_NETWORK_STATE"]`, which Android
-grants without asking the person. `exitReasons` and `requestPinWidget` work
-on Android only.
+grants without asking the person. `exitReasons` works on Android, iOS and macOS.
+`requestPinWidget` works on Android only.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1270,23 +1283,23 @@ component App:
     scroll width="100%" height="100%":
       text `New crashes: ${crashes.length}` testId="crashes"
       button "Done" press=done disabled=(crashes.length == 0) testId="done"
-      for exit in exits.slice(0, 16) key=exit.at:
+      for exit, i in exits.slice(0, 16) key=i:
         text `${exit.reason}, ${exit.detail}, version ${exit.version == "" ? "unknown" : exit.version}`
 ```
 
 | Field | Value |
 |---|---|
-| `at` | When the process ended, in milliseconds since 1970 |
+| `at` | Milliseconds since 1970 at process exit on Android or at the end of the report interval on Apple platforms |
 | `reason` | One of the reasons below |
 | `foreground` | Whether the app was in the foreground, or none if the system does not say |
 | `version` | The app's version name, or `""` if it is not known. Android does not record it, so a process that ended before the installed version was installed has none. Before Android 14, a process with the reason `"user"` has none. |
-| `detail` | Android's own code, such as `"REASON_ANR"`, or the signal that ended the process, such as `"SIGABRT"`. It never holds a stack or a path. |
+| `detail` | A system code, such as `"REASON_ANR"`, or the signal that ended the process, such as `"SIGABRT"`. It never holds a stack or a path. |
 
-| `reason` | The process ended because |
+| `reason` | What the system recorded |
 |---|---|
 | `"crash"` | Kotlin or Java code threw an exception that nothing caught |
 | `"native-crash"` | Native code crashed |
-| `"not-responding"` | The app did not respond, and the system or the person closed it |
+| `"not-responding"` | Android ended an unresponsive process or MetricKit reported a hang |
 | `"memory"` | The device ran out of memory, or the app used too much |
 | `"system"` | Android changed a permission, stopped the user account running the app (`REASON_USER_STOPPED`) or ended the process for another system reason |
 | `"user"` | Android recorded `REASON_USER_REQUESTED`, for example when a swipe removed the task or a force stop ended the app. Before Android 14, an update or a component state change can also count here. |
@@ -1297,18 +1310,30 @@ cannot distinguish a force stop in Settings from `am force-stop`. A swipe
 that leaves the process running produces no exit record. Some devices
 cannot report a lack of memory. They give `"system"` with the detail `"SIGKILL"`.
 
-An app that also runs on other platforms reads the records in a component
-that [only Android shows](#call-a-package-on-some-platforms-only). `exact
-check` refuses `exitReasons` elsewhere. On iOS and macOS, an [app-owned
-module](AUTHORING.md) in Swift can read
-[MetricKit](https://developer.apple.com/documentation/metrickit/mxmetricmanager).
-A browser, Linux and Windows keep no such record for an app.
+On iOS and macOS, `exitReasons()` reads past
+[MetricKit reports](https://developer.apple.com/documentation/metrickit/mxdiagnosticpayload)
+and refreshes as the system delivers more. It keeps the newest 16 diagnostics,
+newest first. A crash gives `"native-crash"` with a signal such as `"SIGABRT"`
+when available. A hang gives `"not-responding"` with `"MXHangDiagnostic"`.
+The app may have recovered from a hang. Both have `foreground == none`.
 
-In `app.test.contract`, `answer call` gives the records:
+A report can arrive a day later. Several diagnostics can share its end
+time, so use a row index as the key. The example above counts new reports
+by that time and can miss late arrivals from an older interval. MetricKit
+counts memory kills by day on iOS without identifying individual exits.
+A missing record proves nothing about a swipe, a memory kill or a crash.
+
+[Limit the component](#call-a-package-on-some-platforms-only) to Android,
+iOS and macOS. A browser, Linux and Windows keep no such record for an app.
+
+In `app.test.contract`, use `answer events` to deliver a report after launch.
 
 ```contract
 test "A crash is new until it is read":
-  answer call "exitReasons" with [{"at":2000,"reason":"crash","foreground":true,"version":"1.2.0","detail":"REASON_CRASH"}]
+  answer events "exits" with [at 0 [], at 100 [{"at":2000,"reason":"native-crash","foreground":null,"version":"1.2.0","detail":"SIGABRT"}]]
+  clock +50
+  expect text "crashes" == "New crashes: 0"
+  clock +100
   expect text "crashes" == "New crashes: 1"
   tap "done"
   expect text "crashes" == "New crashes: 0"
@@ -2865,7 +2890,7 @@ and on an ordinary tap.
 
 | Root attribute | Host | When the handler runs |
 |---|---|---|
-| [`notificationshow`](#hear-that-a-reminder-appeared) | Web and `exact test` | A local reminder appears while the page is visible |
+| [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
 | [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS and macOS | The person activates a local reminder without a destination |
 
 #### Hear a reminder tap
@@ -2874,11 +2899,17 @@ On iOS and macOS, import `notificationclick` and [`NotificationEvent`](#notifica
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
-A reminder with `tapUrl` opens that destination instead.
+A reminder with `tapUrl` opens that destination instead, and a tap on a push
+does not run the action.
+
+The app must call `scheduleLocal` and have the `notifications.deliver` grant.
+The prebuilt iOS hosts cannot run the action. `exact check` refuses
+`notificationclick` on the web, Android, Linux and Windows. On Android and
+Linux, use `tapUrl` to open a page instead.
 
 #### Hear that a reminder appeared
 
-On the web, an app can update itself when one of its reminders appears while
+On iOS, macOS and the web, an app can update itself when a reminder appears while
 the person has the page in view. Import `notificationshow` and
 [`NotificationEvent`](#notificationevent), and name an action of the root component on its outermost
 node:
@@ -2900,7 +2931,13 @@ component App:
 `e.id`, `e.title` and `e.body` are what the app gave to `scheduleLocal`. The
 body is empty if the app gave none. The other three strings are `e.action`
 and `e.reply`, both empty on show, and `e.data`, the reminder’s data as JSON
-or `"{}"` if it has none. The action runs when the browser
+or `"{}"` if it has none. On iOS and macOS, build a standalone app. The
+action runs when the notification center chooses to present the reminder
+in front. The system can still silence a banner. We verified a live banner on
+the iOS simulator. On macOS we tested the adapter with a substitute notification
+center because the test app lacked permission to show a banner.
+
+On the web the action runs when the browser
 [shows the notification](https://developer.mozilla.org/en-US/docs/Web/API/Notification/show_event)
 and the page is visible. It does not run for a reminder that appears while the
 page is hidden, for one that another page or an earlier load of this page
@@ -2909,8 +2946,8 @@ press anything, so the action cannot do what a browser
 [allows only after a press](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation),
 such as asking for permission.
 
-`exact check` refuses `notificationshow` for iOS, macOS, Android, Linux and
-Windows. To open a page when the person taps the reminder on the first four, pass
+`exact check` refuses `notificationshow` for Android, Linux and Windows.
+On Android and Linux, to open a page when the person taps the reminder, pass
 `tapUrl` to `scheduleLocal`.
 
 `exact test` without a target also accepts `at`, and shows the reminder when
@@ -3864,8 +3901,9 @@ split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 
-Web and Android. `shader` draws one WGSL fragment shader in a `canvas`. Other targets
-refuse the package by name. It needs no grant. The
+`shader` draws one WGSL fragment shader in a `canvas` on the web and Android.
+Standalone iOS and macOS builds also draw shaders without a `time` uniform.
+Other targets refuse the package by name. It needs no grant. The
 [shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
 app, the uniforms and what each argument accepts.
 

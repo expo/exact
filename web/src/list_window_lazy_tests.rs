@@ -253,11 +253,19 @@ component Row:
             .expect("window admitted")
     };
     let targets = routed.replace("text item.title", "text item.title id=item.id");
-    for (source, fragments) in [(routed, false), (targets.as_str(), true)] {
+    let native = routed.replace(" appearance=\"none\"", "");
+    for (source, fragments) in [
+        (routed, false),
+        (native.as_str(), false),
+        (targets.as_str(), true),
+    ] {
         let w = window(source);
         assert_eq!(w.fragments, fragments);
         assert!(w.lazy, "stateless rows must be lazy");
-        assert!(w.recycle, "control-free rows must admit slot recycling");
+        assert!(
+            w.recycle,
+            "rows of boxes, text and buttons must admit slot recycling"
+        );
         assert!(w.item_only_key, "item.id key must be item-only");
     }
 

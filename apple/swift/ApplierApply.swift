@@ -443,6 +443,7 @@ extension SessionView {
         }
       }
       applyRouteSources(self, revision)
+      applyRouteMotions(self, revision)
       syncControllerMargins(self, revision, navChanged)
       #if BACK_GUARDS
         if backGuardsActive { applyBackGuards(revision.entries) }
@@ -1016,6 +1017,7 @@ private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64,
 private func raisedNodes<T>(_: some UIView, _: SceneRevision, _ ids: T) -> T { ids }
 private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
+private func applyRouteMotions(_: some UIView, _: Revision) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }

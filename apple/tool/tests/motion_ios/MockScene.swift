@@ -119,7 +119,22 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 }
 
 @MainActor
+struct ExactSceneEntry {
+  var node, visit, modal_group, presentation: UInt32
+}
+
+enum ScenePresentation: UInt32 { case sheet, fullscreen, push }
+typealias Revision = MockRevision
+func routeMotionChanged(_: Revision) -> Bool { true }
+func routeMotionWire(_ scene: Snapshot, _ node: UInt32) -> String { scene.routes[node] ?? "" }
+
+extension UINavigationItem {
+  var allowsPopGesture: Bool { !hidesBackButton }
+}
+
 final class Snapshot {
+  var entries: [ExactSceneEntry] = []
+  var routes: [UInt32: String] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
   var parents: [UInt32: Int64] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
@@ -196,6 +211,8 @@ final class SessionView: UIView, UIScrollViewDelegate {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
   }
   var snapshot: Snapshot?
+  var entryByNode: [UInt32: ExactSceneEntry] = [:]
+  var controllers: [UInt32: UIViewController] = [:]
   var leftward: UInt32?
   var credit = UIEdgeInsets.zero
   var views: [UInt32: UIView] = [:]

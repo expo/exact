@@ -1457,32 +1457,13 @@ fn microphone_samples_keep_their_time_across_drops_and_pauses() {
 #[test]
 #[ignore = "compiles the sound player against a stand-in library, focus and thread"]
 fn sounds_end_together_and_start_only_with_a_new_hit() {
-    let hybrid = repo_root().join("android/hybrid");
-    let mut sources = vec![
-        hybrid.join("app/src/main/java/exact/android/sounds/Sounds.kt"),
-        hybrid.join("tests/jvm/SoundSession.kt"),
-    ];
-    collect_files(&hybrid.join("tests/jvm/sounds"), "kt", None, &mut sources);
-    provider::check("SoundsTest", "exact.android", &sources);
+    provider::sounds();
 }
 
 #[test]
 #[ignore = "compiles the widgets of the home screen against a stand-in launcher"]
 fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
-    let hybrid = repo_root().join("android/hybrid");
-    let widget = hybrid.join("app/src/main/java/exact/android/widget");
-    let mut sources = vec![
-        widget.join("../CornerRadii.kt"),
-        widget.join("../LetterFeatures.kt"),
-        widget.join("WidgetViews.kt"),
-        widget.join("WidgetValues.kt"),
-        widget.join("WidgetChoices.kt"),
-        widget.join("WidgetPreviews.kt"),
-        hybrid.join("tests/jvm/DeclaredWidgets.kt"),
-        hybrid.join("tests/jvm/supabase/Json.kt"),
-    ];
-    collect_files(&hybrid.join("tests/jvm/widgets"), "kt", None, &mut sources);
-    provider::check("WidgetsTest", "exact.android", &sources);
+    provider::widgets();
 }
 
 #[test]

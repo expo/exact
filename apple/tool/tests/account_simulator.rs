@@ -19,6 +19,8 @@
 mod cover;
 #[path = "account_origin/link.rs"]
 mod link;
+#[path = "account_simulator/links.rs"]
+mod links;
 #[path = "account_simulator/password.rs"]
 mod password;
 #[path = "account_simulator/scenes.rs"]
@@ -717,15 +719,17 @@ fn product(port: u16, options: build::Options) -> build::Product {
     product_of(port, options, str::to_owned)
 }
 
-fn product_of(port: u16, options: build::Options, edit: impl Fn(&str) -> String) -> build::Product {
+fn notebook_at(port: u16, edit: impl Fn(&str) -> String) -> tempfile::TempDir {
     let live = format!("127.0.0.1:{port}");
     let app = notebook_auth(|text| edit(text).replace(AUTHORED, &live));
-    let manifest = std::fs::read_to_string(app.path().join("app.json")).unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        manifest.replace(AUTHORED, &live),
-    )
-    .unwrap();
+    let path = app.path().join("app.json");
+    let manifest = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, manifest.replace(AUTHORED, &live)).unwrap();
+    app
+}
+
+fn product_of(port: u16, options: build::Options, edit: impl Fn(&str) -> String) -> build::Product {
+    let app = notebook_at(port, edit);
     let (name, source) = ("notebook-auth", app.path().join("app.contract"));
     match options.development {
         true => build::build_path(options, name, &source, true),
