@@ -62,7 +62,7 @@ component App:
       column toolbarPlacement="sidebar":
         header testId="profile":
           text "Profile"
-          dialog id="details" aria-label="Details" width=300 height=180:
+          dialog id="details" aria-label="Details" width="100%" height="fit-content":
             button "Done" aria-keyshortcuts="Mod+K" command="close" commandfor="details"
           input aria-label="Name" placeholder="Name" focus=begin blur=endEdit height=44
         section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
