@@ -1,6 +1,7 @@
 //! `exact dev`: local web development server with live reload and interactive
 //! platform shortcuts, including human iOS Simulator targets (LLP 1199).
 
+mod android;
 #[cfg(test)]
 mod interactive_tests;
 mod ios;
@@ -69,11 +70,14 @@ pub fn run(request: &Request) -> Outcome {
         && !request.flag("json")
         && terminal::interactive_tty();
 
-    if pick && (!can_tty || matches!(host, Some("web" | "macos"))) {
+    if pick && (!can_tty || matches!(host, Some("web" | "macos" | "android"))) {
         let reason = match host {
             Some("web") => "`--pick` selects an iOS Simulator and cannot be combined with host `web`",
             Some("macos") => {
                 "`--pick` selects an iOS Simulator and cannot be combined with host `macos`"
+            }
+            Some("android") => {
+                "`--pick` selects an iOS Simulator and cannot be combined with host `android`"
             }
             _ => "`--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)",
         };
@@ -108,9 +112,13 @@ pub fn run(request: &Request) -> Outcome {
     let mut inputs = InputWatch::new(&app);
     inputs.opens(host);
     // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
-    let native = matches!(host, Some("ios" | "macos"));
+    let native = matches!(host, Some("ios" | "macos" | "android"));
     let mut last_poll = Instant::now();
-    let mut interval = poll_interval(host == Some("macos"), Duration::ZERO);
+    let mut interval = poll_interval(
+        host == Some("macos"),
+        host == Some("android"),
+        Duration::ZERO,
+    );
 
     let mut server: Option<DevServer> = if native {
         None
@@ -137,6 +145,7 @@ pub fn run(request: &Request) -> Outcome {
 
     let mut macos = MacosRunner::new(app.clone());
     macos.preview = preview.map(str::to_owned);
+    let mut android = android::AndroidRunner::new(app.clone());
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
         open_browser(&s.url());
     }
@@ -149,6 +158,7 @@ pub fn run(request: &Request) -> Outcome {
         Some("macos") => macos
             .launch(&mut inputs)
             .map_err(|err| macos_refusals(request, err)),
+        Some("android") => android.launch(),
         _ => Ok(()),
     };
     if let Err(refusals) = launch {
@@ -240,9 +250,14 @@ pub fn run(request: &Request) -> Outcome {
                 if let Err(err) = macos.reload(inputs) {
                     report_macos_error(request, err);
                 }
+                if let Err(refusals) = android.reload(manual) {
+                    for refusal in refusals {
+                        eprint!("{}", exact_diag::render(&refusal));
+                    }
+                }
                 scan = Instant::now();
             });
-            interval = poll_interval(macos.active, scan.elapsed());
+            interval = poll_interval(macos.active, android.active, scan.elapsed());
         }
     }
 
@@ -250,9 +265,10 @@ pub fn run(request: &Request) -> Outcome {
     macos.stop();
     drop(term);
     let url = server.as_ref().map(DevServer::url);
-    let rebuilds = server
-        .as_ref()
-        .map_or(macos.generation + ios.generation, DevServer::rebuilds);
+    let rebuilds = server.as_ref().map_or(
+        macos.generation + ios.generation + android.generation,
+        DevServer::rebuilds,
+    );
     drop(server);
     let url_note = url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default();
     let text = format!("exact dev: stopped after {rebuilds} build(s){url_note}\n");
@@ -286,8 +302,10 @@ fn dev_result(
 
 // Keep the normal cadence on large trees. InputWatch finishes each
 // rebuild with a clean scan, so compiler time never sets the interval.
-fn poll_interval(mac: bool, scan: Duration) -> Duration {
-    if mac && scan <= Duration::from_millis(1) {
+fn poll_interval(mac: bool, android: bool, scan: Duration) -> Duration {
+    if android && scan <= Duration::from_millis(1) {
+        Duration::from_millis(50)
+    } else if mac && scan <= Duration::from_millis(1) {
         Duration::from_millis(100)
     } else {
         Duration::from_millis(300)
@@ -371,6 +389,19 @@ fn run_once(request: &Request) -> Outcome {
             };
         remove_older_hosts(&cache, &product);
         let text = format!("exact dev --once: macOS dev host build passed. To open the app, leave out --once.\nApp: {}\n", product.display());
+        return dev_result(host, None, 1, None, false, text);
+    }
+
+    if host == Some("android") {
+        let runner = android::AndroidRunner::new(app.to_owned());
+        let apk = match runner.build_once() {
+            Ok(apk) => apk,
+            Err(refusals) => return Outcome::refused(refusals),
+        };
+        let text = format!(
+            "exact dev --once: Android dev APK build passed. To install and open the app, leave out --once.\nApp: {}\n",
+            apk.display()
+        );
         return dev_result(host, None, 1, None, false, text);
     }
 

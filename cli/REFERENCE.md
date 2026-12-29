@@ -1198,7 +1198,7 @@ or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
 On Mac, w starts the server. Linux and Windows restart on valid edits with
 separate development data.
 
-Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
   --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
@@ -1228,6 +1228,7 @@ Its result, when it passes:
         "web",
         "ios",
         "macos",
+        "android",
         "linux",
         "windows",
         null
