@@ -18,11 +18,11 @@ pub fn text_size_limit(plan: &Plan) -> bool {
         .any(|b| b.is_style(vocab::StyleId::MaxTextSize))
 }
 
-/// Whether a text draws its lines in a colour of their own.
+/// Whether a text draws its lines in a colour of their own or its underline at a distance.
 pub fn decoration_ink(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_style(vocab::StyleId::TextDecorationColor))
+    use vocab::StyleId::{TextDecorationColor, TextUnderlineOffset};
+    (plan.bindings.iter())
+        .any(|b| b.is_style(TextDecorationColor) || b.is_style(TextUnderlineOffset))
 }
 
 /// Whether a slider limits selection independently of its track.

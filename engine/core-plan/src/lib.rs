@@ -1077,6 +1077,13 @@ impl Links {
                 && self
                     .native
                     .is_some_and(|tables| tables.windows_display == Some(true));
+            #[cfg(feature = "web-links")]
+            if windows_fields
+                && key == "command.showFile"
+                && self.native.is_some_and(|tables| tables.web_links)
+            {
+                return Some(Lower::Metadata);
+            }
             if windows_fields
                 && matches!(
                     key,
@@ -1180,7 +1187,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
-                // A test sends the event itself. No engine host does.
+                // A test can supply an event even on a host without its provider.
                 .or_else(|| metadata(self.columns.is_some_and(ColumnLink::lenient) && matches!(key, "table.module_events" | "completion.module_events")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata(key == support::VISIBLE_KEYS))
@@ -1213,9 +1220,9 @@ impl Links {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.showFile" => support::SHOW_ROWS && (appkit || host == AdmissionHost::AndroidCanvas),
+                    "command.showFile" => support::SHOW_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk),
+                    "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk, host == AdmissionHost::AndroidCanvas),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,

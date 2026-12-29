@@ -15,12 +15,14 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     fs::remove_file(stub_video_classes.join("exact/android/ShowPickerStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ListStripStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/RevealResultsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlayerReportsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/MediaSeekStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/MotionResultsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/MotionTransactionStubKt.class"))
         .unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();

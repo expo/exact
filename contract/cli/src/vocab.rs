@@ -709,7 +709,7 @@ const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS a
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks. \
-    On the web, import `notificationshow` and `NotificationEvent` and write `column notificationshow=arrived` on the root component's outermost node. `action arrived(e: NotificationEvent)` runs when a reminder of this page appears while the page is visible, and reads `e.id`, `e.title`, `e.body` and `e.data`.";
+    On standalone iOS, macOS and the web, import `notificationshow` and `NotificationEvent` and write `column notificationshow=arrived` on the root component's outermost node. `action arrived(e: NotificationEvent)` runs when a reminder of this page appears while the page is visible, and reads `e.id`, `e.title`, `e.body` and `e.data`.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
@@ -724,7 +724,7 @@ fn command_text(name: &str) -> String {
         "openWindow" => "; `openWindow(location)` opens a route in a window. The app needs `routes`",
         "showPane" | "hidePane" => "; `showPane(route)` and `hidePane(route)` show and hide the list of a route with `split`",
         "copyImage" => r##"; `copyImage("#chart")` copies a picture of the mounted element with `id="chart"` on iOS and macOS. Declare `clipboard.write` in app.json"##,
-        "showFile" => "; `showFile(\"app:/data/plan.pdf\", title=\"Plan.pdf\")` opens Quick Look on macOS, another app on Android, and a tab or download on the web. macOS and Android need a grant such as `fs.read app:/data` in app.json, and the web gets the file from `shareFiles` in app.ts",
+        "showFile" => "; `showFile(\"app:/data/plan.pdf\", title=\"Plan.pdf\")` opens Quick Look on iOS and macOS, another app on Android and Windows, or a tab or download on the web. These native hosts need a grant such as `fs.read app:/data` in app.json, and the web gets the file from `shareFiles` in app.ts",
         "copyText" => "; declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit on iOS, macOS, Android and web",
         "requestMIDIAccess" | "sendMIDI" => "; no host runs the built-in MIDI yet, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`",
         "motion" => "; `motion(transition=\"none\")` shows every change that this action makes at once: no `transition` or `-exact-layout-transition` plays, on any element. A transition that already runs on something else goes on, and the next action plays its transitions as usual. Web and Android. `motion(\"card\", then=advance)` runs `action advance` once when the element with `id=\"card\"` has finished what this action makes it play: transitions, a finite animation, a layout change or its exit. It runs right after the action when nothing plays, and never when another action turns the motion around. Web",
@@ -847,7 +847,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux and Windows show the source as a plain field and ignore it. Android refuses Markdown fields (LLP 1045 D11).");
     }
     if name == "decorations" {
-        return Some("paint spans in a plain `textarea` or a text `input` with `value` and an `input` handler. Each span names a `decoration` declaration (color, background-color, text-decoration-line). On the web a `textarea` also takes `font-style` and `font-weight`, which change the letters of a range. Use a standalone app on iOS, macOS or Android, or a browser with `createValueRange` on the web (LLP 1114.007)");
+        return Some("paint spans in a plain `textarea` or a text `input` with `value` and an `input` handler. Each span names a `decoration` declaration (color, background-color, text-decoration-line). A `textarea` also takes `font-style` and `font-weight`, which change the letters of a range. Use a standalone app on iOS, macOS or Android, or a browser with `createValueRange` on the web (LLP 1114.007)");
     }
     // `title` is every element's, HTML's tooltip; `head`'s is the document's.
     if tags::HEAD_FIELDS.contains(&name) && name != "title" {

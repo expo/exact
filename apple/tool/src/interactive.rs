@@ -367,13 +367,18 @@ pub fn launch_interactive(
     launch_bundle(sim, &publication.bundle, &publication.identifier, url)
 }
 
-pub fn launch_bundle(
+/// Install `bundle` onto `sim` and launch it, returning the PID. With a URL it opens there in
+/// interactive live-clock mode. Without one it starts with no arguments, as from the Home Screen.
+pub fn launch_bundle<'a>(
     sim: &HumanSimulator,
     bundle: &Path,
     identifier: &str,
-    url: &str,
+    url: impl Into<Option<&'a str>>,
 ) -> Result<Option<u32>> {
-    launch_with_edits(sim, bundle, identifier, url, None)
+    match url.into() {
+        Some(url) => launch_with_edits(sim, bundle, identifier, url, None),
+        None => install_and_launch(sim, bundle, identifier, &[]),
+    }
 }
 
 /// The installed `.app` bundle path inside `sim` for `identifier`.
@@ -389,47 +394,52 @@ pub fn launch_with_edits(
     url: &str,
     edits: Option<&Path>,
 ) -> Result<Option<u32>> {
-    let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
-    let stdout = crate::stage("installing and opening the app", || {
-        simulator::simctl(&["install", &sim.udid, bundle])?;
-        launch_installed(sim, identifier, url, edits)
-    })?;
-    Ok(parse_launch_pid(&stdout))
+    install_and_launch(sim, bundle, identifier, &interactive(url, edits)?)
 }
 
-/// Relaunches an already-installed simulator app without running `simctl install` again.
+/// Starts the installed app again.
 pub fn relaunch_with_edits(
     sim: &HumanSimulator,
     identifier: &str,
     url: &str,
     edits: Option<&Path>,
 ) -> Result<Option<u32>> {
-    let stdout = launch_installed(sim, identifier, url, edits)?;
-    Ok(parse_launch_pid(&stdout))
+    launch(sim, identifier, &interactive(url, edits)?)
 }
 
-fn launch_installed(
-    sim: &HumanSimulator,
-    identifier: &str,
-    url: &str,
-    edits: Option<&Path>,
-) -> Result<String> {
-    let mut args = vec![
-        "launch",
-        "--terminate-running-process",
-        &sim.udid,
-        identifier,
-        "--interactive",
-        "--url",
-        url,
-    ];
+fn interactive<'a>(url: &'a str, edits: Option<&'a Path>) -> Result<Vec<&'a str>> {
+    let mut arguments = vec!["--interactive", "--url", url];
     if let Some(path) = edits {
-        args.extend([
+        arguments.extend([
             "--edit-socket",
             path.to_str().ok_or("invalid edit socket path")?,
         ]);
     }
-    simulator::simctl(&args)
+    Ok(arguments)
+}
+
+fn install_and_launch(
+    sim: &HumanSimulator,
+    bundle: &Path,
+    identifier: &str,
+    arguments: &[&str],
+) -> Result<Option<u32>> {
+    let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
+    crate::stage("installing and opening the app", || {
+        simulator::simctl(&["install", &sim.udid, bundle])?;
+        launch(sim, identifier, arguments)
+    })
+}
+
+fn launch(sim: &HumanSimulator, identifier: &str, arguments: &[&str]) -> Result<Option<u32>> {
+    let launch = [
+        "launch",
+        "--terminate-running-process",
+        &sim.udid,
+        identifier,
+    ];
+    let stdout = simulator::simctl(&[&launch, arguments].concat())?;
+    Ok(parse_launch_pid(&stdout))
 }
 
 /// Where a development launch opens the app in `bundle`: its `start_url`, or the root. The launch

@@ -1,13 +1,13 @@
 //! `app.rs` beside `app.contract`, as one library (LLP 1279 D1, D2). A development build opens it
 //! as the app starts, so an edit compiles no host. A release links it.
 use super::*;
-use sha2::{Digest, Sha256};
+pub use exact_library_build::{file, sources};
+use exact_library_build::{run, write_changed, Built, CrateType, Package};
 use std::{process::Command, result::Result};
 
-const FILE: &str = "app.rs";
-/// Its place in a macOS development app.
+/// Its place in a development app for the Mac.
 pub const BUNDLED: &str = "Contents/Frameworks/AppCode.dylib";
-/// Its place in an iOS Simulator development app.
+/// Its place in a development app for the iOS Simulator.
 pub const IOS_BUNDLED: &str = "Frameworks/AppCode.dylib";
 
 pub const STANDALONE: &str =
@@ -71,29 +71,11 @@ pub fn check_ios(
     sources(app)
 }
 
-/// The file of the app's compiled code, if it has one.
-pub fn file(app: &Path) -> Option<PathBuf> {
-    let file = app.join(FILE);
-    file.is_file().then_some(file)
-}
-
-/// The sources that `exact_app::export!` in `app.rs` names. The others are `app.ts`'s.
-pub fn sources(app: &Path) -> Result<Vec<String>, String> {
-    let_or_return!(Some(file) = file(app) => Ok(Vec::new()));
-    let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let names = text
-        .split_once("\nexact_app::export!(")
-        .and_then(|(_, rest)| rest.split_once(':')?.1.split_once(");"))
-        .ok_or("app.rs names its sources in one line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
-    let names = names.0.split(',').map(str::trim);
-    Ok(names.filter(|n| !n.is_empty()).map(str::to_owned).collect())
-}
-
 /// Whether the code can send a request, so that the host links a sender.
 pub fn sends(manifest: &serde_json::Value) -> bool {
     grants(manifest)
         .lines()
-        .any(|line| line.starts_with("net.fetch "))
+        .any(|line| line.split_whitespace().next() == Some("net.fetch"))
 }
 
 fn grants(manifest: &serde_json::Value) -> String {
@@ -113,57 +95,53 @@ pub struct Build<'a> {
     pub minimum: &'a str,
 }
 
+struct Platform {
+    sdk: &'static str,
+    system: &'static str,
+    /// The variable that gives Cargo the oldest system.
+    minimum: &'static str,
+    bundled: &'static str,
+}
+
 impl Build<'_> {
-    /// Compiles and caches the dynamic library for a development app in `self.work`.
-    pub fn compile_bundle(&self) -> Result<PathBuf, String> {
-        let archive = self.cargo(false)?;
-        let entry = self.entry()?;
-        let cached = self.work.join("AppCode.dylib");
-        let key_file = self.work.join("AppCode.key");
-        let key = bundle_key(self.target, self.minimum, &entry, &archive)?;
-        if !cached.is_file() || fs::read_to_string(&key_file).ok().as_deref() != Some(&key) {
-            let mut link = self.clang()?;
-            link.args(["-dynamiclib", "-O1"])
-                .arg(&entry)
-                .arg(&archive)
-                .args([
-                    "-Wl,-dead_strip",
-                    "-Wl,-exported_symbol,_exact_app_libraries",
-                ])
-                .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
-                .arg(&cached);
-            run(link, "link app.rs")?;
-            fs::write(&key_file, &key).map_err(|e| format!("{}: {e}", key_file.display()))?;
-        }
-        Ok(cached)
+    /// Puts the library into a development app after that was signed, so that an edit of `app.rs`
+    /// leaves the signed program as it is. Returns the files that the library was compiled from.
+    pub fn bundle(&self, bundle: &Path) -> Result<Vec<PathBuf>, String> {
+        let built = self.compile_bundle()?;
+        self.copy_bundle(&built.library, bundle)?;
+        Ok(built.files)
     }
 
-    /// Copies a compiled dynamic library into its place inside `bundle`.
-    pub fn copy_bundle(&self, compiled: &Path, bundle: &Path) -> Result<(), String> {
-        let (_, _, _, bundled) = self.platform()?;
-        let library = bundle.join(bundled);
-        let folder = library.parent().expect("a folder in the bundle");
+    /// The library of a development app. The linker signs it.
+    pub fn compile_bundle(&self) -> Result<Built, String> {
+        let built = self.cargo(false)?;
+        let library = self.work.join("AppCode.dylib");
+        let mut link = self.clang()?;
+        link.args(["-dynamiclib", "-O1"])
+            .arg(self.entry()?)
+            .arg(&built.library)
+            .args([
+                "-Wl,-adhoc_codesign",
+                "-Wl,-dead_strip",
+                "-Wl,-exported_symbol,_exact_app_libraries",
+            ])
+            .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
+            .arg(&library);
+        run(link, "link app.rs")?;
+        Ok(Built { library, ..built })
+    }
+
+    pub fn copy_bundle(&self, library: &Path, bundle: &Path) -> Result<(), String> {
+        let to = bundle.join(self.platform()?.bundled);
+        let folder = to.parent().expect("a folder in the bundle");
         fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        fs::copy(compiled, &library).map_err(|e| format!("{}: {e}", library.display()))?;
+        fs::copy(library, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         Ok(())
     }
 
-    /// Puts the library into a development app after that was signed, so that an edit of `app.rs`
-    /// leaves the signed program as it is. The linker signs the library.
-    pub fn bundle(&self, bundle: &Path) -> Result<(), String> {
-        let compiled = self.compile_bundle()?;
-        self.copy_bundle(&compiled, bundle)
-    }
-
-    /// The objects for linking `app.rs` statically into a release. The one from Rust hides every
-    /// name except its entry.
-    pub fn objects(&self) -> Result<[PathBuf; 2], String> {
-        self.objects_for(true)
-    }
-
-    /// The objects for linking `app.rs` statically into a development or release executable.
-    pub fn objects_for(&self, release: bool) -> Result<[PathBuf; 2], String> {
-        let archive = self.cargo(release)?;
+    /// The objects for a link into the app. The one from Rust hides every name except its entry.
+    pub fn objects(&self, release: bool) -> Result<[PathBuf; 2], String> {
+        let archive = self.cargo(release)?.library;
         let entry = self.work.join("entry.o");
         let mut compile = self.clang()?;
         compile
@@ -177,73 +155,59 @@ impl Build<'_> {
         Ok([entry, object])
     }
 
-    fn platform(&self) -> Result<(&'static str, String, &'static str, &'static str), String> {
-        let arch = self.target.split('-').next().unwrap_or_default();
-        let arch = arch.replace("aarch64", "arm64");
-        match self.target {
-            t if t.ends_with("-darwin") => Ok((
-                "macosx",
-                format!("{arch}-apple-macosx{}", self.minimum),
-                "MACOSX_DEPLOYMENT_TARGET",
-                BUNDLED,
-            )),
-            t if t.ends_with("-ios-sim") => Ok((
+    fn platform(&self) -> Result<Platform, String> {
+        let (sdk, system, minimum, bundled) = match self.target {
+            t if t.ends_with("-darwin") => {
+                ("macosx", "macosx", "MACOSX_DEPLOYMENT_TARGET", BUNDLED)
+            }
+            t if t.ends_with("-ios-sim") => (
                 "iphonesimulator",
-                format!("{arch}-apple-ios{}-simulator", self.minimum),
+                "ios",
                 "IPHONEOS_DEPLOYMENT_TARGET",
                 IOS_BUNDLED,
-            )),
-            t if t.ends_with("-ios") => Ok((
-                "iphoneos",
-                format!("{arch}-apple-ios{}", self.minimum),
-                "IPHONEOS_DEPLOYMENT_TARGET",
-                IOS_BUNDLED,
-            )),
-            other => Err(format!("app.rs does not target {other}")),
-        }
+            ),
+            t if t.ends_with("-ios") => {
+                ("iphoneos", "ios", "IPHONEOS_DEPLOYMENT_TARGET", IOS_BUNDLED)
+            }
+            other => return Err(format!("app.rs does not target {other}")),
+        };
+        Ok(Platform {
+            sdk,
+            system,
+            minimum,
+            bundled,
+        })
     }
 
     fn clang(&self) -> Result<Command, String> {
-        let (sdk, target, _, _) = self.platform()?;
+        let platform = self.platform()?;
+        let arch = self.target.split('-').next().unwrap_or_default();
+        let arch = arch.replace("aarch64", "arm64");
+        let simulator = if self.target.ends_with("-sim") {
+            "-simulator"
+        } else {
+            ""
+        };
         let mut clang = Command::new("xcrun");
-        clang.args(["--sdk", sdk, "clang", "-target", &target]);
+        clang.args(["--sdk", platform.sdk, "clang", "-target"]);
+        clang.arg(format!(
+            "{arch}-apple-{}{}{simulator}",
+            platform.system, self.minimum
+        ));
         Ok(clang)
     }
 
-    fn cargo(&self, release: bool) -> Result<PathBuf, String> {
-        let (_, _, deploy_env, _) = self.platform()?;
-        let package = self.work.join("package");
-        fs::create_dir_all(&package).map_err(|e| e.to_string())?;
-        let path = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
-        let manifest = format!(
-            "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
-             [lib]\npath = {}\ncrate-type = [\"staticlib\"]\n\n\
-             [dependencies]\nexact-app = {{ path = {} }}\n\n\
-             [profile.dev]\ndebug = \"line-tables-only\"\n\n\
-             [profile.release]\nopt-level = 3\nlto = true\ncodegen-units = 1\n\n[workspace]\n",
-            path(&self.app.join(FILE))?,
-            path(&root().join("app-library/sdk"))?,
-        );
-        let file = package.join("Cargo.toml");
-        write_changed(&file, &manifest)?;
-        let target = self.work.join("cargo");
-        let mut cargo = Command::new("cargo");
-        // The checkout names the compiler.
-        cargo
-            .current_dir(root())
-            .args(["build", "--offline", "--quiet", "--target", self.target])
-            .args(release.then_some("--release"))
-            .arg("--manifest-path")
-            .arg(&file)
-            .arg("--target-dir")
-            .arg(&target)
-            .env(deploy_env, self.minimum);
-        run(cargo, "compile app.rs")?;
-        let profile = if release { "release" } else { "debug" };
-        Ok(target
-            .join(self.target)
-            .join(profile)
-            .join("libexact_app_code.a"))
+    fn cargo(&self, release: bool) -> Result<Built, String> {
+        Package {
+            app: self.app,
+            root: &root(),
+            // Cargo does not compile again for another minimum.
+            work: &self.work.join(self.minimum),
+            target: self.target,
+            crate_type: CrateType::StaticLib,
+            env: &[(self.platform()?.minimum, self.minimum)],
+        }
+        .build(release)
     }
 
     /// Names the libraries of this app and its grants, which are fixed when the app is built.
@@ -264,37 +228,6 @@ impl Build<'_> {
         write_changed(&file, &text)?;
         Ok(file)
     }
-}
-
-fn bundle_key(target: &str, minimum: &str, entry: &Path, archive: &Path) -> Result<String, String> {
-    let mut hash = Sha256::new();
-    for bytes in [
-        target.as_bytes(),
-        b"\0",
-        minimum.as_bytes(),
-        b"\0",
-        &fs::read(entry).map_err(|e| format!("{}: {e}", entry.display()))?,
-        b"\0",
-        &fs::read(archive).map_err(|e| format!("{}: {e}", archive.display()))?,
-    ] {
-        hash.update(bytes);
-    }
-    Ok(format!("{:x}", hash.finalize()))
-}
-
-fn write_changed(file: &Path, text: &str) -> Result<(), String> {
-    if fs::read(file).ok().as_deref() == Some(text.as_bytes()) {
-        return Ok(());
-    }
-    fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
-}
-
-fn run(mut command: Command, what: &str) -> Result<(), String> {
-    let out = command.output().map_err(|e| format!("{what}: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    Err(format!("{what}:\n{}", String::from_utf8_lossy(&out.stderr)))
 }
 
 #[cfg(test)]

@@ -47,6 +47,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - A [`gesture`](../motion.md#gestures), a drag handle or a reorder list in an app that uses no Swift or Rust provider.
 - [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app that uses a Swift or Rust provider, including one from a standard package.
 - `scheduleLocal` with [`tapUrl`](../../../@main/modules/PACKAGES.md#exactnotifications), which opens a page of the app from a reminder.
+- [`notificationclick`](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap), which runs an action when a person taps a reminder that has no `tapUrl`.
 - `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app that uses no Swift or Rust provider. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `wakelock`, `scroll-start="end"` or [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
@@ -311,7 +312,19 @@ component App:
 
 ## Preview a document
 
-Quick Look shows a PDF, a picture, a text or an Office document over the page. Take `app.json`, `module.contract`, `app.contract` and `Documents.swift` from [Preview a document on macOS](macos.md#preview-a-document) and add this provider. Tap a row to select it, then press **Preview**. The reply `true` comes when the person closes the preview, and an ID without a file sets `failed(opened)`.
+Quick Look shows a PDF, a picture, a text or an Office document over the page. For a file under `app:/data/`, `app:/cache/` or `app:/tmp/`, call [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file). Add a read grant for its folder, such as `"fs.read app:/data"`, to the `grants` of `app.json`. The file can be up to 16 MiB:
+
+```contract
+component App:
+  action open:
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view:
+    button "Open the plan" press=open
+```
+
+`exact check ios` refuses `showFile` in an app with a collection, a Canvas drawer, `surfaces` or `worlds`. Offer a web link there.
+
+If Swift keeps the files, or the app has to know when the preview closes, use a module of your app. Take `app.json`, `module.contract`, `app.contract` and `Documents.swift` from [Preview a document on macOS](macos.md#preview-a-document) and add this provider. Tap a row to select it, then press **Preview**. The reply `true` comes when the person closes the preview, and an ID without a file sets `failed(opened)`.
 
 ```swift modules/preview/ios/Preview.swift
 import ExactAppModules

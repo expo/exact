@@ -99,6 +99,19 @@ pub(crate) fn compile_mapped(
         reject_if!(dir.join("delivery.json").exists() =>
             "An app with app.rs takes no signed updates yet. Remove delivery.json.");
         let own = app_code::sources(dir)?;
+        if has_ts {
+            let text =
+                std::fs::read_to_string(dir.join("app.ts")).map_err(|e| format!("app.ts: {e}"))?;
+            let twice = own
+                .iter()
+                .find(|name| exact_js_ts_build::check::export_offset(&text, name).is_some());
+            if let Some(name) = twice {
+                return Err(format!(
+                    "app.rs and app.ts both answer `{name}`. Remove it from one of them."
+                )
+                .into());
+            }
+        }
         sources.retain(|source| !own.contains(source));
         elsewhere.extend(own);
     }
@@ -196,9 +209,13 @@ void exact_mac_calls_close(void *);
     }
     // A development host has the worker, and the app that it opens can have no app.ts.
     let optional = archive.development && archive.ibex_carrier && !store;
+    let script_only = match archive.app_code {
+        true => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil && !macHasAppCode",
+        false => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil",
+    };
     swift_sources!(swift; calls => [r#"@MainActor func macLocalTurnsSettled(_ host: SessionView) -> Bool {
 "#,
-        if optional { "  if (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil && !macHasAppCode { return macEditsSettled(host) }\n" } else { "" },
+        &if optional { format!("  if {script_only} {{ return macEditsSettled(host) }}\n") } else { String::new() },
         r#"  guard let worker = host.callsStorage as? MacCalls else { return false }
   return macEditsSettled(host) && exact_mac_calls_idle(worker.raw)
 }
@@ -297,7 +314,7 @@ void exact_mac_calls_close(void *);
         true => [r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {
   if host.callsStorage is MacCalls { return true }
 "#];
-        optional => ["  if (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil && !macHasAppCode { return true }\n"];
+        optional => [&format!("  if {script_only} {{ return true }}\n")];
         true => [match (optional, archive.ibex_carrier) {
             (true, _) => "  let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc ?? Data()\n",
             (_, true) => r#"  guard let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc else {

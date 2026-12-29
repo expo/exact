@@ -5630,11 +5630,12 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["lines", "u32", [1, 3], "The lines of `TextStyle.decoration` with a colour of their own. Bit 0 is the underline and bit 1 the line through."],
+        ["lines", "u32", [1, 7], "The lines of `TextStyle.decoration` with a look of their own. Bit 0 is the colour of the underline, bit 1 the colour of the line through, and bit 2 the distance of the underline."],
         ["underline_light", "u32"],
         ["underline_dark", "u32"],
         ["through_light", "u32"],
-        ["through_dark", "u32"]
+        ["through_dark", "u32"],
+        ["underline_offset", "f32", "How far the top of the underline is below the baseline, in points."]
       ]
     },
     {
@@ -5724,6 +5725,17 @@
       "fields": [
         ["node", "u32"],
         ["name", "str", "The rotor this row belongs to, empty if it is outside the subset."]
+      ]
+    },
+    {
+      "name": "RouteMotion",
+      "rows": "route_motions",
+      "feature": "route_motion",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["animations", "str", "Entrance and exit EXKA strings separated by a newline. An empty string cuts (LLP 1013)."]
       ]
     }
   ],
@@ -6184,7 +6196,7 @@
       "fields": [
         ["start", "u32", "Inclusive UTF-16 offset."],
         ["end", "u32", "Exclusive UTF-16 offset."],
-        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3."],
+        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3. Bits 8 and 9 encode normal (1) or italic (2). Bits 10 and above hold the CSS font weight. Zero inherits the corresponding font property."],
         ["light", "u32"],
         ["dark", "u32"],
         ["background_light", "u32"],

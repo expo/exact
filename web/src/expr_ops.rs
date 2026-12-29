@@ -332,8 +332,7 @@ pub(super) fn lower_ops(
                             result.carried = yes.carried && no.carried;
                             result.forwards = yes.forwards && no.forwards;
                             if pure {
-                                let fold = scope.finite_items || scope.string_choices;
-                                if let (true, Some(Value::Bool(taken))) = (fold, test.value) {
+                                if let Some(taken) = test.selected_arm(scope) {
                                     stack.push(if taken { yes } else { no });
                                 } else {
                                     let choice = match test.negates {
@@ -878,7 +877,7 @@ pub(super) fn lower_ops(
                     id_text: prove_id_text
                         .then(|| {
                             let arg = scope.command_args?.iter().nth(id as usize)?;
-                            plan.with_dialog_arguments(|proof| {
+                            plan.with_argument_proof(|proof| {
                                 id_text(proof, plan.arg(arg).expr, scope)
                             })
                             .map(Box::new)
@@ -913,6 +912,11 @@ pub(super) fn lower_ops(
                     if !scalar {
                         Helper::Equal.require(plan);
                     }
+                    if scope.timer_gate && i.op == Opcode::Eq {
+                        if let (Some(a), Some(b)) = (a.literal_text(), b.literal_text()) {
+                            return Ok(known(Value::Bool(a == b)));
+                        }
+                    }
                     let args = [a, b];
                     Some(Entry {
                         scalar_text: true,
@@ -937,6 +941,11 @@ pub(super) fn lower_ops(
                 }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
+                    if scope.timer_gate && op == Opcode::Not {
+                        if let Some(value) = args[0].literal_bool() {
+                            return Ok(known(Value::Bool(!value)));
+                        }
+                    }
                     let mut value = if op == Opcode::Concat {
                         let folded = if scope.string_choices {
                             for arg in &mut args {
@@ -1194,15 +1203,17 @@ pub(super) fn lower_ops(
                                 && joins.is_empty(),
                         );
                     }
-                    if defer_writes {
-                        let store = format!("nav={};", value.js);
-                        if straight_stores {
-                            deferred_stores.push(store);
-                        } else {
-                            statements.push_str(&format!("$stores.push(()=>nav={});", value.js));
-                        }
+                    let store = if crate::routes::declared(plan).capture_on_write {
+                        format!("nav=routeStore({})", value.js)
                     } else {
-                        statements.push_str(&format!("nav={};", value.js));
+                        format!("nav={}", value.js)
+                    };
+                    if straight_stores {
+                        deferred_stores.push(format!("{store};"));
+                    } else if defer_writes {
+                        statements.push_str(&format!("$stores.push(()=>{store});"));
+                    } else {
+                        statements.push_str(&format!("{store};"));
                     }
                     None
                 }
@@ -1444,7 +1455,7 @@ pub(super) fn lower_ops(
             return Err("unclosed resource branch".into());
         }
         if let Some(page) = budget.filter(|_| !scope.inherits_steps) {
-            statements.insert_str(0, &printer::list_budget(ops, page, each));
+            statements.insert_str(0, &printer::list_budget(plan, ops, page, each));
         }
         if !callback_reads.is_empty() {
             let declarations = callback_reads

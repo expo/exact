@@ -42,19 +42,21 @@ fn run_with_probe_and_options(
     script: Option<&str>,
     more: &[&str],
 ) -> serde_json::Value {
+    run_probe(Command::new(exec).args(more), probe_path, script)
+}
+
+fn run_probe(cmd: &mut Command, probe_path: &Path, script: Option<&str>) -> serde_json::Value {
     let _ = fs::remove_file(probe_path);
-    let mut cmd = Command::new(exec);
     cmd.args([
         "--exact-background",
         "--exact-probe",
         probe_path.to_str().unwrap(),
         "--exact-exit-after-probe",
     ]);
-    cmd.args(more);
     if let Some(s) = script {
         cmd.args(["--exact-script", s]);
     }
-    let status = run_probe_command(exec, &mut cmd);
+    let status = run_probe_command(&PathBuf::from(cmd.get_program()), cmd);
     let text = fs::read_to_string(probe_path)
         .unwrap_or_else(|e| panic!("read probe {}: {e}", probe_path.display()));
     let probe: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -303,6 +305,7 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
+        include_str!("../swift/ScreenOrientation.swift"),
         include_str!("SystemScheme.swift"),
     ]);
 }

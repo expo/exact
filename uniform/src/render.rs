@@ -3,16 +3,18 @@ use crate::{
     Shadow, Shape,
     atlas::{Atlas, Held, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
-    parts::{Cross, Making, Needs, Part, splits_pixels},
+    parts::{Cross, Edges, Making, Needs, Part, meet, parts_of, splits_pixels},
     quick::Quick,
 };
 use exact_gpu_device::*;
 use exact_uniform_text::Mask;
 use std::{
-    cmp::Reverse,
     ops::Range,
     sync::atomic::{AtomicU64, Ordering},
 };
+
+mod pictures;
+use pictures::Kept;
 
 pub const PAGE_WGSL: &str = include_str!("page.wgsl");
 
@@ -167,6 +169,7 @@ impl Shadow {
 /// The texture that an instance shows a part of.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Shows {
+    None,
     Atlas,
     Picture(RasterKey),
     /// What was drawn of a fade, by its index in the page.
@@ -215,15 +218,18 @@ pub(crate) struct Mark {
     pub hash: u64,
 }
 
-/// The texture that a range of instances shows a part of: by its handle, or by its sheet's index.
+/// The texture that a range of instances shows a part of: a picture by its handle, or a sheet by its
+/// index. `Any` is for those that show none, which draw with whatever texture is bound.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Texels {
+    Any,
     Atlas,
     Picture(u32),
     Sheet(usize),
 }
 
-pub(crate) type Draws = Vec<(Texels, Part, Range<u32>)>;
+/// Instances to draw together, with the box of the pixels that they touch.
+pub(crate) type Draws = Vec<(Texels, Part, Range<u32>, Edges)>;
 
 /// What is drawn into a target: the colour it is cleared to, premultiplied, and ranges of
 /// instances.
@@ -262,16 +268,6 @@ impl Chunk {
     }
 }
 
-/// A picture that the renderer has.
-struct Kept {
-    /// Its texture, view and bind group share one handle.
-    texture: u32,
-    /// The pixels to write into it, and how many rows were written, until all are.
-    new: Option<(Bytes, u32)>,
-    /// At which call of [`Renderer::forget`] it was needed last.
-    needed: u64,
-}
-
 /// Keeps a page and draws it into a texture view of one format, scrolled or not. It owns the
 /// handles of each kind from `first_handle` up, so the host's own are below, and submits
 /// nothing: the host submits the frames in order.
@@ -281,6 +277,8 @@ pub struct Renderer {
     first_handle: u32,
     /// The first handle of the pipelines that it draws with and of what they need.
     kit: u32,
+    /// Whether the device draws from an instance other than the first.
+    base_instance: bool,
     /// The instance buffer's handle and how many quads it holds. A larger list takes a new
     /// buffer, because a destroyed handle cannot be used again.
     buffer: Option<(u32, u32)>,
@@ -311,6 +309,8 @@ pub struct Renderer {
     /// What the next frame writes: masks of the atlas, and the page's instances.
     masks: Vec<(Place, Mask)>,
     instances: Option<Vec<u8>>,
+    /// The textures in memory of the host's that ended since [`Self::returned`].
+    returned: Vec<u32>,
     /// An empty frame that holds memory.
     spare: Frame,
     /// The uniform buffer's bytes as last written.
@@ -517,7 +517,7 @@ impl<'a> Instances<'a> {
         let mask = place.map_or(NO_MASK, |place| place.at[0] | place.at[1] << 16);
         let place = || place.expect("it has a mask");
         let quad = match item {
-            Item::Quad(quad) => *quad,
+            Item::Quad(quad) => return self.add(*quad, NO_MASK, name, Shows::None),
             Item::Image(image) => {
                 let shows = Shows::Picture(image.key);
                 return self.add(image.quad(), PICTURE, Quick::of(image.key), shows);
@@ -573,7 +573,10 @@ impl<'a> Instances<'a> {
                 && last.needs == needs
                 && needs != Needs::Edges
                 && last.instances.len() < CHUNK as usize
-                && (last.shows, shows) == (Shows::Atlas, Shows::Atlas)
+                && matches!(
+                    (last.shows, shows),
+                    (Shows::None, Shows::None) | (Shows::Atlas, Shows::Atlas)
+                )
         };
         match self.chunks.last_mut() {
             Some(last) if joins(last) => {
@@ -625,6 +628,7 @@ impl Renderer {
             format,
             first_handle,
             kit: first_handle,
+            base_instance: false,
             buffer: None,
             ready: false,
             atlas: Atlas::new(SIDES[0]),
@@ -644,6 +648,7 @@ impl Renderer {
             outgrown: vec![],
             masks: vec![],
             instances: None,
+            returned: vec![],
             spare: EMPTY,
             uniform: vec![],
         }
@@ -652,6 +657,12 @@ impl Renderer {
     /// Has it draw with what [`Self::make`] made, not with its own.
     pub fn with(mut self, kit: u32) -> Self {
         self.kit = kit;
+        self
+    }
+
+    /// Has it draw on a device that was opened with these capabilities.
+    pub fn on(mut self, has: Capabilities) -> Self {
+        self.base_instance = has.contains(Capabilities::BASE_INSTANCE);
         self
     }
 
@@ -725,26 +736,6 @@ impl Renderer {
         let mut seen = QuickSet::default();
         near.retain(|(_, key)| seen.insert(*key));
         near.into_iter().map(|(_, key)| key).collect()
-    }
-
-    /// The pixels of a picture, as [`RasterKey::resample`] makes them.
-    ///
-    /// # Panics
-    /// When they are not as many as the key says.
-    pub fn give(&mut self, key: RasterKey, pixels: Bytes) {
-        assert_eq!(
-            pixels.len() as u64,
-            key.size.map(u64::from).iter().product::<u64>() * 4
-        );
-        if !self.pictures.contains_key(&key) {
-            let kept = Kept {
-                texture: self.next_texture,
-                new: Some((pixels, 0)),
-                needed: self.forgets,
-            };
-            self.pictures.insert(key, kept);
-            self.next_texture += 1;
-        }
     }
 
     fn handle<K>(&self) -> Handle<K> {
@@ -939,7 +930,7 @@ impl Renderer {
                 max_depth: one,
             }));
         }
-        self.add(draws, &mut commands, &mut reads);
+        self.add(&draws, None, &mut commands, &mut reads);
         reads.sort_unstable();
         reads.dedup();
         frame.commands.push(Command::BeginRenderPass(PassDesc {
@@ -960,43 +951,59 @@ impl Renderer {
         frame.commands.push(Command::EndRenderPass);
     }
 
-    /// Adds draws to a pass, and the textures that they read.
-    pub(crate) fn add(&self, draws: Draws, commands: &mut Vec<Command>, reads: &mut Vec<u32>) {
-        let Some((buffer, _)) = self.buffer else {
+    /// Adds draws to a pass, or those that touch the box `within`, and the textures that they read.
+    pub(crate) fn add(
+        &self,
+        draws: &Draws,
+        within: Option<Edges>,
+        commands: &mut Vec<Command>,
+        reads: &mut Vec<u32>,
+    ) {
+        let Some((buffer, holds)) = self.buffer else {
             return;
         };
-        let (mut bound, mut with) = (None, None);
-        for (texels, part, Range { start, end }) in draws {
+        let (mut bound, mut with, mut has_buffer) = (None, None, false);
+        let buffer = Handle::new(buffer, 1);
+        let atlas = self.texture.map_or(0, |(index, _)| index);
+        for &(texels, part, Range { start, end }, touched) in draws {
+            if within.is_some_and(|within| !meet(touched, within)) {
+                continue;
+            }
             let texture = match texels {
-                Texels::Atlas => self.texture.map_or(0, |(index, _)| index),
+                Texels::Any => bound.unwrap_or(atlas),
+                Texels::Atlas => atlas,
                 Texels::Picture(index) => index,
                 Texels::Sheet(sheet) => self.sheets[sheet].0,
             };
             reads.push(texture);
             let (pipeline, vertices) = part.drawn();
             if with.replace(pipeline) != Some(pipeline) {
-                let pipeline = Handle::new(self.kit + pipeline, 1);
-                commands.push(Command::SetPipeline(pipeline));
+                commands.push(Command::SetPipeline(Handle::new(self.kit + pipeline, 1)));
             }
             if bound.replace(texture) != Some(texture) {
                 commands.push(Command::SetBindGroup(0, Handle::new(texture, 1)));
             }
-            // Each range starts the buffer, because not every device draws from an instance other
-            // than the first.
-            let [offset, bytes] = [start, end - start].map(|count| u64::from(count * STRIDE));
-            commands.extend([
-                Command::SetVertexBuffer(0, Handle::new(buffer, 1), offset, bytes),
-                Command::Draw(
-                    Span {
-                        start: 0,
-                        end: vertices,
-                    },
-                    Span {
-                        start: 0,
-                        end: end - start,
-                    },
-                ),
-            ]);
+            let instances = if self.base_instance {
+                if !std::mem::replace(&mut has_buffer, true) {
+                    let bytes = u64::from(holds * STRIDE);
+                    commands.push(Command::SetVertexBuffer(0, buffer, 0, bytes));
+                }
+                Span { start, end }
+            } else {
+                let [offset, bytes] = [start, end - start].map(|count| u64::from(count * STRIDE));
+                commands.push(Command::SetVertexBuffer(0, buffer, offset, bytes));
+                Span {
+                    start: 0,
+                    end: end - start,
+                }
+            };
+            commands.push(Command::Draw(
+                Span {
+                    start: 0,
+                    end: vertices,
+                },
+                instances,
+            ));
         }
     }
 
@@ -1115,7 +1122,7 @@ impl Renderer {
         }
         let mut out: Vec<((usize, bool), Making)> = vec![];
         let mut sheets: Vec<_> = taken.iter().map(|_| Making::default()).collect();
-        for chunk in &self.chunks {
+        for (nth, chunk) in self.chunks.iter().enumerate() {
             let instances =
                 chunk.instances.start.max(among.start)..chunk.instances.end.min(among.end);
             let shown = chunk.shown(screen, placed);
@@ -1124,6 +1131,7 @@ impl Renderer {
                 continue;
             };
             let texels = match chunk.shows {
+                Shows::None => Some(Texels::Any),
                 Shows::Atlas => Some(Texels::Atlas),
                 Shows::Picture(key) => {
                     let known = self.pictures.get(&key);
@@ -1144,15 +1152,17 @@ impl Renderer {
             let (Some(texels), Some(into)) = (texels, into) else {
                 continue;
             };
+            // A picture of the same shape comes right over it.
+            let covered = self.chunks.get(nth + 1).is_some_and(|next| {
+                let kept = next.picture().and_then(|key| self.pictures.get(&key));
+                kept.is_some_and(|kept| kept.opaque)
+                    && chunk.around.is_some()
+                    && next.around == chunk.around
+                    && (next.group, next.fade, next.over) == (chunk.group, chunk.fade, chunk.over)
+                    && next.instances.start < among.end
+            });
             let cut = || splits_pixels(&self.groups, placed, chunk.group, chunk.bounds);
-            let parts = match (chunk.needs, &chunk.around) {
-                (Needs::All, _) => &[Part::Mixed][..],
-                (Needs::Box, _) => &[Part::Edge],
-                (Needs::Edges, _) => &[Part::Core, Part::Edge],
-                (Needs::None, _) if !cut() => &[Part::Whole],
-                (Needs::None, Some(_)) => &[Part::Core, Part::Edge],
-                (Needs::None, None) => &[Part::All],
-            };
+            let parts = parts_of(chunk.needs, chunk.around.is_some(), covered, cut);
             let cross = match &chunk.around {
                 Some(around) if parts != [Part::Whole] => {
                     Cross::of(around, (&self.groups, placed, chunk.group), shown)
@@ -1204,121 +1214,6 @@ impl Renderer {
         self.texture = Some((index, side));
         self.create_texture(frame, index, [side; 2], Format::R8Unorm, WRITTEN, None);
         index
-    }
-
-    /// Lets go of the pictures that are not in `keep`, but for as many of the last ones that were as
-    /// have `spare` pixels.
-    pub(crate) fn forget(&mut self, frame: &mut Frame, keep: &QuickSet<RasterKey>, spare: i64) {
-        self.forgets += 1;
-        if self.held() <= spare {
-            for key in keep {
-                if let Some(kept) = self.pictures.get_mut(key) {
-                    kept.needed = self.forgets;
-                }
-            }
-            return;
-        }
-        let mut others = vec![];
-        for (key, kept) in &mut self.pictures {
-            match keep.contains(key) {
-                true => kept.needed = self.forgets,
-                false => others.push((Reverse(kept.needed), kept.texture, *key)),
-            }
-        }
-        others.sort_unstable_by_key(|(needed, texture, _)| (*needed, *texture));
-        let mut room = spare;
-        for (.., key) in others {
-            room -= key.pixels();
-            if room < 0
-                && let Some(kept) = self.pictures.remove(&key)
-                && kept.new.is_none_or(|(_, rows)| rows > 0)
-            {
-                destroy(frame, kept.texture);
-            }
-        }
-    }
-
-    /// Whether it has every picture of the page, and [`Self::forget`] lets go of none.
-    pub(crate) fn has_all(&self, spare: i64) -> bool {
-        let mut pictures = self.chunks.iter().filter_map(Chunk::picture);
-        self.held() <= spare && pictures.all(|key| self.has(&key))
-    }
-
-    /// How many pixels its pictures have.
-    fn held(&self) -> i64 {
-        self.pictures.keys().map(RasterKey::pixels).sum()
-    }
-
-    pub(crate) fn has(&self, key: &RasterKey) -> bool {
-        self.pictures.contains_key(key)
-    }
-
-    /// A frame that writes a part of the pictures given since the last frame, or none when all are
-    /// written. A host submits these before a frame that draws, so that none is as large as all the
-    /// pictures of a page.
-    pub fn feed(&mut self) -> Option<Frame> {
-        if self.pictures.values().all(|kept| kept.new.is_none()) {
-            return None;
-        }
-        let mut frame = self.memory();
-        self.write(&mut frame, PART);
-        Some(frame)
-    }
-
-    /// Writes the pictures given since the last frame.
-    pub(crate) fn upload(&mut self, frame: &mut Frame) {
-        self.write(frame, usize::MAX);
-    }
-
-    /// Writes at most so many bytes of them, or one row.
-    fn write(&mut self, frame: &mut Frame, most: usize) {
-        let new = self.pictures.iter().filter(|(_, kept)| kept.new.is_some());
-        let mut new: Vec<_> = new.map(|(key, kept)| (kept.texture, *key)).collect();
-        new.sort_unstable_by_key(|(index, _)| *index);
-        let bytes: usize = new.iter().map(|(_, key)| key.pixels() as usize * 4).sum();
-        // What the rest of the frame writes fits too, so that the pictures are not copied again.
-        frame.bytes.reserve_exact(bytes.min(most) + REST);
-        let end = most.saturating_add(frame.bytes.len());
-        for (index, key) in new {
-            let kept = self.pictures.get_mut(&key).expect("a new picture");
-            let Some((pixels, from)) = kept.new.take() else {
-                continue;
-            };
-            let [width, height] = key.size;
-            let row = width as usize * 4;
-            let room = (end - frame.bytes.len()) / row;
-            let rows = room.max(usize::from(frame.bytes.is_empty()));
-            let to = height.min(from.saturating_add(rows.try_into().unwrap_or(height)));
-            let bytes = append(frame, &pixels[from as usize * row..to as usize * row]);
-            if to < height {
-                kept.new = Some((pixels, to));
-            }
-            if from < to {
-                let region = Rect {
-                    x: 0,
-                    y: from,
-                    width,
-                    height: to - from,
-                };
-                let texture = Handle::new(index, 1);
-                let write = Command::WriteTexture(texture, region, bytes, width * 4, 0);
-                if from == 0 {
-                    self.create_texture(
-                        frame,
-                        index,
-                        key.size,
-                        Format::Rgba8Unorm,
-                        WRITTEN,
-                        Some(write),
-                    );
-                } else {
-                    frame.commands.push(write);
-                }
-            }
-            if to < height {
-                return;
-            }
-        }
     }
 
     /// Makes a texture, its view and the bind group that shows it.

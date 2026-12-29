@@ -16,10 +16,11 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, capture_folders, capture_links, drawn_selector, given as given_to_surfaces,
-    has_drawer, hears_surfaces, linux_library, repairs as surface_repairs,
-    swift_hooks as surface_swift_hooks, web_module as web_surface_module, Given as GivenToSurfaces,
-    WebModule as WebSurfaceModule, CAPTURE_HEADER,
+    apple_shaders, canvas_refusals, capture_folders, capture_links, drawn_selector, draws_with_gpu,
+    given as given_to_surfaces, has_drawer, has_shader, hears_surfaces, linux_library,
+    repairs as surface_repairs, swift_hooks as surface_swift_hooks,
+    web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
+    CAPTURE_HEADER,
 };
 mod uniform;
 pub use uniform::uniform_archive;

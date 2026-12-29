@@ -17,25 +17,42 @@ struct Shared {
     session: CapSecSession,
     sender: Arc<OnceLock<Sender<()>>>,
     replies: Replies,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 #[derive(Default)]
 struct State {
+    closed: bool,
     waiting: VecDeque<(Token, Request)>,
     /// Dropping an entry cancels its request.
     wanted: BTreeMap<Token, Arc<HttpCalls<()>>>,
     threads: usize,
 }
 
+/// Ends the requests as the session closes. The library's own thread can still be in a turn, and
+/// sends nothing more after this.
+pub struct Closes(Arc<Mutex<State>>);
+
+impl Drop for Closes {
+    fn drop(&mut self) {
+        let mut state = self.0.lock().unwrap();
+        state.closed = true;
+        state.waiting.clear();
+        let wanted = std::mem::take(&mut state.wanted);
+        drop(state);
+        drop(wanted);
+    }
+}
+
 impl Network {
     pub fn new(
         grants: &str,
         sender: Arc<OnceLock<Sender<()>>>,
-    ) -> Result<impl FnOnce(Replies) -> Self, String> {
+    ) -> Result<(impl FnOnce(Replies) -> Self, Closes), String> {
+        // Other grants, such as the ones of modules, are not for requests.
         let fetch: Vec<_> = grants
             .lines()
-            .filter(|line| line.starts_with("net."))
+            .filter(|line| line.split_whitespace().next() == Some("net.fetch"))
             .collect();
         let policy = exact_grants::policy::AppGrantPolicy {
             app: exact_grants::GrantSet::parse(&fetch.join("\n"))?,
@@ -43,14 +60,17 @@ impl Network {
         };
         let policy = policy.resolve(&Default::default());
         let session = CapSecSession::new(Arc::new(policy.map_err(|why| why.join("; "))?));
-        Ok(move |replies| {
+        let state = Arc::<Mutex<State>>::default();
+        let closes = Closes(state.clone());
+        let network = move |replies| {
             Self(Arc::new(Shared {
                 session,
                 sender,
                 replies,
-                state: Mutex::default(),
+                state,
             }))
-        })
+        };
+        Ok((network, closes))
     }
 }
 
@@ -59,6 +79,9 @@ impl Services for Network {
         let call = HttpCalls::default();
         call.issue(0, ());
         let mut state = self.0.state.lock().unwrap();
+        if state.closed {
+            return;
+        }
         state.wanted.insert(token, Arc::new(call));
         state.waiting.push_back((token, request));
         if state.threads == AT_ONCE {
@@ -104,7 +127,11 @@ impl Shared {
         }
     }
 
-    fn fetch(&self, call: &std::sync::Weak<HttpCalls<()>>, request: Request) -> Reply {
+    fn fetch(
+        &self,
+        call: &std::sync::Weak<HttpCalls<()>>,
+        request: Request,
+    ) -> Result<Reply, String> {
         let sender = self
             .sender
             .get()
@@ -118,11 +145,15 @@ impl Shared {
                 exact_grants::policy::APP_PRINCIPAL,
                 &request.url,
                 &request.method,
-                Vec::new(),
+                request.headers,
                 body,
                 usize::MAX,
             )
-            .map(|reply| (reply.status, Table::new(&reply.body)))
+            .map(|reply| Reply {
+                status: reply.status,
+                headers: reply.headers,
+                body: Table::new(&reply.body),
+            })
             .map_err(|why| match why {
                 CarrierError::Denied(denial) => format!(
                     "{} is outside grants in app.json: {}",

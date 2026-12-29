@@ -1,6 +1,6 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
 use crate::{
-    encoded::Encoded,
+    encoded::{Encoded, Raster},
     fonts::{Drawn, Fonts, drawn},
     layers::Host,
 };
@@ -31,7 +31,7 @@ fn wanted_soon() {
     let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
 }
 
-/// After how many bytes of pictures a refresh leaves the others for the next. Each is copied to the
+/// After how many bytes of copied pictures a refresh leaves the others for the next. They are in the
 /// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
 /// can have two refreshes.
 const GIVEN: usize = 1 << 20;
@@ -95,7 +95,7 @@ pub struct View {
     vectors: Vectors,
     pictures: Pictures,
     fonts: Option<Fonts>,
-    workers: Workers<Encoded>,
+    workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
     scrollers: HashMap<u32, Scroller>,
     /// What the view has said that it does not draw.
@@ -113,11 +113,14 @@ impl Surface {
             found.map(|it| it.key).ok_or("the build has no shader")
         };
         let (page, display) = (has("fs_main")?, has("fs_display")?);
-        let mut device = MetalDevice::new(Capabilities::default())?;
+        let has = MetalDevice::supported_capabilities()?;
+        // Some simulators do not have it.
+        let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
+        let mut device = MetalDevice::new(asked)?;
         device.register_shaders(shaders)?;
         Ok(Self {
             read: None,
-            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST)),
+            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST).on(asked)),
             host: Host::new(device, root),
             display,
             corner: None,
@@ -328,6 +331,7 @@ impl View {
         for surface in self.surfaces.values_mut() {
             surface.host.hide(&mut surface.tiles);
         }
+        exact_uniform::forget_letters();
     }
 
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
@@ -354,6 +358,7 @@ impl View {
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                ..Part::default()
             };
             match exact_painted::read_part(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),
@@ -370,15 +375,13 @@ impl View {
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
             let read = surface.read.as_ref();
-            let (page, refused) =
-                read.map_or((None, vec![]), |read| self.page(read, shift, scheme, scale));
-            let shown = page.map(|page| {
+            if let Some((page, refused)) = read.map(|read| self.page(read, shift, scheme, scale)) {
                 surface.apart = page.apart.iter().map(|part| part.node).collect();
-                surface.tiles.show(&page)
-            });
-            refused.into_iter().for_each(|why| self.say(why));
-            if let Some(Err(why)) = shown {
-                self.say(why);
+                let shown = surface.tiles.show(&page);
+                refused.into_iter().for_each(|why| self.say(why));
+                if let Err(why) = shown {
+                    self.say(why);
+                }
             }
             surface.lowered = Some((scheme, scale));
         }
@@ -386,10 +389,19 @@ impl View {
         let surfaces = &mut self.surfaces;
         self.workers.give(GIVEN, |key, pixels| {
             let asked = surfaces.values_mut();
-            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
-            let Some(first) = asked.next() else { return };
-            asked.for_each(|tiles| tiles.give(key, pixels.clone()));
-            first.give(key, pixels);
+            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(it));
+            match pixels {
+                Raster::Copied(pixels) => {
+                    let Some(first) = asked.next() else { return };
+                    asked.for_each(|it| it.tiles.give(key, pixels.clone()));
+                    first.tiles.give(key, pixels);
+                }
+                Raster::Lent(lease) => asked.for_each(|it| {
+                    if let Some(texture) = it.tiles.lend(key, lease.is_opaque()) {
+                        it.host.lend(texture, lease.clone());
+                    }
+                }),
+            }
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);
         let scrolled = |node: u32| match scrollers.get(&node) {
@@ -430,13 +442,7 @@ impl View {
     }
 
     /// The page without what this renderer does not draw, and why.
-    fn page(
-        &self,
-        read: &Read,
-        by: [f32; 2],
-        scheme: Scheme,
-        scale: f32,
-    ) -> (Option<Page>, Vec<String>) {
+    fn page(&self, read: &Read, by: [f32; 2], scheme: Scheme, scale: f32) -> (Page, Vec<String>) {
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         let mut clippers = read.clippers.clone();
         for clipper in &mut clippers {

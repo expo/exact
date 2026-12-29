@@ -299,10 +299,7 @@ pub(crate) fn bundle_module(
     let app_hash = crate::route_window::app_id_hash(plan, app_id);
     let shadow_sheet = shadow_css(root_css);
     let light_sheet = light_scope_css(&app_hash, root_css);
-    let markup_len = page
-        .html
-        .len()
-        .saturating_sub(page.shape_data.len() + page.activation.len());
+    let markup_len = page.html.len().saturating_sub(page.shape_data.len());
     let markup = &page.html[..markup_len];
     let initial_html_json = serde_json::to_string(markup).unwrap_or_else(|_| "\"\"".into());
     let shadow_css_json = serde_json::to_string(&shadow_sheet).unwrap_or_else(|_| "\"\"".into());

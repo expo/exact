@@ -1,4 +1,5 @@
 use super::*;
+use exact_library_build::FILE;
 
 const APP: &str = r#"use exact_app::{Answering, App, Table, Value};
 use std::rc::Rc;
@@ -24,18 +25,6 @@ fn app(text: &str) -> tempfile::TempDir {
     app
 }
 
-#[test]
-fn the_export_line_names_the_sources_of_app_rs() {
-    assert_eq!(sources(app(APP).path()).unwrap(), ["notes", "addNote"]);
-    let wrapped = APP.replace("notes, addNote", "\n    notes,\n    addNote,\n");
-    assert_eq!(sources(app(&wrapped).path()).unwrap(), ["notes", "addNote"]);
-    let commented = APP.replace("\nexact_app::export!", "\n// exact_app::export!");
-    let refusal = sources(app(&commented).path()).unwrap_err();
-    assert!(refusal.contains("exact_app::export!(Notes: notes, addNote);"));
-    let empty = tempfile::tempdir().unwrap();
-    assert!(sources(empty.path()).unwrap().is_empty());
-}
-
 /// Links the objects of a release into a C program, which calls the library as Exact does.
 #[cfg(target_os = "macos")]
 #[test]
@@ -43,8 +32,11 @@ fn a_release_links_app_rs_with_its_grants_and_hides_its_other_names() {
     let app = app(APP);
     let work = tempfile::tempdir().unwrap();
     let manifest = serde_json::json!({"grants": ["net.fetch https://notes.example", "x \"y\""]});
+    assert!(sends(
+        &serde_json::json!({"grants": ["net.fetch\thttps://x"]})
+    ));
     assert!(sends(&manifest) && !sends(&serde_json::json!({"grants": ["x"]})));
-    let target = "aarch64-apple-darwin";
+    let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
     let build = Build {
         app: app.path(),
         manifest: &manifest,
@@ -52,7 +44,7 @@ fn a_release_links_app_rs_with_its_grants_and_hides_its_other_names() {
         target,
         minimum: "14.0",
     };
-    let [entry, object] = build.objects().unwrap();
+    let [entry, object] = build.objects(true).unwrap();
     let host = work.path().join("host.c");
     let text = r#"#include <stdio.h>
 #include <stdint.h>
@@ -92,10 +84,10 @@ fn an_error_in_app_rs_is_the_compilers_own() {
         app: app.path(),
         manifest: &serde_json::Value::Null,
         work: work.path().to_owned(),
-        target: "aarch64-apple-darwin",
+        target: &format!("{}-apple-darwin", std::env::consts::ARCH),
         minimum: "14.0",
     };
-    let error = build.cargo(false).unwrap_err();
+    let error = build.cargo(false).err().unwrap();
     assert!(
         error.starts_with("compile app.rs:\nerror[E0425]"),
         "{error}"
@@ -219,7 +211,7 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
         minimum: "16.0",
     };
     for release in [false, true] {
-        let [entry, object] = device_build.objects_for(release).unwrap();
+        let [entry, object] = device_build.objects(release).unwrap();
         assert!(entry.is_file());
         let names = crate::run(
             "xcrun",
@@ -230,4 +222,28 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
         names.sort_unstable();
         assert_eq!(names, ["_exact_library_app", "_rust_eh_personality"]);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_development_library_is_signed_and_names_what_it_was_compiled_from() {
+    let app = app(&APP.replace(
+        "use std::rc::Rc;",
+        "use std::rc::Rc;\n#[path = \"shared part.rs\"]\nmod shared;",
+    ));
+    let app = app.path().canonicalize().unwrap();
+    fs::write(app.join("shared part.rs"), "").unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let build = Build {
+        app: &app,
+        manifest: &serde_json::Value::Null,
+        work: work.path().to_owned(),
+        target: &format!("{}-apple-darwin", std::env::consts::ARCH),
+        minimum: "14.0",
+    };
+    let bundle = work.path().join("A.app");
+    let files = build.bundle(&bundle).unwrap();
+    assert!(files.contains(&app.join("shared part.rs")), "{files:?}");
+    let library = bundle.join(BUNDLED).display().to_string();
+    crate::run("codesign", &strings(&["--verify", "--strict", &library])).unwrap();
 }

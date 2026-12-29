@@ -1,11 +1,12 @@
 //! What a window shows, as tiles.
 use crate::{
-    Memory, Sheet,
+    Memory,
     gpu::{Gpu, Targets},
-    reader::Kept,
 };
 use exact_gpu_device::{Handle, Size, TextureView};
-use exact_uniform::{Encoded, Layer, QuickMap, QuickSet, RasterKey, Tiles, Workers, uncover};
+use exact_uniform::{
+    Encoded, Kept, Layer, QuickMap, QuickSet, RasterKey, Sheet, Tiles, Workers, uncover,
+};
 use std::{collections::VecDeque, mem, path::PathBuf};
 
 /// How many textures a surface keeps to draw other tiles into, as many as a fast scroll needs.
@@ -68,8 +69,15 @@ impl Surface {
             self.flying.push_back((number, gpu.give(frame, into)));
         }
         for view in &plan.free {
-            match gpu.drawn.get(&view.index).map(Memory::size) {
-                Some(size) => self.idle.push_front((view.index, size, now)),
+            match gpu.drawn.get(&view.index) {
+                // The window reads the copy, and never the texture.
+                Some(Memory::Copied(size, _)) => {
+                    self.idle
+                        .push_front((view.index, *size, now.saturating_sub(READ)));
+                    gpu.drawn.remove(&view.index);
+                    gone.push(view.index);
+                }
+                Some(memory) => self.idle.push_front((view.index, memory.size(), now)),
                 None => free.push(view.index),
             }
         }

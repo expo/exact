@@ -182,6 +182,10 @@ impl IbexActorRuntime {
             }
         }
         self.instance = ActorInstance(Arc::new(self.instance.identity()));
+        self.discard_vm();
+    }
+
+    fn discard_vm(&mut self) {
         self.timers.borrow_mut().clear();
         self.sockets.borrow_mut().end();
         if let Some(engine) = &mut self.engine {
@@ -209,7 +213,9 @@ impl IbexActorRuntime {
             Self::resume(engine);
             return Ok(());
         }
-        crate::check_profile(&module.module().bytes, None)?;
+        let bytes = &module.module().bytes;
+        let actor = bytes.starts_with(CompiledModule::ACTOR_PROFILE);
+        crate::check_profile(bytes, actor.then_some(config))?;
         if *config != engine.config {
             let clock = engine.clock.clone();
             *engine = IbexEngine::new(config.clone())?;
@@ -395,6 +401,10 @@ impl IbexActorRuntime {
         if let Err(fault) = &result {
             if fault.retires_vm() {
                 self.fail(fault);
+            } else if self.realm.is_none() {
+                // Discard the initializer's timers and sockets. Calls already
+                // queued for this instance can still start a fresh realm.
+                self.discard_vm();
             }
         }
         result

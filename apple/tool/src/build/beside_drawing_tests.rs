@@ -17,7 +17,7 @@ fn compiled(
         "{uses}\ncomponent App:\n  state done = false\n{state}  action go:\n    {go}\n  view:\n    column:\n      {leaf}\n"
     );
     if canvas {
-        source.push_str("      canvas surface=rectangle(2) width=9 height=9\n");
+        source.push_str("      canvas surface=rectangle() width=9 height=9\n");
     }
     let entry = app.join("app.contract");
     fs::write(&entry, source).unwrap();

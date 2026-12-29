@@ -8,10 +8,7 @@ use exact_library_carrier::{abi, Answer, Carrier, Failure, Library};
 use exact_library_carrier::{Replies, Request, Services, Token};
 use std::{
     collections::BTreeMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Weak,
-    },
+    sync::{Arc, Mutex, Weak},
 };
 
 #[cfg(exact_app_http)]
@@ -27,7 +24,7 @@ pub struct AppLibraries {
 
 #[cfg(test)]
 impl AppLibraries {
-    pub(super) fn linked(entries: &'static [abi::Entry], grants: &'static str) -> Self {
+    pub(super) fn linked(entries: &'static [abi::Entry], grants: &str) -> Self {
         Self {
             entries: entries.as_ptr(),
             count: entries.len(),
@@ -44,15 +41,18 @@ pub(super) struct Libraries {
     /// The calls that a library has, by ticket: which library, its number there, and the capability.
     asked: BTreeMap<u64, (usize, u64, Ticket)>,
     answered: Arc<Answered>,
-    answers: mpsc::Receiver<(u64, Reply)>,
+    /// The session's own, because the thread of the other calls can end earlier.
+    _wake: Arc<Wake>,
     #[cfg(exact_app_http)]
     sender: Arc<std::sync::OnceLock<crate::url_session::Sender<()>>>,
+    #[cfg(exact_app_http)]
+    networks: Vec<network::Closes>,
 }
 
 struct Answered {
-    answers: mpsc::Sender<(u64, Reply)>,
-    /// Whether the session has a wake that it has not acted on.
-    posted: AtomicBool,
+    /// The session has a wake for the first answer, and takes all of them at once.
+    answers: Mutex<Vec<(u64, Reply)>>,
+    /// A library's thread can outlive the session.
     wake: Weak<Wake>,
 }
 
@@ -70,31 +70,30 @@ impl Answered {
             Failure::Unavailable(message) => failure(None, message),
             Failure::Unknown(message) => failure(Some("E_UNKNOWN"), message),
         });
-        if self.answers.send((ticket, Reply::Called(answer))).is_err() {
-            return;
-        }
-        if !self.posted.swap(true, Ordering::AcqRel) {
-            if let Some(wake) = self.wake.upgrade() {
-                wake.post(false);
-            }
+        let mut answers = self.answers.lock().unwrap();
+        answers.push((ticket, Reply::Called(answer)));
+        let first = answers.len() == 1;
+        drop(answers);
+        if let Some(wake) = self.wake.upgrade().filter(|_| first) {
+            wake.post(false);
         }
     }
 }
 
 impl Libraries {
     pub fn new(wake: &Arc<Wake>) -> Self {
-        let (send, answers) = mpsc::channel();
         Self {
             open: Vec::new(),
             asked: BTreeMap::new(),
             answered: Arc::new(Answered {
-                answers: send,
-                posted: AtomicBool::new(false),
+                answers: Mutex::default(),
                 wake: Arc::downgrade(wake),
             }),
-            answers,
+            _wake: wake.clone(),
             #[cfg(exact_app_http)]
             sender: Arc::default(),
+            #[cfg(exact_app_http)]
+            networks: Vec::new(),
         }
     }
 
@@ -112,7 +111,9 @@ impl Libraries {
                 return Err(format!("two libraries offer the source `{name}`"));
             }
             #[cfg(exact_app_http)]
-            let services = network::Network::new(grants, self.sender.clone())?;
+            let (services, closes) = network::Network::new(grants, self.sender.clone())?;
+            #[cfg(exact_app_http)]
+            self.networks.push(closes);
             #[cfg(not(exact_app_http))]
             let services = {
                 let _ = grants;
@@ -157,11 +158,10 @@ impl Libraries {
 
     /// The answers that came since the last time, without those that the session dropped.
     pub fn answers(&mut self) -> Answers {
-        // An answer that arrives after this posts another wake.
-        self.answered.posted.store(false, Ordering::Release);
+        let answers = std::mem::take(&mut *self.answered.answers.lock().unwrap());
         let asked = &mut self.asked;
         let of = |(ticket, reply)| asked.remove(&ticket).map(|(_, _, cap)| (cap, reply));
-        self.answers.try_iter().filter_map(of).collect()
+        answers.into_iter().filter_map(of).collect()
     }
 
     /// Drops the calls that `live` refuses, which also stops their requests.

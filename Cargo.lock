@@ -1801,6 +1801,7 @@ name = "exact-apple-inputs"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-app",
  "exact-apple-session",
  "exact-core-engine",
  "exact-engine-api",
@@ -1926,6 +1927,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-svg-file",
  "exact-toolchain",
  "exact-toolchain-api",
  "exact-vector",
@@ -1975,6 +1977,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-kernel-style",
+ "exact-library-build",
  "exact-loader",
  "exact-module-schema",
  "exact-native-cache",
@@ -2002,6 +2005,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-shader-build",
  "exact-static-web",
  "exact-stdlib",
  "exact-store-file-host",
@@ -2878,6 +2882,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-gpu-d3d11"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "windows",
+]
+
+[[package]]
 name = "exact-gpu-device"
 version = "0.1.0"
 
@@ -3240,6 +3253,14 @@ name = "exact-library-abi"
 version = "0.1.0"
 
 [[package]]
+name = "exact-library-build"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "exact-library-carrier"
 version = "0.1.0"
 dependencies = [
@@ -3260,6 +3281,40 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "exact-app",
+]
+
+[[package]]
+name = "exact-library-kotlin-fixture"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
+ "libc",
+]
+
+[[package]]
+name = "exact-library-swift-fixture"
+version = "0.1.0"
+dependencies = [
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
 ]
 
 [[package]]
@@ -4364,6 +4419,7 @@ dependencies = [
  "exact-grants",
  "exact-js-ts-build",
  "exact-kernel-style",
+ "exact-library-build",
  "exact-location",
  "exact-markdown",
  "exact-module-schema",
@@ -4590,6 +4646,7 @@ dependencies = [
  "exact-core-plan",
  "exact-plan",
  "exact-schema",
+ "exact-shader-build",
  "serde_json",
  "toml",
 ]
@@ -4793,10 +4850,7 @@ dependencies = [
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-vulkan",
- "exact-painted",
- "exact-scene",
  "exact-uniform",
- "exact-vector",
 ]
 
 [[package]]
@@ -4808,6 +4862,25 @@ dependencies = [
  "exact-text-tables",
  "harfrust",
  "skrifa 0.44.0",
+]
+
+[[package]]
+name = "exact-uniform-windows"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-bake",
+ "exact-gpu-d3d11",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-layout",
+ "exact-uniform",
+ "exact-uniform-text",
+ "exact-vector",
+ "harfrust",
+ "skrifa 0.44.0",
+ "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]
@@ -4898,6 +4971,8 @@ dependencies = [
  "base64",
  "contract",
  "exact-core",
+ "exact-core-engine",
+ "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
  "exact-fs",
@@ -4910,6 +4985,7 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-schema",
+ "exact-uniform-windows",
  "exact-vector",
  "exact-windows-editor",
  "exact-windows-password",

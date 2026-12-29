@@ -154,7 +154,11 @@ impl Runtime {
         Value::from_bytes(&bytes).ok() == Some(Value::Bool(true))
     }
 
-    #[cfg(any(exact_mac_store, exact_live_queries, not(feature = "app-modules")))]
+    #[cfg(any(
+        exact_mac_store,
+        exact_live_queries,
+        not(all(feature = "app-modules", feature = "ibex-carrier"))
+    ))]
     fn call(
         &mut self,
         #[cfg(exact_live_queries)] ticket: u64,
@@ -595,10 +599,10 @@ impl Worker {
                         .map_err(|_| "actor worker closed")?;
                 }
             }
-            // No query is out here, so a source that wakes faster than it answers still
-            // gets its answers shown.
+            // With no query out, a source that wakes faster than it answers still gets its answers
+            // shown.
             #[cfg(exact_live_queries)]
-            if _worker.woken.swap(false, Ordering::AcqRel) {
+            if _worker.waiting == 0 && _worker.woken.swap(false, Ordering::AcqRel) {
                 let settle = session.settler();
                 let loaded = session.engine()?;
                 if loaded.engine.refresh_app_sources() {

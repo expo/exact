@@ -90,6 +90,16 @@ pub fn drag_reads(
     Ok(reads)
 }
 
+/// Quick Look uses the installed read table even when the share sheet takes no files.
+pub fn stage_ios_file_reads(
+    bundle: &std::path::Path,
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> Result<(), String> {
+    let preview = exact_core_plan::show_file_required(plan);
+    stage_file_reads(bundle, plan, map, preview.then_some("ios"))
+}
+
 /// Shared development hosts use the same executable for apps with different grants.
 /// `shares_on` names the host if its share sheet delivers app files. Without one, the bundle has
 /// no table for it, and a changed grant does not refuse an update.
@@ -225,4 +235,19 @@ component App:
             assert_eq!(table.exists(), staged, "{guard} on {shares_on:?}");
         }
     }
+}
+
+#[test]
+fn quick_look_stages_only_manifest_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.plan","name":"Plan"},"grants":["fs.read app:/data","fs.write app:/cache"]}"#).unwrap();
+    let source = include_str!("../../../contract/corpus/show-file.contract");
+    let (plan, map) =
+        contract::compile_path_source_mapped(&root.join("app.contract"), source).unwrap();
+    stage_ios_file_reads(root, &plan, &map).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("ExactShareReads.json")).unwrap(),
+        r#"["app:/data"]"#
+    );
 }

@@ -57,13 +57,32 @@ impl App for Probe {
                     let _ = exact_app::thread(spin_wait).await;
                     Ok(Value::Text("done".into()))
                 }
+                ("put", [Value::Text(url), Value::Text(name), Value::Text(value)]) => {
+                    let reply = http::request("PUT", url.as_str())
+                        .header(name.as_str(), value.as_str())
+                        .header("X-Extra", "ok")
+                        .body("payload")
+                        .send()
+                        .await?;
+                    let etag = reply.header("etag").unwrap_or("").to_owned();
+                    let body = String::from_utf8_lossy(&reply.body).into_owned();
+                    Ok(Value::Text(format!("{}|{}|{}", reply.status, etag, body)))
+                }
+                #[cfg(exact_app_http)]
+                ("blocks", [Value::Text(url)]) => {
+                    let _ended = network::Ended;
+                    network::BLOCKED.see(0);
+                    network::MAY_GO_ON.until(0, 1);
+                    let sent = http::post(url.as_str(), "late").send().await;
+                    sent.map(|_| Value::Number(0.))
+                }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
         })
     }
 }
 
-exact_app::export!(Probe: count, held, release, add, boom, spin);
+exact_app::export!(Probe: count, held, release, add, put, blocks, boom, spin);
 
 static SPIN_GATE: (Mutex<[bool; 2]>, Condvar) = (Mutex::new([false; 2]), Condvar::new());
 
@@ -304,27 +323,45 @@ mod network {
 
     #[test]
     fn a_source_sends_a_write_and_waits_for_the_reply() {
-        let mut window = Window::granted(ADD, "net.fetch http://127.0.0.1:9");
+        let grants = "net.listen.loopback\nnet.fetch\thttp://127.0.0.1:9";
+        let mut window = Window::granted(ADD, grants);
         // SAFETY: the callbacks live as long as the process.
         assert!(unsafe { exact_http_sender_install(window.worker, answer, control) });
         window.until("added", &exact_plan::Value::str("added"));
     }
 
-    /// How many requests started, and how many were cancelled.
-    static SEEN: (Mutex<[usize; 2]>, Condvar) = (Mutex::new([0; 2]), Condvar::new());
+    pub struct Seen(Mutex<[usize; 2]>, Condvar);
 
-    fn see(event: usize) {
-        SEEN.0.lock().unwrap()[event] += 1;
-        SEEN.1.notify_all();
+    impl Seen {
+        const NONE: Self = Self(Mutex::new([0; 2]), Condvar::new());
+
+        pub fn see(&self, event: usize) {
+            self.0.lock().unwrap()[event] += 1;
+            self.1.notify_all();
+        }
+
+        pub fn until(&self, event: usize, count: usize) {
+            let seen = self.0.lock().unwrap();
+            let limit = Duration::from_secs(10);
+            let less = |seen: &mut [usize; 2]| seen[event] < count;
+            let waited = self.1.wait_timeout_while(seen, limit, less);
+            assert_eq!(waited.unwrap().0[event], count);
+        }
     }
 
-    fn until_seen(event: usize, count: usize) {
-        let seen = SEEN.0.lock().unwrap();
-        let limit = Duration::from_secs(10);
-        let waited = SEEN
-            .1
-            .wait_timeout_while(seen, limit, |seen| seen[event] < count);
-        assert_eq!(waited.unwrap().0[event], count);
+    /// How many requests started, and how many were cancelled.
+    static SEEN: Seen = Seen::NONE;
+    pub static BLOCKED: Seen = Seen::NONE;
+    pub static MAY_GO_ON: Seen = Seen::NONE;
+    static ENDED: Seen = Seen::NONE;
+
+    /// Tells that a library dropped its call.
+    pub struct Ended;
+
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            ENDED.see(0);
+        }
     }
 
     unsafe extern "C" fn never(
@@ -344,7 +381,7 @@ mod network {
             let (out, event) = *Box::from_raw(task.cast::<(*const c_void, Event)>());
             event(out, 3, 0, std::ptr::null(), 0);
         }
-        see(usize::from(!resume));
+        SEEN.see(usize::from(!resume));
     }
 
     #[test]
@@ -356,13 +393,34 @@ mod network {
             assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
             window.pump();
         }
-        until_seen(0, 2);
+        SEEN.until(0, 2);
         let [mut hides, closes] = windows;
         crate::tests::pressed(&mut hides.session, "hide");
         hides.pump();
-        until_seen(1, 1);
+        SEEN.until(1, 1);
         drop(closes);
-        until_seen(1, 2);
+        SEEN.until(1, 2);
+        a_closed_window_waits_for_no_library();
+    }
+
+    /// The library's thread is in a turn as the window closes, and asks for one more request.
+    fn a_closed_window_waits_for_no_library() {
+        let app = ADD.replace("shown = false", "asks = true").replace(
+            "  action",
+            "  state asks = false\n  resource late = blocks(\"http://127.0.0.1:9/late\") when asks as shape number\n  action",
+        );
+        let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
+        window.pump();
+        SEEN.until(0, 3);
+        crate::tests::pressed(&mut window.session, "hide");
+        window.pump();
+        BLOCKED.until(0, 1);
+        drop(window);
+        SEEN.until(1, 3);
+        MAY_GO_ON.see(0);
+        ENDED.until(0, 1);
     }
 
     #[test]
@@ -448,5 +506,206 @@ mod network {
         crate::tests::pressed(&mut window.session, "next");
         window.until("next", &NUMBER(1.));
         assert_eq!(PANIC_SEEN.0.lock().unwrap()[0], 1);
+    }
+
+    unsafe extern "C" fn loopback_http(
+        head: *const u8,
+        head_len: usize,
+        body: *const u8,
+        body_len: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpStream;
+        let head = std::str::from_utf8(std::slice::from_raw_parts(head, head_len))
+            .unwrap()
+            .to_owned();
+        let body = if body.is_null() || body_len == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(body, body_len).to_vec()
+        };
+        let out = out as usize;
+        std::thread::spawn(move || {
+            let lines: Vec<&str> = head.split('\n').collect();
+            let rest = lines[0].strip_prefix("http://").unwrap();
+            let (addr, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let path = if path.is_empty() { "/" } else { path };
+            let mut stream = TcpStream::connect(addr).unwrap();
+            let mut req = format!("{} {path} HTTP/1.1\r\n", lines[1]);
+            for pair in lines[3..].chunks_exact(2) {
+                req.push_str(&format!("{}: {}\r\n", pair[0], pair[1]));
+            }
+            req.push_str(&format!(
+                "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            ));
+            stream.write_all(req.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+
+            let mut reader = BufReader::new(stream);
+            let mut status_line = String::new();
+            reader.read_line(&mut status_line).unwrap();
+            let status: u16 = status_line
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut reply_headers = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if !reply_headers.is_empty() {
+                        reply_headers.push('\n');
+                    }
+                    reply_headers.push_str(name.trim());
+                    reply_headers.push('\n');
+                    reply_headers.push_str(value.trim());
+                }
+            }
+            let mut reply_body = Vec::new();
+            reader.read_to_end(&mut reply_body).unwrap();
+            let out = out as *const c_void;
+            if event(out, 0, status, reply_headers.as_ptr(), reply_headers.len())
+                && (reply_body.is_empty()
+                    || event(out, 1, 0, reply_body.as_ptr(), reply_body.len()))
+            {
+                event(out, 2, 0, std::ptr::null(), 0);
+            }
+        });
+        std::ptr::null_mut()
+    }
+
+    #[test]
+    fn a_source_sends_headers_over_loopback_and_reads_reply_headers() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::{Ipv4Addr, TcpListener};
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            assert!(
+                request_line.starts_with("PUT /item HTTP/1.1"),
+                "{request_line}"
+            );
+            let mut auth = None;
+            let mut extra = None;
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    break;
+                }
+                let (name, value) = line.split_once(':').unwrap();
+                let value = value.trim().to_owned();
+                if name.eq_ignore_ascii_case("authorization") {
+                    auth = Some(value);
+                } else if name.eq_ignore_ascii_case("x-extra") {
+                    extra = Some(value);
+                } else if name.eq_ignore_ascii_case("content-length") {
+                    length = value.parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(auth.as_deref(), Some("Bearer secret"));
+            assert_eq!(extra.as_deref(), Some("ok"));
+            assert_eq!(body, b"payload");
+            let reply = "HTTP/1.1 200 OK\r\nETag: \"rev-7\"\r\nX-Echo: ok\r\nContent-Length: 5\r\n\r\nsaved";
+            socket.write_all(reply.as_bytes()).unwrap();
+        });
+
+        let app = format!(
+            r#"component App:
+  resource saved = put("http://127.0.0.1:{port}/item", "Authorization", "Bearer secret") as shape string
+  view:
+    text saved
+"#
+        );
+        let grants = format!("net.fetch http://127.0.0.1:{port}");
+        let mut window = Window::granted(&app, &grants);
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, loopback_http, control) });
+        window.until("saved", &exact_plan::Value::str("200|\"rev-7\"|saved"));
+        server.join().unwrap();
+    }
+
+    static REFUSED_HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    unsafe extern "C" fn count_hits(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        REFUSED_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        event(out, 3, 0, b"unexpected".as_ptr(), 10);
+        std::ptr::null_mut()
+    }
+
+    #[test]
+    fn a_refused_header_fails_naming_it_and_sends_nothing() {
+        REFUSED_HITS.store(0, std::sync::atomic::Ordering::SeqCst);
+        let cases = [
+            ("Host", "other.example", "host"),
+            ("Content-Length", "7", "content-length"),
+            ("Transfer-Encoding", "chunked", "transfer-encoding"),
+            ("Bad Name", "v", "Bad Name"),
+            ("X-Line", r"a\u000d\nb", "X-Line"),
+        ];
+        for (name, value, needle) in cases {
+            let app = format!(
+                r#"component App:
+  resource saved = put("http://127.0.0.1:9/item", "{name}", "{value}") as shape string
+  derive failed = match failure(saved) {{ case some(f) => `${{f.code}}:${{f.message}}`, case none => "" }}
+  view:
+    text failed
+"#
+            );
+            let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
+            // SAFETY: the callbacks live as long as the process.
+            assert!(unsafe { exact_http_sender_install(window.worker, count_hits, control) });
+            loop {
+                window.pump();
+                if let Some(text) = window
+                    .value("failed")
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                {
+                    if !text.is_empty() {
+                        assert!(
+                            text.starts_with("E_NETWORK:")
+                                && text
+                                    .to_ascii_lowercase()
+                                    .contains(&needle.to_ascii_lowercase()),
+                            "header {name:?} got {text:?}"
+                        );
+                        break;
+                    }
+                }
+                window
+                    .wakes
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("a failure");
+            }
+        }
+        assert_eq!(REFUSED_HITS.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }

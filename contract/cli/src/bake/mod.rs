@@ -14,6 +14,7 @@ use exact_plan::{ArmsId, Code, NodesId, Opcode, Plan, PlanError, ResourceSource,
 use exact_plan_analysis::viewport;
 mod facts;
 pub(crate) mod layout;
+mod reads;
 mod tree;
 pub(crate) use facts::page_answer;
 use facts::{host_fact_answer, resources_reading_clock};
@@ -177,6 +178,8 @@ pub(super) struct BakeEval {
     derives: Vec<Option<Rc<[Step]>>>,
     cached_derives: RefCell<Vec<Option<Value>>>,
     code_cache: RefCell<HashMap<Code, Rc<[Step]>>>,
+    /// The unsettled derives whose bodies have run.
+    read: RefCell<BTreeSet<usize>>,
 }
 
 impl BakeEval {
@@ -407,7 +410,9 @@ impl Scope for BakeScope<'_> {
         Ok(Value::NONE)
     }
 
+    // The evaluator asks for the body of an unsettled derive when it runs it.
     fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
+        self.state.read.borrow_mut().insert(id as usize);
         self.state.derives.get(id as usize).and_then(|s| s.clone())
     }
 
@@ -519,6 +524,7 @@ impl BakedSession {
             derives,
             cached_derives: RefCell::new(vec![None; plan.derives.len()]),
             code_cache: RefCell::new(HashMap::new()),
+            read: RefCell::default(),
         };
 
         // 1. Initialize router slot.
@@ -871,19 +877,9 @@ impl BakedSession {
             }
         }
 
-        // 6. Evaluate root derives to catch traps/shape errors early.
+        // 6. Evaluate settled derives to catch traps/shape errors early.
         eval.cached_derives.borrow_mut().fill(None);
-        for (i, d) in plan.derives.iter().enumerate() {
-            if d.owner.is_none() {
-                let val = eval.eval_derive(&plan, i).map_err(BakeRunError::Trap)?;
-                if !val.conforms(&plan, d.ty) {
-                    return Err(BakeRunError::Shape {
-                        resource: plan.str(d.name).to_string(),
-                        why: exact_plan::mismatch(&plan, &val, d.ty),
-                    });
-                }
-            }
-        }
+        eval.check_settled(&plan)?;
 
         let resources = eval.resources.clone();
         let resource_pending = eval.pending_resources.clone();
@@ -908,7 +904,10 @@ impl BakedSession {
             root_font_size: options.root_font_size,
             eval,
         };
-        session.project()?;
+        let projected = session.project();
+        // A derive that fails names the cause of a frame that does not project.
+        session.eval.check_read(&session.plan)?;
+        projected?;
         Ok(session)
     }
 

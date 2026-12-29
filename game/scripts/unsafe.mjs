@@ -35,6 +35,7 @@ export const rules = {
     ],
     'exact-linux-surface': [
       'surface/linux/src/lib.rs: #[allow(unsafe_code)] pub mod ffi',
+      'surface/linux/src/lib.rs: #[cfg(windows)] #[allow(unsafe_code)] #[path = "windows.rs"] mod text',
     ],
     'exact-apple-world': [
       '../apple/world/src/lib.rs: #[allow(unsafe_code)] pub mod ffi',

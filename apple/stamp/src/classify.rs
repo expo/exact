@@ -507,6 +507,12 @@ fn classify_compiled(
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
         }
+        if local::hears_reminders(&plan).is_some() {
+            standalone(
+                "reminder_path_unsupported",
+                "support for `notificationshow`",
+            );
+        }
         if local::notification_clicks(&plan) {
             standalone(
                 "reminder_path_unsupported",
@@ -985,7 +991,7 @@ fn contract_reason(out: &mut Vec<NativeReason>, kind: &str, detail: impl Into<St
     push(out, kind, detail, Some("app.contract"), None);
 }
 
-pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action` value. "auto" leaves scrolling to UIKit, "none" blocks it, "pan-x" allows left and right, and "pan-y" allows up and down."#;
+pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action`. "auto" leaves scrolling to UIKit and "none" blocks it. Choose "pan-x", "pan-left" or "pan-right" for horizontal scrolling and "pan-y", "pan-up" or "pan-down" for vertical scrolling. You can combine one from each axis."#;
 
 pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph. In a button, that is a `text` inside it.";
 
@@ -993,6 +999,14 @@ pub fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<BindingsId> {
     let style = StyleId::from_name(name)?;
     let ids = plan.node(NodesId(site)).bindings;
     ids.iter().find(|&id| plan.binding(id).is_style(style))
+}
+
+fn uikit_carries(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
+    if binding.is_style(StyleId::TouchAction) && binding.direct_text(plan) == Some("manipulation") {
+        // A zoomable scroll uses this value to turn off double-tap zoom.
+        return node_bindings(plan, node).any(|b| b.is_prop(exact_schema::PropId::MaxZoom));
+    }
+    exact_core_plan::presentation::carries(plan, binding)
 }
 
 /// Keep the binding so a host refusal can replace the engine's generic computed-style error.
@@ -1005,11 +1019,10 @@ pub fn touch_action_refusal(
     if style != action.name() {
         return None;
     }
-    let id = plan.node(NodesId(node)).bindings.iter().find(|&id| {
+    let node = plan.node(NodesId(node));
+    let id = node.bindings.iter().find(|&id| {
         let b = plan.binding(id);
-        b.kind == BindingKind::Style
-            && b.id == action as u16
-            && !exact_core_plan::presentation::carries(plan, &b)
+        b.kind == BindingKind::Style && b.id == action as u16 && !uikit_carries(plan, &node, &b)
     })?;
     let b = plan.binding(id);
     if let Some(value) = exact_core_plan::literal_value(plan, &b) {

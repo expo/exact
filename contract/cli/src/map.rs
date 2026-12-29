@@ -444,7 +444,10 @@ impl SourceMap {
         let mut calls = self.sites.share_files.keys();
         let manifest = self.sources.manifest.as_ref();
         manifest
-            .filter(|_| calls.any(|&call| !skips_share(plan, call, host, true)))
+            .filter(|_| {
+                matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
+                    || calls.any(|&call| !skips_share(plan, call, host, true))
+            })
             .map_or_else(Default::default, |m| crate::grants::share(m))
     }
 
