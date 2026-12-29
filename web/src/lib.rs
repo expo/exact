@@ -174,7 +174,9 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-pub use admission::{check_session, check_session_with_jobs, check_source, test_sources_build};
+pub use admission::{
+    check_options, check_session, check_session_with_jobs, check_source, test_sources_build,
+};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
