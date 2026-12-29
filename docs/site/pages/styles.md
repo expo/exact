@@ -547,13 +547,13 @@ On Android and Linux, `:hover` shows while a pointer is over the element or anyt
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
 
-On iOS and macOS the look changes at once. For a hover background, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. A colour role such as `AccentColor` leaves the resting background in place.
+On iOS and macOS the look changes at once. For a hover background on both, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. macOS draws only colour roles that your design sets. iOS also draws system roles. If the app sets `accent-color`, both hosts leave the resting background in place for `AccentColor`, even if your design sets it. On iOS this also applies to roles that follow the accent, such as `Highlight` and `LinkText`, unless your design sets those roles.
 
 On the web, Android and Linux it changes at once unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. On these three hosts a `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
 
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:hover` with `background-color` | Yes | Literal or light and dark pair | Literal or light and dark pair | Yes | Yes |
+| `:hover` with `background-color` | Yes | Yes, with the `accent-color` limit above | Literal, `light-dark()`, or a role your design sets (except `AccentColor` with `accent-color`) | Yes | Yes |
 | `:hover` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
 | `:hover` with `color` or `border-color` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
@@ -775,11 +775,26 @@ component Price:
       text "$48" color="-exact-secondary-label" text-decoration="line-through light-dark(#c0392b, #ff8a7a)"
 ```
 
-`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme, and the line changes with the colour scheme. In a native app the token cannot follow an [app mode](forma.md#app-modes) or a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial), and `exact check` refuses one that does.
+`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
 The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
+
+`text-underline-offset` moves an underline away from the letters. It takes a length, a percentage of the font size, or a calculation of both, such as `max(2px, 10%)`. A negative one moves the line up:
+
+```contract
+component Terms:
+  view:
+    column padding=16:
+      text "Read the terms" font-size=20 text-decoration="underline" text-underline-offset="4px"
+```
+
+The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web and Android draw the offset. `exact check` refuses it on iOS, macOS, Linux and Windows. Omit it there, and the line stays where the font puts it.
+
+Android draws one underline for each run of letters. Where an inner `text` has an underline of its own inside an underlined `text`, the web draws both lines, and Android draws the inner one. An offset cannot read `env()` on Android, and `exact check` refuses it there.
+
+On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 
 ### Put a symbol in front of a word
 

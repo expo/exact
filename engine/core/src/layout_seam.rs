@@ -406,7 +406,8 @@ pub(crate) struct LayoutRow {
     /// Flips when button captions change direction or scroll spacing changes.
     #[cfg(exact_native)]
     respaced: bool,
-    /// Moves on with each change of [`ComputedStyle::line_inks`].
+    /// Moves on with each change of [`ComputedStyle::line_inks`] or
+    /// [`ComputedStyle::underline_offset`].
     #[cfg(exact_decoration_ink)]
     line_inks: u8,
     /// Zero until a step changes the box's paint, then 1 and 2 by turns.
@@ -1147,7 +1148,11 @@ impl LayoutSeam {
             #[cfg(exact_native)]
             let respaced = new.respaced(&row.style.get(), row.kind);
             #[cfg(exact_decoration_ink)]
-            let inked = new.line_inks() != row.style.get().line_inks();
+            let inked = {
+                let old = row.style.get();
+                new.line_inks() != old.line_inks()
+                    || new.underline_offset() != old.underline_offset()
+            };
             let (changes, was, relayout) = {
                 let old = row.style.get();
                 if new == &*old {

@@ -142,7 +142,7 @@ internal class LocalCalls(context: Activity) {
         val activity = lease.requireAndroidContext() as Activity
         check(leases[id] === lease && !activity.isFinishing && !activity.isDestroyed)
         if (!presentation.acquire(id, activation, observed)) {
-            throw SecurityException("Cannot present without a foreground activation")
+            throw SecurityException("Presentation needs a foreground user action")
         }
         lease.onStop { releasePresentation(id, activity) }
         lease.permissions = { requested ->

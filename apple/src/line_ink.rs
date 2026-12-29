@@ -15,7 +15,7 @@ pub unsafe extern "C" fn exact_snapshot_text_line_ink(
         .map_or(core::ptr::null(), |(row, _)| row)
 }
 
-const _: () = assert!(size_of::<TextLineInk>() == 24 && offset_of!(TextLineInk, node) == 0);
+const _: () = assert!(size_of::<TextLineInk>() == 28 && offset_of!(TextLineInk, node) == 0);
 
 /// # Safety
 /// Revision and count are live. The rows of the texts whose line colour changed are borrowed until

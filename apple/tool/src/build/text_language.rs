@@ -1,7 +1,7 @@
 //! The functions through which the Swift code of both hosts reads the language and line colours of a text.
 
 pub const LINE_INK: &str = "\
-typedef struct { uint32_t node, lines, underline_light, underline_dark, through_light, through_dark; } ExactTextLineInk;
+typedef struct { uint32_t node, lines, underline_light, underline_dark, through_light, through_dark; float underline_offset; } ExactTextLineInk;
 const ExactTextLineInk *exact_revision_text_line_inks(const void *, size_t *);
 const ExactTextLineInk *exact_snapshot_text_line_ink(const void *, uint32_t);
 ";
