@@ -366,6 +366,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        restart_session: true [input, standard_library] from exact_core_link::plan_restarts_session(plan),
         motion_results: true [input, standard_library] from exact_core_plan::uses_motion_results(plan),
         motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
@@ -664,7 +665,8 @@ selection_flags! {
         pointer: true [input],
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
-        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+        long_presses: false => "macosHasHolds" from handles(plan, &[Longpress]),
+        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight, Longpress])
             || has_style(plan, StyleId::DragTimeline)
                 && exact_core_link::plan_uses_drag_timelines(plan)
                 && !contract::drags::dragged(plan).is_empty()

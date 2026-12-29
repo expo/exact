@@ -88,8 +88,10 @@ fn replace(path: &Path, value: &[u8]) -> std::io::Result<()> {
 
 #[derive(Default)]
 struct Pending {
-    /// The newest value of each file that is not on disk yet.
+    /// The newest value that fits each file.
     values: BTreeMap<PathBuf, Vec<u8>>,
+    /// A later edit can replace a value, but cannot take back the warning.
+    oversized: bool,
     closed: bool,
 }
 
@@ -106,6 +108,14 @@ impl Settings {
         folder: &Folder,
         report: impl FnOnce(String) + Send + 'static,
     ) -> Result<Self, String> {
+        Self::with_writer(folder, report, write)
+    }
+
+    fn with_writer(
+        folder: &Folder,
+        report: impl FnOnce(String) + Send + 'static,
+        mut write: impl FnMut(&Path, &[u8]) -> Result<(), String> + Send + 'static,
+    ) -> Result<Self, String> {
         let queue = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
         let shared = queue.clone();
         let work = move || {
@@ -114,22 +124,23 @@ impl Settings {
             let mut told: Option<JoinHandle<()>> = None;
             let mut state = pending.lock().unwrap();
             loop {
-                let Some((path, value)) = state.values.pop_first() else {
-                    if state.closed {
-                        break;
-                    }
+                let kept = if state.oversized && report.is_some() {
+                    drop(state);
+                    Err("the value is larger than 256 KiB".into())
+                } else if let Some((path, value)) = state.values.pop_first() {
+                    drop(state);
+                    write(&path, &value)
+                } else if state.closed {
+                    break;
+                } else {
                     state = ready.wait(state).unwrap();
                     continue;
                 };
-                drop(state);
-                let kept = match value.len() > LARGEST {
-                    true => Err("the value is larger than 256 KiB".into()),
-                    false => write(&path, &value),
-                };
-                if let (Err(e), Some(report)) = (&kept, report.take_if(|_| kept.is_err())) {
-                    let e = e.clone();
-                    // The person can leave the message open while more values wait.
-                    told = Some(std::thread::spawn(move || report(e)));
+                if let Err(e) = kept {
+                    if let Some(report) = report.take() {
+                        // The person can leave the message open while more values wait.
+                        told = Some(std::thread::spawn(move || report(e)));
+                    }
                 }
                 state = pending.lock().unwrap();
             }
@@ -174,7 +185,11 @@ impl RootSettings for Settings {
         let mut bytes = Self::shape(plan, id);
         bytes.extend(value.to_bytes());
         let mut state = self.queue.0.lock().unwrap();
-        state.values.insert(path, bytes);
+        if bytes.len() > LARGEST {
+            state.oversized = true;
+        } else {
+            state.values.insert(path, bytes);
+        }
         self.queue.1.notify_one();
     }
 }
@@ -189,3 +204,6 @@ impl Drop for Settings {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

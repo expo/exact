@@ -26,6 +26,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "closeEventStreams(host)",
             "closeScreenRequests(host)",
             "closeFoldHost(host)",
+            "disposeDisplayCorner(host)",
             "disposeVideoViews(host)",
             "disposeNativeViews(host)",
             "closeReaders(host)",

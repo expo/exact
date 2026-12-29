@@ -137,7 +137,7 @@ final class SessionView: SessionViewBase {
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
-  private let planData: Data
+  let planData: Data
   let startURL: String
 
   init(
@@ -626,6 +626,7 @@ final class SessionView: SessionViewBase {
 
   /// Apply host commands in action order after their scene is accepted (LLP 1258.001 D3).
   func applyMacHostCommands(_ commands: [(UInt32, UInt32)]) {
+    if restartWindow(self, commands) { return }
     var reveal = MacReveal()
     var url = MacURLCommand()
     var export = MacExportCommand()
@@ -1454,3 +1455,5 @@ final class SessionView: SessionViewBase {
 }
 
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }

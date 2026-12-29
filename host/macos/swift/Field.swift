@@ -309,6 +309,16 @@ extension MacInsetCell {
 final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, MacSingleLine {
   var edgeLayers: MacBorderLayers?
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
+
   // AppKit can resize the clip and reset its scroll origin before layout.
   override func setFrameSize(_ size: NSSize) {
     let narrowed = !isBezeled && !isBordered && size.width < frame.width
@@ -885,6 +895,16 @@ private func creditEditorPadding(_: some NSTextView, _: NSEdgeInsets, _: inout N
 
 final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
   // Mounted scroll views always have a document. AppKit can still ask
   // about layout and accessibility while the empty shell is parked.
   var textArea: MacAreaView { documentView as! MacAreaView }
@@ -1022,6 +1042,16 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   MacSingleLine
 {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
 
   override func layout() {
     super.layout()

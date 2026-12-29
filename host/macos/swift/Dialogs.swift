@@ -288,9 +288,10 @@ final class MacDialogHost {
   }
 
   func retirePresentations() {
-    for id in openAlerts.keys { dismissDialog(id, notifyClose: false) }
+    for opening in stack.reversed() {
+      dismissDialog(opening.node, notifyClose: false, retiring: true)
+    }
     toggles.removeAll()
-    for id in Array(openPopovers.keys) { dismissDialog(id, notifyClose: false, retiring: true) }
     lastDismissal = nil
   }
 

@@ -582,10 +582,15 @@ component App:
         };
         positions(&plan)
     };
-    let mut expected = positions(&contract::compile(favorites).unwrap());
-    expected.push("absolute".into());
-    assert_eq!(ios(), expected);
-    *expected.last_mut().unwrap() = "relative".into();
+    let expected = |position: &str| {
+        let explicit = favorites.replace(
+            r#"toolbarPlacement="sidebar""#,
+            &format!(r#"position="{position}" toolbarPlacement="sidebar""#),
+        );
+        positions(&contract::compile(&explicit).unwrap())
+    };
+    assert_eq!(ios(), expected("absolute"));
+    let expected = expected("relative");
     for attrs in [
         r#"position="relative" toolbarPlacement="sidebar""#,
         r#"toolbarPlacement="sidebar" position="relative""#,

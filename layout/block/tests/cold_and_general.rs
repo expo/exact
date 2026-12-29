@@ -23,6 +23,8 @@ mod empty_containers;
 mod fitted_boxes;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
+#[path = "cold_and_general/flex_in_flex.rs"]
+mod flex_in_flex;
 #[path = "cold_and_general/flex_order.rs"]
 mod flex_order;
 #[path = "cold_and_general/floats.rs"]
