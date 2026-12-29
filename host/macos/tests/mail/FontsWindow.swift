@@ -64,6 +64,11 @@ extension ExactMacAppDelegate {
     let width = ceil(CTLineGetTypographicBounds(line, nil, nil, nil) * scale) / scale
     let measured = host.snapshot!.node(headline)!.width
     precondition(Float(width) == measured, "h4 measured \(measured), drew \(width)")
+    let fixed = host.snapshot!.node(find("fixed")!)!
+    let computed = host.snapshot!.node(find("computed")!)!
+    precondition(
+      (fixed.width, fixed.height) == (computed.width, computed.height),
+      "heading \(fixed.width) × \(fixed.height), computed \(computed.width) × \(computed.height)")
     let list = find("rows")!
     let scroll = host.views[list] as! SceneScrollView
     checkWrapping(in: scroll.flippedDoc)

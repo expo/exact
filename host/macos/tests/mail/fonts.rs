@@ -35,6 +35,7 @@ fn exercise_list_fonts(worker: bool) {
 font "Inter":
   100 900 = "assets/fonts/inter.ttf"
 component App
+  state active = true
   state rows = range(80)
   view
     column width="100%" height="100%"
@@ -56,6 +57,9 @@ component App
           text "Weight" font-family="Inter" font-weight=w testId=`weight-${w}`
       row
         h4 "Conversations" testId="headline"
+      row align-items="start"
+        text "Title" role="heading" testId="fixed"
+        text "Title" role=(active ? "heading" : "none") testId="computed"
       list virtualized=true width="100%" height=200 testId="rows"
         for i in rows key=`r${i}`
           row width="100%" height=40 gap=8
