@@ -6,6 +6,8 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 #[cfg(exact_accent_roles)]
 pub(crate) mod accents;
+#[cfg(exact_translate_math)]
+pub(crate) mod offsets;
 mod project;
 mod sites;
 mod structure;
@@ -159,6 +161,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(paint) = &mut paint {
             self.round(core, row, paint);
         }
+        #[cfg(exact_translate_math)]
+        self.know_offset(row.id, paint.as_ref().and_then(|paint| paint.offset));
         #[cfg(exact_accent_roles)]
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]

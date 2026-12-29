@@ -12,6 +12,7 @@ pub(crate) use super::style_insets::*;
 use crate::control_emission::choose;
 use crate::events::Template;
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
+use exact_kernel_style::style::offset::Offset;
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
@@ -740,6 +741,22 @@ pub(crate) fn declaration(
     let mut css = own_declaration(style, id, plan)?;
     crate::tint::apply(plan, id, &mut css);
     Ok(css)
+}
+
+/// The declaration of a calculated `translate`. The browser resolves its lengths. The rows beside
+/// `translate` print nothing, and other values have no calculation.
+pub(crate) fn offset(id: StyleId, value: &exact_plan::Value) -> Option<Result<String, String>> {
+    let rows = [
+        StyleId::Translate,
+        StyleId::TranslatePercent,
+        StyleId::TranslateZ,
+    ];
+    let offset = Offset::read(rows.contains(&id).then(|| value.as_str())??)?;
+    Some(match offset {
+        Ok(offset) if id == StyleId::Translate => Ok(format!("translate:{};", offset.css())),
+        Ok(_) => Ok(String::new()),
+        Err(why) => Err(why.into()),
+    })
 }
 
 /// A single declaration before resolving the accent across modes.
