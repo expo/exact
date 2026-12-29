@@ -66,9 +66,11 @@ pub(super) fn open(selected: &Selection) -> String {
     let make = exact_engine_carrier::construct(&selected.constructor);
     format!(
         r#"#[no_mangle]
-pub fn exact_open_queries() -> exact_apple_session::mac_calls::Queries {{
-    let mut adapter = exact_engine_carrier::Adapter({make});
-    Box::new(move |name, args| adapter.answer(name, args))
+pub fn exact_open_queries(
+    wake: exact_apple_session::mac_calls::QueryWake,
+) -> exact_apple_session::mac_calls::Queries {{
+    let mut source = exact_engine_carrier::Waking::new({make}, wake);
+    Box::new(move |name, args| source.answer(name, args))
 }}
 "#
     )

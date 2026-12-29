@@ -1,5 +1,8 @@
 //! Per-session live Rust queries (LLP 1231.000 D28).
-use crate::{Answer, Calls};
+use crate::{
+    answer::{Mail, Mailbox},
+    Answer, Calls,
+};
 use exact_engine_api::{CallFailure, Reply};
 use exact_engine_carrier::{Asked, Carrier, Heard};
 use exact_plan::Value;
@@ -8,8 +11,9 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, Weak,
     },
     thread,
     time::{Duration, Instant},
@@ -27,10 +31,17 @@ struct Request {
     answer: Answer,
 }
 
+enum Next {
+    Query(Request),
+    Reread,
+}
+
 #[derive(Default)]
 struct Queue {
     requests: Mutex<Option<VecDeque<Request>>>,
     wake: Condvar,
+    /// The source asks to be read again.
+    woken: AtomicBool,
     #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
     probe: Option<Probe>,
 }
@@ -113,14 +124,26 @@ impl Calls for Queries {
 }
 
 impl Queue {
-    fn next(&self) -> Option<Request> {
+    /// The next query, or a wake once none waits: a source that wakes faster than it answers
+    /// still gets its answers shown.
+    fn next(&self) -> Option<Next> {
         let mut guard = self.requests.lock().unwrap();
         loop {
             if let Some(request) = guard.as_mut()?.pop_front() {
-                return Some(request);
+                return Some(Next::Query(request));
+            }
+            if self.woken.swap(false, Ordering::AcqRel) {
+                return Some(Next::Reread);
             }
             guard = self.wake.wait(guard).unwrap();
         }
+    }
+
+    fn reread(&self) {
+        // The lock keeps the wake from falling between the supervisor's look and its wait.
+        let _held = self.requests.lock().unwrap();
+        self.woken.store(true, Ordering::Release);
+        self.wake.notify_one();
     }
 }
 
@@ -130,11 +153,19 @@ struct Generation {
 }
 
 impl Generation {
-    fn start(file: &Path, _owner: &Queue) -> Result<Self, String> {
+    fn start(file: &Path, owner: &Arc<Queue>) -> Result<Self, String> {
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-        let probe = _owner.probe.clone();
+        let probe = owner.probe.clone();
+        // The reader thread can outlive the window.
+        let waking = Arc::downgrade(owner);
         let (send, events) = mpsc::sync_channel(2);
         let child = Carrier::start_bounded(Command::new(file), MAX_LINE, move |msg| {
+            if msg == Heard::Woke {
+                if let Some(owner) = waking.upgrade() {
+                    owner.reread();
+                }
+                return;
+            }
             #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
             if !matches!(msg, Heard::Answered(_)) {
                 if let Some(p) = &probe {
@@ -172,6 +203,7 @@ impl Generation {
                     return Ok((reply, draining));
                 }
                 Ok(Heard::Answered(_)) => return Err("unexpected Linux query key".into()),
+                Ok(Heard::Woke) => unreachable!("the reader keeps a wake"),
                 Ok(Heard::WriteFailed(_)) => {
                     self.child.interrupt();
                     until = until.min(Instant::now() + DRAIN);
@@ -190,7 +222,18 @@ impl Generation {
 fn supervise(file: &Path, owner: Arc<Queue>) {
     let mut generation = None::<Generation>;
     let mut starts = VecDeque::new();
-    while let Some(Request { call, answer }) = owner.next() {
+    let mut mailbox = Weak::new();
+    while let Some(next) = owner.next() {
+        let Request { call, answer } = match next {
+            Next::Query(request) => request,
+            Next::Reread => {
+                if let Some(mailbox) = Weak::<Mailbox>::upgrade(&mailbox) {
+                    mailbox.put(Mail::Reread);
+                }
+                continue;
+            }
+        };
+        mailbox = Arc::downgrade(answer.mailbox());
         if generation
             .as_ref()
             .is_some_and(|g| !matches!(g.events.try_recv(), Err(mpsc::TryRecvError::Empty)))

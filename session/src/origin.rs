@@ -920,6 +920,10 @@ impl<D: Door> Carries for Collected<D> {
         self.dispatch(|engine| engine.test_preference(name, value))
     }
 
+    fn reread(&mut self) -> bool {
+        self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict {
         self.dispatch(|engine| engine.resize_with_sample(sample))
     }

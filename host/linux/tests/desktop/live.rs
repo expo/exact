@@ -226,6 +226,56 @@ fn seeded_live_worker_delivers_through_the_engine_and_retires() {
 }
 
 #[test]
+fn a_wake_between_queries_reads_the_live_resources_again() {
+    use std::{os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("worker");
+    let reply = |key, n| {
+        let answer = exact_engine_carrier::Answered {
+            key,
+            reply: exact_engine_api::Reply::Called(Ok(exact_plan::Value::Number(n).to_bytes())),
+        };
+        format!("exact-carrier {}", serde_json::to_string(&answer).unwrap())
+    };
+    // The wake comes while no query is out, then two come while one is.
+    let script = format!(
+        "#!/bin/sh\nread call\necho '{}'\necho '{WAKE}'\nread call\necho '{WAKE}'\necho '{WAKE}'\necho '{}'\nread call\necho '{}'\nread call\n",
+        reply(1, 2.),
+        reply(2, 3.),
+        reply(3, 4.),
+        WAKE = "exact-carrier \"wake\"",
+    );
+    std::fs::write(&file, script).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (calls, thread) = exact_linux::live::Queries::start(file).unwrap();
+    let mut host: exact_linux::Host<_, ()> = exact_linux::Host::boot_product(
+        contract::compile(SOURCE).unwrap(),
+        "/",
+        calls,
+        (),
+        (400, 400),
+        exact_linux_api::desktop_links(),
+    )
+    .unwrap();
+    let (send, hear) = mpsc::channel();
+    host.wake_with(Box::new(move || {
+        let _ = send.send(());
+    }));
+    loop {
+        host.settle().unwrap();
+        host.frame().unwrap();
+        if host.text("result").as_deref() == Some("4") {
+            break;
+        }
+        hear.recv_timeout(Duration::from_secs(10))
+            .expect("an answer or a wake");
+    }
+    drop(host);
+    thread.join().unwrap();
+}
+
+#[cfg(all(target_os = "linux", feature = "queries"))]
+#[test]
 fn seeded_live_worker_withdraws_a_retired_call_and_ignores_its_late_value() {
     use exact_linux::{Answer, Calls, Host};
     use std::sync::mpsc;

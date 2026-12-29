@@ -296,6 +296,32 @@ fn a_released_call_wakes_the_owner_once_no_pump_runs() {
     assert!(!channel.begin_pump(true));
 }
 
+#[test]
+fn a_wake_of_the_source_waits_for_the_answers_that_are_out() {
+    let mut channel = CarrierChannel::waking(
+        Box::new(|| shell("read a; read b")),
+        CarrierStarts::default(),
+    );
+    let (tell, told) = mpsc::channel();
+    channel.set_wake(Some(Arc::new(move || tell.send(()).unwrap())));
+    channel.arm(false);
+    let told = || told.try_iter().count();
+    assert!(channel.ask(call(1)).is_empty());
+    let (inbox, running) = (channel.carried.inbox.clone(), channel.carried.generation);
+    inbox.put(running, Heard::Woke);
+    assert_eq!((told(), channel.take_woken()), (0, false));
+    channel.cancel(1);
+    channel.arm(false);
+    assert_eq!((told(), channel.take_woken()), (1, true));
+    channel.begin_pump(true);
+    channel.arm(false);
+    assert_eq!((told(), channel.take_woken()), (0, false));
+    // The carrier that woke has gone, so there is no source to read.
+    channel.retire();
+    inbox.put(running, Heard::Woke);
+    assert_eq!((told(), channel.take_woken()), (0, false));
+}
+
 fn repeated_answers(pending: u64, seed: bool) -> Result<(), String> {
     let mut channel = CarrierChannel::waking(
         Box::new(move || {

@@ -109,8 +109,8 @@ crate-type = ["cdylib"]
     let link = format!(
         r#"#![allow(dead_code, non_upper_case_globals, unused_imports)]
 exact_android::register_rust_sources!({names:?}, |wake| {{
-    exact_android::query_worker(wake, || {{
-        let mut source = exact_engine_carrier::Adapter({make});
+    exact_android::query_worker(wake, |wake| {{
+        let mut source = exact_engine_carrier::Waking::new({make}, move || wake());
         move |name, args| source.answer(name, args)
     }})
 }});

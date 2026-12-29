@@ -90,7 +90,7 @@ impl Answers for Process {
         loop {
             match self.heard.recv_timeout(CALL) {
                 Ok(Heard::Answered(a)) if a.key == key => return a.reply,
-                Ok(Heard::Answered(_)) => continue,
+                Ok(Heard::Answered(_) | Heard::Woke) => continue,
                 Ok(Heard::Ended(e) | Heard::WriteFailed(e)) => return failed(e),
                 Err(_) => return failed(format!("no answer within {} s", CALL.as_secs())),
             }

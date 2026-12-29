@@ -260,6 +260,7 @@ impl<C> Carried<C> {
             Heard::Answered(a) => self
                 .remove(a.key)
                 .map_or_else(Vec::new, |(capability, _)| vec![(capability, a.reply)]),
+            Heard::Woke => vec![],
             Heard::WriteFailed(why) => {
                 self.write_failure = Some(why);
                 if let Running::Process(process) = running {
@@ -350,6 +351,13 @@ impl<C> Carried<C> {
         }
     }
 
+    /// Whether the data source woke since the last take. It waits until no call is out, so
+    /// that a source which wakes faster than it answers still gets its answers shown.
+    pub fn take_woken(&self) -> bool {
+        let mut wake = self.inbox.lock();
+        wake.slots.is_empty() && std::mem::take(&mut wake.woken)
+    }
+
     pub fn receive(&mut self, within: Duration) -> Vec<Delivery<C>> {
         let started = (!within.is_zero()).then(Instant::now);
         while let Some(notice) = self
@@ -384,6 +392,8 @@ struct Wake {
     posted: bool,
     /// The app has released a call that the owner has not been asked to take.
     released: bool,
+    /// The data source asks to be read again.
+    woken: bool,
     #[cfg(test)]
     admit_unmatched: bool,
 }
@@ -399,13 +409,18 @@ impl Wake {
         self.generation = generation;
         self.serial = 0;
         self.ended = false;
+        self.woken = false;
         self.slots.clear();
         self.notices.clear();
         self.compact();
     }
 
     fn post(&mut self, ready: bool) -> Option<HostWake> {
-        if self.armed && !self.posted && (ready || self.released || !self.notices.is_empty()) {
+        let ready = ready
+            || self.released
+            || !self.notices.is_empty()
+            || self.woken && self.slots.is_empty();
+        if self.armed && !self.posted && ready {
             let tell = self.tell.clone()?;
             self.posted = true;
             return Some(tell);
@@ -427,6 +442,7 @@ impl Wake {
             }
             Heard::Ended(_) => self.ended = true,
             Heard::WriteFailed(_) => {}
+            Heard::Woke => self.woken = true,
         }
         true
     }
@@ -443,10 +459,12 @@ impl Inbox {
             if generation != wake.generation || wake.ended || !wake.admit(&heard) {
                 return;
             }
-            let serial = wake.serial;
-            wake.serial += 1;
-            wake.notices.insert(serial, heard);
-            self.available.notify_one();
+            if heard != Heard::Woke {
+                let serial = wake.serial;
+                wake.serial += 1;
+                wake.notices.insert(serial, heard);
+                self.available.notify_one();
+            }
             wake.post(false)
         };
         if let Some(tell) = tell {
@@ -557,6 +575,11 @@ impl CarrierChannel {
             call.source,
             call.args,
         )
+    }
+
+    /// Whether the data source asks to be read again, and no call is out.
+    pub fn take_woken(&mut self) -> bool {
+        self.carried.take_woken()
     }
 
     /// Forget a cancelled ticket and discard any queued answer for it.

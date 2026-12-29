@@ -6,6 +6,11 @@ use crate::{BootBytes, Interim, Session};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
 #[cfg(feature = "ibex-carrier")]
 use exact_js_ibex::IbexAppCarrier;
+#[cfg(exact_live_queries)]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::{
     ffi::{c_char, c_void, CStr},
     slice,
@@ -34,8 +39,9 @@ struct Wake {
     release: Callback,
 }
 
-// Swift hands over a retained callback box. It can only post to the main queue.
+// Swift hands over a retained callback box. It can only post to the main queue, from any thread.
 unsafe impl Send for Wake {}
+unsafe impl Sync for Wake {}
 impl Wake {
     fn post(&self, refused: bool) {
         unsafe { (self.notify)(self.context, refused) }
@@ -56,14 +62,19 @@ pub type Queries = Box<dyn FnMut(&str, &[u8]) -> Reply>;
 #[cfg(exact_live_queries)]
 unsafe extern "Rust" {
     // The product crate supplies the constructor in the same Cargo build.
-    safe fn exact_open_queries() -> Queries;
+    safe fn exact_open_queries(wake: QueryWake) -> Queries;
 }
 
+/// Asks the session to read its live queries again. A source may call it on any thread.
 #[cfg(exact_live_queries)]
-pub(super) fn open_queries() -> Queries {
-    std::panic::catch_unwind(exact_open_queries).unwrap_or_else(|_| {
-        Box::new(|_, _| Runtime::unavailable("The Rust data source failed to open"))
-    })
+pub type QueryWake = Box<dyn Fn() + Send + Sync>;
+
+#[cfg(exact_live_queries)]
+pub(super) fn open_queries(wake: QueryWake) -> Queries {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exact_open_queries(wake)))
+        .unwrap_or_else(|_| {
+            Box::new(|_, _| Runtime::unavailable("The Rust data source failed to open"))
+        })
 }
 
 struct Runtime {
@@ -83,6 +94,7 @@ impl Runtime {
         bytecode: Vec<u8>,
         library: String,
         #[cfg(exact_app_secrets)] unlocks: exact_apple_keychain::Unlocks,
+        #[cfg(exact_live_queries)] wake: QueryWake,
     ) -> Self {
         #[cfg(not(exact_mac_store))]
         drop(library);
@@ -103,7 +115,7 @@ impl Runtime {
             #[cfg(exact_mac_store)]
             store: app_store::Store::open(library.into()),
             #[cfg(exact_live_queries)]
-            queries: open_queries(),
+            queries: open_queries(wake),
         }
     }
 
@@ -196,6 +208,8 @@ struct Worker {
     #[cfg(feature = "data-actor")]
     scope: actor::Scope,
     waiting: usize,
+    #[cfg(exact_live_queries)]
+    woken: Arc<AtomicBool>,
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
     nested: mpsc::Receiver<modules::Dispatch>,
 }
@@ -224,6 +238,16 @@ impl Worker {
         )?;
         #[cfg(exact_app_secrets)]
         let store = unlocks.clone();
+        #[cfg(exact_live_queries)]
+        let (wake, woken) = (Arc::new(wake), Arc::new(AtomicBool::new(false)));
+        #[cfg(exact_live_queries)]
+        let reread: QueryWake = {
+            let (wake, woken) = (wake.clone(), woken.clone());
+            Box::new(move || {
+                woken.store(true, Ordering::Release);
+                wake.post(false);
+            })
+        };
         thread::Builder::new()
             .name("exact.mac.calls".into())
             .spawn(move || {
@@ -238,6 +262,8 @@ impl Worker {
                     library,
                     #[cfg(exact_app_secrets)]
                     store,
+                    #[cfg(exact_live_queries)]
+                    reread,
                 );
                 drop(plan);
                 #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -331,6 +357,8 @@ impl Worker {
             #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
             download: None,
             waiting: 0,
+            #[cfg(exact_live_queries)]
+            woken,
             #[cfg(feature = "data-actor")]
             issued: actor::Issued::new(sources),
             #[cfg(feature = "data-actor")]
@@ -436,6 +464,16 @@ impl Worker {
                         .requests
                         .send(Request::Reset(_worker.scope.clone()))
                         .map_err(|_| "actor worker closed")?;
+                }
+            }
+            // No query is out here, so a source that wakes faster than it answers still
+            // gets its answers shown.
+            #[cfg(exact_live_queries)]
+            if _worker.woken.swap(false, Ordering::AcqRel) {
+                let settle = session.settler();
+                let loaded = session.engine()?;
+                if loaded.engine.refresh_app_sources() {
+                    settle(loaded);
                 }
             }
             session.ordinary_calls()
@@ -713,3 +751,6 @@ mod actor_tests;
 
 #[cfg(exact_app_secrets)]
 mod secret_unlocks;
+
+#[cfg(all(test, exact_live_queries, not(target_os = "watchos")))]
+mod live_tests;

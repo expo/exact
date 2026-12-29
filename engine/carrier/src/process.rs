@@ -1,6 +1,6 @@
 //! The session's end of the pipe: a carrier process, each answer heard on a thread of its
 //! own, and its end heard once.
-use crate::{Answered, Asked, MARK};
+use crate::{Answered, Asked, MARK, WAKE};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc};
@@ -11,6 +11,8 @@ mod input;
 #[derive(Debug, PartialEq)]
 pub enum Heard {
     Answered(Answered),
+    /// The source asks the session to read its live queries again.
+    Woke,
     /// The writer stopped. Drain the reader through Ended before failing pending calls.
     WriteFailed(String),
     /// Its output closed, or carried a marked line that is not an answer: it answers no
@@ -87,6 +89,10 @@ impl Carrier {
                 let Some(json) = line.strip_prefix(MARK) else {
                     continue;
                 };
+                if json.trim_end() == WAKE {
+                    heard(Heard::Woke);
+                    continue;
+                }
                 match serde_json::from_str(json) {
                     Ok(answered) => heard(Heard::Answered(answered)),
                     Err(e) => {

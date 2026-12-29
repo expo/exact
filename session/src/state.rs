@@ -713,6 +713,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         Ok(answer)
     }
 
+    /// Read the data source again, in the journal's order so that a replay asks the same.
+    pub(super) fn reread(&mut self) {
+        if self.engine.reread() {
+            self.absorb(None);
+            self.between.push((self.journal.len(), Between::Reread));
+        }
+    }
+
     pub(super) fn journal_call(&mut self, op: Op) {
         self.journal_call_at(op, None);
     }

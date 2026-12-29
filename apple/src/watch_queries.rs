@@ -9,7 +9,8 @@ pub type Queries = Box<dyn FnMut(&str, &[u8]) -> Reply + Send>;
 #[cfg(all(exact_live_queries, target_os = "watchos"))]
 #[no_mangle]
 pub extern "C" fn exact_watch_queries_open() -> *mut c_void {
-    Box::into_raw(Box::new(crate::mac_calls::open_queries())).cast()
+    // The driver runs queries only inside a turn, and nothing outside one can ask for a turn.
+    Box::into_raw(Box::new(crate::mac_calls::open_queries(Box::new(|| {})))).cast()
 }
 
 /// # Safety

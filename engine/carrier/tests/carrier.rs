@@ -2,12 +2,13 @@
 //! `EXACT_CARRIER_PROBE` set, its test `carrier` serves a probe data source on standard
 //! input and output, as a built carrier's `main` serves the app's; with it set to `glued`,
 //! the seed: a serve loop that writes each answer straight after whatever the app printed.
-use exact_data_seam::{DataError, DataSource, Value};
+use exact_data_seam::{DataError, DataSource, Native, Value};
 use exact_engine_api::{CallFailureKind, Reply};
-use exact_engine_carrier::{serve, Adapter, Answered, Asked, Carrier, Heard, MARK};
+use exact_engine_carrier::{serve, Adapter, Answered, Asked, Carrier, Heard, Waking, MARK};
 use std::io::Write;
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 struct Probe;
@@ -32,10 +33,100 @@ impl DataSource for Probe {
 fn carrier() {
     match std::env::var("EXACT_CARRIER_PROBE").as_deref() {
         Ok("glued") => glued(),
+        Ok("streams") => serve(Streams::default()),
         Ok(_) => serve(Probe),
         Err(_) => return,
     }
     std::process::exit(0);
+}
+
+/// Counts to three on a thread of its own. Each step waits for the one before to be read.
+#[derive(Default)]
+struct Streams {
+    native: Native,
+    count: Arc<AtomicU64>,
+    read: Option<mpsc::Sender<()>>,
+}
+
+impl DataSource for Streams {
+    fn native(&self) -> Option<Native> {
+        Some(self.native.clone())
+    }
+
+    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+        let read = self.read.get_or_insert_with(|| {
+            let (read, reads) = mpsc::channel();
+            let (count, wake) = (self.count.clone(), self.native.waker());
+            std::thread::spawn(move || {
+                for (step, ()) in (1..=3).zip(reads) {
+                    count.store(step, SeqCst);
+                    wake.wake_by_ref();
+                }
+            });
+            read
+        });
+        let step = self.count.load(SeqCst);
+        let _ = read.send(());
+        Ok(Value::Number(step as f64))
+    }
+}
+
+#[test]
+fn a_source_wakes_its_session_from_a_thread_of_its_own() {
+    let (mut carrier, heard) = started_as("streams");
+    let mut key = 1;
+    ask(&mut carrier, key, "count", vec![]);
+    // Each wake asks once more, as a session does. The last answer is the last step.
+    loop {
+        match next(&heard) {
+            Heard::Woke => {
+                key += 1;
+                ask(&mut carrier, key, "count", vec![]);
+            }
+            Heard::Answered(Answered {
+                reply: Reply::Called(Ok(value)),
+                ..
+            }) if value == Value::Number(3.).to_bytes() => break,
+            Heard::Answered(_) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Quiet(Native);
+
+impl DataSource for Quiet {
+    fn native(&self) -> Option<Native> {
+        Some(self.0.clone())
+    }
+
+    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+        Ok(Value::Unit)
+    }
+}
+
+#[test]
+fn wakes_join_until_the_next_query_and_end_with_the_source() {
+    let source = Quiet::default();
+    let (wake, native) = (source.0.waker(), source.0.clone());
+    let heard = Arc::new(AtomicU64::new(0));
+    let hearing = heard.clone();
+    let mut source = Waking::new(source, move || {
+        hearing.fetch_add(1, SeqCst);
+    });
+    let elsewhere = wake.clone();
+    std::thread::spawn(move || elsewhere.wake()).join().unwrap();
+    wake.wake_by_ref();
+    native.changed("a topic");
+    assert_eq!(heard.load(SeqCst), 1);
+    source.answer("count", &Value::list(vec![]).to_bytes());
+    wake.wake_by_ref();
+    assert_eq!(heard.load(SeqCst), 2);
+    source.answer("count", &Value::list(vec![]).to_bytes());
+    drop(source);
+    wake.wake();
+    assert_eq!(heard.load(SeqCst), 2);
 }
 
 /// The seed's serve loop: an answer starts wherever the output stands.

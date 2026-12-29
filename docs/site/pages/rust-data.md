@@ -317,9 +317,61 @@ The standalone iOS and Android builds take the type from `logic/src/lib.rs`. If 
 exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());
 ```
 
+### Show values as they arrive
+
+A source can wait for new values on a thread of its own, such as a socket or a file watcher, and wake its session when one arrives. The session then runs the mounted queries again, and the view shows the new answers.
+
+Keep a `Native` in the source and return a clone from `native`. Give the thread the handle that `waker` returns:
+
+```rust
+use exact_data_seam::{DataError, DataSource, Native, Value};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+
+#[derive(Default)]
+pub struct Reader {
+    native: Native,
+    unread: Option<Arc<AtomicU64>>,
+}
+
+impl DataSource for Reader {
+    fn native(&self) -> Option<Native> {
+        Some(self.native.clone())
+    }
+
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        if source != "unread" {
+            return Err(DataError::UnknownSource(source.into()));
+        }
+        let unread = self.unread.get_or_insert_with(|| {
+            let (unread, wake) = (Arc::new(AtomicU64::new(0)), self.native.waker());
+            let count = unread.clone();
+            std::thread::spawn(move || loop {
+                // Read from a socket here.
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                count.fetch_add(1, Ordering::SeqCst);
+                wake.wake_by_ref();
+            });
+            unread
+        });
+        Ok(Value::Number(unread.load(Ordering::SeqCst) as f64))
+    }
+}
+```
+
+Store the value before you wake, and return what is stored from `query`. Several wakes can lead to one read, so keep every value that must be seen, such as each line of a log.
+
+- **A wake runs each mounted query of this source again.** HTTP resources and other modules keep what they have.
+- **A wake waits for the queries that are running.** It does nothing after the window closes or the source ends. Your thread keeps running until it returns, so let it stop when its connection closes.
+- **On Apple Watch a wake does nothing.** The queries run again when their arguments change.
+
+In `exact test`, wait for a value in real time with `clock until state unread == 3 within 5000`.
+
 ## What a query can do
 
-- **Exact calls only `query`.** The `DataSource` trait has other methods, and an app's crate gets none of them: no requests, storage or secrets from Exact.
+- **Exact calls `query`, and `native` once for [wakes](#show-values-as-they-arrive).** The `DataSource` trait has other methods, and an app's crate gets none of them: no requests, storage or secrets from Exact.
 - **A query returns when it is done.** There is no `async` form. A slow one delays the queries after it, and the screen stays responsive.
 - **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. Avoid panics in a query.
 

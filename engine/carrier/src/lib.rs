@@ -13,6 +13,7 @@ mod build;
 pub mod live;
 mod process;
 pub mod source;
+mod wake;
 use exact_data_seam::{DataError, DataSource, Value};
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ pub use build::{
     query_inputs, Generated, Inputs, Supply,
 };
 pub use process::{Carrier, Heard};
+pub use wake::Waking;
 
 #[cfg(exact_canvas_draw)]
 pub fn serve_drawing(data: impl DataSource) {
@@ -35,8 +37,11 @@ pub fn serve_drawing(data: impl DataSource) {
     );
 }
 
-/// The start of each line that carries an answer.
+/// The start of each line that carries an answer or a wake.
 pub const MARK: &str = "exact-carrier ";
+
+/// After [`MARK`], asks the session to read its live queries again.
+const WAKE: &str = "\"wake\"";
 
 /// A call as the session asks it: a key unique while the carrier runs, the source's name,
 /// and its arguments as one list in the plan's value encoding.
@@ -103,13 +108,31 @@ fn kind(error: &DataError) -> CallFailureKind {
 /// A carrier's `main`: answer each call read from standard input, in order, on standard
 /// output, until the input closes.
 pub fn serve<D: DataSource>(data: D) {
-    serve_on(data, std::io::stdin().lock(), std::io::stdout().lock());
+    // Each line is one write, so a wake from another thread cannot split an answer.
+    let mut data = Waking::new(data, || {
+        let _ = std::io::stdout().write_all(format!("\n{MARK}{WAKE}\n").as_bytes());
+    });
+    serve_lines(
+        |source, args| data.answer(source, args),
+        std::io::stdin().lock(),
+        std::io::stdout(),
+    );
 }
 
-/// [`serve`] over any input and output. A line that is not a call ends it, said on
-/// standard error: the session then fails what it asked and starts another.
-pub fn serve_on<D: DataSource>(data: D, mut input: impl BufRead, mut output: impl Write) {
-    let (mut adapter, mut line, mut buf) = (Adapter(data), String::new(), Vec::new());
+/// [`serve`] over any input and output, without wakes.
+pub fn serve_on<D: DataSource>(data: D, input: impl BufRead, output: impl Write) {
+    let mut adapter = Adapter(data);
+    serve_lines(|source, args| adapter.answer(source, args), input, output);
+}
+
+/// A line that is not a call ends it, said on standard error: the session then fails what
+/// it asked and starts another.
+fn serve_lines(
+    mut answer: impl FnMut(&str, &[u8]) -> Reply,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) {
+    let (mut line, mut buf) = (String::new(), Vec::new());
     loop {
         line.clear();
         let asked: Asked = match input.read_line(&mut line) {
@@ -122,7 +145,7 @@ pub fn serve_on<D: DataSource>(data: D, mut input: impl BufRead, mut output: imp
         };
         let answered = Answered {
             key: asked.key,
-            reply: adapter.answer(&asked.source, &asked.args),
+            reply: answer(&asked.source, &asked.args),
         };
         buf.clear();
         buf.push(b'\n');
