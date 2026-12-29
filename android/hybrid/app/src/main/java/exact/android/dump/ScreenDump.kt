@@ -32,7 +32,9 @@ internal class PressOwner(threadName: String) : OwnerGate(threadName) {
         running?.let { if (it.refusal == null) it.refusal = error }
     }
 
-    fun perform(action: () -> List<String>): List<String> {
+    /** [drain] takes the error that an earlier turn left, before the press runs. */
+    fun perform(drain: () -> Unit = {}, action: () -> List<String>): List<String> {
+        execute { drain() }
         val press = Press()
         sending = press
         val answer = try {
@@ -50,9 +52,10 @@ internal fun ExactActivity.dumpScreen(writer: PrintWriter, args: Array<String>?)
     if (args?.getOrNull(0) != "press" || args.size < 2) {
         return dumpScreen(writer, WindowInspector.getGlobalWindowViews())
     }
-    val windows = dialogHost.exposedWindows().map { it.decorView } + window.decorView
-    val answer = if (activityResumed && windows.first().hasWindowFocus()) {
-        owner.perform { pressElement(args[1], args.getOrNull(2), windows) }
+    val page = window.decorView
+    val windows = dialogHost.exposedWindows(page)
+    val answer = if (activityResumed && windows.any { it.hasWindowFocus() }) {
+        owner.perform({ drainOwner() }) { pressElement(args[1], args.getOrNull(2), windows, page) }
     } else listOf("background")
     writer.println("  press " + answer[0])
     for (i in 1 until answer.size) writer.println("  press-detail " + answer[i].oneLine())
@@ -72,7 +75,7 @@ private class Element(private val view: View, private val virtual: Int?, val inf
         else (view as ExactCanvasView).ax.performAction(virtual, action, null)
 
     fun isDisabledAction(matches: (CharSequence) -> Boolean) =
-        ELEMENT_ACTIONS && node != null && (view as ExactCanvasView).scene.isActionDisabled(node, matches)
+        ELEMENT_ACTIONS && node != null && view is ExactCanvasView && view.scene.isActionDisabled(node, view, matches)
 }
 
 private fun View.elements(): Sequence<Element> = sequence {
@@ -92,9 +95,9 @@ private fun View.elements(): Sequence<Element> = sequence {
  * Runs the action [name] of the element with [testId], or its click, through its accessibility node, as a
  * screen reader does. The answer is a word, and after `unoffered` the names that the element offers.
  */
-internal fun pressElement(testId: String, name: String?, windows: List<View>): List<String> {
+internal fun pressElement(testId: String, name: String?, windows: List<View>, page: View): List<String> {
     val element = windows.asSequence().flatMap { it.elements() }.find { it.testId == testId && it.info.isVisibleToUser }
-        ?: return listOf(if (windows.any { it.mounts(testId) }) "hidden" else "missing")
+        ?: return listOf(if (page.mounts(testId)) "hidden" else "missing")
     if (name == null) {
         if (!element.info.isEnabled) return listOf("disabled")
         if (!element.info.isClickable) return listOf("unpressable")

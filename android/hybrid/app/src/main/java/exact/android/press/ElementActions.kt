@@ -61,9 +61,13 @@ private fun SceneState.actionsOn(owner: SceneNode): List<ElementActions> {
 }
 
 /** The button, while a person can press it in the window with the given root. */
-private fun SceneState.offered(id: Int, view: ExactCanvasView): SceneNode? = nodes[id]?.takeIf {
+private fun SceneState.offered(id: Int, view: ExactCanvasView): SceneNode? =
+    reached(id, view)?.takeIf { !it.isDisabled }
+
+/** The button, while a person can press it or it is only disabled. */
+private fun SceneState.reached(id: Int, view: ExactCanvasView): SceneNode? = nodes[id]?.takeIf {
     var drawn = true
-    it.isPressable && !it.isDisabled && !it.isPointerNone && it.width > 0f && it.height > 0f &&
+    it.isPressable && !it.isPointerNone && it.width > 0f && it.height > 0f &&
         !isEffectivelyAxHidden(id) && walkScrollChain(it, view.renderRootOverride) { node ->
             if (node.hasKeyframes && node.foundOpacity(view.restingTransform(node.id)) <= 0f) drawn = false
         } && drawn
@@ -81,10 +85,10 @@ private fun SceneState.actionName(button: SceneNode): String =
     button.label.ifEmpty { StringBuilder().also { descendantText(button, it) }.toString() }
 
 /** Whether a matching action is missing because its button is disabled. */
-internal fun SceneState.isActionDisabled(owner: SceneNode, matches: (CharSequence) -> Boolean): Boolean =
+internal fun SceneState.isActionDisabled(owner: SceneNode, view: ExactCanvasView, matches: (CharSequence) -> Boolean): Boolean =
     actionsOn(owner).any { actions ->
         actions.buttons.any { id ->
-            val button = nodes[id]
+            val button = reached(id, view)
             button != null && button.isDisabled && matches(actionName(button))
         }
     }

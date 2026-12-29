@@ -67,7 +67,7 @@ The first command presses the element with that `testId`. The second runs [an ac
 - An unknown name fails, and the message lists the names that the element offers. A disabled button, an element that TalkBack cannot reach and a press that the app refuses fail with the reason.
 - The app must be in front. If a popover and the page share a `testId`, the popover takes the press. With several devices connected, name one in `ANDROID_SERIAL`.
 - The command reports a refusal from the press itself. It does not wait for later work such as a network reply. If Android stops waiting for the app, the press may still run. Read the screen before trying again.
-- An APK from `--profile app-drop` or a release does not answer.
+- An APK from `--profile app-drop` or a release does not answer. One from `--host-pack` answers only if the pack was made from a development build.
 - `exact test` has no Android device to run on. It runs `tap "qty" action "Reset quantity"` without a device, also with `--target android`.
 
 ### List the elements on the screen

@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
@@ -232,10 +233,9 @@ internal class ExactDialogHost(
 
     fun hasDesiredOpenDialog(): Boolean = openOrder.any(::isDialogOpen)
 
-    /** Windows a screen reader reaches, starting with the front dialog. */
-    fun exposedWindows(): List<Window> = openOrder.asReversed().mapNotNull { id ->
-        if (isExposed(id)) presented[id]?.dialog?.window else null
-    }
+    /** The windows that a screen reader reaches, from the front dialog to the [page]. */
+    fun exposedWindows(page: View): List<View> = (openOrder.asReversed() + 0).filter(::isExposed)
+        .mapNotNull { if (it == 0) page else presented[it]?.dialog?.window?.decorView }
 
     fun topFields(): ExactFieldHost? = presented[topmostPresentedId()]?.sheetFieldHost
     fun topWindow(): Window? = presented[topmostPresentedId()]?.dialog?.window

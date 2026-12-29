@@ -66,6 +66,10 @@ fun testElementPresses(presses: List<Int>, create: (SceneState) -> ExactCanvasVi
         requireHybridEquals(listOf("refused", "overflow"), press("overflow"), "the press's own refusal")
         requireHybridEquals(done, press(null), "an unrelated refusal")
         requireHybridEquals(done, owner.perform { done }, "a picker with no owner task")
+        // A turn that nothing drained left its error to the drain of the press.
+        var left = "colour scheme refused"
+        fun drain() = left.takeIf { it.isNotEmpty() }?.let { left = ""; owner.noteRefusal(it) }
+        requireHybridEquals(done, owner.perform({ drain() }) { owner.execute { drain() }; done }, "an earlier refusal")
     } finally {
         owner.close {}
     }
@@ -85,9 +89,10 @@ fun testElementPresses(presses: List<Int>, create: (SceneState) -> ExactCanvasVi
     node(5).apply { testId = "unread"; text = "Hidden" }
     val record = ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN).put(0x23).putInt(2).putInt(3).putInt(4)
     scene.readElementActions(node(2), record.apply { flip() })
-    val windows = listOf<View>(create(scene))
+    val page = create(scene)
+    var windows = listOf<View>(page)
     fun expect(testId: String, name: String?, vararg answer: String) =
-        requireHybridEquals(answer.toList(), pressElement(testId, name, windows), "press $testId $name")
+        requireHybridEquals(answer.toList(), pressElement(testId, name, windows, page), "press $testId $name")
 
     expect("qty", "Zero", "unoffered", "Reset quantity", "Break")
     expect("none", "Break", "missing")
@@ -106,5 +111,10 @@ fun testElementPresses(presses: List<Int>, create: (SceneState) -> ExactCanvasVi
     expect("qty", "Reset quantity", "disabled")
     expect("reset", null, "disabled")
     expect("qty", "Zero", "unoffered", "Break")
+    node(3).flags = node(3).flags or FLAG_AX_HIDDEN
+    expect("qty", "Reset quantity", "unoffered", "Break")
+    windows = listOf(FrameLayout(page.context))
+    expect("reset", null, "hidden")
+    expect("none", null, "missing")
     requireHybridEquals(2, presses.size, "presses")
 }

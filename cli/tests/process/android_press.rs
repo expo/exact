@@ -241,6 +241,8 @@ fn seeded_android_element_actions_use_the_names_talkback_offers() {
     shows(r#"testId="title" text="Sheet""#);
     // The page behind the dialog takes nothing.
     refused("total", "Add", "no screen reader reaches");
+    let field = press(exact(root), &["field"]);
+    assert_refused(&field, "session.refused", "no screen reader reaches");
     refused("title", "More", r#"It offers "It's \"more\"""#);
     let more = action("title", r#"It's "more""#);
     assert_eq!(more["verdict"], "pass", "{more}");
@@ -252,5 +254,9 @@ fn seeded_android_element_actions_use_the_names_talkback_offers() {
     let extra = action("total", "Extra");
     assert_eq!(extra["verdict"], "pass", "{extra}");
     shows(r#"testId="status" text="1:RBDBB:"#);
+    // The page beside a popover still takes one.
+    let delete = action("card", "Delete");
+    assert_eq!(delete["verdict"], "pass", "{delete}");
+    shows(r#"testId="status" text="1:RBDBBD:"#);
     adb(&["uninstall", "org.exact.elementactions"]);
 }
