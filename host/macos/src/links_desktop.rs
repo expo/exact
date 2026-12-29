@@ -57,6 +57,9 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
 
 pub(crate) fn emit_disclosures(selected: &SelectedPlan, swift: &mut String) {
     use exact_scene::state::{COLLAPSED, EXPANDED};
+    if selected.section_disclosures {
+        swift.push_str(include_str!("../swift/SectionDisclosure.swift"));
+    }
     swift_sources!(swift; selected.disclosures => [include_str!("../swift/Disclosure.swift"), &format!(
         "let macExpandedMask: UInt32 = {EXPANDED}\nlet macCollapsedMask: UInt32 = {COLLAPSED}\n"
     )] else r#"typealias MacDisclosureBox = SceneBoxView

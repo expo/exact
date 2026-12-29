@@ -101,6 +101,7 @@ paths = [
     "apps/apple-appearance/prominent.contract",
     "apps/apple-navigation",
     "apps/fieldbook",
+    "apps/apple-list/disclosure.contract",
     "apps/hello",
     "apps/notes",
     "apps/shop",

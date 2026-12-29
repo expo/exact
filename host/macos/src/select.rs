@@ -487,6 +487,7 @@ selection_flags! {
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
         button_spinner: true from exact_core_plan::button_spinner(plan),
+        section_disclosures: true from presentation::has_section_disclosures(plan),
         disclosures: true from selection::native_property(plan, &[AccessibilityExpanded]),
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),

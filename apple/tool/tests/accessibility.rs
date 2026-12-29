@@ -1221,3 +1221,29 @@ fn a_hidden_viewless_row_keeps_its_leaves_out_of_automation() -> Result<()> {
     );
     device.delete()
 }
+
+#[test]
+#[ignore = "checks independent section disclosures in an iPad split"]
+fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "sidebar-disclosure",
+        &root().join("apps/apple-list/disclosure.contract"),
+    )?;
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut device = Simulator::pad(&format!("b-disclosure-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let observe = include_str!("accessibility/SidebarDisclosure.swift")
+            .replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, "Sidebar")?;
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}

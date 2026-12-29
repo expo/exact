@@ -455,6 +455,10 @@ fn build_at(
         // A development host for a canvas links the key route only for an app that hears keys.
         let key_surface = hooks.field_keys && (key_canvas || enabled(selection::key_box));
         sources.disclosure(disclosures, hooks.field || key_surface);
+        sources.swift(
+            disclosures && enabled(exact_core_plan::presentation::has_section_disclosures),
+            "panes/SectionDisclosure",
+        );
         let keys = hooks.field_keys || separator_keys;
         let media = hooks.video || own.config.playback.audio;
         sources.swift(
