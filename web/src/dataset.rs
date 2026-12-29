@@ -379,8 +379,6 @@ struct Word {
     range: Range<usize>,
 }
 
-// Each key is a literal on the stack below its value. Follow branches
-// and skip callbacks so a string inside a value cannot become a key.
 fn layout_words(plan: &Plan, code: Code) -> Checked<Vec<Word>> {
     let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
     let [.., group, last] = ops.as_slice() else {
@@ -389,50 +387,58 @@ fn layout_words(plan: &Plan, code: Code) -> Checked<Vec<Word>> {
     if group.op != Opcode::NativeProps || last.op != Opcode::Return {
         return Err("dataset needs a group".into());
     }
-    let mut pairs = None;
-    let join = |stack: &mut Vec<Option<usize>>, incoming: Vec<_>| {
-        (stack.len() == incoming.len()).then_some(())?;
-        for (pc, other) in stack.iter_mut().zip(incoming) {
-            if *pc != other {
-                *pc = None;
-            }
-        }
-        Some(())
-    };
+    // The group reads keys from even slots. Keep only the last writer
+    // to each slot. It must be a literal that no forward jump can skip.
+    // The branch walk skips callback bodies and carries only the depth.
+    let mut keys = Vec::new();
+    let mut furthest = 0;
+    let mut reached = false;
     let complete = exact_plan_analysis::arguments::forward(
         ops.iter().copied().map(Some),
-        join,
-        |stack, op| {
+        |depth: &mut usize, incoming| (*depth == incoming).then_some(()),
+        |depth, op| {
             let (count, pushes) = plan.stack_effect(op)?;
             if op.pc == group.pc {
-                (stack.len() == count).then_some(())?;
-                pairs = Some(std::mem::take(stack));
-            } else {
-                stack.truncate(stack.len().checked_sub(count)?);
-                if pushes {
-                    stack.push((op.op == Opcode::Str).then_some(op.pc));
+                reached = *depth == count;
+                keys.truncate(count / 2);
+                return Some(());
+            }
+            *depth = depth.checked_sub(count)?;
+            if matches!(
+                op.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                furthest = furthest.max(op.args[0] as usize);
+            }
+            if pushes {
+                if *depth % 2 == 0 {
+                    keys.resize(*depth / 2, None);
+                    keys.push((op.op == Opcode::Str && op.pc >= furthest).then_some(op.pc));
                 }
+                *depth += 1;
             }
             Some(())
         },
     );
-    let pairs = pairs
-        .filter(|_| complete == Some(true))
-        .ok_or("dataset word and value arguments")?;
+    if !reached || complete != Some(true) || keys.len() != group.args[0] as usize {
+        return Err("dataset word and value arguments".into());
+    }
     let mut end = group.pc;
-    let mut words = Vec::with_capacity(pairs.len() / 2);
-    for pair in pairs.chunks_exact(2).rev() {
-        let pc = pair[0].ok_or("dataset needs a literal bytecode key")?;
-        let at = ops.partition_point(|op| op.pc < pc);
-        let start = ops[at + 1].pc;
+    let mut words = Vec::with_capacity(keys.len());
+    let mut ranges = ops.windows(2).rev();
+    for key in keys.into_iter().rev() {
+        let pair = key
+            .and_then(|pc| ranges.find(|pair| pair[0].pc == pc))
+            .ok_or("dataset needs a literal bytecode key")?;
+        let start = pair[1].pc;
         if start >= end {
             return Err("dataset needs a complete value for every key".into());
         }
         words.push(Word {
-            name: field_name(plan.str(exact_plan::StrId(ops[at].args[0] as u32)))?,
+            name: field_name(plan.str(exact_plan::StrId(pair[0].args[0] as u32)))?,
             range: start..end,
         });
-        end = pc;
+        end = pair[0].pc;
     }
     words.reverse();
     Ok(words)
