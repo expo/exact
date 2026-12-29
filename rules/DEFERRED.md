@@ -431,6 +431,8 @@ than the beta still needs that reason answered.
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
+  The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
+  children in app-owned views on iOS and macOS (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
   app-owned iOS views, including dictionary lookups inside a Contract sheet.
   Qualify macOS independently. Keep the standard package roster locked
@@ -512,6 +514,11 @@ than the beta still needs that reason answered.
   requested improvements, LLP 1225.004 D2). A world or page opts in and receives up
   to sixteen contacts, each in its own slot. The default stays one pointer. Other
   hosts refuse the opt-in.
+
+- **A shake of the phone as a game's control on Android and the web** (owner waiver of
+  2026-12-23 for requested improvements, LLP 1183.000 F5). A binding names `Shake`, and
+  the host sends one action for each shake. Other hosts refuse the name. Tilt, rotation
+  and samples in the world stay out.
 
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.

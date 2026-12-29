@@ -1373,11 +1373,11 @@ fn identical_activations_reach_only_the_bound_session() {
             body.len(),
         )
     };
-    let answer = r#"{"id":"gate","action":"reply","reply":"yes","data":"{}"}"#;
+    let answer = r#"{"id":"gate","title":"Visitor","body":"Here","action":"reply","reply":"yes","data":"{}"}"#;
     assert!(!send(c"other", answer));
     assert!(!send(
         c"notificationclick",
-        r#"{"id":"gate","action":5,"reply":"yes","data":"{}"}"#
+        r#"{"id":"gate","title":"Visitor","body":"Here","action":5,"reply":"yes","data":"{}"}"#
     ));
     assert!(send(c"notificationclick", answer));
     assert!(send(c"notificationclick", answer));
@@ -1387,7 +1387,7 @@ fn identical_activations_reach_only_the_bound_session() {
         .sides
         .texts
         .values()
-        .any(|(_, text)| text == "gatereplyyes{}gatereplyyes{}"));
+        .any(|(_, text)| text == "gateVisitorHerereplyyes{}gateVisitorHerereplyyes{}"));
     assert!(peer.engine().unwrap().next_turn_index() < session.engine().unwrap().next_turn_index());
 
     // A handler that ignores the event needs no payload.

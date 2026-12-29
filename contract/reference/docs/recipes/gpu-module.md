@@ -524,12 +524,21 @@ whole document that runs scripts: a build with `--embed` refuses `surfaces`.
 [secure pages](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API) alone: HTTPS or
 `localhost`.
 
+**After a lost connection** a file of the surface can be missing, and `error=` hears the browser's
+own words for that. They differ between browsers, so show your own text. To load the files again,
+remove the canvas and mount it again. The word `WebGPU` tells the two cases apart:
+
 ```text
 if failure == "":
   canvas surface=meter(level=level) error=failed width=320 height=48
-else:
+elif failure.includes("WebGPU"):
   text `Level ${level}`
+else:
+  text "The meter could not load."
+  button "Try again" press=again
 ```
+
+Here `failed` stores its message in `failure`, and `again` sets `failure` to `""`.
 
 **Fonts:** `cx.glyphs()` draws with the browser's fonts and with each `font` of your Contract. A
 browser does not say that no font has a character, so such a character draws as the browser's box.

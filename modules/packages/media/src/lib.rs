@@ -499,6 +499,7 @@ pub fn schema() -> ModuleSchema {
             },
         ],
         views: vec![ViewDecl {
+            slot: false,
             name: VIEW.into(),
             slice: CAMERA.into(),
             props: vec![

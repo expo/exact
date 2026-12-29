@@ -777,6 +777,14 @@ component App:
     assert_eq!(omitted(&alias), Some(0));
     let projected = "v.map((x,j)=>j===0?x:undefined)";
     assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
+    let named = source
+        .replace("group.id + 1", "group.id")
+        .replace("change(i)", "change(label)");
+    assert!(emit(&named).contains(projected));
+    let list = named
+        .replace("label = group.id", "label = group.rows")
+        .replace("change(label)", "change(label.length)");
+    assert!(!emit(&list).contains("items.map((v,i)=>i==="));
     assert!(emit(&between.replace("key=item", "key=(item + group.id)")).contains(projected));
     let pair = source
         .replace("rows: number[]", "rows: number[], size: number")
