@@ -10,7 +10,7 @@ extension MacTimelines {
 
   func follow(_ source: UInt32, _ x: CGFloat, _ host: SessionView) {
     guard rows[source]?.timeline.drag == true, let consumers = targets[source] else { return }
-    for (id, view) in consumers where view == nil {
+    for case (let id, nil) in consumers {
       host.fades.seek(id, rows[id]?.timeline.dragProgress(Double(x)), byFinger: true)
     }
   }

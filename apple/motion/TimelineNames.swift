@@ -53,7 +53,7 @@ struct TimelineBinding {
     let subject = resolved ?? id
     let timeline = rows[subject]?.timeline
     let named = timeline?.view?.name == name && timeline?.source != name
-    let view = ViewTimeline(name, subject, named ? timeline?.view : nil, session, snapshot)
+    let view: ViewTimeline? = .init(name, subject, named ? timeline?.view : nil, session, snapshot)
     guard let source = view?.source ?? (named ? nil : resolved) else { return nil }
     return (source, view)
   }

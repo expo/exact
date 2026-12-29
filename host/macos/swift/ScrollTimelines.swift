@@ -22,15 +22,15 @@
   let content = clip.documentRect.size
   let source = timelines.rows[id]?.timeline
   let named = ScrollProgress(visible, content, source, scrollsLeft(host, id))
-  for (node, view) in consumers {
-    guard let row = timelines.rows[node] else { continue }
+  for target in consumers {
+    guard let row = timelines.rows[target.node] else { continue }
     let progress: Double?
-    if let view {
+    if let view = target.view {
       progress = view.progress(visible, content, row.timeline)
     } else {
       guard source?.drag != true else { continue }
       progress = named.progress(row.timeline)
     }
-    host.fades.seek(node, progress)
+    host.fades.seek(target.node, progress)
   }
 }
