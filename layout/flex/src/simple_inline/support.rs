@@ -618,7 +618,7 @@ impl Drop for PrebuiltGuard<'_> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct SimpleBox {
     pub(super) padding: [U; 4],
     pub(super) edges: [U; 2],
@@ -643,6 +643,30 @@ impl SimpleBox {
             space.ignore_own_bounds,
             calc,
         )
+    }
+
+    /// [`Self::resolve_container`] from the box of the item that the container is.
+    #[inline(always)]
+    pub(super) fn take_item(
+        &mut self,
+        it: &SimpleItem,
+        s: &BoxStyle,
+        space: &ConstraintSpace,
+        calc: &CalcTable,
+    ) {
+        self.padding = side_array(it.padding);
+        self.edges = it.edges;
+        self.min = it.min;
+        self.max = it.max.map(OptU::get);
+        self.size = it.size.map(OptU::get);
+        debug_assert!(
+            {
+                let mut own = Self::default();
+                own.resolve_container(s, space, calc).is_some() && own == *self
+            },
+            "the box of {:?}",
+            it.node
+        );
     }
 
     #[inline(always)]
@@ -860,6 +884,7 @@ fn any_answer_stands(
     cx: &StepContext<'_>,
     cold: &ColdContext<'_>,
 ) -> bool {
+    cold.look_for_changes(cx.tree, it.node);
     stands_at_content_height(cx.tree, cx.arena, it.node, a == 1)
         && !cold.may_change(cx.tree, it.node)
         && !(it.child_display.child_solver() == Solver::Grid
