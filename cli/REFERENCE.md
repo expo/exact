@@ -1313,8 +1313,8 @@ Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
 Mac/Linux process
-Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, window-capture
+Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, window-capture
 Apple/Android storage
 Apple/Android/web audio, microphone, speech-synthesis
 iOS/Android/web midi
