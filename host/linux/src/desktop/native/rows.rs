@@ -98,10 +98,12 @@ impl Mounts {
             }
             let w = &native.widget;
             // GTK withdraws the accessible object at unroot. A controller or
-            // focus owner must never see its widget assigned to another row.
+            // focus owner must never see its widget assigned to another row,
+            // and `keep_unread` would hide that row from a screen reader.
             if w.downcast_ref::<Group>()
                 .is_some_and(|g| !g.imp().bound.get())
                 && native.background.0.is_none()
+                && native.unread.is_none()
                 && w.ref_count() == 1
                 && w.first_child().is_none()
                 && w.parent().is_none()

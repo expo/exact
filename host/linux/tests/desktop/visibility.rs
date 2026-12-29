@@ -361,6 +361,45 @@ fn seeded_aria_hidden_holds_from_the_first_frame() {
     }
 }
 
+/// A list takes a row's widget again for a row that comes later.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_row_that_comes_after_a_hidden_one_is_read() {
+    let source = r#"component App:
+  state step = 0
+  action go:
+    step = step + 1
+  view:
+    column width=400 height=300:
+      button "Go" testId="go" press=go height=40
+      column aria-hidden=(step < 2):
+        list virtualized=true height=200 estimated-item-height=40:
+          for n in (step == 0 ? ["a", "b"] : step == 1 ? ["b"] : ["b", "c"]) key=n:
+            text `Row ${n}` height=40
+"#;
+    let mut stage = Stage::open(source, "go", 2, true);
+    let rows = |stage: &Stage| {
+        let items = stage.state.widgets.iter();
+        let items =
+            items.filter(|(_, n)| n.widget.accessible_role() == gtk4::AccessibleRole::ListItem);
+        items
+            .map(|(target, n)| (*target, n.widget.clone()))
+            .collect::<HashMap<_, _>>()
+    };
+    let first = rows(&stage);
+    assert_eq!(first.len(), 2);
+    assert!(first.values().all(hidden_from_assistive_technology));
+    drop(first);
+    stage.next();
+    stage.wait();
+    stage.next();
+    stage.wait();
+    let last = rows(&stage);
+    assert_eq!(last.len(), 2);
+    assert!(last.values().all(|row| row.is_mapped()));
+    assert!(!last.values().any(hidden_from_assistive_technology));
+}
+
 /// The window opens with a dialog over the page.
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
