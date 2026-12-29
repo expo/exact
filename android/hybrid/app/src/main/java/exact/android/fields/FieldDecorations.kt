@@ -1,10 +1,13 @@
 package exact.android
 
+import android.graphics.Typeface
 import android.text.NoCopySpan
+import android.text.Spannable
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.CharacterStyle
+import android.text.style.MetricAffectingSpan
 import android.text.style.UpdateAppearance
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -86,6 +89,63 @@ internal class DecorationSpan(val whole: DecorationRange, val flags: Int) : Char
     }
 }
 
+/** Selection splits the paint spans. Keep the measuring spans independent of those splits. */
+private class FieldFont(val flags: Int) : MetricAffectingSpan(), NoCopySpan {
+    override fun updateDrawState(paint: TextPaint) = updateMeasureState(paint)
+
+    override fun updateMeasureState(paint: TextPaint) {
+        val base = paint.typeface ?: Typeface.DEFAULT
+        val weight = (flags ushr 10).takeIf { it != 0 } ?: base.weight
+        val italic = when (flags and 768) {
+            256 -> false
+            512 -> true
+            else -> base.isItalic
+        }
+        paint.typeface = Typeface.create(base, weight, italic)
+    }
+}
+
+private data class FontRun(val start: Int, val end: Int, val flags: Int)
+
+private fun Spannable.syncFonts(ranges: List<DecorationRange>) {
+    val existing = getSpans(0, length, FieldFont::class.java)
+    if (existing.isEmpty() && ranges.none { it.flags >= 256 }) return
+    val changes = sortedMapOf<Int, MutableList<Int>>()
+    ranges.forEachIndexed { index, range ->
+        if (range.flags >= 256 && range.start < range.end) {
+            changes.getOrPut(range.start) { mutableListOf() }.add(index)
+            changes.getOrPut(range.end) { mutableListOf() }.add(index)
+        }
+    }
+    val styles = sortedSetOf<Int>()
+    val weights = sortedSetOf<Int>()
+    val wanted = mutableSetOf<FontRun>()
+    var start = 0
+    for ((end, indices) in changes) {
+        // Later ranges win independently for each property.
+        val style = if (styles.isEmpty()) 0 else ranges[styles.last()].flags and 768
+        val weight = if (weights.isEmpty()) 0 else ranges[weights.last()].flags ushr 10
+        if (style != 0 || weight != 0) wanted.add(FontRun(start, end, style or (weight shl 10)))
+        for (index in indices) {
+            val range = ranges[index]
+            if (range.start == end) {
+                if (range.flags and 768 != 0) styles.add(index)
+                if (range.flags >= 1024) weights.add(index)
+            } else {
+                styles.remove(index)
+                weights.remove(index)
+            }
+        }
+        start = end
+    }
+    for (span in existing) {
+        if (!wanted.remove(FontRun(getSpanStart(span), getSpanEnd(span), span.flags))) removeSpan(span)
+    }
+    for (run in wanted) {
+        setSpan(FieldFont(run.flags), run.start, run.end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+    }
+}
+
 /** The app's ranges where their characters are now. A selection can have split one into several spans. */
 private fun Spanned.wholes(spans: Array<DecorationSpan>): List<DecorationRange> =
     spans.groupBy { it.whole }.map { (whole, parts) ->
@@ -113,6 +173,7 @@ internal fun ExactFieldHost.syncDecorations(binding: ExactFieldHost.FieldBinding
         span.flags == part.flags && text.getSpanStart(span) == part.start && text.getSpanEnd(span) == part.end
     }
     if (painted) return
+    text.syncFonts(wholes)
     spans.forEach(text::removeSpan)
     for ((whole, part) in wanted) {
         text.setSpan(DecorationSpan(whole, part.flags), part.start, part.end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)

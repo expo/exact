@@ -130,6 +130,7 @@ paths = [
     "apple/tool/tests/appearance/glyph-inks.contract",
     "apple/tool/tests/carrier/server.rs",
     "apple/tool/tests/dialog_access/modal-popover.contract",
+    "apple/tool/tests/fields/comment.contract",
     "apple/tool/tests/fields/composition-start.contract",
     "apple/tool/tests/fields/decorations.contract",
     "apple/tool/tests/fields/fitting.contract",

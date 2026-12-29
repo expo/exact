@@ -2,8 +2,11 @@ package exact.android
 
 import android.app.Activity
 import android.content.ClipboardManager
+import android.graphics.Typeface
 import android.os.Parcel
 import android.text.Spanned
+import android.text.StaticLayout
+import android.text.style.MetricAffectingSpan
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.inputmethod.EditorInfo
@@ -15,6 +18,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The paint of a field's ranges leaves its text, caret, composition, undo and clipboard as they were. */
 @RunWith(RobolectricTestRunner::class)
@@ -64,6 +68,49 @@ class FieldDecorationsTest {
         paint.color = 0
         edit.text!!.getSpans(at, at + 1, DecorationSpan::class.java).forEach { it.updateDrawState(paint) }
         if (paint.color != RED) "." else if (paint.bgColor == YELLOW) "R" else "r"
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aFontMeasuresOnlyItsRangeAndSurvivesSelection() {
+        val comment = mention(3, 7).copy(flags = 3 or 512)
+        val strong = comment.copy(flags = 700 shl 10)
+        answer("hi @sam", comment, strong, what = FLAG_FIELD_MULTILINE)
+        val text = edit.text!!
+        fun font() = text.getSpans(0, text.length, MetricAffectingSpan::class.java).single()
+        val span = font()
+        assertEquals(3, text.getSpanStart(span))
+        assertEquals(7, text.getSpanEnd(span))
+        val paint = TextPaint(edit.paint)
+        span.updateMeasureState(paint)
+        assertTrue(paint.typeface.isItalic)
+        assertTrue(paint.typeface.isBold)
+        assertEquals(edit.paint.textSize, paint.textSize)
+        edit.requestFocus()
+        edit.setSelection(4, 6)
+        assertTrue(font() === span)
+        text.insert(7, "!")
+        assertEquals(7, text.getSpanEnd(span))
+        answer("hi @sam!", mention(3, 7), what = FLAG_FIELD_MULTILINE)
+        assertTrue(text.getSpans(0, text.length, MetricAffectingSpan::class.java).isEmpty())
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun italicAdvancesDetermineWrapAndHitTesting() {
+        val plain = TextPaint().apply {
+            textSize = 24f
+            typeface = Typeface.SERIF
+        }
+        val italic = TextPaint(plain).apply { typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC) }
+        val source = ('a'..'z').map { it.toString().repeat(24) }
+            .maxBy { italic.measureText(it) - plain.measureText(it) }
+        val width = kotlin.math.ceil(plain.measureText(source)).toInt()
+        answer(source, mention(0, source.length).copy(flags = 512), what = FLAG_FIELD_MULTILINE)
+        fun layout(text: CharSequence) = StaticLayout.Builder.obtain(text, 0, text.length, plain, width).build()
+        assertEquals(1, layout(source).lineCount)
+        val drawn = layout(edit.text!!)
+        assertEquals(2, drawn.lineCount)
+        assertEquals(drawn.getLineStart(1), drawn.getOffsetForHorizontal(1, 0f))
+        assertEquals(1, drawn.getLineForOffset(source.length))
     }
 
     @Test fun anInputPaintsItsRanges() = paints(0)

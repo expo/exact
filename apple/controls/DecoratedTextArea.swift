@@ -5,13 +5,41 @@ import UIKit
 }
 
 /// TextKit discards rendering attributes as it lays out edited fragments.
-/// Restore paint there without editing the backing string or typing attributes.
+/// Only changes to the letters belong in the backing storage.
 class DecoratedTextArea: DecoratedTextAreaBase {
   private var spans: [ExactSceneFieldSpan] = []
   private var installed = false
   var composition: CFRunLoopObserver? { FieldPaintCompletion.observer(self) }
   private var appliedWire = ""
   private var textChanged = false
+
+  // UITextView reports the first character's font after a storage edit.
+  private var fieldFont: UIFont?
+  private var hasFonts = false
+  override var font: UIFont? {
+    get { hasFonts ? fieldFont : super.font }
+    set {
+      fieldFont = newValue
+      super.font = newValue
+      textChanged = true
+    }
+  }
+
+  private func updateFonts() {
+    let needed = spans.contains { $0.flags >= 256 }
+    guard needed || hasFonts, let base = fieldFont ?? super.font else { return }
+    fieldFont = base
+    hasFonts = needed
+    applyFieldFonts(textStorage, base, spans)
+    if typingAttributes[.font] as? UIFont != base { typingAttributes[.font] = base }
+  }
+
+  override func insertText(_ text: String) {
+    if hasFonts, markedTextRange == nil, let fieldFont {
+      typingAttributes[.font] = fieldFont
+    }
+    super.insertText(text)
+  }
 
   fileprivate func edited() {
     textChanged = true
@@ -32,6 +60,7 @@ class DecoratedTextArea: DecoratedTextAreaBase {
 
   override func textInputResetRecycled() {
     if let layout = textLayoutManager { clearDecorations(layout) }
+    updateFonts()
     super.textInputResetRecycled()
   }
 
@@ -60,7 +89,9 @@ class DecoratedTextArea: DecoratedTextAreaBase {
     }
     defer { textChanged = false }
     if wire == appliedWire {
-      guard textChanged, !spans.isEmpty else { return }
+      guard textChanged || (hasFonts && spans.isEmpty) else { return }
+      updateFonts()
+      guard !spans.isEmpty else { return }
       layout.invalidateRenderingAttributes(for: layout.documentRange)
       paint(layout, in: nil)
       return
@@ -72,6 +103,7 @@ class DecoratedTextArea: DecoratedTextAreaBase {
     clearDecorations(layout)
     appliedWire = wire
     spans = decoded
+    updateFonts()
     if !installed {
       installed = true
       let validate = layout.renderingAttributesValidator
