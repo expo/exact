@@ -6,6 +6,7 @@
 //! `CallFailureKind::Unavailable` with structured diagnostic prefixes and typed turn records.
 #![forbid(unsafe_code)]
 
+pub mod direct;
 mod grants;
 pub use grants::{append_fetch_grants, StatelessGrants, Trailer};
 pub mod execution_mode;
@@ -149,6 +150,14 @@ impl CompiledModule {
 
     pub fn with_secret_grants(mut self, lines: &[String]) -> Self {
         grants::append_lines(grants::SECRET_TAG, lines, &mut self.bytes);
+        self
+    }
+
+    /// Carry `exact:app` and `exact:table` metadata after any grant sections.
+    pub fn with_direct_trailer(mut self, trailer: &direct::DirectTrailer) -> Self {
+        if !trailer.is_empty() {
+            grants::append_raw(grants::DIRECT_TAG, &trailer.encode(), &mut self.bytes);
+        }
         self
     }
 }

@@ -64,6 +64,32 @@ impl Platform {
 
 pub type Entry = unsafe extern "C" fn(*const Platform) -> *const Library;
 
+/// One argument slot passed by address to a direct function generated from Contract types
+/// (LLP 1279 D1). `exact_library.functions` stores `DirectFn` pointers as opaque `const void *`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DirectArg {
+    pub view: View,
+    pub bytes: Bytes,
+    pub number: f64,
+    pub boolean: u8,
+}
+
+impl DirectArg {
+    pub const ZERO: Self = Self {
+        view: View {
+            handle: 0,
+            bytes: Bytes {
+                data: core::ptr::null(),
+                length: 0,
+            },
+        },
+    };
+}
+
+/// Calling convention of build-generated direct functions (`0` = ok, non-zero = exception).
+pub type DirectFn = unsafe extern "C" fn(*const DirectArg, *mut c_void) -> i32;
+
 // SAFETY: a library's table is constant (LLP 1279 D1).
 unsafe impl Sync for Library {}
 unsafe impl Send for Library {}

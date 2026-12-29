@@ -52,10 +52,12 @@ impl StatelessGrants {
         };
         let (fetch, rest) = lines(FETCH_TAG, rest)?;
         let (secrets, rest) = lines(SECRET_TAG, rest)?;
+        let (direct, rest) = raw_section(DIRECT_TAG, rest)?;
         rest.is_empty().then_some(Trailer {
             grants,
             fetch,
             secrets,
+            direct,
         })
     }
 }
@@ -68,6 +70,22 @@ pub struct Trailer {
     pub fetch: Vec<String>,
     /// The `secret.keep` lines for `exact:secrets`.
     pub secrets: Vec<String>,
+    /// Encoded `XD01` direct-function and table metadata, when `app.ts` imports `exact:app` or
+    /// `exact:table`. Kept as raw bytes so hosts without direct functions never link the decoder.
+    pub direct: Vec<u8>,
+}
+
+fn raw_section<'a>(tag: &[u8], bytes: &'a [u8]) -> Option<(Vec<u8>, &'a [u8])> {
+    let Some(rest) = bytes.strip_prefix(tag) else {
+        return Some((Vec::new(), bytes));
+    };
+    let (len, rest) = rest.split_first_chunk::<4>()?;
+    let len = u32::from_le_bytes(*len) as usize;
+    if len == 0 || len > rest.len() {
+        return None;
+    }
+    let (payload, rest) = rest.split_at(len);
+    Some((payload.to_vec(), rest))
 }
 
 /// The lines of the section `tag` at the start of `bytes` and the bytes after it. A missing
@@ -89,6 +107,17 @@ fn lines<'a>(tag: &[u8], bytes: &'a [u8]) -> Option<(Vec<String>, &'a [u8])> {
 const FETCH_TAG: &[u8] = b"XF01";
 
 pub(super) const SECRET_TAG: &[u8] = b"XS01";
+
+pub(super) const DIRECT_TAG: &[u8] = b"XD01";
+
+pub(super) fn append_raw(tag: &[u8], payload: &[u8], bytes: &mut Vec<u8>) {
+    if payload.is_empty() {
+        return;
+    }
+    bytes.extend_from_slice(tag);
+    bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(payload);
+}
 
 /// Append the app's `net.fetch` grant lines after any flag section.
 pub fn append_fetch_grants(lines: &[String], bytes: &mut Vec<u8>) {
