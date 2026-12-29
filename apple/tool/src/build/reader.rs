@@ -200,11 +200,7 @@ impl Reader {
         } else {
             format!("{passive:?}")
         };
-        writeln!(
-            swift,
-            "    csp: {csp}, rules: {WEBKIT_DOCUMENT_RULES:?})"
-        )
-        .unwrap();
+        writeln!(swift, "    csp: {csp}, rules: {WEBKIT_DOCUMENT_RULES:?})").unwrap();
     }
 }
 
