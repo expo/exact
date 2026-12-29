@@ -31,8 +31,8 @@ final class UIApplication {
   let applicationState = State.inactive
   static let willResignActiveNotification = Notification.Name("resign")
   static let didEnterBackgroundNotification = Notification.Name("background")
-  enum Startup { case local, origin, account, canvas }
-  var startup = Startup.local
+  enum Startup { case standalone, origin, account, canvas }
+  var startup = Startup.standalone
   var requests = 0
 }
 protocol ForegroundContinuableIntent {}
@@ -57,7 +57,7 @@ final class SessionView {
     switch UIApplication.shared.startup {
     case .canvas: session = nil
     case .origin, .account: session = nil
-    case .local: session = raw
+    case .standalone: session = raw
     }
     self.frame = frame
     viewport = frame.size
