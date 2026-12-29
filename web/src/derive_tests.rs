@@ -552,6 +552,49 @@ if(read().join()!=="3" || builds!==3)throw Error("small");
 }
 
 #[test]
+fn action_reads_the_root_once_per_nonempty_scan_that_needs_it() {
+    let compiled = contract::compile(
+        r#"component App:
+  state items = [0, 1, 2, 3]
+  state wanted = 2
+  state found = 0
+  derive picked = wanted + 0
+  action count:
+    found = items.filter(x => x > 0 && x <= picked).length
+    found = items.filter(x => x > 0 && x > picked).length
+  view:
+    button "Count" press=count
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let action = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    let check = |action: &str| {
+        format!(
+            r#"{}
+let s0, s1, reads, counts;
+function d0() {{ reads++; return s1; }}
+function write(_, value) {{ counts.push(value); }}
+function count() {{ {action} }}
+for (const [items, wanted, expected, n] of [
+    [[], 1, '0,0', 0], [[0,0], 2, '0,0', 0],
+    [[1,1,2], 1, '2,1', 2], [[1,1,2], 2, '3,0', 2]
+]) {{
+    s0=items; s1=wanted; reads=0; counts=[];
+    count();
+    if (counts.join()!==expected || reads!==n) throw Error([counts, reads]);
+}}"#,
+            include_str!("finite.js")
+        )
+    };
+    crate::tests::run_js(&check(&action));
+    assert!(!execute(&check(&action.replace("??=", "="))));
+}
+
+#[test]
 fn only_direct_root_traps_validate_before_the_view() {
     let plain = runtime(false, false, false);
     let source = r#"component App:

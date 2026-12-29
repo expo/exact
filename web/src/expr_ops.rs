@@ -372,16 +372,29 @@ pub(super) fn lower_ops(
                     let empty = item.empty || filter && body.value == Some(Value::Bool(false));
                     locals.truncate(at);
                     stack = caller;
-                    let result = if !scope.page
+                    let simple = !scope.page
                         && statements.len() == start
-                        && !(ordered && call.starts_with("$range("))
-                    {
-                        format!("{call}(a{at},a{})=>{})", at + 1, body.js)
+                        && !(ordered && call.starts_with("$range("));
+                    let value = if simple {
+                        body.js
                     } else {
                         let effects = statements.split_off(start);
-                        let callback =
-                            format!("(a{at},a{})=>{{{effects}return {};}}", at + 1, body.js);
-                        let call = format!("{call}{callback})");
+                        format!("{{{effects}return {};}}", body.js)
+                    };
+                    let mut callback = format!("(a{at},a{})=>{value}", at + 1);
+                    if action && callbacks.is_empty() && !callback_reads.is_empty() {
+                        // The outer scan owns these locals. Keep them inside its
+                        // branch so repeated branches can still share a function.
+                        let names = std::mem::take(&mut callback_reads)
+                            .into_iter()
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        callback = format!("(({names})=>{callback})()");
+                    }
+                    let call = format!("{call}{callback})");
+                    let result = if simple {
+                        call
+                    } else {
                         // An effectful callback runs once even if its result is discarded.
                         let result = format!("callback{}", i.pc);
                         statements.push_str(&format!("var {result}={call};"));
@@ -703,10 +716,14 @@ pub(super) fn lower_ops(
                     // A callback changes its arguments but keeps the enclosing
                     // row. Read lazily so an empty list or skipped branch cannot
                     // refuse. Development charges each read of a row's list steps.
-                    if in_derive_callback
-                        && (d.owner.is_none() || !plan.facts.development)
-                        && !option
-                    {
+                    let action_root = action
+                        && !callbacks.is_empty()
+                        && !plan.facts.development
+                        && !scope.page
+                        && d.owner.is_none();
+                    let derive_read =
+                        in_derive_callback && (d.owner.is_none() || !plan.facts.development);
+                    if (derive_read || action_root) && !option {
                         let name = format!("$d{id}");
                         read = format!("({name}??={read})");
                         callback_reads.insert(name);
