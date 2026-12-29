@@ -109,6 +109,10 @@ impl SessionCache {
         self.stats = CacheStats::default();
     }
 
+    pub(crate) fn set_plan_hits(&mut self, hits: u64) {
+        self.stats.plan_hits = hits;
+    }
+
     /// Clear all cached entries.
     pub fn clear(&mut self) {
         self.files.clear();

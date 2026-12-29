@@ -1137,8 +1137,16 @@ fn compile_file_lowered_with_holes<'a>(
         )
     });
     let mut tried = false;
+    let initial_selected = again.then(|| cx.selected.clone()).flatten();
     let compile = |shared: &File| {
         let later = std::mem::replace(&mut tried, true);
+        if later {
+            cx.selected_retried = true;
+            cx.selected_ready_tx = None;
+            if let Some(orig) = &initial_selected {
+                cx.selected = Some(orig.clone());
+            }
+        }
         if let Some((warnings, paths, holes, retention)) = held.as_ref().filter(|_| later) {
             if let Some(warned) = &mut warned {
                 warned.truncate(*warnings);
@@ -1321,6 +1329,9 @@ fn compile_file_as_shared<'a>(
     };
     if let Some(selected) = &mut cx.selected {
         declare_inferred_types(selected, &checked);
+        if let Some(tx) = cx.selected_ready_tx.take() {
+            let _ = tx.send(selected.clone());
+        }
     }
     if !port {
         contract_lower::check_collection_port(file).map_err(CompileError::from)?;

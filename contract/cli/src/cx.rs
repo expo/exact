@@ -12,7 +12,7 @@ use crate::CompileError;
 use contract_syntax::File;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::{fs, io};
 
 /// Explicit per-compile context carrying overlays, workspace containment policy,
@@ -35,6 +35,13 @@ pub(crate) struct CompileCx<'a> {
     /// While the whole program is compiled: the program for `page_target` alone, which takes the
     /// types that the other arms settle.
     pub(crate) selected: Option<Box<File>>,
+    /// Optional one-shot channel notified once `declare_inferred_types` settles `selected` on the
+    /// first `or_keyed`/`or_shared` try, so a scoped worker can overlap the selected compile with
+    /// the rest of the whole compile. If a retry runs, `selected_retried` is set and the speculative
+    /// worker output is discarded in favor of a serial selected compile.
+    pub(crate) selected_ready_tx: Option<mpsc::SyncSender<Box<File>>>,
+    /// Set when `compile_file_lowered_with_holes` enters a second try (`or_shared` / `or_keyed`).
+    pub(crate) selected_retried: bool,
     /// The selection of the language check that this admission follows.
     pub(crate) checked: Option<CheckedSelection>,
     /// See the same fields of [`crate::CompileSession`].
