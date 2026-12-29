@@ -69,7 +69,7 @@ export async function staticSite({publish, served, MANIFEST, until}) {
   }
 }
 
-export function mountedGate({publish, MANIFEST, openTab, until, backend}) {
+export function mountedGate({publish, MANIFEST, install, openTab, until, backend}) {
   const manifest = {...MANIFEST, web_mounted_references: true};
   const source = `routes nav:
   mounted "/" render=build
@@ -117,5 +117,8 @@ component PrivateProfile(signedIn: bool):
     await until(tab, 'anonymous', 'greeting');
     assert.equal(await tab.getByTestId('private-profile').textContent(), '');
     assert.ok(!backend.asked.some(call => call.path === '/api/me'));
+    await install(context, 'alice');
+    await tab.reload();
+    await until(tab, 'alice', 'private-profile');
   };
 }

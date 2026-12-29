@@ -1286,7 +1286,7 @@ const routedCases = new Set([changing, routed, ...Object.values(generationCases)
 routedCases.delete(plainRedirect);
 routedCases.delete(plainSignOut);
 const cases = {
-  'opens a signed-out page with a gated mounted resource': mountedGate({publish, MANIFEST, openTab, until, backend}),
+  'opens a gated mounted resource only for a signed-in reader': mountedGate({publish, MANIFEST, install, openTab, until, backend}),
   ...sourceCases({channel: CHANNEL, backend, install, openTab, pressed, text, until, held,
     site: (mode, name, source, app) => {
       const manifest = {...MANIFEST};
