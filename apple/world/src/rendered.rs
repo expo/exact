@@ -65,6 +65,18 @@ impl RenderedWorld {
         &self.inner
     }
 
+    fn listen_for_shake(hosted: &mut GameHostedWorld, sides: &Sides) {
+        let status = sides.status.clone();
+        let wake = sides.wake.clone();
+        hosted.set_shake(move |wanted| {
+            let previous = status.shake_generation.fetch_add(1, Ordering::SeqCst);
+            debug_assert_eq!(wanted, previous % 2 == 0);
+            if status.ready.load(Ordering::SeqCst) {
+                wake();
+            }
+        });
+    }
+
     fn build(
         hosted: GameHostedWorld,
         surface: Option<Box<dyn WorldSurface>>,
@@ -72,6 +84,10 @@ impl RenderedWorld {
         kept: Option<&[u8]>,
         at: WallTime,
     ) -> Result<Made<AppleDeviceEvent>, Refusal> {
+        let mut hosted = hosted;
+        if cfg!(target_os = "ios") {
+            Self::listen_for_shake(&mut hosted, &sides);
+        }
         hosted.into_made_with(kept, at, move |inner| {
             if inner
                 .session()
@@ -206,6 +222,12 @@ impl World<AppleDeviceEvent> for RenderedWorld {
                             phase,
                         },
                     ),
+                    AppleDeviceEvent::Shake(generation) => {
+                        if generation != self.sides.status.shake_generation.load(Ordering::SeqCst) {
+                            return Ok(());
+                        }
+                        DeviceEvent::Shake
+                    }
                     AppleDeviceEvent::PadLeft { pad } => DeviceEvent::Pad(pad, Pad::Left),
                     AppleDeviceEvent::Action { name, down } => DeviceEvent::Key(name, down),
                     AppleDeviceEvent::PadButton { pad, button, down } => {
@@ -282,5 +304,95 @@ impl World<AppleDeviceEvent> for RenderedWorld {
 
     fn save(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {
         self.inner.save(at)
+    }
+}
+
+#[test]
+fn a_silent_world_wakes_for_shake_and_drops_input_from_a_previous_binding() {
+    use exact_game_core::{Camera, Game, Identity, Lens, Registration, ViewTick};
+    use exact_game_host::HostTime;
+    use exact_game_session::{Bindings, Origin, Session};
+    use std::sync::{mpsc, Arc};
+
+    struct Quiet;
+    impl Game for Quiet {
+        type Args = ();
+        fn registration() -> Registration {
+            Registration::new()
+        }
+        fn setup(_: &mut exact_game_core::World, _: &()) {}
+        fn tick(_: &mut exact_game_core::World, _: &exact_game_core::Input, _: &()) {}
+        fn view(_: &exact_game_core::Read, view: &mut ViewTick) {
+            view.camera(Camera::new(
+                exact_game_core::math::Pose::IDENTITY,
+                Lens::orthographic(4.),
+            ));
+        }
+    }
+
+    let mut session = Session::new(0, 0);
+    session
+        .make(|| Ok(Origin::of::<Quiet>(Identity::default(), vec![], 1, |_| {})))
+        .unwrap();
+    let mut bindings = Bindings::new();
+    bindings.bind_action(Player(0), "roll", "Shake").unwrap();
+    session.devices(bindings.clone()).unwrap();
+    let mut changes = [Bindings::new(), bindings].into_iter();
+    let mut hosted = GameHostedWorld::new(session, None)
+        .unwrap()
+        .with_record(|_| None);
+    // This hook can change bindings between frames without another input.
+    hosted.set_sound_sink(move |session| {
+        if let Some(next) = changes.next() {
+            session.rebind(next).unwrap();
+        }
+    });
+    let (tx, rx) = mpsc::channel();
+    let sides = Sides::new(Arc::new(move || tx.send(()).unwrap()));
+    RenderedWorld::listen_for_shake(&mut hosted, &sides);
+    let made = RenderedWorld::from_hosted(hosted, sides.clone(), None, WallTime(0)).unwrap();
+    let Made::Ready { mut world, .. } = made else {
+        panic!("fresh world")
+    };
+    world
+        .shaders(Format::Rgba8Unorm, 0, &mut |_| Ok(()))
+        .unwrap();
+    world.view(crate::view_facts([64; 2], 1.)).unwrap();
+    assert!(rx.try_recv().is_err());
+    sides.status.mark_ready(&*sides.wake);
+    let generation = || sides.status.shake_generation.load(Ordering::SeqCst);
+    assert_eq!(rx.try_recv(), Ok(()), "ready wake");
+    let queued = AppleDeviceEvent::Shake(generation());
+    assert_eq!(generation(), 1);
+    let mut now = 0;
+    let mut advance = |world: &mut dyn World<AppleDeviceEvent>| {
+        let period = 16_666_667;
+        now += period;
+        let clock = FrameClock {
+            began: HostTime(now),
+            target: HostTime(now + period),
+            period,
+        };
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let answer = world.frame(clock, &mut frame).unwrap();
+        answer.inputs.admitted + answer.occupancy.entries
+    };
+    advance(&mut *world);
+    for expected in [2, 3] {
+        advance(&mut *world);
+        assert_eq!(generation(), expected);
+        assert_eq!(rx.try_recv(), Ok(()), "binding change");
+    }
+    for (event, count) in [(queued, 0), (AppleDeviceEvent::Shake(generation()), 1)] {
+        world
+            .admit(Input::Device {
+                at: HostTime(0),
+                event,
+            })
+            .unwrap();
+        assert_eq!(advance(&mut *world), count);
     }
 }

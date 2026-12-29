@@ -375,7 +375,7 @@ fn try_answer_cold_grid_intrinsic(
             flexible |= matches!(t.max, Breadth::Flex(_));
         }
         if flexible {
-            max_sum = max_content_sum(cols)?;
+            max_sum = max_content_sum(cols);
         }
         if input.max_content_only && measures_minimum {
             // A lower bound: the minimums were not measured.
