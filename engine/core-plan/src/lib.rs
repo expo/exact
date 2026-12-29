@@ -851,6 +851,11 @@ impl Links {
         self.property_mask & links::WINDOWS_EVENTS != 0
     }
 
+    pub fn windows_display(self) -> bool {
+        self.native
+            .is_some_and(|tables| tables.windows_display.is_some())
+    }
+
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
         self.with_provider(CLIPBOARD_WRITER, linked)
     }
@@ -1051,7 +1056,9 @@ impl Links {
             }
             let selected = SELECT & self.property_mask;
             let windows_fields = host == AdmissionHost::Portable
-                && self.native.is_some_and(|tables| tables.windows_fields);
+                && self
+                    .native
+                    .is_some_and(|tables| tables.windows_display == Some(true));
             if windows_fields
                 && matches!(
                     key,

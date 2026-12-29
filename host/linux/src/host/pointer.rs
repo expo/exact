@@ -161,7 +161,7 @@ impl<
             let Some(mut binding) = self.menu_binding(node) else {
                 return Ok(());
             };
-            if meta.is_some_and(|m| m.has_press) {
+            if meta.is_some_and(|m| m.has_press) || self.engine.bubbles_presses() {
                 self.prevented = false;
                 self.post_press(event)?;
                 // The action can rename the button. It can also replace the button or the menu.
@@ -182,21 +182,15 @@ impl<
     /// What a press on `node` does, apart from opening a menu.
     pub(super) fn run(&mut self, node: u32, event: Event) -> Result<(), String> {
         let meta = self.companion.nodes.get(&node);
-        if let Some(path) = meta
-            .filter(|m| !m.has_press)
-            .and_then(|m| m.href.as_deref())
-            .filter(|path| path.starts_with('/') && !path.starts_with("//"))
-        {
-            let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
-            if self.engine.open(path).is_ok() {
-                self.finish_link(fragment)?;
+        if meta.is_some_and(|m| !m.has_press && m.href.is_some()) {
+            if self.engine.bubbles_presses() {
+                self.prevented = false;
+                self.post_press(event)?;
+                if self.prevented || !self.enabled(node) || self.inert(node) {
+                    return Ok(());
+                }
             }
-            return Ok(());
-        }
-        #[cfg(feature = "web-links")]
-        if let Some(address) = meta.filter(|m| !m.has_press).and_then(|m| m.href.clone()) {
-            self.browse(&address);
-            return Ok(());
+            return self.follow_link(node);
         }
         let command = meta.and_then(|m| m.dialog_command.clone());
         self.prevented = false;
@@ -221,6 +215,22 @@ impl<
                 "close" | "request-close" => self.close_dialog(&id, action == "request-close")?,
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    fn follow_link(&mut self, node: u32) -> Result<(), String> {
+        let Some(path) = self.companion.node(node).and_then(|m| m.href.as_deref()) else {
+            return Ok(());
+        };
+        if path.starts_with('/') && !path.starts_with("//") {
+            let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
+            if self.engine.open(path).is_ok() {
+                self.finish_link(fragment)?;
+            }
+        } else {
+            #[cfg(feature = "web-links")]
+            self.browse(path);
         }
         Ok(())
     }

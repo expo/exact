@@ -111,7 +111,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    fn default_prevented(&self) -> bool {
+    pub fn default_prevented(&self) -> bool {
         self.commands()
             .iter()
             .any(|(name, _)| name == "preventDefault")

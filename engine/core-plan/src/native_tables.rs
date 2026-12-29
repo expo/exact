@@ -581,7 +581,8 @@ macro_rules! native_readers {
             mask: u8,
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
-            pub(crate) windows_fields: bool,
+            /// The Windows display owns link and dialog defaults. Its form runner also owns editors.
+            pub(crate) windows_display: Option<bool>,
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
@@ -612,7 +613,7 @@ macro_rules! native_readers {
                     mask: MASK,
                     sheet_headers: None,
                     style_snapshot: false,
-                    windows_fields: false,
+                    windows_display: None,
                     preview: false,
                     restart_session: false,
                     record_commands: false,
@@ -683,8 +684,8 @@ native_readers! {
 }
 
 impl NativeTables {
-    pub const fn with_windows_fields(mut self, forms: bool) -> Self {
-        self.windows_fields = forms;
+    pub const fn with_windows_display(mut self, forms: bool) -> Self {
+        self.windows_display = Some(forms);
         self
     }
 

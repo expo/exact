@@ -91,17 +91,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Value::record(vec![zero(), zero(), Value::str("")])
                     })
             } else {
-                mouse().unwrap_or_else(|| {
-                    let record = mouse_record(0, 0., 0., 0., [0.; 2]);
-                    if crate::EVENT_FACTS {
-                        with_facts(record, self.press_facts(target, None))
-                    } else {
-                        record
-                    }
-                })
+                mouse().unwrap_or_else(|| self.keyboard_press(target))
             });
         }
         Ok((action, args, context))
+    }
+
+    /// A key or an assistive tool presses the original target without a pointer.
+    pub fn keyboard_press(&self, target: SlotId) -> Value {
+        let record = mouse_record(0, 0., 0., 0., [0.; 2]);
+        if crate::EVENT_FACTS {
+            with_facts(record, self.press_facts(target, None))
+        } else {
+            record
+        }
     }
 
     /// Resolve component bindings before allocating a mouse record.

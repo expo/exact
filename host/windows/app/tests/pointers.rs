@@ -701,11 +701,14 @@ fn nested_press_can_stop_at_the_child() {
   view:
     button press=parent aria-label="Parent":
       button "Child" press=child testId="child"
+      button "Plain" testId="plain"
       text log testId="log"
 "#
         ));
         support::click(&mut display, "child");
         assert_eq!(display.host.text("log").unwrap(), expected);
+        support::click(&mut display, "plain");
+        assert_eq!(display.host.text("log").unwrap(), format!("{expected}P"));
     }
 }
 
@@ -793,4 +796,23 @@ fn buttons_without_handlers_and_dialog_commands_bubble() {
         logs.push(display.host.text("log").unwrap_or_default().to_owned());
     }
     assert_eq!(logs, ["PP", "PCP", "PS"]);
+}
+
+#[test]
+fn a_keyboard_press_keeps_the_target_at_the_parent() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action parent(e: MouseEvent):
+    log = `${e.target}:${e.detail}:${e.pointerType}`
+  view:
+    column:
+      button press=parent id="outer" aria-label="Parent":
+        button "Plain" id="inner" testId="plain"
+      text log testId="log"
+"#,
+    );
+    display.host.set_focus(display.host.find("plain"));
+    send(&mut display, [Stroke("Enter", NONE, false)]);
+    assert_eq!(display.host.text("log").as_deref(), Some("inner:0:"));
 }

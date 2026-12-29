@@ -765,7 +765,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let verdict = match (event, input.release) {
                 #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                 (Press, Some(release)) if release.valid() => {
-                    self.deliver_mouse(target, target, release, writes)
+                    self.deliver_press(target, target, Some(release), writes)
                 }
                 (Press, Some(_)) => Verdict::AppRefused,
                 _ => self.deliver_action(target, event, None, writes),

@@ -265,7 +265,7 @@ const LINKS: Links = Links {
 ))]
 const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeTables {
     let tables =
-        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_fields(forms::<C>());
+        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(forms::<C>());
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -281,7 +281,7 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     let tables = tables
-        .with_windows_fields(forms::<C>())
+        .with_windows_display(forms::<C>())
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
@@ -444,7 +444,7 @@ impl Program {
             || !C::NAMES.is_empty()
             || !offline;
         let mut links = Links {
-            native: Some(&const { LINKS.native.unwrap().with_windows_fields(forms::<C>()) }),
+            native: Some(&const { LINKS.native.unwrap().with_windows_display(forms::<C>()) }),
             ..LINKS
         };
         if needs_wake {
@@ -453,7 +453,7 @@ impl Program {
                 const DESKTOP: Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
                 Links {
                     native: Some(
-                        &const { DESKTOP.native.unwrap().with_windows_fields(forms::<C>()) },
+                        &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
                     ),
                     ..DESKTOP
                 }

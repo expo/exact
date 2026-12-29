@@ -703,32 +703,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return self.display_press(id, event, writes);
                     }
                     if session.handler(id, EventKind::Press).is_none() {
-                        let href_and_target = session.reader().get(id).and_then(|row| {
-                            let target = carried::target_prop(&row.properties).unwrap_or_default();
-                            let href = row.properties.owned(StringProperty::Href).ok().flatten()?;
-                            Some((href, target))
-                        });
-                        let empty_link =
-                            matches!(&href_and_target, Some((href, _)) if href.is_empty());
-                        if let Some((href, link_target)) = href_and_target.filter(|_| !empty_link) {
-                            if let Some(verdict) = self.open_link_target(&href, &link_target) {
-                                return verdict;
-                            }
-                            // A target that opens no window here navigates in place.
-                            if href.starts_with('/') && !href.starts_with("//") {
-                                return self.navigate_link(id, &href, None, writes);
-                            }
-                        }
-                        #[cfg(all(exact_native, exact_invokers, not(exact_core_no_std)))]
-                        if !self.authored_test() && self.idle_invoker(id).is_some() {
-                            return Verdict::Accepted;
-                        }
-                        #[cfg(not(exact_core_no_std))]
-                        if SELECT & exact_core_plan::CARRIED != 0 {
-                            let session = self.session.as_mut().expect("mounted target");
-                            if let Some((cmd, id)) = carried::dialog_command_of(session, id) {
-                                return carried::run_dialog_command_button(session, &cmd, &id);
-                            }
+                        if let Some(verdict) = self.press_default(id, writes) {
+                            return verdict;
                         }
                         #[cfg(not(exact_core_product))]
                         if let Some(verdict) = self.dispatch_hostless_control(
@@ -740,13 +716,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
-                        if empty_link {
-                            return Verdict::Dropped;
-                        }
                     }
                     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                     if let Event::MousePress { release, .. } = *event {
-                        return self.deliver_mouse(id, id, release, writes);
+                        return self.deliver_press(id, id, Some(release), writes);
                     }
                     (EventKind::Press, None)
                 };

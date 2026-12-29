@@ -1421,7 +1421,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
     let links = exact_core_plan::Links {
-        native: Some(&const { DESKTOP.native.unwrap().with_windows_fields(true) }),
+        native: Some(&const { DESKTOP.native.unwrap().with_windows_display(true) }),
         ..DESKTOP
     }
     .with_windows_events()
