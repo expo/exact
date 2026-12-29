@@ -124,11 +124,17 @@ fn build_at(
     }
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
-    let live = own.module_host || resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let resident_live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let live = own.module_host || resident_live;
+    let app_code_present = !shared_host && app_code::file(app_dir).is_some();
+    let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
-    let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
+    let app_http = live
+        || ibex_carrier && app_http(app_bytecode.as_deref())
+        || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
+    own.config.app_code = app_code;
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
     own.config.app_download = app_download;
@@ -704,7 +710,7 @@ fn build_at(
             "transport"
         } else if session_archive.is_none()
             && catalogue == "rust"
-            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier)
+            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier && !app_code)
         {
             own.base_session(&plan)
         } else {
@@ -749,6 +755,8 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            app_code,
+            app_code_loaded: app_code && simulator && development,
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,

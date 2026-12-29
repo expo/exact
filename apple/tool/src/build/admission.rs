@@ -129,6 +129,11 @@ pub(super) fn admit(
             compiled.0.encode()
         };
         if !shared_host {
+            let has_canvas = selected_canvas.is_some()
+                || !app_worlds.is_empty()
+                || selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
+            app_code::check_ios(app_dir, manifest, origin.is_some(), has_canvas)
+                .map_err(|why| Failure::finding(why, &fix))?;
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }

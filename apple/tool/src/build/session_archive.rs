@@ -28,6 +28,7 @@ pub(super) struct SessionArchive {
     pub motion_transaction: bool,
     pub layout_pan: bool,
     pub ibex_carrier: bool,
+    pub app_code: bool,
     pub update_script: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -92,9 +93,19 @@ pub fn prebuild_ibex_carrier(simulator: bool) -> Result<()> {
 }
 
 impl SessionArchive {
+    #[cfg(test)]
     pub(super) fn for_plan(
         plan: &exact_plan::Plan,
         ibex_carrier: bool,
+        development_app: Option<&Path>,
+    ) -> Option<Self> {
+        Self::for_plan_with_code(plan, ibex_carrier, false, development_app)
+    }
+
+    pub(super) fn for_plan_with_code(
+        plan: &exact_plan::Plan,
+        ibex_carrier: bool,
+        app_code: bool,
         development_app: Option<&Path>,
     ) -> Option<Self> {
         let archive = Self {
@@ -126,6 +137,7 @@ impl SessionArchive {
             motion_results: exact_core_plan::uses_motion_results(plan),
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
+            app_code,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -312,6 +324,7 @@ impl SessionArchive {
             ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.update_script, "-update-script", "exact_update_script"),
+            (self.app_code, "-app-code", "exact_app_library"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
             (self.app_download, "-download", "exact_app_download"),

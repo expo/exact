@@ -40,6 +40,14 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    if host == "ios" && exact_apple_tool::build::app_code::file(root).is_some() {
+        if !source_ios {
+            return Err(exact_apple_tool::build::app_code::IOS_STANDALONE.into());
+        }
+        if request.verb == "build" && !cfg!(windows) {
+            exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
+        }
+    }
     if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
         if let Some((manifest, _)) = map
             .admitted_manifest()
