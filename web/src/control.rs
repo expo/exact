@@ -786,7 +786,7 @@ impl Hooks {
         format!(
             "n.oninput=e=>{{{reader}{observed}\
              if(n.composing&&!e.isComposing)return finish(e);\
-             const end=n._ending;n._ending=false;if(n.value===end)return;\
+             const end=n._ending;n._ending=null;if(end!=null&&n.value===end)return;\
              return controlRun(n,e,n._input);}};"
         )
     }
@@ -846,9 +846,9 @@ impl Hooks {
         let clear_end = if self.ordinary {
             ""
         } else if self.routed && hold {
-            "n._ending=false;delete n._restored;"
+            "n._ending=null;delete n._restored;"
         } else {
-            pick(self.text, "n._ending=false;")
+            pick(self.text, "n._ending=null;")
         };
         let paint = if self.ordinary && text_only {
             match (self.text_writer, self.unbound_text) {
@@ -1008,7 +1008,7 @@ impl Hooks {
         // Only a completed composition can leave a trailing input to suppress.
         // Install the reset once, when the field first needs it.
         let end_mark = match (self.text, self.ordinary) {
-            (true, true) => "n._ending=n.value;n.onbeforeinput??=()=>{n._ending=false;};",
+            (true, true) => "n._ending=n.value;n.onbeforeinput??=()=>{n._ending=null;};",
             (true, false) => "n._ending=n.value;",
             (false, _) => "",
         };
@@ -1073,7 +1073,7 @@ impl Hooks {
             ("end-live", &end_live),
             ("hold-start", hold_clear),
             ("hold-end", if self.ordinary { hold_clear } else { pick(hold, "if(n._hold?.value!==n.value)n._hold=false;") }),
-            ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=false;n._heard=n.value;" } else { "n._ending=false;n._heard=undefined;" }))),
+            ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=null;n._heard=n.value;" } else { "n._ending=null;n._heard=undefined;" }))),
             ("settled", &self.settled_value()),
             ("commit", &commit),
             ("debt", &debt),
