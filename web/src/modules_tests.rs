@@ -193,6 +193,11 @@ fn app_owned_native_view_bundles_modules_web_and_refuses_missing_module() {
     let html = crate::tests::publish(&app, &out);
     let host = addressed(&out, "exact-modules.*.mjs").unwrap();
     let host = std::fs::read_to_string(host).unwrap();
+    // The host loads once the session script has left the stack.
+    assert!(
+        html.contains("$modReady=Promise.resolve().then(()=>import("),
+        "{html}"
+    );
     for helper in [
         "function pinned",
         "function latestValues",
