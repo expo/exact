@@ -122,7 +122,7 @@ impl<P> Reader<P> {
         );
         refused.into_iter().for_each(|why| self.say(why));
         Some(Sheet {
-            page: page?,
+            page,
             pictures: std::mem::take(&mut self.new),
             gone: std::mem::take(&mut self.gone),
         })

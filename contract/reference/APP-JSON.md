@@ -88,9 +88,27 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
-| `renderer` | `platform` or `uniform` | Who draws the app. `platform` (default) is each platform's own drawing. `uniform` draws the app the same on every platform, gives a button without a look of its own Exact's one look, and sets text without a font of its own in [Exact's fonts](../../fonts/README.md): headings and the labels of buttons in Extra, code in Exchequer Mono, and the rest in Explain Sans. The Mac, iOS, Android and Linux hosts draw with it, and the others refuse an app that sets it. An app with a canvas or a collection is refused on all but the Mac, and on Linux one with live activities, a query in Rust, signed updates or motion too. What it does not draw, such as a tinted picture, is missing from the page, and the app's log names it. |
+| `renderer` | `platform` or `uniform` | Who draws the app: `platform` (default) is each platform's own drawing, and `uniform` is [Exact's own drawing](#draw-the-app-with-exacts-renderer) on iOS, macOS, Android and Linux. The web and Windows refuse it in every app. |
 | `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and a game category turns Game Mode on. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
+
+### Draw the app with Exact's renderer
+
+Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, except in an alert dialog, and text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans.
+
+`exact check` refuses `"uniform"` for the web and Windows in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust, signed updates or motion is refused too.
+
+Leave the key out, or write `"platform"`, for such an app. Do the same for an app that needs something that the renderer leaves out:
+
+- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, more than one gradient, a dashed or dotted border, or a border whose sides differ in color. Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too. So is an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke.
+- **On iOS and Android:** anything with a `filter` blur. Android accepts one only on an `image`, and macOS refuses `filter`.
+- **On macOS and Android:** a symbol, and an `image` with `-exact-tint-color`.
+- **On Android:** text in a font that the app brings.
+
+The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
+
+- **On iOS and Android:** the shadow of a `text-shadow`, and on iOS that of a `drop-shadow()`. The text or the box itself is drawn.
+- **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
 
 ## System integration
 

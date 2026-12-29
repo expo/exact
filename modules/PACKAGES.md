@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 30 standard packages, named `@exact/<name>`. Their
+Exact includes 31 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -27,9 +27,9 @@ a host that cannot link these providers.
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. The same Android and Linux apps can copy a picture
-  with `writeImage`. Android can also mark a copy as sensitive, and iOS
-  can let one expire.
+  with `clipboardKinds`. The same Android and Linux apps, and Windows
+  apps, can copy a picture with `writeImage`. Android can also mark a copy
+  as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
@@ -85,7 +85,9 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, `appIcon()` reports that the app keeps its original icon.
+On **Windows**, `writeImage` [copies a picture](#copy-a-picture-by-its-address).
+`appIcon()` reports that the app keeps its original icon. A call to
+`setAppIcon` fails because Windows keeps the icon fixed.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -493,6 +495,11 @@ still shows the shot. Each viewfinder keeps its own shot. These session
 pictures need no file grant. Changing the folders that Vision may read
 requires a new binary.
 
+| Operation | Options | Result |
+|---|---|---|
+| `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
+| `detectText` | `image: string` | `DetectedText` |
+
 ```contract
 use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
 
@@ -816,7 +823,7 @@ To copy a mounted element on iOS or macOS, use the built-in
 [`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
 The host takes the picture and writes the PNG.
 
-To copy a picture by its address on Android, Linux or the web, use
+To copy a picture by its address on Android, Linux, Windows or the web, use
 [`writeImage`](#copy-a-picture-by-its-address).
 
 All six targets refuse a Contract import of `writePng` with
@@ -885,9 +892,11 @@ link and names it in a warning. It stops if Contract names the picture. A Window
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On Windows, leaving the window or copying something
 else while a picture loads cancels the copy.
-`writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
-whether the copy failed. The clipboard then keeps what it had. On Android
-and the web, the error's `code` is one of these:
+
+`writeImage` has no reply in Contract. On Windows, call it only from a
+Contract action. On Android and the web, `await` it in `app.ts` to learn
+whether the copy failed. A failed copy leaves the clipboard unchanged
+and reports one of these values in the error's `code`.
 
 | Code | Reason |
 |---|---|
@@ -2877,7 +2886,13 @@ On iOS and macOS, import `notificationclick` and [`NotificationEvent`](#notifica
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
-A reminder with `tapUrl` opens that destination instead.
+A reminder with `tapUrl` opens that destination instead, and a tap on a push
+does not run the action.
+
+The app must call `scheduleLocal` and have the `notifications.deliver` grant.
+The prebuilt iOS hosts cannot run the action. `exact check` refuses
+`notificationclick` on the web, Android, Linux and Windows. On Android and
+Linux, use `tapUrl` to open a page instead.
 
 #### Hear that a reminder appeared
 
@@ -4115,6 +4130,56 @@ including spaces, line breaks and ruby readings. In
 `start=5` and `end=8`. Copy can collapse spaces, so the length of `text`
 alone cannot tell you where the selection ends. Replacing the chapter
 invalidates an open menu action.
+
+On macOS, a reader with `sandbox=""` can ask a Swift provider for the pictures
+of a chapter, for example from an archive. Declare an `async` operation in the
+`module.contract` of
+[a module in the app](AUTHORING.md#implement-the-same-member-on-each-host),
+here `modules/library/module.contract`. Its last argument is a required
+string, and its answer has exactly these two fields:
+
+```text
+type Illustration = { type: string, body: bytes }
+
+module:
+  async illustration(volume: string, entry: string) -> Illustration
+```
+
+Import the operation and pass it to `fetch=` without the last argument:
+
+```text
+use illustration from "local/library"
+
+component App:
+  state book = "a"
+  state chapter = "data:text/html;charset=utf-8,%3Cimg%20src=%22images/map.png%22%3E"
+  view:
+    iframe src=chapter sandbox="" fetch=illustration(book) height=600 title="Chapter"
+```
+
+For `<img src="images/map.png">`, the provider gets `images/map.png` as
+`entry`. URL escapes stay, so `my map.png` arrives as `my%20map.png`. In Swift,
+mark the method `nonisolated`. The build refuses one on the main actor:
+
+```swift
+nonisolated func illustration(context: CallContext, args: LocalLibrary_IllustrationArgs)
+  async throws -> Illustration
+```
+
+- `type` is `image/png`, `image/jpeg`, `image/gif`, `image/webp`,
+  `image/avif` or `image/heic`.
+- A picture can take up to 32 MiB. The reader asks for up to six at once.
+- A picture that fails, is larger or has another type does not show.
+- The reader asks for pictures when the chapter opens. In a frame with a
+  height, add `loading="lazy"` to an `<img>` further down to ask for it when
+  the person scrolls near it.
+- A picture embedded as a `data:` address does not show in the macOS reader.
+  Serve it through the provider too.
+
+iOS, Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
+app that also runs there, put this `iframe` under
+[`if page.platform == "macos"`](#call-a-package-on-some-platforms-only). On
+Linux and Windows, put the pictures into the chapter as `data:` addresses.
 
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The

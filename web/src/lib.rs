@@ -1074,6 +1074,9 @@ fn prepare_inner(
     if split_shell && census.shell_codec.is_none() {
         census.data_regions = false;
     }
+    if let Some(cache) = &census.activation_cache {
+        cache.clear_entries();
+    }
     if cache_session && census.shell_codec.is_none() {
         output::cache_session(&mut files, &activations);
     }
