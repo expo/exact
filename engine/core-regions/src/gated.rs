@@ -302,7 +302,7 @@ impl<G: Gate> Walk<'_, G> {
                     this.previous,
                     this.writes,
                     context,
-                    prefix.clone(),
+                    &prefix,
                     frame.value.cloned(),
                     frame.index,
                     Some(at.region),
@@ -395,7 +395,7 @@ impl<G: Gate> Walk<'_, G> {
     ) -> Result<(), Trap> {
         let p = self.p;
         if reads_later(p, &p.node(NodesId(id))) {
-            self.live.bind(path.clone(), id, context);
+            self.live.bind(&path, id, context);
         }
         run.charge(p, path.len(), 0)?;
         let mut node = self.node(id, path, scope, run)?;

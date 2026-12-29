@@ -895,8 +895,10 @@ pub(crate) fn expression_scoped(
     tag: &str,
     ns: &str,
     scope: &crate::expr::Scope,
-    retained: impl FnOnce() -> Result<String, String>,
+    census: &mut crate::census::Census,
+    keep: impl FnOnce(&mut crate::census::Census, String) -> Result<String, String>,
 ) -> Result<String, String> {
+    let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
         return Ok(format!("'{}':{}", id.name(), retained()?));
     }
@@ -957,7 +959,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::ImageSource && tag == "svg" {
         plan.facts.live_rows.borrow_mut().artwork = true;
-        let attributes = |source: &str| artwork::live(plan, site, source, scope);
+        let mut attributes = |source: &str| artwork::live(plan, site, source, scope, census);
         if let Ok(source) = serde_json::from_str::<String>(value) {
             return attributes(&source);
         }

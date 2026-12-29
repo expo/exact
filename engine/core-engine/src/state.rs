@@ -575,6 +575,9 @@ pub(super) struct Measured {
     /// How far the window has scrolled the page, on a host that scrolls it outside the scene.
     #[cfg(not(exact_core_product))]
     pub(super) page: [f32; 2],
+    /// The last element that heard a press, and what was under it, for an app that reads the target.
+    #[cfg(feature = "contact-input")]
+    pub(super) pressed: Option<(u32, Option<SlotId>)>,
 }
 
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.
@@ -584,6 +587,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     /// Whether the plan transforms or animates a box. The display reads its nodes only then.
     #[cfg(not(exact_core_no_std))]
     pub(super) moves: bool,
+    /// Whether an action can await an exit.
+    #[cfg(all(exact_motion_results, not(exact_native)))]
+    pub(super) awaits_exits: bool,
     /// Whether the plan gives any node an opacity.
     #[cfg(not(exact_core_no_std))]
     pub(super) fades: bool,
@@ -652,6 +658,9 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             generation,
             #[cfg(not(exact_core_no_std))]
             moves: crate::terminal_motion::declared(_plan, _used),
+            #[cfg(all(exact_motion_results, not(exact_native)))]
+            awaits_exits: _used.contains_key("style.exit_animation")
+                && exact_core_plan::uses_motion_results(_plan),
             #[cfg(not(exact_core_no_std))]
             fades: _used.contains_key("style.opacity"),
             sites,

@@ -1368,3 +1368,35 @@ fn a_rust_provider_cannot_handle_launch_or_spotlight() {
         assert_eq!(error, expected);
     }
 }
+
+#[test]
+fn a_reader_takes_pictures_from_a_swift_provider_on_the_mac() {
+    let app = tempfile::tempdir().unwrap();
+    write(
+        app.path(),
+        &[
+            (
+                "app.json",
+                r#"{"app":{"name":"Book","id":"org.example.book"},"packages":["local/notes"]}"#,
+            ),
+            (
+                "app.contract",
+                "use picture from \"local/notes\"\n\ncomponent App:\n  view:\n    iframe \"data:text/html,Book\" sandbox=\"\" fetch=picture()\n",
+            ),
+            (
+                "modules/notes/module.contract",
+                "type Picture = { type: string, body: bytes }\nmodule:\n  async picture(entry: string) -> Picture\n",
+            ),
+            ("modules/notes/rust/lib.rs", PROVIDER),
+        ],
+    );
+    let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+    let error = super::super::local::macos(&plan, app.path()).err().unwrap();
+    assert_eq!(error, "Use a Swift provider for `fetch=` in local/notes.");
+    let refusals = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    let remedy = "Put the pictures into the page as data: addresses on this host";
+    assert!(
+        refusals.iter().any(|r| r.message.contains(remedy)),
+        "{refusals:?}"
+    );
+}
