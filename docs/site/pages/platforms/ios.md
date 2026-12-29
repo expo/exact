@@ -189,11 +189,21 @@ The privacy manifest, `PrivacyInfo.xcprivacy`, lists the data an app collects an
 
 | Build | Privacy manifest |
 | --- | --- |
-| `exact build ios` with a prebuilt host or the module SDK | Written for you. It declares no tracking and no collected data. An app with `persist` state or `setLocale` also declares the file timestamp API, with reason `C617.1`. |
+| `exact build ios` with a prebuilt host or the module SDK | Written for you. It declares no tracking and no collected data. It includes the host’s required reasons even when the app has no grants. |
 | A whole app linked from source by `exact build ios` or `exact-apple-tool` | None |
 | [An App Store package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac) | With `mobile_worker.py ios`, supply the file with `--privacy`. With `ios-archive`, include it in the signed archive. |
 
-The build ignores a `PrivacyInfo.xcprivacy` beside `app.json`, and `app.json` has no key for it. For the App Store, write the file yourself: list what your app and its Swift packages collect, because the build does not read their manifests.
+The build ignores a `PrivacyInfo.xcprivacy` beside `app.json`, and `app.json` has no key for it. For the App Store, list what your app and its Swift packages collect. The build does not read their manifests.
+
+When you supply the file, add a dictionary to `NSPrivacyAccessedAPITypes` for each category your build uses. Set `NSPrivacyAccessedAPIType` to the category and include the matching code in the `NSPrivacyAccessedAPITypeReasons` array.
+
+| Runtime use | Category | Reason |
+| --- | --- | --- |
+| The image loader reads `systemUptime` to time decodes and retries. | `NSPrivacyAccessedAPICategorySystemBootTime` | `35F9.1` |
+| The disk image cache reads modification dates in the app container. The build also includes this reason for `persist` state or `setLocale`. | `NSPrivacyAccessedAPICategoryFileTimestamp` | `C617.1` |
+| The watch link stores app-private settings in `UserDefaults.standard`. | `NSPrivacyAccessedAPICategoryUserDefaults` | `CA92.1` |
+
+Check [Apple’s approved reasons](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons) for any other uses by your app or its packages.
 
 The sentence iOS shows when an app asks for the camera or another protected feature goes in `apple.permissions` in `app.json`. The build adds it only when a package in the app uses that feature, and warns about any other. A `device.*` grant in `app.ts` does not add one on iOS. [Ask for access](../../../@main/modules/AUTHORING.md#ask-for-access) shows a complete example.
 

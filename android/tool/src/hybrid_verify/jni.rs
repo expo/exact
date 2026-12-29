@@ -223,6 +223,12 @@ pub(crate) fn bridges(
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
         (
+            "SlotNative",
+            exact_core_link::plan_uses_native_slots(plan),
+            &["offer"],
+        ),
+        ("NativeSlotsStubKt", false, &[]),
+        (
             "FrameCountNative",
             exact_core_plan::host_facts::reads_frames(plan),
             &["open", "add", "close", "refresh"],

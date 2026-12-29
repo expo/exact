@@ -369,6 +369,20 @@ impl AxisSizing {
     /// of known size, one of them flexible (CSS Grid 2 §6.6), and none of the flexible ones,
     /// which alone it adds to, asks for its content.
     pub fn shares_flexible(&self, span: &Range<usize>) -> bool {
+        self.adds_to_flexible(span, |min| {
+            !matches!(min, Breadth::MinContent | Breadth::MaxContent)
+        })
+    }
+
+    /// Whether an item in several tracks adds nothing to them, since the flexible ones, which alone
+    /// it adds to (CSS Grid 2 §12.5), all start at a length.
+    pub fn adds_to_none(&self, span: &Range<usize>) -> bool {
+        self.adds_to_flexible(span, |min| matches!(min, Breadth::Fixed(_)))
+    }
+
+    /// Whether `span` has several tracks of an axis of known size, some of them flexible, and
+    /// these all start so.
+    fn adds_to_flexible(&self, span: &Range<usize>, start: impl Fn(Breadth) -> bool) -> bool {
         let tracks = self.tracks[span.clone()].iter();
         let mut flexible = tracks
             .filter(|t| matches!(t.max, Breadth::Flex(_)))
@@ -376,7 +390,7 @@ impl AxisSizing {
         self.fit.basis.is_some()
             && span.len() > 1
             && flexible.peek().is_some()
-            && flexible.all(|t| !matches!(t.min, Breadth::MinContent | Breadth::MaxContent))
+            && flexible.all(|t| start(t.min))
     }
 
     pub fn prepared_for(&self, basis: Option<LayoutUnit>) -> bool {

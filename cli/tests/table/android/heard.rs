@@ -153,7 +153,7 @@ component App:
 }
 
 #[test]
-fn only_android_answers_what_an_element_asks_of_the_window() {
+fn each_host_answers_what_an_element_asks_of_the_window() {
     let app = |inside: &str| {
         format!(
             r#"type Page = {{ platform: string }}
@@ -181,13 +181,29 @@ component App:
                 run(&format!("exact check {host}"), files).0
             };
             let report = check(&everywhere);
-            let refused = host != "android";
+            if host == "ios" && name == "`screencapture`" {
+                assert!(report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("exactPage().screenCaptured")));
+            }
+            let refused = !(host == "android" || (host == "ios" && name == "`screenbrightness`"));
             assert_eq!(report.exit_code, i32::from(refused), "{host} {report:?}");
             let named = report.findings.iter().any(|d| {
                 d.message.contains(name)
                     && d.message.contains(r#"`if page.platform == "android":`"#)
             });
             assert_eq!(named, refused, "{host} {report:?}");
+            // The refusal of a brightness names both hosts that set one.
+            let ios = report
+                .findings
+                .iter()
+                .any(|d| d.message.contains(r#"`if page.platform == "ios":`"#));
+            assert_eq!(
+                ios,
+                refused && name == "`screenbrightness`",
+                "{host} {report:?}"
+            );
             let report = check(&android);
             assert_eq!(report.exit_code, 0, "{host} {report:?}");
         }

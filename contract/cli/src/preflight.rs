@@ -85,7 +85,7 @@ impl PreflightDiagnostic {
             file: file.into(),
             pointer: String::new(),
             name: Some(package.into()),
-            remedy: format!("`{target}` cannot place children in the `slot` of `{tag}`. Use a column around the view and its children on this target or build for iOS or macOS."),
+            remedy: format!("`{target}` cannot place children in the `slot` of `{tag}`. Use a column around the view and its children on this target or build for Android, iOS or macOS."),
             call: Some(Box::new((file.into(), span))),
             span: None,
         }
