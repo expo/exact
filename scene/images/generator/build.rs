@@ -640,6 +640,7 @@ fn main() {
         "box_edges",
         "scroll_clip",
         "hover_look",
+        "focus_look",
         "scroll_zoom",
         "text_size_limit",
         "text_line_ink",
@@ -723,6 +724,9 @@ fn main() {
     let mut table = read_table("tables/scene.json");
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
+    }
+    if !optional::named("focus_look") {
+        omit(&mut table, &["tables"], "focus_look");
     }
     if !optional::named("shared_labels") {
         omit(&mut table, &["tables"], "shared_labels");

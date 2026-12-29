@@ -184,6 +184,45 @@ extension ExactMacAppDelegate {
       }
       if !near(hoverValue("opacity") as? CGFloat, 0.45) { failures.append("hover opacity") }
     }
+    func tab(to target: NSView, back: Bool = false) {
+      let key = back ? "\u{19}" : "\t"
+      window.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: back ? .shift : [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+          keyCode: 48)!)
+      until("Tab to \(target)") { window.firstResponder === target }
+    }
+    host.updateHover(nil)
+    if !window.isKeyWindow { window.becomeKey() }
+    precondition(window.makeFirstResponder(host))
+    tab(to: card)
+    let yellow = packedCGColor(0xfacc_15ff)
+    guard hoverColour() == yellow else { fatalError("Tab did not draw the focus background") }
+    for part in [card] + shadows {
+      precondition(scales(part, card, to: 2, hover: true))
+    }
+    window.appearance = NSAppearance(named: .darkAqua)
+    guard hoverColour() == packedCGColor(0x854d_0eff) else { fatalError("dark focus") }
+    window.appearance = NSAppearance(named: .aqua)
+    host.updateHover(card)
+    guard hoverColour() == yellow else { fatalError("hover hid keyboard focus") }
+    checkPose()
+    tab(to: view("kept"))
+    guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("lost hover on blur") }
+    tab(to: card, back: true)
+    guard hoverColour() == yellow else { fatalError("missing focus on Shift-Tab") }
+    host.updateHover(nil)
+    let keyed = card as! SceneControlView
+    keyed.setPressed(true)
+    guard hoverColour() == nil, held(card, "background") != nil else {
+      fatalError("keyboard focus hid the press")
+    }
+    keyed.setPressed(false)
+    guard hoverColour() == yellow else { fatalError("release lost keyboard focus") }
+    precondition(window.makeFirstResponder(host))
+    guard hoverColour() == nil else { fatalError("focus survived blur") }
     host.updateHover(card)
     checkPose()
     guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("missing hover") }
@@ -350,6 +389,19 @@ extension ExactMacAppDelegate {
     guard running(gone, "transform") == nil, running(next, "transform") == nil
     else { fatalError("a removed button leaves its look behind") }
     send(.leftMouseUp, next)
+
+    let row = view("row")
+    precondition(window.makeFirstResponder(next))
+    tab(to: row)
+    let fade = "exact.hover.opacity"
+    let focused = row.layer?.animation(forKey: fade) as? CABasicAnimation
+    guard near(focused?.toValue as? CGFloat, 0.35) else { fatalError("missing focus opacity") }
+    let words = view("words")
+    send(.leftMouseDown, words)
+    send(.leftMouseUp, words)
+    guard window.firstResponder === row, row.layer?.animation(forKey: fade) == nil else {
+      fatalError("a click on the focused row kept its keyboard look")
+    }
 
     // The innermost control decides about a cue, when the button goes down.
     func cues(_ name: String, _ expected: [NSHapticFeedbackManager.FeedbackPattern]) {

@@ -86,7 +86,7 @@ pub(in super::super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
-    if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
+    if matches!(case, "Tab" | "PressLook" | "PressAtoms" | "GroupKeys") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
     if case == "Region" {

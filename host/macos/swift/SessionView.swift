@@ -265,6 +265,7 @@ final class SessionView: SessionViewBase {
     }
     pendingContextMenu = nil
     if event.type == .leftMouseDown || event.type == .rightMouseDown {
+      macPointerLook(self, event)
       mountMacTexts(self, under: event)
     }
     if event.type == .leftMouseDown { cueMacPress(self, event) }
@@ -1481,3 +1482,5 @@ final class SessionView: SessionViewBase {
 @inline(__always) private func retryNativeSlotOffers<T>(_: T) {}
 
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
+
+@MainActor private func macPointerLook<T>(_: T, _: NSEvent) {}

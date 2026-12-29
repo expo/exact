@@ -93,6 +93,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         "text_language",
         "scroll_clip",
         "hover_look",
+        "focus_look",
         "scroll_zoom",
         "text_size_limit",
         "text_line_ink",
@@ -114,6 +115,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "audio");
     #[cfg(not(exact_inset_clip))]
     omit(&mut selected, &["tables"], "inset_clip");
+    omit(&mut selected, &["tables"], "focus_look");
     omit(&mut selected, &["tables"], "shared_labels");
     omit(&mut selected, &["tables"], "route_motion");
     #[cfg(not(exact_box_edges))]

@@ -149,6 +149,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_clip)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_titles)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
+    println!("cargo:rustc-check-cfg=cfg(exact_focus_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_zoom)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_sidebar_sections)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");
@@ -316,6 +317,7 @@ fn sides_visit() -> String {
                 Some("inset_clip") => "#[cfg(exact_inset_clip)] ".into(),
                 Some("shared_labels") => "#[cfg(exact_shared_labels)] ".into(),
                 Some("route_motion") => "#[cfg(exact_route_motion)] ".into(),
+                Some("focus_look") => "#[cfg(exact_focus_look)] ".into(),
                 Some("box_edges") => "#[cfg(exact_box_edges)] ".into(),
                 Some("sdui") => {
                     "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()

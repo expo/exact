@@ -211,6 +211,7 @@ private struct MacGroupStop: Hashable {
       let owner = macInputWindow(host),
       let view = host.keyView(stop.id, in: scene, owner: owner), owner.makeFirstResponder(view)
     else { return false }
+    macKeyboardLook(host, view)
     if reveal { revealMacKeyView(host) }
     return true
   }
@@ -286,3 +287,5 @@ private struct MacGroupStop: Hashable {
     _ = held.near.first { $0 != held.stop && focus($0, host, reveal: held.shown) }
   }
 }
+
+@MainActor private func macKeyboardLook<T>(_: T, _: NSView) {}
