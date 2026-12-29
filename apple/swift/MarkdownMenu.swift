@@ -48,9 +48,10 @@ extension SessionView {
 
 final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextContentStorageDelegate
 {
+  private var markers: [MarkdownMarker] = []
   private var tasks: [MarkdownTask] = []
   private var taskSyntax = IndexSet()
-  private var prefixes: [Int: Int] = [:]
+  private var prefixes: [Int: NSRange] = [:]
   private weak var backing: NSTextContentStorageDelegate?
   private(set) var reading = false
   private var stylesMarkdown: Bool { face != nil }
@@ -133,6 +134,8 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     }
     face = nil
     paragraph = nil
+    markers = []
+    for mark in subviews where mark is MarkdownMarkerView { mark.removeFromSuperview() }
     rules = []
     for line in dividers { line.removeFromSuperview() }
     dividers = []
@@ -144,14 +147,18 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
 
   @objc private func sourceChanged() {
     guard textStorage.editedMask.contains(.editedCharacters) else { return }
-    if !rules.isEmpty {
+    if !rules.isEmpty || !markers.isEmpty {
       ruleLayout = nil
       let edit = textStorage.editedRange
       let delta = textStorage.changeInLength
-      rules = rules.compactMap { rule in
+      func shifted(_ rule: NSRange) -> NSRange? {
         if NSMaxRange(rule) <= edit.location { return rule }
         guard rule.location >= NSMaxRange(edit) - delta else { return nil }
         return NSRange(location: rule.location + delta, length: rule.length)
+      }
+      rules = rules.compactMap(shifted)
+      markers = markers.compactMap { marker in
+        shifted(marker.range).map { MarkdownMarker(range: $0, quote: marker.quote) }
       }
       setNeedsLayout()
     }
@@ -209,7 +216,8 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
         var end = 0
         text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: word, length: 0))
         let label = MarkdownTask.title(text, word, end, taskSyntax)
-        return MarkdownTask(prefix: prefix, label: label, checked: task.checked)
+        return MarkdownTask(
+          prefix: prefix, label: label, checked: task.checked, quoteLength: task.quoteLength)
       })
   }
 
@@ -278,6 +286,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
         ]
         typing[.kern] = typingAttributes[.kern]
         typingAttributes = typing
+        markers = style.markers
         rules = style.rules
         ruleLayout = nil
         setNeedsLayout()
@@ -287,13 +296,16 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   }
 
   private func layoutRules() {
-    guard !rules.isEmpty || !dividers.isEmpty else { return }
+    guard stylesMarkdown else { return }
     let padding = textContainer.lineFragmentPadding
     let size = textContainer.size
     let inset = textContainerInset
     if let cached = ruleLayout, cached == (size, inset, padding) { return }
     guard let layout = textLayoutManager, let content = layout.textContentManager else { return }
     ruleLayout = (size, inset, padding)
+    MarkdownMarkerView.place(
+      markers, in: self, layout: layout, origin: CGPoint(x: inset.left, y: inset.top),
+      color: face?.color ?? .label)
     while dividers.count > rules.count { dividers.removeLast().removeFromSuperview() }
     for (index, rule) in rules.enumerated() {
       if index == dividers.count {
@@ -331,7 +343,9 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     guard tasks != found else { return setNeedsLayout() }
     tasks = found
     prefixes = Dictionary(
-      uniqueKeysWithValues: found.map { ($0.prefix.location, $0.prefix.length) })
+      uniqueKeysWithValues: found.map {
+        ($0.prefix.location, NSRange(location: $0.quoteLength, length: $0.boxRange.length))
+      })
     if !composing { installParagraphs(tasksChanged: true) }
     setNeedsLayout()
   }
@@ -358,13 +372,14 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     -> NSTextParagraph?
   {
     let prior = backing?.textContentStorage?(content, textParagraphWith: range)
-    guard let length = prefixes[range.location], length <= range.length else { return prior }
+    guard let marker = prefixes[range.location], NSMaxRange(marker) <= range.length else {
+      return prior
+    }
     let text = prior?.attributedString ?? textStorage.attributedSubstring(from: range)
     let shown = NSMutableAttributedString(attributedString: text)
-    let marker = NSRange(location: 0, length: length)
     let base = shown.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
     let style = (base ?? .default).mutableCopy() as! NSMutableParagraphStyle
-    style.fitTask(shown.attributedSubstring(from: marker))
+    style.fitTask(shown.attributedSubstring(from: NSRange(0..<NSMaxRange(marker))))
     shown.addAttribute(.paragraphStyle, value: style, range: NSRange(0..<shown.length))
     shown.addAttribute(.foregroundColor, value: UIColor.clear, range: marker)
     return NSTextParagraph(attributedString: shown)
@@ -448,7 +463,9 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
       delegate = host
       if let index = tasks.firstIndex(where: { NSLocationInRange(range.location, $0.prefix) }) {
         let task = tasks[index]
-        tasks[index] = MarkdownTask(prefix: task.prefix, label: task.label, checked: value != " ")
+        tasks[index] = MarkdownTask(
+          prefix: task.prefix, label: task.label, checked: value != " ",
+          quoteLength: task.quoteLength)
         setNeedsLayout()
       }
     } else {
@@ -564,8 +581,8 @@ private final class TaskButton: UIButton {
   var task: MarkdownTask?
   override init(frame: CGRect) {
     super.init(frame: frame)
-    setImage(UIImage(systemName: "square"), for: .normal)
-    setImage(UIImage(systemName: "checkmark.square.fill"), for: .selected)
+    setImage(UIImage(systemName: "circle"), for: .normal)
+    setImage(UIImage(systemName: "checkmark.circle.fill"), for: .selected)
     if #available(iOS 17, *) {
       accessibilityTraits.insert(.toggleButton)
     } else {

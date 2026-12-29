@@ -148,7 +148,7 @@ place = ["display/place", "windows/Globalization", "windows/Foundation_Collectio
 # Give the embedding the app's writes, sample rows and saved values to store.
 storage = ["reads", "display/web-writes", "display/saved-state"]
 # What an app hands to the rest of the computer (LLP 1271.005 D3).
-outside = ["shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
+outside = ["dep:exact-fs", "dep:tempfile", "windows/System", "windows/Storage_Streams", "windows/Win32_System_WinRT", "shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
 artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]

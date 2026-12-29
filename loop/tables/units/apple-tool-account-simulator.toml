@@ -8,6 +8,7 @@ gate = true
 package = "exact-apple-tool"
 
 paths = [
+  "contract/corpus/show-file.contract",
   "Cargo.lock",
   "apple",
   "apps/apple-appearance",

@@ -318,8 +318,8 @@ pub(crate) fn check_with_requests(
             .as_ref()
             .and_then(|j| j.pointer("/host/macos/widgetBundle"))
         {
-            let name = value.as_str().ok_or_else(|| {
-                general("Set host.macos.widgetBundle to the Swift source folder.".into())
+            let name = value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                general("Set /host/macos/widgetBundle to the Swift source folder.".into())
             })?;
             if result.routes.contains_key("exact3") {
                 return Err(general("host.macos.widgetBundle uses exact3. Choose another scheme in protocol_handlers.".into()));

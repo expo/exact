@@ -299,7 +299,7 @@ impl Gpu {
             // SAFETY: The host names a file in the app's own directory for compiled code, and only
             // `Cache::save` writes it.
             let device = unsafe {
-                VulkanDevice::with_trusted_pipeline_cache(Capabilities::default(), &kept.bytes)
+                VulkanDevice::with_trusted_pipeline_cache(Capabilities::BASE_INSTANCE, &kept.bytes)
             };
             let mut device =
                 device.and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
@@ -511,7 +511,11 @@ impl Gpu {
         let first = FIRST + self.surfaces * RANGE;
         self.surfaces += 1;
         Surface {
-            tiles: Tiles::new(Renderer::new(self.shader, Format::Rgba8Unorm, first).with(KIT)),
+            tiles: Tiles::new(
+                Renderer::new(self.shader, Format::Rgba8Unorm, first)
+                    .with(KIT)
+                    .on(Capabilities::BASE_INSTANCE),
+            ),
             changed: true,
             read: None,
             lowered: None,

@@ -78,7 +78,7 @@ extension TabBarHost {
         case .success(let loaded):
           load.decoded = loaded.image
           self.applyIcon(load, tbc, slot)
-          notifyImageLoadedHook(session, id, photo.generation, 0, photo.source, nil)
+          notifyImageLoadedHook(session, id, photo.generation, 0, photo.source, nil, loaded.natural)
         case .failure:
           notifyImageFailedHook(session, id, photo.generation, 0, photo.source, nil)
         }

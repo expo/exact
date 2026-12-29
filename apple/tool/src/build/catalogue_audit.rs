@@ -7,6 +7,19 @@ pub(super) fn check_compiler_inputs(
     covers: impl Fn(&Path) -> bool,
 ) -> Result<()> {
     let messages: Vec<_> = cargo_messages(output).collect();
+    let mut generated = BTreeSet::new();
+    for script in messages
+        .iter()
+        .filter(|m| m["reason"] == "build-script-executed")
+    {
+        let id = text(script, "package_id")?;
+        for entry in script["env"].as_array().into_iter().flatten() {
+            generated.insert((
+                id,
+                entry[0].as_str().ok_or("invalid build script variable")?,
+            ));
+        }
+    }
     let mut manifests = BTreeMap::new();
     let mut records = BTreeSet::new();
     let mut paths = BTreeSet::new();
@@ -27,9 +40,21 @@ pub(super) fn check_compiler_inputs(
             .ok_or("Cargo artifact lacks its files")?;
         for file in files {
             let file = Path::new(file.as_str().ok_or("Cargo artifact has a non-path file")?);
-            let record = dependency_record(file)?;
-            if records.insert(record.clone()) {
+            for record in dependency_records(file)? {
+                if !records.insert(record.clone()) {
+                    continue;
+                }
                 let data = read_record(&record, build)?;
+                for line in data
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("# env-dep:"))
+                {
+                    let name = line.split_once('=').map_or(line, |(name, _)| name);
+                    reject_if!(!cargo_supplied(name)
+                        && !generated.contains(&(id, name))
+                        && !inputs::build_environment(name.as_ref()) =>
+                        "compiler observes undeclared environment variable {name}");
+                }
                 let mut files = dependencies(&data)?;
                 let first = files
                     .next()
@@ -92,6 +117,30 @@ pub(super) fn check_compiler_inputs(
     Ok(())
 }
 
+// Cargo supplies these from the selected package and build directory.
+// A manifest path can embed the checkout name even after source remapping.
+fn cargo_supplied(name: &str) -> bool {
+    matches!(
+        name,
+        "OUT_DIR"
+            | "CARGO_CRATE_NAME"
+            | "CARGO_PKG_NAME"
+            | "CARGO_PKG_VERSION"
+            | "CARGO_PKG_VERSION_MAJOR"
+            | "CARGO_PKG_VERSION_MINOR"
+            | "CARGO_PKG_VERSION_PATCH"
+            | "CARGO_PKG_VERSION_PRE"
+            | "CARGO_PKG_AUTHORS"
+            | "CARGO_PKG_DESCRIPTION"
+            | "CARGO_PKG_HOMEPAGE"
+            | "CARGO_PKG_REPOSITORY"
+            | "CARGO_PKG_LICENSE"
+            | "CARGO_PKG_LICENSE_FILE"
+            | "CARGO_PKG_RUST_VERSION"
+            | "CARGO_PKG_README"
+    )
+}
+
 fn read_record(record: &Path, build: &Path) -> Result<String> {
     let local = record
         .canonicalize()
@@ -121,7 +170,7 @@ fn text<'a>(message: &'a serde_json::Value, name: &str) -> Result<&'a str> {
         .ok_or_else(|| format!("Cargo message lacks {name}").into())
 }
 
-fn dependency_record(file: &Path) -> Result<PathBuf> {
+fn dependency_records(file: &Path) -> Result<Vec<PathBuf>> {
     let parent = file.parent().ok_or("Cargo artifact lacks its directory")?;
     if file.ends_with("build-script-build") {
         let hash = parent
@@ -130,16 +179,60 @@ fn dependency_record(file: &Path) -> Result<PathBuf> {
             .and_then(|name| name.rsplit_once('-'))
             .ok_or("Cargo build script lacks its unit hash")?
             .1;
-        return Ok(parent.join(format!("build_script_build-{hash}.d")));
+        return Ok(vec![parent.join(format!("build_script_build-{hash}.d"))]);
     }
     if parent.ends_with("deps") || parent.ends_with("out") {
         let stem = file
             .file_stem()
             .and_then(|name| name.to_str())
             .ok_or("Cargo artifact lacks its name")?;
-        return Ok(parent.join(format!("{}.d", stem.strip_prefix("lib").unwrap_or(stem))));
+        return Ok(vec![
+            parent.join(format!("{}.d", stem.strip_prefix("lib").unwrap_or(stem)))
+        ]);
     }
-    Ok(file.with_extension("d"))
+    // Cargo's top-level .d flattens the paths and drops rustc's environment reads.
+    // The same package may have several units in this catalogue directory.
+    let name = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("lib"))
+        .ok_or("expected a library archive")?;
+    let mut records = vec![file.with_extension("d")];
+    let deps = parent.join("deps");
+    if deps.try_exists()? {
+        let prefix = format!("lib{name}-");
+        for entry in deps.read_dir()? {
+            let path = entry?.path();
+            if let Some(hash) = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.strip_prefix(&prefix))
+                .and_then(|s| s.strip_suffix(".a"))
+            {
+                records.push(deps.join(format!("{name}-{hash}.d")));
+            }
+        }
+    }
+    let build = parent.join("build");
+    if build.try_exists()? {
+        for package in build.read_dir()? {
+            let package = package?;
+            if !package.file_type()?.is_dir() {
+                continue;
+            }
+            for unit in package.path().read_dir()? {
+                let unit = unit?;
+                let hash = unit.file_name();
+                let stem = format!("{name}-{}", hash.to_string_lossy());
+                let out = unit.path().join("out");
+                if out.join(format!("lib{stem}.a")).is_file() {
+                    records.push(out.join(format!("{stem}.d")));
+                }
+            }
+        }
+    }
+    reject_if!(records.len() == 1 => "missing compiler dependency record for {name}");
+    Ok(records)
 }
 
 pub(in crate::build) fn dependencies(data: &str) -> Result<impl Iterator<Item = PathBuf> + '_> {
