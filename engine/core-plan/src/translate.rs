@@ -20,6 +20,14 @@ use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Opcode, Plan, Stdl
 /// its inset (LLP 1263.004 D5).
 pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
 
+/// A full-width label or card that follows the controller's side margins.
+pub fn grouped_margin(value: &str) -> bool {
+    matches!(
+        value,
+        "-exact-grouped-card-inset" | "-exact-grouped-label-inset-edge"
+    )
+}
+
 #[derive(PartialEq)]
 pub(super) enum Binding {
     Text(StrId),
@@ -409,10 +417,7 @@ fn binding_in<const SELECT: u32>(
                     Declaration::Set(StyleValue::OverlayWidth(width))
                 }
                 (Declaration::Set(value), Some(insets))
-                    if !binding.written
-                        && original
-                            .as_str()
-                            .is_some_and(crate::presentation::grouped_margin) =>
+                    if !binding.written && original.as_str().is_some_and(grouped_margin) =>
                 {
                     let outer = i32::from(insets.outer);
                     Declaration::Set(match (id, value) {

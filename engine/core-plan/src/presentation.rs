@@ -764,13 +764,7 @@ pub fn has_grouped_counts(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_count(&b))
 }
 
-/// A full-width label or card that follows the controller's side margins.
-pub fn grouped_margin(value: &str) -> bool {
-    matches!(
-        value,
-        "-exact-grouped-card-inset" | "-exact-grouped-label-inset-edge"
-    )
-}
+pub use crate::translate::grouped_margin;
 
 pub fn has_grouped_rows(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_row(&b))
