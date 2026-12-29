@@ -179,6 +179,26 @@ impl Cross {
     }
 }
 
+/// The parts to draw of a chunk that is for one instance or, unless it is `alone`, for several. When
+/// something opaque of the same shape is drawn over it at once, only its edges show. `cut` says
+/// whether a clip splits its pixels.
+pub(crate) fn parts_of(
+    needs: Needs,
+    alone: bool,
+    covered: bool,
+    cut: impl FnOnce() -> bool,
+) -> &'static [Part] {
+    let parts: &[Part] = match needs {
+        Needs::All => return &[Part::Mixed],
+        Needs::Box => return &[Part::Edge],
+        Needs::None if !cut() => &[Part::Whole],
+        Needs::None if !alone => return &[Part::All],
+        Needs::None | Needs::Edges => &[Part::Core, Part::Edge],
+    };
+    // The first is what is inside.
+    if covered { &parts[1..] } else { parts }
+}
+
 /// How many draws wait at most. Each draw looks at them all.
 const WAITING: usize = 64;
 
@@ -191,14 +211,18 @@ pub(crate) struct Making {
 }
 
 fn push(draws: &mut Draws, texels: Texels, part: Part, instances: Range<u32>) {
-    match draws.last_mut() {
-        Some((last, of, range))
-            if (*last, *of) == (texels, part) && range.end == instances.start =>
-        {
-            range.end = instances.end;
+    if let Some((last, of, range)) = draws.last_mut()
+        && *of == part
+        && range.end == instances.start
+        && (*last == texels || [*last, texels].contains(&Texels::Any))
+    {
+        range.end = instances.end;
+        if *last == Texels::Any {
+            *last = texels;
         }
-        _ => draws.push((texels, part, instances)),
+        return;
     }
+    draws.push((texels, part, instances));
 }
 
 impl Making {

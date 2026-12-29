@@ -9,7 +9,7 @@ pub struct Picture {
 }
 
 /// Whether every pixel is opaque.
-fn is_opaque(pixels: &[[u8; 4]]) -> bool {
+pub(crate) fn is_opaque(pixels: &[[u8; 4]]) -> bool {
     pixels.chunks(256).all(|pixels| {
         let bits = pixels.iter().map(|pixel| u32::from_ne_bytes(*pixel));
         bits.fold(!0, |all, bits| all & bits).to_ne_bytes()[3] == 255

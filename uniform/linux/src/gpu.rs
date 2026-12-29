@@ -242,7 +242,10 @@ impl Gpu {
                 // SAFETY: The host names a file in the app's own directory for compiled code, and only
                 // `Cache::save` writes it.
                 let mut device = unsafe {
-                    VulkanDevice::with_trusted_pipeline_cache(Capabilities::default(), &kept.bytes)
+                    VulkanDevice::with_trusted_pipeline_cache(
+                        Capabilities::BASE_INSTANCE,
+                        &kept.bytes,
+                    )
                 }?;
                 device.register_manifest(MANIFEST)?;
                 draw(&mut device, &works, &tell, &mut kept, &read)
@@ -278,7 +281,9 @@ impl Gpu {
     pub fn renderer(&mut self) -> Renderer {
         let first = FIRST + self.renderers * RANGE;
         self.renderers += 1;
-        Renderer::new(self.page, Format::Rgba8Unorm, first).with(KIT)
+        Renderer::new(self.page, Format::Rgba8Unorm, first)
+            .with(KIT)
+            .on(Capabilities::BASE_INSTANCE)
     }
 
     pub fn texture(&mut self) -> u32 {
