@@ -623,7 +623,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
-    sources.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+    sources.swift(
+        hooks.text_size_limit || own.config.uikit.date_metrics,
+        "text-size/TextSizeCategory",
+    );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");

@@ -83,11 +83,17 @@ pub(super) struct Content {
 pub(super) fn content(plan: &Plan) -> Content {
     let mut content = Content::default();
     if exact_apple_stamp::kinds::date_button(plan) {
-        content.date_languages.insert(String::new());
+        // The request carries the tag as the style keeps it.
+        let mut capture = |tag: &str| {
+            let tag = exact_schema::Language::parse(tag).tag().to_owned();
+            content.date_languages.insert(tag);
+        };
+        capture("");
+        for table in &plan.locales {
+            capture(plan.str(table.name));
+        }
         for binding in plan.bindings.iter().filter(|b| b.is_prop(PropId::Lang)) {
-            exact_core_plan::closed_string_words(plan, &binding, |tag| {
-                content.date_languages.insert(tag.to_owned());
-            });
+            exact_core_plan::closed_string_words(plan, &binding, &mut capture);
         }
     }
     let mut cache = Default::default();

@@ -4,8 +4,14 @@ component App:
   state explicit = false
   state day = "2026-09-28"
   state empty = ""
+  state tongue = "en"
+  state days = ["2026-09-28"]
   action edit(value: string):
     name = value
+  action later:
+    day = "2026-05-01"
+  action translate:
+    tongue = "ar"
   action mark:
     name = "Pressed"
   view:
@@ -29,3 +35,9 @@ component App:
           input type="date" appearance="auto" bind=empty aria-label="Empty"
           input type="date" appearance="auto" bind=day lang="ar" direction="rtl" aria-label="Arabic"
           input type="date" appearance="auto" bind=day width=180 height=60 aria-label="Sized"
+          input type="date" appearance="auto" bind=day lang=tongue aria-label="Spoken"
+          input type="date" multiple bind=days aria-label="Days"
+          column width=90 align-items="flex-start":
+            input type="date" appearance="auto" bind=day aria-label="Narrow"
+          button "Later" press=later testId="later"
+          button "Translate" press=translate testId="translate"
