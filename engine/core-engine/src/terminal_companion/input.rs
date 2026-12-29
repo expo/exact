@@ -198,7 +198,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let facts = id.map_or_else(Vec::new, |id| {
             session.pointer_facts(|| Some(id), [0.; 2], sample.border.map(f64::from), 0)
         });
-        let record = super::input::pointer_record(
+        let record = crate::input::pointer_record(
             ("mouse", 1.),
             sample.border.map(f64::from),
             sample.client.map(f64::from),
