@@ -139,9 +139,10 @@ fn a_reading_of_a_shared_module_is_its_game_s(census: &corpus::Census) {
         };
         set += "\n";
     }
-    set += "stage-particles3d\tparticles3d\tstage\t1.0\tstage\n";
-    let stage = "stage-solids\tsolids\tstage\t1.0\tstage\nstage-post\tpost\tstage\t1.0\tstage\n";
-    set += stage;
+    // A set that names a game names every module of its launch.
+    for renderer in ["solids", "post", "particles3d"] {
+        set += &format!("stage-{renderer}\t{renderer}\tstage\t1.0\tstage\n");
+    }
     let [shaders, sets, preflight] = ["shaders.tsv", "sets.tsv", "preflight.tsv"].map(read);
     let recorded = Recorded {
         set: &set,
