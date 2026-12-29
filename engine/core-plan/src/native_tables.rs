@@ -819,6 +819,11 @@ impl NativeTables {
         ..Self::PREVIEW
     };
 
+    pub const fn with_vertical_text(mut self) -> Self {
+        self.vertical_text = true;
+        self
+    }
+
     pub const fn with_sheet_headers(mut self) -> Self {
         self.sheet_headers = Some(crate::tags::prepare_headers);
         self

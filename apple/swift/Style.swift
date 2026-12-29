@@ -17,9 +17,9 @@ extension CALayer {
   /// Resizes a layer that fills `face` on the clocks that resize the face. Core Animation moves
   /// a sublayer with its parent but does not resize it.
   func followSize(of face: CALayer) {
-    for (size, place, origin) in [
-      ("bounds.size.width", "position.x", position.x - bounds.width / 2),
-      ("bounds.size.height", "position.y", position.y - bounds.height / 2),
+    for (size, place, length, anchor) in [
+      ("bounds.size.width", "position.x", bounds.width, anchorPoint.x),
+      ("bounds.size.height", "position.y", bounds.height, anchorPoint.y),
     ] {
       let names = ["exact." + size, "exact." + place]
       guard let track = face.animation(forKey: names[0]) as? CABasicAnimation,
@@ -29,12 +29,18 @@ extension CALayer {
         for name in names { removeAnimation(forKey: name) }
         continue
       }
-      (move.keyPath, move.fromValue, move.toValue) = (place, origin + from / 2, origin + to / 2)
+      // A scroll can move the visible origin between frames. Add only the part
+      // of the position that changes with the animated size.
+      let start = (from - length) * anchor
+      let end = (to - length) * anchor
       if let running = animation(forKey: names[1]) as? CABasicAnimation,
-        running.beginTime == move.beginTime, running.toValue as? CGFloat == origin + to / 2
+        running.beginTime == move.beginTime, running.fromValue as? CGFloat == start,
+        running.toValue as? CGFloat == end
       {
         continue
       }
+      move.isAdditive = true
+      (move.keyPath, move.fromValue, move.toValue) = (place, start, end)
       add(track, forKey: names[0])
       add(move, forKey: names[1])
     }

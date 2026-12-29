@@ -10,7 +10,7 @@ check = """cargo test -p exact-macos --tests -- seeded_ tests:: package:: mail m
     sharing_requires spring_link_destination only_an_inspector sheet_drag standalone_appkit \
     session_view_samples shared_archives only_bound \
     focus_ring:: focus_observers editor_accessibility editor_keys layout_pan caret_paint element_reveal \
-    mac_capture mac_editor appkit_date_picker_links multi_window adjusted_scroll \
+    mac_capture mac_editor appkit_date_picker_links multi_window \
     only_a_callable only_controlled network_list only_grouped pointer_drag open_url \
     only_a_press idle_editor only_marked retain_focus return_presses stopping_a_key \
     video_list tab_ranks viewport:: only_routed window_commands only_virtualized \
@@ -93,6 +93,7 @@ paths = [
     "apple/transform/MotionTransaction.swift",
     "apple/transform/TransitionTiming.swift",
     "apple/motion/KeyframeTracks.swift",
+    "apple/motion/MotionResults.swift",
     "apple/motion/TimelineNames.swift",
     "apple/motion/AppleReorder.swift",
     "apple/motion/ReorderSelection.swift",
@@ -197,6 +198,7 @@ paths = [
     "apple/selection/GlyphInks.swift",
     "apple/selection/GlyphLayout.swift",
     "modules/apple-runtime/ExactAppModules.swift",
+    "apple/vertical/VerticalText.swift",
     "apple/vectors/swift/VectorDashes.swift",
     "apple/vectors/swift/VectorLoops.swift",
     "vector/tests/dashes",

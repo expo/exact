@@ -352,6 +352,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        motion_results: true [input, standard_library] from exact_core_plan::uses_motion_results(plan),
         motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
@@ -368,10 +369,12 @@ selection_flags! {
     swift(plan, config, release, local_views, app_modules) deriving_from base {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
+            || has_style(plan, StyleId::WritingMode)
             || exact_core_link::plan_uses_font_typography(plan),
         middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         line_room: true from selection::line_room(plan),
         numerals: true from selection::numerals(plan),
+        vertical_text: true from has_style(plan, StyleId::WritingMode),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
         text_labels: true from node_has(plan, NodeType::Text, PropId::AccessibilityLabel),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
@@ -446,6 +449,7 @@ selection_flags! {
         automatic_activation: true from config.automatic_activation,
         image_data: true,
         source_pictures: true from plan.has_pictures(),
+        live_reads: true from plan.has_live_sources(),
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
@@ -1162,7 +1166,8 @@ pub(crate) fn select_with_modules(
         piece: piece.to_owned(),
         gestures: s.reorder || s.swipes,
         selection_events: selection_input,
-        host_requires_std: selection_input
+        host_requires_std: s.vertical_text
+            || selection_input
             || needs.standard_library
             || !s.route_dividers.is_empty(),
         mac_store: config.store.then(|| "store.rs".into()),
