@@ -732,23 +732,23 @@ final class SessionView: SessionViewBase {
       deliverMacNodeFocus(next, focused: true, other: left)
       return
     }
-    // Fields schedule their own blur when editing ends. Leave it pending until
-    // the next input or focus delivery, even when the window becomes responder.
+    // AppKit can focus the window on its way to the toolbar editor. Keep the visit until
+    // the gain or the end of the turn, just as for a field that ends editing.
     if let previous = fieldFocus, previous.node != next,
       snapshot?.node(previous.node)?.kind != SceneKind.field.rawValue
     {
-      fieldFocus?.ending = true
-      flushPendingFocusOut()
+      if macFocusPairs {
+        if next == nil { noteFieldBlur(previous.node) }
+      } else {
+        fieldFocus?.ending = true
+        flushPendingFocusOut()
+      }
     }
-    guard let next, let node = snapshot?.node(next), node.kind != SceneKind.field.rawValue else {
-      return
-    }
-    // A button without a listener still ends the move, even if another field takes focus now.
-    if node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) == 0 {
-      if macFocusPairs { flushPendingFocusOut(to: next) }
-      return
-    }
-    guard ownsMacFocus(next) else { return }
+    // A button without a listener can still be the origin of the next move.
+    guard let next, let node = snapshot?.node(next), node.kind != SceneKind.field.rawValue,
+      macFocusPairs || node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) != 0,
+      ownsMacFocus(next)
+    else { return }
     // A covered route keeps its logical visit. Resume tracking its eventual exit.
     if routeRoots.restores(node) {
       fieldFocus = (next, node.generation, false)
@@ -757,17 +757,6 @@ final class SessionView: SessionViewBase {
     }
   }
 
-  /// Keeps the element that has the focus for the gain that this change of responder causes, and
-  /// returns the one that an outer change keeps. A field that starts its editor does not move.
-  func beginFocusMove(to responder: NSResponder?) -> String {
-    let outer = fieldViews.focusOrigin
-    if (responder as? NSTextView)?.isFieldEditor != true {
-      fieldViews.focusOrigin = focusWire(activeFocusedMacNodeId())
-    }
-    return outer
-  }
-
-  /// `other` is the other element of the move. If it is empty, AppKit's responder names it.
   func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool, other: String = "") {
     var other = other
     // A field may call back inside makeFirstResponder, before the window returns.
@@ -805,8 +794,8 @@ final class SessionView: SessionViewBase {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
-    if macFocusPairs, other.isEmpty {
-      other = focused ? fieldViews.focusOrigin : focusWire(activeFocusedMacNodeId())
+    if macFocusPairs, !focused, other.isEmpty, let next = activeFocusedMacNodeId(), next != nodeId {
+      other = focusWire(next)
     }
     let posted =
       macFocusEvents && macOrderedKeys

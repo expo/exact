@@ -33,7 +33,8 @@ component App:
           input id="plain" aria-label="Plain" testId="plain"
           text events testId="events"
           text log testId="log"
-          button "Unlock" press=unlock testId="unlock"
+          button "Unlock" id="unlock" press=unlock testId="unlock"
+          button "Back" id="back" press=unlock testId="back" blur=lost
           list virtualized=true width=180 height=32 estimated-item-height=32:
             for row in [1] key=row:
               text "Row" height=32

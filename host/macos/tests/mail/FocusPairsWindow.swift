@@ -66,6 +66,23 @@ extension ExactMacAppDelegate {
     let dialogs = MacDialogHost(background: false)
     dialogs.host = host
     host.dialogHostStorage = dialogs
+    window.orderFront(nil)
+    precondition(host.performAccessiblePress(find("panelButton")!))
+    until("popover") {
+      find("start").flatMap { host.views[$0]?.window } === macInputWindow(host)
+        && macInputWindow(host) !== window
+    }
+    let start = host.views[find("start")!]!
+    let panel = start.window!
+    precondition(panel.makeFirstResponder(start) && panel.firstResponder === start)
+    precondition(panel.makeFirstResponder(host.views[find("destination")!]))
+    until("a move from a button in a popover") { text("log").hasSuffix(" +destination<start") }
+    precondition(panel.makeFirstResponder(host.views[find("done")!]))
+    until("a move within the popover group") {
+      text("log").hasSuffix(" -destination>done+ +done<destination+")
+    }
+    precondition(host.performAccessiblePress(find("done")!))
+    until("popover closes") { macInputWindow(host) === window }
     guard host.performAccessiblePress(find("options")!) else { fatalError("no Options") }
     until("sheet") { find("from").flatMap { host.views[$0]?.window?.sheetParent } === window }
     let button = host.views[find("from")!]!

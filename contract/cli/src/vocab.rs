@@ -429,7 +429,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`");
         }
         if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
-            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID. Windows refuses these events.");
+            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID or `none`.\n  On iOS, Android and Linux, only text fields send these events. On macOS, buttons and other focusable controls send them too. Windows refuses these events.");
         }
         if name == "accessibilityfocuschange" {
             println!("  On iOS, the action gets `true` when VoiceOver or Switch Control enters the element or a descendant and `false` when it leaves the group. Moving within the group sends nothing. Keyboard focus stays where it is.");

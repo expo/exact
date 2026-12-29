@@ -378,7 +378,9 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         optional(custom_sheet, "private final class MacDialogSheet: NSWindow { weak var host: SessionView? }\n"),
         optional(selected.focus_events, r#"extension MacDialogSheet {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-    changeResponder(to: responder, in: host) { super.makeFirstResponder(responder) }
+    guard super.makeFirstResponder(responder) else { return false }
+    host?.responderChanged(in: self)
+    return true
   }
 }
 "#),
@@ -396,7 +398,9 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         optional(selected.material, &reading_order(selected, "MacGlassPanel", "dialogs?.host")),
         optional(selected.material && selected.focus_events, r#"extension MacGlassPanel {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-    changeResponder(to: responder, in: dialogs?.host) { super.makeFirstResponder(responder) }
+    guard super.makeFirstResponder(responder) else { return false }
+    dialogs?.host?.responderChanged(in: self)
+    return true
   }
 }
 "#),

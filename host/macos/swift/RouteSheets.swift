@@ -374,8 +374,9 @@ final class MacRouteSheet: NSWindow {
   }
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-    if macVideoBlocksFocus(responder) { return false }
-    return changeResponder(to: responder, in: inputHost) { super.makeFirstResponder(responder) }
+    guard !macVideoBlocksFocus(responder), super.makeFirstResponder(responder) else { return false }
+    if macFocusEvents { inputHost?.responderChanged(in: self) }
+    return true
   }
 
   override func selectKeyView(following view: NSView) {

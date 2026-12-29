@@ -524,8 +524,6 @@ extension MacSingleLine {
   var scroll: SceneTextAreaScroll?
   var recipients: AnyObject?
   var focusEvent: TimeInterval?
-  /// The element that the focus leaves, while a window changes its first responder.
-  var focusOrigin = ""
 }
 
 extension SessionView {
@@ -1280,14 +1278,6 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     return finishActivation(postAppFieldSubmit(session, target, snapshot))
-  }
-
-  func noteFieldBlur(_ nodeId: UInt32) {
-    guard fieldFocus?.node == nodeId, fieldFocus?.ending == false else { return }
-    fieldFocus?.ending = true
-    // AppKit can end editing inside a responder change. A subsequent input
-    // flushes this first. Without another input, blur still needs a turn.
-    DispatchQueue.main.async { [weak self] in self?.flushPendingFocusOut() }
   }
 }
 

@@ -27,6 +27,13 @@ extension ExactMacAppDelegate {
     else { fatalError("no toolbar search") }
     item.beginSearchInteraction()
     until("search from a field without a listener") { events() == ">find<body<plain" }
+    for (id, expected) in [("unlock", "<unlock"), ("back", ">find<back")] {
+      let before = events()
+      let button = host.views[find(id)!]!
+      precondition(window.makeFirstResponder(button) && window.firstResponder === button)
+      item.beginSearchInteraction()
+      until("search from \(id)") { events() == before + expected }
+    }
     guard let field = search(), let editor = field.currentEditor() as? NSTextView
     else { fatalError("the search did not start an edit") }
     editor.setSelectedRange(NSRange(location: 4, length: 3))

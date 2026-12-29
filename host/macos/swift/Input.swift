@@ -125,6 +125,14 @@ extension SessionView {
     window.makeFirstResponder(self)
   }
 
+  func noteFieldBlur(_ nodeId: UInt32) {
+    guard fieldFocus?.node == nodeId, fieldFocus?.ending == false else { return }
+    fieldFocus?.ending = true
+    // AppKit can end editing inside a responder change. A subsequent input
+    // flushes this first. Without another input, blur still needs a turn.
+    DispatchQueue.main.async { [weak self] in self?.flushPendingFocusOut() }
+  }
+
   // Send any pending focus loss before the next key, pointer, IME or menu event. `next` is the
   // element that takes the focus, if AppKit already says so. Returns the element that lost it.
   @discardableResult func flushPendingFocusOut(to next: UInt32? = nil) -> String {
@@ -573,19 +581,6 @@ func macModifierIsDown(_ event: NSEvent) -> Bool? {
 }
 
 extension NSWindow {
-  // A field can report its gain during AppKit's call. Other controls report it on return.
-  func changeResponder(
-    to responder: NSResponder?, in session: @autoclosure () -> SessionView?, _ change: () -> Bool
-  ) -> Bool {
-    guard macFocusEvents else { return change() }
-    let host = macFocusPairs ? session() : nil
-    let outer = host?.beginFocusMove(to: responder)
-    defer { if let outer { host?.fieldViews.focusOrigin = outer } }
-    guard change() else { return false }
-    session()?.responderChanged(in: self)
-    return true
-  }
-
   // A dialog or popover has a plain window, which would order the controls by position.
   func moveFocus(from view: NSView, backward: Bool, _ host: SessionView?) {
     host?.rebuildKeyViewLoopIfNeeded()
@@ -641,9 +636,8 @@ final class ExactWindow: NSWindow {
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }
-    let accepted = changeResponder(to: responder, in: sessionView) {
-      super.makeFirstResponder(responder)
-    }
+    let accepted = super.makeFirstResponder(responder)
+    if accepted && macFocusEvents { sessionView?.responderChanged(in: self) }
     syncAppEditorKeys(self)
     return accepted
   }
