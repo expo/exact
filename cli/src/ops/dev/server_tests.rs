@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn warm_cache_restores_unchanged_build_and_invalidates_on_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let web_root = dir.path().join("dev-web");
+    let built = dir.path().join("gen-1");
+    let restored = dir.path().join("gen-2");
+    let stale = dir.path().join("gen-3");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&web_root).unwrap();
+    fs::create_dir_all(&built).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"name":"Warm","app":{"id":"com.exact.warm","name":"Warm"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component Warm\n  view\n    text \"hi\"\n",
+    )
+    .unwrap();
+    fs::write(built.join("index.html"), "<!doctype html><html>ok</html>").unwrap();
+
+    let observed = vec![app.join("app.contract")];
+    let fp = warm_fingerprint(&app, &observed).expect("fingerprint");
+    save_warm(&web_root, &built, &observed, fp, 1);
+
+    let hit = try_restore_warm(&app, &web_root, &restored).expect("warm cache hit");
+    assert_eq!(hit, observed);
+    assert_eq!(
+        fs::read_to_string(restored.join("index.html")).unwrap(),
+        "<!doctype html><html>ok</html>"
+    );
+
+    fs::write(
+        app.join("app.contract"),
+        "component Warm\n  view\n    text \"changed\"\n",
+    )
+    .unwrap();
+    assert!(try_restore_warm(&app, &web_root, &stale).is_none());
+}
+
+#[test]
 fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
     let private = Ipv4Addr::new(172, 31, 0, 1);
     let link_local = Ipv4Addr::new(169, 254, 1, 2);

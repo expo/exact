@@ -14,7 +14,7 @@ use std::{
         Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 #[cfg(not(windows))]
@@ -81,6 +81,7 @@ pub struct DevServer {
     app: PathBuf,
     run_id: String,
     run_root: PathBuf,
+    web_root: PathBuf,
     bound: SocketAddr,
     generation: u64,
     session: exact_static_web::DevSession,
@@ -89,6 +90,7 @@ pub struct DevServer {
     /// The last build, if it matched the shown one. The next build links its assets from here.
     unshown: Option<PathBuf>,
     worker: Option<(Wake, JoinHandle<()>)>,
+    warm_worker: Option<JoinHandle<()>>,
 }
 
 impl DevServer {
@@ -131,6 +133,7 @@ impl DevServer {
             app,
             run_id,
             run_root,
+            web_root,
             bound,
             generation: 0,
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
@@ -138,6 +141,7 @@ impl DevServer {
             warnings: Vec::new(),
             unshown: None,
             worker: Some((wake, worker)),
+            warm_worker: None,
         })
     }
 
@@ -170,6 +174,26 @@ impl DevServer {
         let gen = self.generation;
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
+        if gen == 1 && std::env::var_os("EXACT_DEV_NO_WARM").is_none() {
+            if let Some(source_paths) = try_restore_warm(&self.app, &self.web_root, &out) {
+                let next = ActiveState {
+                    revision: revision.clone(),
+                    retained: vec![out.clone()],
+                    routes: read_routes(&out),
+                    error_html: None,
+                };
+                *self.state.active.lock().unwrap() = Arc::new(next);
+                self.state.changed.notify_all();
+                return BuildOutcome {
+                    source_paths,
+                    passed: true,
+                    revision,
+                    summary: "dev warm cache hit\n".to_owned(),
+                    warnings: Vec::new(),
+                    repeated: false,
+                };
+            }
+        }
         let (envelope, source_paths) = self.session.build_observed(&exact_static_web::Build {
             app: self.app.clone(),
             out: out.clone(),
@@ -214,13 +238,28 @@ impl DevServer {
         } else {
             if passed {
                 next.routes = read_routes(&out);
-                next.retained.push(out);
+                next.retained.push(out.clone());
             }
             let expired = (next.retained.len() > 2).then(|| next.retained.remove(0));
             *self.state.active.lock().unwrap() = Arc::new(next);
             self.state.changed.notify_all();
+            if passed && std::env::var_os("EXACT_DEV_NO_WARM").is_none() {
+                if let Some(prev) = self.warm_worker.take() {
+                    let _ = prev.join();
+                }
+                if let Some(fingerprint) = warm_fingerprint(&self.app, &source_paths) {
+                    let web_root = self.web_root.clone();
+                    let out_bg = out.clone();
+                    let paths_bg = source_paths.clone();
+                    self.warm_worker = Some(thread::spawn(move || {
+                        save_warm(&web_root, &out_bg, &paths_bg, fingerprint, gen);
+                    }));
+                }
+            }
             if let Some(dir) = expired {
-                let _ = fs::remove_dir_all(dir);
+                thread::spawn(move || {
+                    let _ = fs::remove_dir_all(dir);
+                });
             }
         }
         BuildOutcome {
@@ -239,6 +278,9 @@ impl DevServer {
             drop(wake);
             let _ = worker.join();
         }
+        if let Some(warm) = self.warm_worker.take() {
+            let _ = warm.join();
+        }
     }
 }
 
@@ -246,6 +288,173 @@ impl Drop for DevServer {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WarmMeta {
+    fingerprint: String,
+    source_paths: Vec<PathBuf>,
+}
+
+fn warm_fingerprint(app: &Path, observed: &[PathBuf]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let app = fs::canonicalize(app).ok()?;
+    let mut acc = Vec::<String>::new();
+    if let Ok(exe) = std::env::current_exe().and_then(fs::metadata) {
+        let mt = exe
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        acc.push(format!("exe:{}:{mt}", exe.len()));
+    }
+    let manifest_text = fs::read_to_string(app.join("app.json")).ok();
+    let manifest_val = manifest_text
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    if let Some(env_keys) = manifest_val
+        .as_ref()
+        .and_then(|v| v.get("env"))
+        .and_then(|v| v.as_array())
+    {
+        for key in env_keys.iter().filter_map(|v| v.as_str()) {
+            acc.push(format!(
+                "env:{key}={}",
+                std::env::var(key).unwrap_or_default()
+            ));
+        }
+    }
+    let mut seen = BTreeSet::<PathBuf>::new();
+    fn walk_dir(dir: &Path, seen: &mut BTreeSet<PathBuf>, acc: &mut Vec<String>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for entry in rd.flatten() {
+            let name = entry.file_name();
+            let Some(s) = name.to_str() else { continue };
+            if s.starts_with('.') && s != ".generated" && s != ".env" {
+                continue;
+            }
+            if matches!(s, "target" | "dist" | "node_modules") {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                walk_dir(&path, seen, acc);
+            } else if meta.is_file() && seen.insert(path.clone()) {
+                let mt = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                acc.push(format!("f:{}:{}:{mt}", path.display(), meta.len()));
+            }
+        }
+    }
+    walk_dir(&app, &mut seen, &mut acc);
+    if let Some(sources) = manifest_val
+        .as_ref()
+        .and_then(|v| v.pointer("/typescript/sources"))
+        .and_then(|v| v.as_object())
+    {
+        for rel in sources.values().filter_map(|v| v.as_str()) {
+            let resolved = app.join(rel);
+            if resolved.is_dir() {
+                walk_dir(&resolved, &mut seen, &mut acc);
+            }
+        }
+    }
+    for path in observed {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        match fs::metadata(path) {
+            Ok(meta) if meta.is_file() => {
+                let mt = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                acc.push(format!("o:{}:{}:{mt}", path.display(), meta.len()));
+            }
+            Ok(meta) if meta.is_dir() => {
+                acc.push(format!("od:{}", path.display()));
+            }
+            _ => {
+                acc.push(format!("om:{}", path.display()));
+            }
+        }
+    }
+    acc.sort_unstable();
+    let mut digest = Sha256::new();
+    for line in acc {
+        digest.update(line.as_bytes());
+        digest.update(b"\n");
+    }
+    Some(format!("{:x}", digest.finalize()))
+}
+
+fn copy_tree_hardlink(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let meta = entry.metadata()?;
+        if meta.is_dir() {
+            copy_tree_hardlink(&from, &to)?;
+        } else if meta.is_file() && fs::hard_link(&from, &to).is_err() {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+fn try_restore_warm(app: &Path, web_root: &Path, out: &Path) -> Option<Vec<PathBuf>> {
+    let warm = web_root.join("warm-v2");
+    let dist = warm.join("dist");
+    let meta_text = fs::read_to_string(warm.join("meta.json")).ok()?;
+    let meta: WarmMeta = serde_json::from_str(&meta_text).ok()?;
+    if !dist.join("index.html").is_file() {
+        return None;
+    }
+    let current = warm_fingerprint(app, &meta.source_paths)?;
+    if current != meta.fingerprint {
+        return None;
+    }
+    copy_tree_hardlink(&dist, out).ok()?;
+    Some(meta.source_paths)
+}
+
+fn save_warm(web_root: &Path, out: &Path, source_paths: &[PathBuf], fingerprint: String, gen: u64) {
+    let warm = web_root.join("warm-v2");
+    let stage = web_root.join(format!("warm-v2-stage-{}-{gen}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage);
+    let dist = stage.join("dist");
+    if copy_tree_hardlink(out, &dist).is_err() {
+        let _ = fs::remove_dir_all(&stage);
+        return;
+    }
+    let meta = WarmMeta {
+        fingerprint,
+        source_paths: source_paths.to_vec(),
+    };
+    let Ok(json) = serde_json::to_vec(&meta) else {
+        let _ = fs::remove_dir_all(&stage);
+        return;
+    };
+    if fs::write(stage.join("meta.json"), json).is_err() {
+        let _ = fs::remove_dir_all(&stage);
+        return;
+    }
+    let old = web_root.join(format!("warm-v2-old-{}-{gen}", std::process::id()));
+    let _ = fs::remove_dir_all(&old);
+    if warm.exists() {
+        let _ = fs::rename(&warm, &old);
+    }
+    if fs::rename(&stage, &warm).is_err() {
+        let _ = fs::remove_dir_all(&stage);
+    }
+    let _ = fs::remove_dir_all(&old);
 }
 
 fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, String> {
