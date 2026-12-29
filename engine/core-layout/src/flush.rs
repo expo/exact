@@ -323,6 +323,13 @@ impl CoreLayoutDriver {
             };
             #[cfg(exact_native_slots)]
             let cs = if meta.root.as_ref().is_some_and(|r| r.slot_top.is_some()) {
+                let display = self.slot_display(meta.parent);
+                if self.job.tree().style(viewport).display != display {
+                    let mut style = viewport_style(space);
+                    style.display = display;
+                    style.size[1] = LengthValue::Auto;
+                    self.job.txn_set_shared_style(viewport, Rc::new(style));
+                }
                 Self::slot_space(cs, w)
             } else {
                 cs

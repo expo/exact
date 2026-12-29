@@ -43,27 +43,38 @@ pub(super) fn emit(
         out.push_str(
             r#"
 import SwiftUI
-enum ExactSlotted: Identifiable {
-  var id: UInt64 { switch self {} }
-  var view: ExactSlotView { switch self {} }
+public enum ExactSlotted: Identifiable {
+  public var id: UInt64 { switch self {} }
+  public var view: ExactSlotView { switch self {} }
 }
-@MainActor final class ExactSlotView: ExactAppModules.ExactNativeView {
+@MainActor public final class ExactSlotView: ExactAppModules.ExactNativeView, ObservableObject {
   #if os(macOS)
-    func sizeThatFits(_ size: CGSize) -> CGSize { fittingSize }
+    public func sizeThatFits(_ size: CGSize) -> CGSize { fittingSize }
   #endif
 }
-struct ExactSlottedView: View {
-  init(_ child: ExactSlotted) { switch child {} }
-  var body: some View { EmptyView() }
-}
-@MainActor class ExactSlotInstance: ExactNativeInstance {
+#if os(macOS)
+  public struct ExactSlottedView: NSViewRepresentable {
+    private let child: ExactSlotted
+    public init(_ child: ExactSlotted) { self.child = child }
+    public func makeNSView(context: Context) -> ExactSlotView { child.view }
+    public func updateNSView(_ view: ExactSlotView, context: Context) {}
+  }
+#else
+  public struct ExactSlottedView: UIViewRepresentable {
+    private let child: ExactSlotted
+    public init(_ child: ExactSlotted) { self.child = child }
+    public func makeUIView(context: Context) -> ExactSlotView { child.view }
+    public func updateUIView(_ view: ExactSlotView, context: Context) {}
+  }
+#endif
+@MainActor open class ExactSlotInstance: ExactNativeInstance {
   private var assigned = false
   func assignEmptySlot() {
     guard !assigned else { return }
     assigned = true
     slotChange([])
   }
-  func slotChange(_ assigned: [ExactSlotted]) {}
+  open func slotChange(_ assigned: [ExactSlotted]) {}
 }
 "#,
         );

@@ -25,6 +25,7 @@ import XCTest
     }
     XCTAssertTrue(one.waitForExistence(timeout: 10), app.debugDescription)
     fit(260, 104)
+    XCTAssertTrue(app.staticTexts["Waiting"].exists, app.debugDescription)
     let inside = app.buttons["Inside"]
     XCTAssertTrue(inside.isHittable, app.debugDescription)
     XCTAssertEqual(inside.frame.minX, 40, accuracy: 0.5)
@@ -43,6 +44,8 @@ import XCTest
     XCTAssertEqual(summary.frame.minY - inside.frame.maxY, 14, accuracy: 0.5)
     app.buttons["Swap"].tap()
     wait { two.frame.maxY < one.frame.minY }
+    wait { inside.isHittable && abs(inside.frame.width - 278) < 0.5 }
+    XCTAssertEqual(summary.frame.minY - inside.frame.maxY, 6, accuracy: 0.5)
     two.tap()
     XCTAssertTrue(app.staticTexts["Total 2"].waitForExistence(timeout: 5))
     app.buttons["Remove"].tap()

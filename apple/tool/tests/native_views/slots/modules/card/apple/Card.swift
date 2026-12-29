@@ -18,7 +18,11 @@ final class GlassCard: LocalCard_GlassCard {
   override func update(_ props: Props) throws {
     #if os(iOS)
       // UIKit must reconnect both children when it recreates this instance.
-      if card.title == "Total 0", props.title == "Total 1" { throw Recreate() }
+      if (card.title == "Total 0" && props.title == "Total 1")
+        || (card.title == "Placed" && props.title == "Waiting")
+      {
+        throw Recreate()
+      }
     #endif
     card.title = props.title
   }

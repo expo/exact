@@ -1,3 +1,10 @@
+import ExactAppModules
+
+private final class SlotWake {
+  let entered = DispatchSemaphore(value: 0)
+  let resume = DispatchSemaphore(value: 0)
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -36,6 +43,42 @@ extension ExactMacAppDelegate {
       }
     }
     checkOrder(["One", "Two", "Inside", "Resize"])
+
+    // Hold a worker publication while repeated reports fill its input queue.
+    let session = host.session!
+    let wake = SlotWake()
+    exact_worker_set_wake(
+      session, Unmanaged.passRetained(wake).toOpaque(),
+      { raw in
+        guard !Thread.isMainThread else { return }
+        let wake = Unmanaged<SlotWake>.fromOpaque(raw!).takeUnretainedValue()
+        wake.entered.signal()
+        precondition(wake.resume.wait(timeout: .now() + 10) == .success)
+      }, { raw in Unmanaged<SlotWake>.fromOpaque(raw!).release() })
+    let snapshot = host.snapshot!
+    let root = snapshot.node(UInt32(snapshot.parent(node("Inside")!)))!
+    let owner = ExactContentOwnerId(node: root.node, generation: root.generation)
+    var sample = ExactOwnerSample()
+    sample.width = 240
+    sample.height = 56
+    sample.cover = 1
+    func send() -> Int32 { exact_session_update_owner(session, owner, &sample) }
+    precondition(send() == 1)
+    precondition(wake.entered.wait(timeout: .now() + 10) == .success)
+    host.take()
+    while send() == 1 {}
+    precondition(send() == -2)
+    func fit(_ width: CGFloat) {
+      _ = (slot as! ExactSlotView).sizeThatFits(CGSize(width: width, height: 0))
+    }
+    fit(200)
+    wait("Full queue") { !host.nativeViewWorkPending }
+    fit(180)
+    precondition(!host.nativeViewWorkPending, "Retry must wait for the drain")
+    WorkerSessionHost.attach(to: host, session: session)
+    wake.resume.signal()
+    wait("Latest width after drain") { inside.frame.width == 158 }
+
     let first = child("One")!.superview!
     let second = child("Two")!.superview!
     let card = first.superview!

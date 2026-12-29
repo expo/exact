@@ -332,14 +332,23 @@ import UIKit
             if port.accessibilityViewIsModal { modal = port }
             return children().isEmpty ? [] : [port]
           }
+          if let view = views[id], role == .none || role.access?.element == false,
+            isNativeViewHook(self, view)
+          {
+            // UIKit traverses the provider's own controls. Each slot supplies
+            // just its Contract subtree, even inside a named group.
+            let slotted = visitNativeSlots(view) { child, slot in
+              setContainerElements(slot, accessContent([child]), forAutomation: forAutomation)
+            }
+            if slotted {
+              view.isAccessibilityElement = false
+              if view.accessibilityViewIsModal { modal = view }
+              return [view]
+            }
+            if role == .none { return [view] }
+          }
           if role == .none {
-            if let view = views[id],
-              isNativeViewHook(self, view) || isSystemPicker(self, view)
-                || isSpokenSurface(self, view)
-            {
-              visitNativeSlots(view) { child, slot in
-                setContainerElements(slot, accessContent([child]), forAutomation: forAutomation)
-              }
+            if let view = views[id], isSystemPicker(self, view) || isSpokenSurface(self, view) {
               return [view]
             }
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
@@ -885,4 +894,4 @@ private final class ListedElement: UIAccessibilityElement {
 
 @inline(__always) private func visitNativeSlots<T>(
   _: T, _: (UInt32, UIView) -> Void
-) {}
+) -> Bool { false }

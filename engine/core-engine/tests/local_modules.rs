@@ -13,6 +13,7 @@ use std::fs;
 
 mod restart;
 mod shared_reads;
+mod slots;
 
 struct Fixed;
 impl StyledPlatform for Fixed {
@@ -1405,76 +1406,4 @@ component App:
             "004800480049 false"
         },
     );
-}
-
-#[test]
-fn slotted_nodes_keep_their_mounts_and_measure_at_the_offered_width() {
-    use exact_engine_api::{ContentOwnerId, OwnerSample};
-    let plan = module_plan_with_view(
-        r#"use meter-view from "local/meter"
-component App:
-  state more = false
-  action toggle:
-    more = !more
-  view:
-    column:
-      meter-view status="ready" width=(more ? 180 : 220) testId="card":
-        column testId="first":
-          column padding-bottom="var(--exact-keyboard-inset-bottom, 0px)":
-            button "Toggle" testId="toggle" press=toggle width="100%" aspect-ratio=2.5
-        for n in [1, 2] key=n:
-          box testId=`row-${n}` height=25
-        if more:
-          box testId="last" height=15
-"#,
-        "    slot\n",
-    );
-    let (mut engine, mut scene) = boot_plan(&plan);
-    let [card, first, one, two] =
-        ["card", "first", "row-1", "row-2"].map(|id| find(&mut engine, id));
-    let frame = |s: &Snapshot, id| {
-        let n = s.item(id).unwrap().node;
-        (n.x, n.y, n.width, n.height)
-    };
-    assert_eq!(scene.item(card).unwrap().children, [first, one, two]);
-    assert_eq!(frame(&scene, card).3, 138.);
-    assert_eq!(frame(&scene, first), (0., 0., 220., 88.));
-    assert_eq!(frame(&scene, two), (0., 113., 220., 25.));
-    press(&mut engine, "toggle");
-    present(&mut engine, &mut scene);
-    let last = find(&mut engine, "last");
-    assert_eq!(scene.item(card).unwrap().children, [first, one, two, last]);
-    assert_eq!(frame(&scene, last), (0., 122., 180., 15.));
-    assert_eq!(frame(&scene, card).3, 137.);
-    let owner = ContentOwnerId {
-        node: first,
-        generation: scene.item(first).unwrap().node.generation,
-    };
-    // The keyboard is below this card. A width offer must not move the
-    // bottom edge used to compute the inset to the reported height of 1.
-    let mut viewport = engine.viewport_sample();
-    viewport.keyboard_height = 100.;
-    assert!(matches!(
-        engine.resize_with_sample(viewport),
-        Verdict::Accepted | Verdict::Idle
-    ));
-    for width in [140., 100.] {
-        let offer = OwnerSample {
-            width,
-            height: 1.,
-            cover: 1,
-            safe_area: Default::default(),
-        };
-        assert_eq!(engine.update_owner(owner, Some(offer)), Verdict::Accepted);
-        present(&mut engine, &mut scene);
-        assert_eq!(frame(&scene, first), (0., 0., width, width / 2.5));
-        assert_eq!(engine.update_owner(owner, Some(offer)), Verdict::Idle);
-    }
-    press(&mut engine, "toggle");
-    present(&mut engine, &mut scene);
-    assert!(scene.item(last).is_none());
-    assert_eq!(frame(&scene, card).3, 90.);
-    assert_eq!(engine.update_owner(owner, None), Verdict::Accepted);
-    present(&mut engine, &mut scene);
-    assert_eq!(frame(&scene, first), (0., 0., 220., 88.));
 }

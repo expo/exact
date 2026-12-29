@@ -691,7 +691,7 @@ impl Loader<'_, '_> {
         let run = selected.map(|mut selected| {
             self.exchange(&mut selected);
             let (run, placed) = self.calls(&mut imports, primary, &names, clipboard, target);
-            leaves_out_slots = placed.len() != placements.len();
+            leaves_out_slots = placed != placements;
             placements = placed;
             self.exchange(&mut selected);
             run

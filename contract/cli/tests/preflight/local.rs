@@ -1120,9 +1120,11 @@ fn only_the_view_that_declares_a_slot_can_place_children() {
     app.write(module, &format!("{schema}    slot\n"));
     compile().unwrap();
     for slug in ["one", "two"] {
-        let dir = app.0.join(format!("modules/{slug}/android"));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("Meter.kt"), "package meter").unwrap();
+        for (platform, file) in [("android", "Meter.kt"), ("ios", "Meter.swift")] {
+            let dir = app.0.join(format!("modules/{slug}/{platform}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), "").unwrap();
+        }
     }
     for target in ["web", "android"] {
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
@@ -1139,18 +1141,33 @@ fn only_the_view_that_declares_a_slot_can_place_children() {
         contract::preflight(&app.0, Some(target)).unwrap();
     }
     app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},
-        "packages":["local/one","local/two"], "host":{"web":{}}}));
+        "packages":["local/one","local/two"], "host":{"ios":{}, "web":{}}}));
+    let guarded = TWO.replace(
+        "component App:",
+        "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page",
+    ).replace(
+        "      right-meter",
+        "      if page.platform == \"ios\":\n        left-meter label=\"Card\" height=60:\n          text \"Child\"\n      right-meter",
+    );
+    app.write("app.contract", &guarded);
+    contract::preflight(&app.0, None).unwrap();
     app.write(
         "app.contract",
-        &TWO.replace(
-            "component App:",
-            "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page",
-        ).replace(
+        &guarded.replace(
             "      right-meter",
-            "      if page.platform == \"ios\":\n        left-meter label=\"Card\" height=60:\n          text \"Child\"\n      right-meter",
+            "      left-meter label=\"Shared\" height=60:\n        text \"Child\"\n      right-meter",
         ),
     );
-    contract::preflight(&app.0, None).unwrap();
+    let errors = contract::preflight(&app.0, None).unwrap_err();
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|e| e.remedy.contains("`slot`"))
+            .map(|e| e.source_span().unwrap().line)
+            .collect::<Vec<_>>(),
+        [18],
+        "{errors:?}"
+    );
     app.write(
         "app.contract",
         &source.replace(

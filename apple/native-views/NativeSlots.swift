@@ -6,8 +6,12 @@ import ObjectiveC
 private final class SlotMount {
   let child: ExactSlotted
   let owner: ExactContentOwnerId
-  private var offered: Float?
-  private var pending: Float?
+  private enum Offer: Equatable {
+    case fallback
+    case width(Float)
+  }
+  private var offered = Offer.fallback
+  private var pending: Offer?
 
   init(_ node: ExactSceneNode, host: SessionView, parent: UInt32) {
     owner = ExactContentOwnerId(node: node.node, generation: node.generation)
@@ -20,8 +24,13 @@ private final class SlotMount {
     view.offer = { [weak self, weak host] width, duringLayout in
       guard let self, let host else { return }
       if duringLayout && self.child.view.superview is SceneNativeViewContainer { return }
-      self.schedule(Float(width), on: host)
+      self.schedule(.width(Float(width)), on: host)
     }
+  }
+
+  func restoreFallback(on host: SessionView) {
+    child.view.removeFromSuperview()
+    schedule(.fallback, on: host)
   }
 
   func detach() {
@@ -32,36 +41,42 @@ private final class SlotMount {
 
   // A provider can ask several fitting questions during one layout. Publish only
   // the last width, outside apply and while this generation still holds the view.
-  private func schedule(_ width: Float, on host: SessionView) {
+  private func schedule(_ offer: Offer, on host: SessionView) {
     if pending != nil {
-      pending = width
+      pending = offer
       return
     }
-    guard width != offered else { return }
-    pending = width
+    guard offer != offered else { return }
+    pending = offer
     queueNativeViewTurn(AppModuleHost.attached(to: host)) { [weak self, weak host] in
-      guard let self, let width = self.pending else { return }
+      guard let self, let offer = self.pending else { return }
       self.pending = nil
-      guard self.offered != width, let host, let session = host.session,
+      guard self.offered != offer, let host, let session = host.session,
         host.snapshot?.node(self.owner.node)?.generation == self.owner.generation
       else { return }
-      var sample = ExactOwnerSample()
-      sample.width = width
-      sample.height = Float(max(1, self.child.view.intrinsicContentSize.height))
-      sample.cover = 1
-      let result = exact_session_update_owner(session, self.owner, &sample)
+      let result: Int32
+      switch offer {
+      case .fallback:
+        result = exact_session_update_owner(session, self.owner, nil)
+      case .width(let width):
+        var sample = ExactOwnerSample()
+        sample.width = width
+        sample.height = Float(max(1, self.child.view.intrinsicContentSize.height))
+        sample.cover = 1
+        result = exact_session_update_owner(session, self.owner, &sample)
+      }
       #if os(macOS)
         if result == -2 {
-          self.pending = width
+          self.pending = offer
           SlotMount.waitForWorker(self, host)
           return
         }
       #endif
       if result >= 0 {
-        self.offered = width
+        self.offered = offer
         if result > 0 { host.take() }
       } else {
-        NSLog("Exact refused the slot width %g for node %u", width, self.owner.node)
+        NSLog("Exact refused the slot offer for node %u", self.owner.node)
       }
     }
   }
@@ -86,9 +101,9 @@ private final class SlotMount {
       }
       objc_setAssociatedObject(host, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       for mount in waiting.allObjects {
-        guard let width = mount.pending else { continue }
+        guard let offer = mount.pending else { continue }
         mount.pending = nil
-        mount.schedule(width, on: host)
+        mount.schedule(offer, on: host)
       }
     }
   #endif
@@ -133,7 +148,7 @@ private final class NativeSlots {
       let current = mount ?? SlotMount(row, host: host, parent: id)
       mounts[node] = current
       // Restore fallback above the new provider, even if the old one kept the view.
-      if connecting { mount?.child.view.removeFromSuperview() }
+      if connecting || instance == nil { mount?.restoreFallback(on: host) }
       publish(row.frame, to: current, in: container)
       assigned.append(current.child)
     }
@@ -235,9 +250,9 @@ private final class NativeSlots {
 #if os(iOS)
   @MainActor func visitNativeSlots(
     _ view: ExactNativeView, _ visit: (UInt32, ExactNativeView) -> Void
-  ) {
+  ) -> Bool {
     guard let container = view as? SceneNativeViewContainer, let state = NativeSlots.on(container)
-    else { return }
+    else { return false }
     for key in state.order ?? [] {
       let id = UInt32(truncatingIfNeeded: key)
       guard let mount = state.mounts[id] else { continue }
@@ -245,5 +260,6 @@ private final class NativeSlots {
       slot.accessibilityContainerType = .semanticGroup
       visit(id, slot)
     }
+    return true
   }
 #endif

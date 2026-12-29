@@ -19,7 +19,7 @@ component App:
         if shown:
           for row in (reversed ? ["Two", "One"] : ["One", "Two"]) key=row:
             button row press=add width="100%" aspect-ratio=2.5
-      glass-card title=(small ? "Placed" : "Waiting") width=300 height=160:
+      glass-card role="group" aria-label="Details" title=(small && !reversed ? "Placed" : "Waiting") width=300 height=160:
         column padding=6 margin-left=10:
           button "Inside" press=add height=44 width="100%"
         box role="heading" aria-label="Slot summary" height=32

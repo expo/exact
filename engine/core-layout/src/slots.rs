@@ -3,6 +3,24 @@
 use super::*;
 
 impl CoreLayoutDriver {
+    // Each slot has a separate solver tree. Carry display suppression across
+    // that boundary before asking the solver to measure any of its descendants.
+    pub(super) fn slot_display(&self, mut parent: Option<SlotId>) -> Display {
+        while let Some(node) = parent.and_then(|id| self.nodes.find(&slot_key(id))) {
+            if node
+                .key
+                .is_some_and(|key| self.job.tree().style(key).display == Display::None)
+            {
+                return Display::None;
+            }
+            if node.kind.is_top_layer() {
+                break;
+            }
+            parent = node.parent;
+        }
+        Display::Block
+    }
+
     pub(super) fn slot_space(mut space: ConstraintSpace, width: LayoutUnit) -> ConstraintSpace {
         space.available = [Available::Definite(width), Available::MaxContent];
         space.percent_basis = [Some(width), None];
@@ -17,6 +35,7 @@ impl CoreLayoutDriver {
     ) -> bool {
         let mut resized = false;
         let mut columns = BTreeMap::new();
+        let mut heights = BTreeMap::new();
         for (i, (viewport, space, _)) in specs.iter_mut().enumerate() {
             let id = self.roots[i];
             let key = slot_key(id);
@@ -30,15 +49,27 @@ impl CoreLayoutDriver {
             let Some(card) = self.nodes.find(&slot_key(parent)) else {
                 continue;
             };
+            if !card.participates {
+                continue;
+            }
+            // Until the provider measures the card, all children contribute
+            // to its natural height. Only unplaced children share a column.
+            if card.style.height == exact_core::style_ir::StyleValue::Auto
+                && !self.intrinsic.contains_key(&parent)
+            {
+                let height = heights.entry(parent).or_insert(LayoutUnit::ZERO);
+                *height = *height + node.size.height;
+            }
             let offer = self.pane_size(id);
             let width = offer.map_or(card.size.width, |(w, _)| LayoutUnit::from_raw(w));
-            let y = columns.entry(parent).or_insert(LayoutUnit::ZERO);
             let top = if offer.is_some() {
                 LayoutUnit::ZERO
             } else {
-                *y
+                let y = columns.entry(parent).or_insert(LayoutUnit::ZERO);
+                let top = *y;
+                *y = top + node.size.height;
+                top
             };
-            *y = *y + node.size.height;
             let resize = node.root_space().is_none_or(|s| s.width != width.raw());
             if !resize && old == top {
                 continue;
@@ -60,24 +91,16 @@ impl CoreLayoutDriver {
                 resized = true;
             }
         }
-        // A host measurement wins. Until then, an auto-sized container
-        // reserves the height of the fallback column, including on removal.
-        columns.retain(|&id, _| {
-            self.nodes.find(&slot_key(id)).is_some_and(|n| {
-                n.style.height == exact_core::style_ir::StyleValue::Auto
-                    && !self.intrinsic.contains_key(&id)
-            })
-        });
         if self
             .observations
             .as_ref()
-            .map_or(columns.is_empty(), |s| s.slot_heights == columns)
+            .map_or(heights.is_empty(), |s| s.slot_heights == heights)
         {
             return resized;
         }
         let state = Rc::make_mut(self.observations.get_or_insert_with(Default::default));
         let mut changed = Vec::new();
-        for (&id, &height) in &columns {
+        for (&id, &height) in &heights {
             if state.slot_heights.get(&id) != Some(&height) {
                 changed.push(id);
             }
@@ -86,10 +109,10 @@ impl CoreLayoutDriver {
             state
                 .slot_heights
                 .keys()
-                .filter(|id| !columns.contains_key(id))
+                .filter(|id| !heights.contains_key(id))
                 .copied(),
         );
-        state.slot_heights = columns;
+        state.slot_heights = heights;
         for id in changed {
             if let Some(key) = self.nodes.find(&slot_key(id)).and_then(|n| n.key) {
                 self.refresh_leaf(id, key);
