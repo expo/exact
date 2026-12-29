@@ -219,6 +219,7 @@ component Lengths
     );
     assert!(js.contains("calc(10px + 1px + 2px)"), "{js}");
     assert!(js.contains("calc(10px + 0px + 0px)"), "{js}");
+    assert!(plan.facts.derive_functions.borrow().is_empty());
 }
 
 #[test]
@@ -263,6 +264,8 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
         clean_js.contains("d7(") || clean_js.contains("d6("),
         "expected cached derive call in condition JS: {clean_js}"
     );
+    let root = if clean_js.contains("d7(") { 7 } else { 6 };
+    assert!((0..=root).all(|id| plan.facts.derive_functions.borrow().contains_key(&id)));
     // W1 seed: restoring eager inlining blows past the 4,096 B cap.
     plan.facts.inline_finite_conditions_seed.set(true);
     let (seeded_js, _) = super::expr::finite(&plan, code, &scope, &mut |v| {

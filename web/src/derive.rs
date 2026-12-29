@@ -347,6 +347,24 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     ))
 }
 
+// Finite style probes replace some calls with literal CSS. Check the remaining
+// dN(...) calls once. A match inside quoted text can only keep an extra body.
+pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(), String> {
+    if pending.borrow().is_empty() {
+        return Ok(());
+    }
+    let calls: BTreeSet<u32> = js
+        .split('(')
+        .filter_map(|prefix| prefix.rsplit_once('d')?.1.parse().ok())
+        .collect();
+    for &id in pending.borrow().iter() {
+        if calls.contains(&id) && !plan.facts.derive_functions.borrow().contains_key(&id) {
+            define(plan, id)?;
+        }
+    }
+    Ok(())
+}
+
 // A body needs only the names of its callees. Queue them in read order so
 // lowering a dependency never nests another cached derive on the Rust stack.
 fn define(plan: &Plan, root: u32) -> Result<(), String> {
