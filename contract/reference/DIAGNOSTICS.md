@@ -6919,6 +6919,12 @@ component Card:
 11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
+### `lower-confirm-leave`
+
+```text
+Move `-exact-confirm-leave` to the content root of a component named by a route.
+```
+
 ### `lower-count`
 
 ```text
