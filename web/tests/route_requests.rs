@@ -387,7 +387,7 @@ fn check_bytes(
         let html = fs::read_to_string(site.join(name)).unwrap();
         let expanded =
             activation::expand(&html, |asset| fs::read_to_string(site.join(asset)).unwrap());
-        let carries_receipt = expanded.contains("function routePop(target){");
+        let carries_receipt = expanded.contains("function routePop({key}){");
         let cap = limits.get(name);
         assert_eq!(carries_receipt, cap.is_some(), "{location} {name}");
         let Some(cap) = cap else { continue };

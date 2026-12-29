@@ -20,9 +20,10 @@ function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>
   /*field-blur{*/routePaint();/*}else{*//*}field-blur*/
   const old=published?.stack||[],now=nav.stack,top=now.at(-1),prev=old.at(-1),url=top[2]/*continuation{*//*}else{*//*route-scroll{*/,place=published||current()!==fresh/*}else{*//*}route-scroll*//*}continuation*/;
   const /*tabs{*/tabChanged=published?.tab!==nav.tab,/*}else{*//*}tabs*/moved=/*tabs{*/tabChanged||/*}else{*//*}tabs*/prev?.[0]!==top[0],changed=moved||prev[2]!==url/*stack-hash{*/||prev[5]!==top[5]/*}else{*//*}stack-hash*/;
-  /*native-pop{*/const target=!traversing&&/*tabs{*/!tabChanged&&/*}else{*//*}tabs*/changed&&now.length<old.length&&/*local-fence{*/!routeFenceNext&&/*}else{*//*}local-fence*/(pending||routeTarget(top));
+  /*native-pop{*/const target=!traversing&&/*tabs{*/!tabChanged&&/*}else{*//*}tabs*/changed&&now.length<old.length&&/*local-fence{*/!routeFenceNext&&/*}else{*//*}local-fence*/(routeTarget(top)||pending);
   if(target||pending&&!traversing&&!changed&&prev===top){
     if(!pending)routePop(target);
+    if(target)queueMicrotask(()=>/*focus-held{*/!stays&&/*}else{*//*}focus-held*/top===routeTop()&&routeRefocus({...target.getState?.()/*private-rows{*/,...captures.get(target.key)/*}else{*//*}private-rows*/}));
   }else /*}else{*//*}native-pop*/{/*continuation{*/
     if(traversing==='install')traversing='stamp';
     /*}else{*//*}continuation*/stamp(
