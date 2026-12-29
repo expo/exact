@@ -186,7 +186,7 @@ final class DeferredView: UIView {
   override class var layerClass: AnyClass { DeferredLayer.self }
 }
 
-func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
+@MainActor func reorderCredit(_ host: SessionView, _: UInt32) -> UIEdgeInsets { host.credit }
 
 @MainActor func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool { host.leftward == id }
 
@@ -197,6 +197,7 @@ final class SessionView: UIView, UIScrollViewDelegate {
   }
   var snapshot: Snapshot?
   var leftward: UInt32?
+  var credit = UIEdgeInsets.zero
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
   var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]

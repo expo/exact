@@ -29,7 +29,7 @@ impl Source {
 
 static SEGMENTS_LINKED: Once = Once::new();
 
-pub(super) fn link_segments() {
+pub(crate) fn link_segments() {
     SEGMENTS_LINKED.call_once(exact_kernel_style::style::link_segments);
 }
 

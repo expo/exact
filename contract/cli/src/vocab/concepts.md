@@ -589,11 +589,11 @@ component App
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
   record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
-  saved; only the log says so. Keep data that must survive in a source
-  (`contract vocab files-and-grants`). Only the root persists. A test's `reload` keeps
-  it; so does a drive with `--storage s1` (web: and `--keep-storage`).
-- `forget units` in an action removes it (web, Linux).
-- `state open = false restore` keeps it with its window or tab instead.
+  saved (the log says so). Keep data that must survive in a source
+  (`contract vocab files-and-grants`). Only the root persists. A `reload` keeps
+  it; so does a drive with `--storage s1` (web: `--keep-storage` too).
+- `forget units` in an action clears it.
+- `state open = false restore` keeps it with its window or tab; `forget` works there.
 
 More: `contract vocab persisted-setting`
 

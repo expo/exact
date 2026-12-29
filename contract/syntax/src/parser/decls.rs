@@ -616,6 +616,9 @@ impl Parser<'_> {
             return Ok(ty);
         }
         let (name, span) = self.ident()?;
+        if self.at_punct(".") && self.namespaces.contains_key(&name) {
+            return self.namespace_only_calls(&name);
+        }
         let mut ty = match name.as_str() {
             "Id" if self.at_punct("<") => self.id_type(span)?,
             "enum" => {

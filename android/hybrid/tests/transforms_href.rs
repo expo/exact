@@ -583,10 +583,6 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"),
     )
     .unwrap();
-    let tf_real = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/transforms/ExactTransforms.kt"),
-    )
-    .unwrap();
     let stub = std::fs::read_to_string(
         root.join("app/src/main/java/exact/android/ExactExternalLinkStub.kt"),
     )

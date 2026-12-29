@@ -1479,3 +1479,22 @@ fn only_section_disclosures_link_the_list_accessory() {
         assert_eq!(bindings.required_sources.contains(&path), linked, "{view}");
     }
 }
+
+#[test]
+fn rounded_clips_require_both_a_radius_and_overflow() {
+    for (attrs, linked) in [
+        ("", false),
+        ("border-radius=18", false),
+        (r#"overflow="clip""#, false),
+        (r#"border-radius=18 overflow="clip" padding=16"#, true),
+        (r#"border-radius=18 overflow="hidden""#, true),
+    ] {
+        let plan = plan(&format!("box {attrs}:\n      text \"Card\""));
+        let bindings = host_without("").emit(&plan).unwrap();
+        let selected = bindings
+            .required_sources
+            .iter()
+            .any(|p| p.ends_with("clip/RoundedClip.swift"));
+        assert_eq!(selected, linked, "{attrs}");
+    }
+}

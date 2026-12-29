@@ -148,8 +148,8 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
-| `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
-| `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
+| `orientationType` | `string` | Web, Android, iOS, macOS | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android, iOS, macOS | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
@@ -209,7 +209,22 @@ component App:
 does. They tell the two landscapes apart, which `width` and `height` cannot.
 In browsers without `screen.orientation`, the display's dimensions give
 `"landscape-primary"` or `"portrait-primary"` and the angle is 0.
-Android uses the rotation and natural shape of the display. On a phone
+Android uses the rotation and natural shape of the display. macOS uses the
+display that contains the window. A tall window on a wide, unrotated display
+still reports `"landscape-primary"` and 0. On a naturally wide display, a
+rotation of 90° gives `"portrait-primary"` and 270° gives `"portrait-secondary"`.
+
+On iOS and macOS, these fields require a standalone app without collections.
+`exact check` refuses them in apps with local or account collections. The
+embedded UIKit view also refuses them. In those apps, compare `width` and
+`height` to tell whether the window is wide.
+
+An iOS update can use either field if the installed app already reads one
+of them. To add the first orientation read, ship a new binary.
+
+iOS reports the window scene’s interface orientation. As in Safari, on iPad
+the angles for landscape-primary, portrait-primary, landscape-secondary and
+portrait-secondary are 0, 90, 180 and 270 degrees respectively. On a phone
 whose natural position is portrait, the four positions are
 
 | Position | `orientationType` | `orientationAngle` |
@@ -487,7 +502,7 @@ component App:
         button "Update" press=update
 ```
 
-On Android and Linux, read `refusedReason` and `refusedSeq` to say why
+On iOS, Android and Linux, read `refusedReason` and `refusedSeq` to say why
 the device did not take an update.
 
 ```contract
@@ -524,10 +539,10 @@ update is selected. A check that finds nothing new, or no metadata file
 (HTTP 404), leaves them unchanged. The path or address of a failure is
 only in the development log.
 
-On Android, an open window shows a refusal as soon as the check ends. On
+On iOS and Android, an open window shows a refusal as soon as the check ends. On
 Linux, it does so with live updates. With `"nextLaunch"`, the app reads
 the refusal the next time it starts. An app without installed updates
-reads `""` and 0. An installed Android app that does not read these
+reads `""` and 0. An installed iOS or Android app that does not read these
 fields refuses an update that does, because it does not contain them.
 
 See [stage a signed mobile update](../toolchain/guides/app.md) for how a
@@ -544,8 +559,8 @@ release reaches the app.
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
 | `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
-| `refusedReason` | `string` | Why the device last refused an update, on Android and Linux | Web, iOS, macOS |
-| `refusedSeq` | `number` | Sequence of the refused update, on Android and Linux. 0 if unknown | Web, iOS, macOS |
+| `refusedReason` | `string` | Why the device last refused an update, on iOS, Android and Linux | Web, macOS |
+| `refusedSeq` | `number` | Sequence of the refused update, on iOS, Android and Linux. 0 if unknown | Web, macOS |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |

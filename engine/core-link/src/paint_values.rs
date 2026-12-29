@@ -311,7 +311,7 @@ pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
 pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
     let mut scrolled = std::collections::BTreeSet::new();
     for b in p.bindings.iter() {
-        if b.is_style(StyleId::ScrollTimelineName) {
+        if b.is_style(StyleId::ScrollTimelineName) || b.is_style(StyleId::ViewTimelineName) {
             exact_core_plan::closed_string_words(p, &b, |name| {
                 scrolled.insert(name.trim().to_owned());
             });
@@ -326,6 +326,25 @@ pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
     };
     plan_uses_entry_keyframes(p)
         && active_bindings(p, &[StyleId::AnimationTimeline]).any(|id| follows(&p.binding(id)))
+}
+
+// A subject need not animate itself. Keep its source if any animation
+// can read the name, including from a sibling through timeline-scope.
+fn reads_view_timeline(plan: &Plan, name: &str) -> bool {
+    use exact_core_plan::{binding_closed_values, node_bindings};
+    plan.nodes.iter().any(|node| {
+        let can_match = |style, accepts: &dyn Fn(&str) -> bool| {
+            node_bindings(plan, &node).any(|b| {
+                b.is_style(style)
+                    && binding_closed_values(plan, &b, |v| {
+                        (!v.as_str().is_some_and(accepts)).then_some(())
+                    })
+                    .is_none()
+            })
+        };
+        can_match(StyleId::AnimationTimeline, &|s| s.trim() == name)
+            && can_match(StyleId::Animation, &active_text)
+    })
 }
 
 pub(super) fn timeline(
@@ -345,6 +364,17 @@ pub(super) fn timeline(
             .position(found)
             .and_then(|i| u32::try_from(i + 1).ok())
             .filter(|&id| id < VIEW_Y.min(VIEW_X))
+    };
+    let offsets = |edges: [Offset; 2]| {
+        let mut mask = 0;
+        let values = core::array::from_fn(|i| match edges[i] {
+            Offset::Px(v) => v.to_bits(),
+            Offset::Percent(v) => {
+                mask |= 1 << i;
+                v.to_bits()
+            }
+        });
+        (values, mask)
     };
     let key = |name: &str| position(&|s| s.trim() == name);
     Some(match id {
@@ -370,6 +400,25 @@ pub(super) fn timeline(
                 Some(n) => key(n)?,
                 None => 0,
             })
+        }
+        StyleId::ViewTimelineName => {
+            Timeline::ViewName(match patch.rare.view_timeline_name.0.as_deref() {
+                Some(n) if reads_view_timeline(p, n) => key(n)?,
+                _ => 0,
+            })
+        }
+        StyleId::ViewTimelineAxis => {
+            Timeline::ViewHorizontal(timeline::reads_x(patch.rare.view_timeline_axis))
+        }
+        StyleId::ViewTimelineInset => {
+            let (values, mask) = offsets(
+                patch
+                    .rare
+                    .view_timeline_inset
+                    .0
+                    .map(|v| v.unwrap_or(Offset::Px(0.))),
+            );
+            Timeline::ViewInset(values, mask)
         }
         StyleId::ScrollTimelineName => {
             Timeline::Source(match patch.rare.scroll_timeline_name.0.as_deref() {
@@ -400,15 +449,21 @@ pub(super) fn timeline(
                 .animation_range
                 .0
                 .unwrap_or([RangeEdge::START, RangeEdge::END]);
-            let mut percent = 0;
-            let values = core::array::from_fn(|i| match ends[i].offset {
-                Offset::Px(v) => v.to_bits(),
-                Offset::Percent(v) => {
-                    percent |= 1 << i;
-                    v.to_bits()
-                }
-            });
-            Timeline::Range(values, percent)
+            use exact_scene::motion::view_range;
+            use timeline::RangeName::*;
+            let (values, mut mask) = offsets(ends.map(|edge| edge.offset));
+            for (i, edge) in ends.iter().enumerate() {
+                let code = match edge.name.unwrap_or(Cover) {
+                    Cover => view_range::COVER,
+                    Contain => view_range::CONTAIN,
+                    Entry => view_range::ENTRY,
+                    Exit => view_range::EXIT,
+                    EntryCrossing => view_range::ENTRY_CROSSING,
+                    ExitCrossing => view_range::EXIT_CROSSING,
+                };
+                mask |= code << (2 + i * 3);
+            }
+            Timeline::Range(values, mask)
         }
         _ => return None,
     })

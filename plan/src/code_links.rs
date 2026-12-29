@@ -290,6 +290,9 @@ pub const TEXT_FIT: &str = "// shrinking text\n";
 /// `-exact-allows-tightening` when a style sets one of them.
 pub const FACE_OPTIONS: &str = "// face options\n";
 
+/// Named view timelines carry the subject’s axis and insets.
+pub const VIEW_TIMELINES: &str = "// named view timelines\n";
+
 /// Only a numeric readout needs a content transition.
 pub const NUMERALS: &str = "// numerals\n";
 

@@ -88,7 +88,7 @@ fn replace(path: &Path, value: &[u8]) -> std::io::Result<()> {
 #[derive(Default)]
 struct Pending {
     /// The newest value that fits each file.
-    values: BTreeMap<PathBuf, Vec<u8>>,
+    values: BTreeMap<PathBuf, Arc<Option<Vec<u8>>>>,
     /// A later edit can replace a value, but cannot take back the warning.
     oversized: bool,
     closed: bool,
@@ -126,9 +126,27 @@ impl Settings {
                 let kept = if state.oversized && report.is_some() {
                     drop(state);
                     Err("the value is larger than 256 KiB".into())
-                } else if let Some((path, value)) = state.values.pop_first() {
+                } else if let Some((path, value)) = state.values.first_key_value() {
+                    // Readers need the pending choice or removal until the disk catches up.
+                    let (path, value) = (path.clone(), value.clone());
                     drop(state);
-                    write(&path, &value)
+                    let result = match value.as_ref() {
+                        Some(bytes) => write(&path, bytes),
+                        None => match fs::remove_file(&path) {
+                            Ok(()) => Ok(()),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                            Err(e) => Err(format!("{}: {e}", path.display())),
+                        },
+                    };
+                    let mut pending = pending.lock().unwrap();
+                    if pending
+                        .values
+                        .get(&path)
+                        .is_some_and(|latest| Arc::ptr_eq(&value, latest))
+                    {
+                        pending.values.remove(&path);
+                    }
+                    result
                 } else if state.closed {
                     break;
                 } else {
@@ -168,8 +186,26 @@ impl RootSettings for Settings {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let path = self.path(plan, id);
         let waiting = self.queue.0.lock().unwrap().values.get(&path).cloned();
-        let bytes = waiting.or_else(|| read(&path).ok()?)?;
-        restore_windows(plan, plan.slot(id).ty, &bytes)
+        let disk;
+        let bytes = match &waiting {
+            Some(value) => value.as_ref().as_deref()?,
+            None => {
+                disk = read(&path).ok()??;
+                &disk
+            }
+        };
+        restore_windows(plan, plan.slot(id).ty, bytes)
+    }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        let path = self.path(plan, id);
+        self.queue
+            .0
+            .lock()
+            .unwrap()
+            .values
+            .insert(path, Arc::new(None));
+        self.queue.1.notify_one();
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
@@ -179,7 +215,7 @@ impl RootSettings for Settings {
         if bytes.len() > LARGEST {
             state.oversized = true;
         } else {
-            state.values.insert(path, bytes);
+            state.values.insert(path, Arc::new(Some(bytes)));
         }
         self.queue.1.notify_one();
     }
