@@ -65,8 +65,8 @@ pub fn check_inputs(request: &Request) -> Result<(), &'static str> {
         return_if!(!request.flag("release") || request.flag("unsigned")
             || identity.is_none_or(|id| matches!(id.trim(), "" | "-"))
             || profile.is_some_and(|path| path.trim().is_empty())
-            || arg("profile").unwrap_or("direct") != "direct" =>
-            Err("Use --provisioning-profile with exact build macos --release --profile direct --sign-identity <identity>."));
+            || !matches!(arg("profile").unwrap_or("direct"), "direct" | "app-store") =>
+            Err("Use --provisioning-profile with --sign-identity and without --unsigned for a direct or app-store macOS release."));
         return Ok(());
     }
     let ios_only = profile.is_some() || arg("device").is_some();

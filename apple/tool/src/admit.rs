@@ -807,6 +807,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let slider = selection::slider(plan, canvas, false);
     let stepper = selection::stepper(plan, canvas, false);
     let switch_control = selection::switch_control(plan, canvas, false);
+    let checkbox = !canvas && exact_core_plan::needs_checkbox(plan);
     let file_picker = selection::file_picker(plan, canvas, false);
     let date_picker = selection::date_picker(plan, canvas, false);
     let bridge = exact_apple_stamp::gesture::needs_gesture_bridge(plan);
@@ -913,6 +914,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                             Kind::Range => slider,
                             Kind::Stepper => stepper,
                             Kind::Switch => switch_control,
+                            Kind::Checkbox => checkbox,
                             Kind::File => file_picker,
                             Kind::Date | Kind::Time | Kind::DateTimeLocal => date_picker,
                             _ => return k.presented(Host::Uikit),

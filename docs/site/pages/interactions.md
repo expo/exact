@@ -2,7 +2,7 @@
 
 Text fields, buttons, dialogs and long lists work on the web, iOS, Android, macOS, Linux and Windows. Run `exact check <host> app.contract` to check your controls and events. Some hosts accept an event without sending it yet. This guide points out those cases.
 
-[Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs, keyboard shortcuts on buttons and tooltips. [Accessibility and screen readers](accessibility.md) covers what each host reads out.
+[Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs and keyboard shortcuts on buttons. [Accessibility and screen readers](accessibility.md) covers what each host reads out.
 
 ## Forms and controlled inputs
 
@@ -41,7 +41,7 @@ component Signup:
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - A field passes a number as text. For a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
-- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. See [Controls on each host](controls.md).
+- Use `input type="checkbox"` for a checkbox or add `switch` for a switch. See [Controls on each host](controls.md).
 - On Windows, selecting a new `input type="radio"` passes its `value` as a string to `input` and `change`. The default value is `"on"`. Selecting an already checked radio sends neither event.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - On macOS and iOS, an empty date or time input shows a symbol. Its picker opens on a suggestion and sends nothing until someone chooses a value.
@@ -456,7 +456,7 @@ component Rename:
 
 The `selected` flag keeps a later focus in the same prompt from selecting the name again. Save copies the draft before `close` runs. Both Save and Cancel reset the flag and restore the draft from the saved name, ready for the next opening.
 
-On macOS and the web, put one `input type="checkbox" bind=suppress aria-label="Do not ask again"` directly inside the alert before its buttons. Keep it outside `if`, `match` and `for`. For conditional controls or other hosts, remove `role="alertdialog"` to use a plain `dialog`. On iOS, also add `switch` to the checkbox.
+On macOS and the web, put one `input type="checkbox" bind=suppress aria-label="Do not ask again"` directly inside the alert before its buttons. Keep it outside `if`, `match` and `for`. For conditional controls or other hosts, remove `role="alertdialog"` to use a plain `dialog`.
 
 Bind the checkbox to a draft boolean. On macOS the native suppression checkbox updates the draft when the user responds, including Cancel or Escape. The confirmation action sees the final value even if the user checks the box and immediately presses Return. On the web an ordinary checkbox updates the draft as the user toggles it.
 
@@ -2346,6 +2346,16 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 
 Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
+
+For a short tip, set `title` on the element. On a Mac, AppKit shows it. On an iPad, rest a mouse or trackpad pointer over the element for about two thirds of a second. Move to the next day to see its title. A press, a scroll or leaving the element hides the tip.
+
+```contract
+row:
+  button "12" width=48 height=48 title="Tuesday, 12 May · 18 minutes" press=openDay
+  text "13" width=48 height=48 title="Wednesday, 13 May · No activity"
+```
+
+Only the first day needs a `press` action. One tap opens it. On iPad the tip works on page elements with their own box, including plain text. It does not appear for a run inside a paragraph, on iPhone or on touch. For VoiceOver on iPad, use [`aria-description`](accessibility.md) on the control. Keep information everyone needs visible.
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 

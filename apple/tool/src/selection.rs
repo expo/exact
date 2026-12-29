@@ -452,6 +452,10 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     })
 }
 
+pub(crate) fn pointer_titles(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::Title])
+}
+
 /// Whether an app reads the texts beside an element's name. Its other spoken names travel
 /// with the description.
 pub(crate) fn control_hints(plan: &Plan) -> bool {
@@ -1218,6 +1222,10 @@ pub fn symbol_value(plan: &Plan) -> bool {
     plan.bindings
         .iter()
         .any(|b| b.is_style(StyleId::SymbolValue))
+}
+
+pub fn symbol_scale(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::SymbolScale)
 }
 
 pub fn symbol_replace(plan: &Plan) -> bool {

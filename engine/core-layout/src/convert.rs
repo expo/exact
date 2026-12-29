@@ -500,7 +500,7 @@ impl CoreLayoutDriver {
         }
         if kind.is_form_control() {
             let native = style.appearance != 1;
-            match kind {
+            match kind.control_kind() {
                 LayoutKind::Checkbox | LayoutKind::Switch => {
                     out.box_sizing = BoxSizing::BorderBox;
                     if native {

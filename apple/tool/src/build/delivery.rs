@@ -778,6 +778,7 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub update_script: bool,
     pub button_hints: bool,
+    pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
     pub route_motion: bool,
@@ -847,6 +848,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
+        (account.is_some_and(|a| a.pointer_titles), "-titles"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
@@ -978,7 +980,11 @@ fn archive_variant(
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
-            (account.button_hints, "exact_advisory"),
+            (
+                account.button_hints || account.pointer_titles,
+                "exact_advisory",
+            ),
+            (account.pointer_titles, "exact_pointer_titles"),
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
             (account.route_motion, "exact_route_motion"),

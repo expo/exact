@@ -388,7 +388,7 @@ fn a_grid_of_as_many_rows_as_fit_follows_the_height_of_a_stretched_row() {
 
 /// Checks the widths of a box after the first layout and each edit, and that each is a fresh one.
 #[track_caller]
-fn assert_widths(root: &Node, edits: &[Edit], at: usize, expected: &[f32]) {
+pub fn assert_widths(root: &Node, edits: &[Edit], at: usize, expected: &[f32]) {
     assert_fresh(root.clone(), edits);
     let space = ConstraintSpace::root(
         [Available::Definite(units(320)), Available::MaxContent],

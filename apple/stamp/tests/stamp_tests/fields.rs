@@ -92,7 +92,7 @@ component Reserved:
 }
 
 #[test]
-fn seeded_unpresented_kinds_block_both_uikit_templates() {
+fn controls_needing_source_builds_block_both_uikit_templates() {
     let app = TempDir::new().unwrap();
     write_hello_app(
         app.path(),
@@ -120,7 +120,7 @@ fn seeded_unpresented_kinds_block_both_uikit_templates() {
             ),
             (
                 r#"input type="checkbox" aria-label="Agree""#,
-                "uikit_kind_unsupported",
+                "form_metrics_required",
                 "checkbox",
             ),
             (
@@ -132,7 +132,7 @@ component Panel(shown: bool)
       input type="checkbox" aria-label="Agree"
     else:
       text "Ready""#,
-                "uikit_kind_unsupported",
+                "form_metrics_required",
                 "checkbox",
             ),
         ] {

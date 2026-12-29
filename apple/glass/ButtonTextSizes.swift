@@ -3,23 +3,25 @@ import UIKit
 /// One generation includes the reader's face and each smaller size the product can request.
 /// The worker only selects among immutable snapshots captured on the main actor.
 final class ButtonTextSizes {
-  private let reader: ButtonSnapshot
-  private let limited: [UInt32: ButtonSnapshot]
+  private let reader: CategorySnapshot
+  private let limited: [UInt32: CategorySnapshot]
 
   @MainActor
-  init?(faces: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage]) {
+  init?(
+    traits: UITraitCollection, limits: [UInt32], capture: (UITraitCollection) -> CategorySnapshot?
+  ) {
     let traits = textSizeTraits(traits)
-    guard let reader = ButtonSnapshot(faces: faces, traits: traits, symbols: symbols) else {
+    guard let reader = capture(traits) else {
       return nil
     }
-    var limited: [UInt32: ButtonSnapshot] = [:]
-    for index in admittedButtonLimits {
+    var limited: [UInt32: CategorySnapshot] = [:]
+    for index in limits {
       guard let category = textSizeCategory(index) else { return nil }
       let local = textSizeTraits(traits, upTo: category)
       if local === traits {
         limited[index] = reader
       } else {
-        guard let snapshot = ButtonSnapshot(faces: faces, traits: local, symbols: symbols) else {
+        guard let snapshot = capture(local) else {
           return nil
         }
         limited[index] = snapshot

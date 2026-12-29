@@ -538,7 +538,9 @@ fn build_at(
             || reloadable
             || hooks.needs_native_hints(&plan)
             || own.config.uikit.hatches
-            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+            || (dedicated
+                && !own.is_core()
+                && (shortcuts || own.config.button_hints || own.config.uikit.pointer_titles));
         sources.swift(flags.nav_chrome, "swift/Chrome");
         let bar_select = hooks.select_control && (reloadable || header_controls.select);
         sources.swift(flags.nav_chrome && bar_select, "controls/BarSelect");
@@ -842,10 +844,8 @@ fn build_at(
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
-        if reloadable && !canvas {
-            button_metrics::Content::shared().emit(false, &mut sources, &mut header, &mut registry);
-        } else if own.config.uikit.button_metrics {
-            let buttons = button_metrics::content(&plan);
+        let fixed = own.config.uikit.button_metrics;
+        if let Some(buttons) = button_metrics::select(&plan, reloadable && !canvas, fixed) {
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         let archives = (session_archive, canvas_config);
