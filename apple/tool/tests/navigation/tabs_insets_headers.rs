@@ -374,7 +374,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "replace-stock-back",
-            "item.leftItemsSupplementBackButton = !item.hidesBackButton && item.leftBarButtonItem != nil",
+            "item.leftItemsSupplementBackButton = !item.hidesBackButton && item.leadingButtons?.first != nil",
             "",
             "a module menu displaced native Back",
         ),

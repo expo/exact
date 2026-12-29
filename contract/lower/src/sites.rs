@@ -268,6 +268,8 @@ pub struct Sites {
     pub folder_input: Option<Span>,
     /// First file input whose `accept` the app computes.
     pub computed_accept: Option<Span>,
+    /// First named group that always opens a menu.
+    pub compact_group: Option<Span>,
     /// First editable navigation title.
     pub title_editor: Option<Span>,
     /// First button reserved for a navigation item’s trailing edge or overflow.

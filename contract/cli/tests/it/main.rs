@@ -26,6 +26,7 @@ mod asset_paths;
 mod assignment_diagnostics;
 mod at;
 mod baked_release;
+mod bar_roles;
 mod borders;
 mod branch;
 mod build_refusals;

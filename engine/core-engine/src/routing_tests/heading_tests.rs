@@ -138,6 +138,7 @@ component App:
       column navigationKey="1" navigationBar="auto":
         header:
           h2 "Build"
+          view height=4 visibility="hidden"
           row {attr}:
             text "Space" visibility="hidden"
             text "Details"
