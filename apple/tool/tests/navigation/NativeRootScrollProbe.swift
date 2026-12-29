@@ -150,6 +150,13 @@ final class SessionView: UIView {
   }
 }
 
+func embedsControllers(_: NativeMount.Type) -> Bool { true }
+
+private final class PanelInstance: ExactNativeInstance {
+  let panel = UIViewController()
+  override var viewController: UIViewController? { panel }
+}
+
 private final class ScrollListInstance: ExactNativeInstance {
   let scroll = UIScrollView()
   override var view: ExactNativeView { scroll }
@@ -165,6 +172,9 @@ private final class PlainBoxInstance: ExactNativeInstance {
 private final class ListTestModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
     [
+      "panel": ExactNativeFactory(for: ListTestModule.self) { _, _, events in
+        PanelInstance(events: events)
+      },
       "list": ExactNativeFactory(for: ListTestModule.self) { _, _, events in
         ScrollListInstance(events: events)
       },
@@ -534,6 +544,12 @@ struct NativeRootScrollProbeMain {
     check(
       sDirect != nil && routeVC.contentScrollView(for: .top) === sDirect,
       "direct native scroll route root must be nominated")
+
+    // The page can request its scroller before the mount knows its controller.
+    try! direct.configure(nodeId: 105, payload: "listtest.panel", sessionView: host, accepted: true)
+    let panel = (direct.instance as! PanelInstance).panel
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(!panel.isViewLoaded, "chrome loaded a child view before containment")
 
     host.disposeAllNativeViews()
     if failures.isEmpty {

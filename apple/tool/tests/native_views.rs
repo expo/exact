@@ -513,6 +513,7 @@ struct ContainerMaskMain {
     mount.contain(in: nil)
     check(box.subviews.isEmpty, "installed a view without a parent controller")
     mount.contain(in: first)
+    check(panel.moves == ["added"], "missing didMove after installing the child")
     box.removeFromSuperview()
     mount.contain(in: nil)
     check(panel.parent === first && panel.view.superview === box, "a temporary detachment retired the child")
@@ -526,6 +527,15 @@ struct ContainerMaskMain {
     host.applied(false)
     check(panel.moves == ["added", "removed", "added", "removed", "destroyed"]
           && next.children.isEmpty && box.subviews.isEmpty, "rollback left a child mounted")
+
+    try! mount.configure(owner: owner, parent: box, node: 4, generation: 2, payload: "panel", accepted: true) { _, _ in }
+    mount.contain(in: next)
+    let parked = (mount.instance as! PanelInstance).panel
+    let parking = UIView()
+    parking.addSubview(parked.view)
+    mount.teardown()
+    check(parked.parent == nil && parked.view.superview === parking,
+          "teardown must release the controller and leave a parked view in place")
 
     let clock = host.module(MaskModule.self)!.context
     await clock.checkFrames(owner)
@@ -586,6 +596,10 @@ struct ContainerMaskMain {
     let seeded_teardown = mount_src.replacen(teardown_anchor, "", 1);
     let w1_teardown_bin = compile(&seeded_teardown, "w1-teardown-seed");
 
+    let did_move = "controller.didMove(toParent: owner)";
+    assert_eq!(mount_src.matches(did_move).count(), 1);
+    let incomplete = compile(&mount_src.replace(did_move, ""), "incomplete-child");
+
     let mut device = exact_apple_tool::simulator::Simulator::named("native-container-mask")?;
     let outcome = (|| -> exact_apple_tool::Result<()> {
         let run = |bin: &Path| {
@@ -603,6 +617,14 @@ struct ContainerMaskMain {
             "control container mask probe failed:\nstdout: {}\nstderr: {}",
             String::from_utf8_lossy(&control.stdout),
             String::from_utf8_lossy(&control.stderr)
+        );
+
+        let child = run(&incomplete)?;
+        let error = String::from_utf8_lossy(&child.stderr);
+        assert!(
+            !child.status.success()
+                && error.contains("FAIL: missing didMove after installing the child"),
+            "missing didMove escaped containment check: {error}"
         );
 
         let w1_sync = run(&w1_sync_bin)?;

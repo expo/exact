@@ -793,12 +793,22 @@ impl Packages {
         packages.any(|name| name == local::sensors::PACKAGE_ID)
     }
 
-    /// A prebuilt host can take a later provider, and a Swift macro can supply the override.
-    /// For plain Swift, rule it out only if no selected source names the property.
+    /// A binary or macro can supply the override. The graph adds frameworks and
+    /// legacy SDK packages at compile time, after the host hooks are selected.
     pub(in crate::build) fn may_embed_controller(&self) -> bool {
         self.views
             && (self.installed_abi
                 || self.has_swift_packages()
+                || self
+                    .legacy_root
+                    .iter()
+                    .any(|root| root.join("SDK").is_dir())
+                || self
+                    .providers
+                    .iter()
+                    .map(|p| &p.directory)
+                    .chain(&self.legacy_root)
+                    .any(|root| root.join("Frameworks").is_dir())
                 || self
                     .providers
                     .iter()

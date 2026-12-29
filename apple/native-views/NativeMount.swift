@@ -122,18 +122,22 @@ final class NativeMount {
       }
     }
 
+    private func removeMountedView() {
+      if let parent, let child, child.superview === parent { child.removeFromSuperview() }
+    }
+
     func detach() {
       #if os(iOS)
         if embedsControllers(NativeMount.self), case .controller(let controller) = content,
           controller.parent != nil
         {
           controller.willMove(toParent: nil)
-          child?.removeFromSuperview()
+          removeMountedView()
           controller.removeFromParent()
           return
         }
       #endif
-      if let parent, let child, child.superview === parent { child.removeFromSuperview() }
+      removeMountedView()
     }
   }
 

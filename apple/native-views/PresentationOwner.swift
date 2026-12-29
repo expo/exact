@@ -3,7 +3,7 @@ import UIKit
 typealias PresentationMount = (node: UInt32, generation: UInt32)
 
 @MainActor func nativeViewOwner(_ host: SessionView, _ node: UInt32) -> UIViewController? {
-  host.presentationOwner(node, starting: false)
+  host.presentationOwner(node, starting: false, requireTop: false)
 }
 
 extension SessionView {
@@ -46,11 +46,15 @@ extension SessionView {
     }
   }
 
-  fileprivate func presentationOwner(_ node: UInt32, starting: Bool) -> UIViewController? {
+  fileprivate func presentationOwner(
+    _ node: UInt32, starting: Bool, requireTop: Bool = true
+  ) -> UIViewController? {
     var at = Int64(node)
     while let id = UInt32(exactly: at) {
       if let resolve = dialogPresentationOwner(self, id, starting) { return resolve() }
-      if let entry = entryByNode[id] { return routePresentationOwner(self, entry, starting) }
+      if let entry = entryByNode[id] {
+        return routePresentationOwner(self, entry, starting, requireTop: requireTop)
+      }
       guard let snapshot else { return nil }
       at = snapshot.parent(id)
     }
@@ -69,6 +73,6 @@ extension SessionView {
 @MainActor private func dialogPresentationOwner(_: some UIView, _: UInt32, _: Bool)
   -> (() -> UIViewController?)?
 { nil }
-@MainActor private func routePresentationOwner(_: some UIView, _: ExactSceneEntry, _: Bool)
-  -> UIViewController?
-{ nil }
+@MainActor private func routePresentationOwner(
+  _: some UIView, _: ExactSceneEntry, _: Bool, requireTop _: Bool
+) -> UIViewController? { nil }

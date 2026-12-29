@@ -386,7 +386,8 @@ open class ExactNativeInstance {
 
   #if os(iOS)
     /// Supply one child controller per instance instead of overriding `view`.
-    /// The host installs its view and removes the child before `destroy()`.
+    /// Return a non-nil controller by the end of the first update and keep it
+    /// until the host removes the child before calling `destroy()`.
     open var viewController: UIViewController? { nil }
   #endif
 

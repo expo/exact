@@ -349,6 +349,33 @@ fn reading_desk_builds_linked_providers_first_and_keeps_sibling_order() {
 }
 
 #[test]
+fn legacy_sdk_can_supply_a_controller_without_naming_the_hook_in_app_source() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let entry = root.join("app.contract");
+    fs::write(&entry, "component App:\n  view:\n    sample-panel\n").unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.panel","name":"Panel"},"modules":["sample-panel"]}"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let apple = root.join("modules/apple");
+    fs::create_dir_all(&apple).unwrap();
+    fs::write(apple.join("Panel.swift"), "import Panel").unwrap();
+    let selected = || {
+        resolve(&plan, root, Target::Ios)
+            .unwrap()
+            .may_embed_controller()
+    };
+    assert!(!selected());
+    let sdk = apple.join("SDK/Panel");
+    fs::create_dir_all(&sdk).unwrap();
+    fs::write(sdk.join("Package.swift"), "").unwrap();
+    assert!(selected());
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -386,6 +413,11 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     fs::remove_file(&sibling).unwrap();
     assert!(!providers.independent_providers());
     fs::write(sibling, "").unwrap();
+    let binary = root.join("modules/first/ios/Frameworks/iphoneos/Card.framework");
+    fs::create_dir_all(&binary).unwrap();
+    assert!(resolve(&plan, root, Target::Ios)
+        .unwrap()
+        .may_embed_controller());
     assert!(providers.providers[0].bindings.contains("FirstModule.self"));
     assert!(providers.providers[1].bindings.contains("OtherModule.self"));
     assert!(resolve(&plan, root, Target::Macos).is_err());

@@ -86,7 +86,9 @@ final class SceneNativeViewContainer: ExactNativeView {
     }
 
     fileprivate var contentScrollView: UIScrollView? {
-      guard let scroll = instance?.contentScrollView, scroll.isDescendant(of: self) else {
+      guard mount.child != nil, let scroll = instance?.contentScrollView,
+        scroll.isDescendant(of: self)
+      else {
         return nil
       }
       return scroll

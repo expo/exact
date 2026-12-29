@@ -4,9 +4,14 @@ struct ExactSceneEntry {
   let node: UInt32
   let page: UIViewController
 }
-@MainActor func routePresentationOwner(_: SessionView, _ entry: ExactSceneEntry, _: Bool)
-  -> UIViewController?
-{ entry.page }
+@MainActor func routePresentationOwner(
+  _: SessionView, _ entry: ExactSceneEntry, _: Bool, requireTop: Bool
+) -> UIViewController? {
+  if requireTop, let nav = entry.page.navigationController, nav.topViewController !== entry.page {
+    return nil
+  }
+  return entry.page
+}
 
 struct Snapshot {
   var entries: [ExactSceneEntry] = []
@@ -143,6 +148,11 @@ final class Second: Observer {}
     page.view = source
     precondition(source.presentationOrigin(3, 1)(true) === page, "missed the hosting controller")
     source.entryByNode[2] = ExactSceneEntry(node: 2, page: page)
+    let nav = UINavigationController(rootViewController: page)
+    nav.pushViewController(UIViewController(), animated: false)
+    precondition(nativeViewOwner(source, 3) === page, "lost a covered page's child")
+    precondition(source.presentationOrigin(3, 1)(true) == nil, "presented from a covered page")
+    nav.popViewController(animated: false)
     precondition(source.presentationOrigin(3, 2)(true) == nil, "accepted a stale press")
     let tapped = source.presentationOrigin(3, 1)
     let hidden = source.presentationOrigin(3, 1)
