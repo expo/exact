@@ -9,6 +9,12 @@ struct PulseReading: Sendable {
 @main struct LiveWorkout {
   @MainActor static func main() async throws {
     alarm(5)
+    try await restart(.ended)
+    try await restart(.failedWhileStopping)
+    try await restart(.failedWhileEnding)
+    try await failedStart()
+    await activation()
+    await lostReachability()
     await openingAndSilence()
     try await stopDuringAuthorization()
     let watch = WorkoutFeed(visible: false)
@@ -112,6 +118,30 @@ struct PulseReading: Sendable {
     dismissed.resume(throwing: CancellationError())
     try await cancelled.value
     precondition(watch.display.latest.phase == .stopped)
+  }
+
+  @MainActor static func lostReachability() async {
+    for duringReply in [false, true] {
+      let phone = PulseSubscription()
+      var page = phone.open().makeAsyncIterator()
+      var reachable = true
+      let sample = Pulse(.live, bpm: 110, measured: Date())
+      phone.follow(
+        active: { true }, reachable: { reachable },
+        send: { _, reply in
+          reachable = false
+          if duringReply { reply(try! JSONEncoder().encode(sample)) }
+        })
+      if !duringReply {
+        phone.follow(
+          active: { true }, reachable: { false },
+          send: { _, _ in preconditionFailure("Sent after losing the watch") })
+      }
+      let last = await page.next()
+      precondition(last?.state == "disconnected" && last?.bpm == 0)
+      let done = await page.next()
+      precondition(done == nil)
+    }
   }
 
   @MainActor static func openingAndSilence() async {

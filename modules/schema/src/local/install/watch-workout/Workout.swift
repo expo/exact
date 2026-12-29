@@ -8,7 +8,7 @@ final class Workout: NSObject, HKWorkoutSessionDelegate {
   private var query: HKAnchoredObjectQuery?
   private var publish: ((Pulse) -> Void)?
   private var finishing: CheckedContinuation<Void, Never>?
-  private var stopping = false
+  private var requested: HKWorkoutSessionState?
 
   func authorize() async throws {
     guard HKHealthStore.isHealthDataAvailable() else { throw HKError(.errorHealthDataUnavailable) }
@@ -55,8 +55,9 @@ final class Workout: NSObject, HKWorkoutSessionDelegate {
     publish = nil
     if let query { store.stop(query) }
     query = nil
-    guard let session else { return nil }
+    guard session != nil else { return nil }
     return Task {
+      guard let session else { return }
       await withCheckedContinuation { continuation in
         finishing = continuation
         finish(session)
@@ -70,15 +71,24 @@ final class Workout: NSObject, HKWorkoutSessionDelegate {
       // startActivity is asynchronous. Wait until it can be stopped.
       return
     case .running, .paused:
-      if !stopping {
-        stopping = true
+      if requested == nil {
+        requested = .stopped
         session.stopActivity(with: Date())
       }
-      return
-    case .stopped: session.end()
-    case .ended: break
-    @unknown default: session.end()
+    case .stopped: requestEnd(session)
+    case .ended: complete()
+    @unknown default: requestEnd(session)
     }
+  }
+
+  private func requestEnd(_ session: HKWorkoutSession) {
+    guard requested != .ended, session.state != .ended else { return }
+    requested = .ended
+    session.end()
+  }
+
+  private func complete() {
+    session = nil
     finishing?.resume()
     finishing = nil
   }
@@ -98,6 +108,12 @@ final class Workout: NSObject, HKWorkoutSessionDelegate {
 
   nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error)
   {
-    DispatchQueue.main.async { self.publish?(Pulse(.failed)) }
+    DispatchQueue.main.async {
+      guard let session = self.session else { return }
+      // A failed session may never send another state change.
+      self.requestEnd(session)
+      self.complete()
+      self.publish?(Pulse(.failed))
+    }
   }
 }

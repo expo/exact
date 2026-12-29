@@ -28,15 +28,11 @@ private final class PhoneLink: NSObject, WCSessionDelegate {
     }
     let session = WCSession.default
     NotificationCenter.default.addObserver(
-      self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification,
+      self, selector: #selector(connect), name: UIApplication.didBecomeActiveNotification,
       object: nil)
     session.delegate = self
     if session.activationState == .activated { connect() } else { session.activate() }
     return stream
-  }
-
-  @objc private func resume() {
-    if WCSession.default.activationState == .activated { connect() }
   }
 
   func close() {
@@ -47,9 +43,9 @@ private final class PhoneLink: NSObject, WCSessionDelegate {
     }
   }
 
-  private func connect() {
+  @objc private func connect() {
     let session = WCSession.default
-    guard session.delegate === self, session.activationState == .activated else { return close() }
+    guard session.delegate === self, session.activationState == .activated else { return }
     guard session.isPaired, session.isWatchAppInstalled else { return close() }
     subscription.follow(
       active: { UIApplication.shared.applicationState == .active },
@@ -66,7 +62,10 @@ private final class PhoneLink: NSObject, WCSessionDelegate {
   nonisolated func session(
     _ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?
   ) {
-    DispatchQueue.main.async { self.connect() }
+    DispatchQueue.main.async {
+      guard state == .activated, error == nil else { return self.close() }
+      self.connect()
+    }
   }
 
   nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
