@@ -1,7 +1,7 @@
 use crate::admit::*;
 
 #[test]
-fn appkit_admits_escape_and_refuses_magic_tap() {
+fn appkit_admits_escape_and_refuses_ios_actions() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"component App:
   state on = true
@@ -12,11 +12,13 @@ fn appkit_admits_escape_and_refuses_magic_tap() {
 "#;
     let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
     check(source).unwrap();
-    let errors = check(&source.replace("escape", "magic-tap")).unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("Magic Tap")
-        && e.guidance
-            .as_ref()
-            .is_some_and(|s| s.contains("-exact-accessibility-action"))));
+    for (action, name) in [("magic-tap", "Magic Tap"), ("page-next", "page")] {
+        let errors = check(&source.replace("escape", action)).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|e| e.message.contains(name)
+                && e.guidance.as_ref().is_some_and(|s| s.contains(action))));
+    }
 }
 
 #[test]

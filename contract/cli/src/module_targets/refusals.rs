@@ -40,7 +40,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: exact_core_plan::list_rotors,
         site: |sites| sites.list_rotors,
         message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",
@@ -165,6 +165,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::MagicTap),
         site: |sites| sites.magic_tap,
         message: "cannot handle Magic Tap. Remove `-exact-accessibility-action=\"magic-tap\"` and keep the visible button",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::PageNext),
+        site: |sites| sites.page_next,
+        message: "cannot turn pages during continuous reading. Remove `-exact-accessibility-action=\"page-next\"` and keep the visible button",
     },
     AppleOnly {
         hosts: APPLE,

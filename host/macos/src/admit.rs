@@ -436,15 +436,24 @@ pub(super) fn plan_refusals(
                 "Use a text field or an app-owned native view for this control.",
             );
         }
-        if last_prop(plan, &node, PropId::AccessibilityAction)
+        if let Some(action) = last_prop(plan, &node, PropId::AccessibilityAction)
             .and_then(|b| literal_string(plan, b.expr))
-            == Some(exact_schema::AccessibilityAction::MagicTap.name())
+            .and_then(exact_schema::AccessibilityAction::from_name)
         {
-            refuse(
-                "host.macos.magic-tap".into(),
-                "AppKit cannot handle Magic Tap.".into(),
-                r#"Remove `-exact-accessibility-action="magic-tap"` and keep the visible button."#,
-            );
+            use exact_schema::AccessibilityAction;
+            match action {
+                AccessibilityAction::Escape => {}
+                AccessibilityAction::MagicTap => refuse(
+                    "host.macos.magic-tap".into(),
+                    "AppKit cannot handle Magic Tap.".into(),
+                    r#"Remove `-exact-accessibility-action="magic-tap"` and keep the visible button."#,
+                ),
+                AccessibilityAction::PageNext => refuse(
+                    "host.macos.page-next".into(),
+                    "AppKit cannot turn pages during continuous reading.".into(),
+                    r#"Remove `-exact-accessibility-action="page-next"` and keep the visible button."#,
+                ),
+            }
         }
         let Some(binding) = last_prop(plan, &node, PropId::AccessibilityRole) else {
             continue;

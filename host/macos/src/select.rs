@@ -246,6 +246,7 @@ selection_flags! {
         reader_selection: false,
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
+        mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
         mac_table: false,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
@@ -360,6 +361,7 @@ selection_flags! {
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Error)),
         slider_text: true derived(base.own_spinbutton || base.range_text),
+        list_rotors: true [hint] from exact_core_plan::list_rotors(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
         suggestions: true derived(base.slider_marks || base.field_suggestions),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
@@ -372,7 +374,7 @@ selection_flags! {
         color_well: true from exact_core_plan::needs_color_well(plan),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
-        search_tokens: false,
+        search_tokens: true from exact_core_plan::search_tokens(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
         switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
@@ -485,6 +487,7 @@ selection_flags! {
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
         symbol_value: true from selection::symbol_value(plan),
+        symbol_scale: true from selection::symbol_scale(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
         symbol_variants: true from selection::symbol_variants(plan),
@@ -802,6 +805,10 @@ impl SelectedPlan {
 
     pub(crate) fn session_prefix(&self) -> &'static str {
         CapturedInputs::session_prefix(self.captured, self.worker_engine)
+    }
+
+    pub(crate) fn search_tokens(&self) -> bool {
+        self.archive_plan.search_tokens && self.field && self.native_hints
     }
 
     pub(crate) fn has_window_registry(&self) -> bool {

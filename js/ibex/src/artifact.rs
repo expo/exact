@@ -147,27 +147,9 @@ pub fn secret_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
 /// network (LLP 1133.036 D5). An address there needs a grant of its own, so one that gives only
 /// names or a scheme reaches neither.
 pub fn grants_plain_http(bytes: &[u8]) -> Result<bool, RuntimeFault> {
-    use exact_grants::{is_local_network, FetchTarget, Grant, GrantSet, Origin};
-    let grants = GrantSet::parse(&fetch_grants(bytes)?.join("\n"))
+    let grants = exact_grants::GrantSet::parse(&fetch_grants(bytes)?.join("\n"))
         .map_err(|detail| RuntimeFault::InvalidBytecode { detail })?;
-    let plain = |origin: &Origin| {
-        let address = origin
-            .host
-            .trim_matches(['[', ']'])
-            .parse::<std::net::IpAddr>();
-        origin.scheme == "http" && address.is_ok() && is_local_network(&origin.host, true)
-    };
-    let sends = grants.iter().any(|grant| match grant {
-        Grant::Fetch(origin) => plain(origin),
-        Grant::FetchLocalNetwork { .. } => true,
-        Grant::FetchMethods { target, .. } => match target {
-            FetchTarget::Origin(origin) => plain(origin),
-            FetchTarget::LocalNetwork { .. } => true,
-            _ => false,
-        },
-        _ => false,
-    });
-    Ok(sends)
+    Ok(grants.allows_plain_http())
 }
 
 #[cfg(test)]
