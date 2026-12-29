@@ -49,6 +49,8 @@ macro_rules! layout_kinds {
             $( $(#[$control_doc])* $control, )*
             /// Internal measurement wrapper. Only the authored row establishes a height.
             VirtualRow,
+            /// A popover that scrolls: a `Popover` for its place and size, a `Scroll` for its content.
+            ScrollPopover,
             /// A wheel or a page of choices uses the ordinary select metrics beside a pop-up.
             #[cfg(exact_button_metrics)]
             SelectList,
@@ -56,8 +58,8 @@ macro_rules! layout_kinds {
 
         impl LayoutKind {
             /// Every kind a plan or a wire can mount, in wire order.
-            pub const ALL: [Self; 39 + cfg!(exact_button_metrics) as usize] = [
-                $(Self::$kind,)* $(Self::$control,)* Self::VirtualRow,
+            pub const ALL: [Self; 40 + cfg!(exact_button_metrics) as usize] = [
+                $(Self::$kind,)* $(Self::$control,)* Self::VirtualRow, Self::ScrollPopover,
                 #[cfg(exact_button_metrics)]
                 Self::SelectList,
             ];
@@ -79,7 +81,13 @@ macro_rules! layout_kinds {
             }
 
             pub fn is_top_layer(self) -> bool {
-                matches!(self, Self::Dialog | Self::Popover)
+                matches!(self, Self::Dialog | Self::Popover | Self::ScrollPopover)
+            }
+
+            /// Whether a host scrolls this box. A clipped box has scroll bounds too, but nothing
+            /// moves it.
+            pub fn is_scroll(self) -> bool {
+                matches!(self, Self::Scroll | Self::ScrollPopover)
             }
 
             pub fn is_text(self) -> bool {

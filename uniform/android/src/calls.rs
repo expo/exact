@@ -294,7 +294,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_forget(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Lets go of what only the next scroll could use, once nothing was drawn for a while.
+/// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether a
+/// whole frame is on the screen, so that the host's window shows nothing.
 ///
 /// # Safety
 /// The view is open.
@@ -303,8 +304,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_rest(
     _: EnvUnowned,
     _: JClass,
     view: jlong,
-) {
-    unsafe { held(view) }.rest();
+) -> jboolean {
+    unsafe { held(view) }.rest()
 }
 
 /// The source of a picture that the renderer has no more use for now, or null. The host can let go of its
