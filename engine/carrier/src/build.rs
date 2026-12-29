@@ -683,7 +683,12 @@ impl Inputs {
 
     /// Whether [`walk`] reads `path` in a local crate.
     fn inside(&self, path: &Path) -> bool {
+        // Cargo can record a verbatim drive path for a crate found by its ordinary path.
+        #[cfg(windows)]
+        let path = plain(path);
         self.crates.iter().any(|folder| {
+            #[cfg(windows)]
+            let folder = plain(folder);
             path.strip_prefix(folder)
                 .is_ok_and(|inner| inner.iter().all(|name| !unread(&name.to_string_lossy())))
         })

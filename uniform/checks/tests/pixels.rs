@@ -1,5 +1,10 @@
 //! Pages drawn on this machine's GPU. `uniform/README.md` says how to run it.
-#![cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+#![cfg(any(
+    target_os = "android",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+))]
 #[path = "support/area.rs"]
 mod area;
 #[path = "support/device.rs"]
@@ -529,7 +534,15 @@ fn a_frame_of_several_pages_is_the_page() {
         let vectors = vectors(&plan).unwrap();
         with_scene(plan, |scene| {
             let of = |top, apart: &[u32]| {
-                let read = read_part(scene, Part { top, apart }).unwrap();
+                let read = read_part(
+                    scene,
+                    Part {
+                        top,
+                        apart,
+                        ..Part::default()
+                    },
+                )
+                .unwrap();
                 page(&(read, vectors.clone()), 2)
             };
             let all = of(None, &[]);

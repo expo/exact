@@ -345,7 +345,7 @@ fn document_path(url: &str) -> String {
 }
 
 /// An address deeper than every route, for the document of the `notfound` route.
-fn unmatched_address(plan: &Plan) -> String {
+pub(crate) fn unmatched_address(plan: &Plan) -> String {
     let depth = |r: &RoutesRow| plan.str(r.pattern).split('/').count();
     let deepest = plan.routes.iter().map(depth).max().unwrap_or_default();
     "/__exact_notfound".repeat(deepest + 1)

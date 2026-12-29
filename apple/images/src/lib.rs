@@ -39,6 +39,10 @@ mod hover_look {
 mod scroll_zoom {
     include!(concat!(env!("OUT_DIR"), "/scroll_zoom.rs"));
 }
+#[cfg(exact_image_fade)]
+mod image_fade {
+    include!(concat!(env!("OUT_DIR"), "/image_fade.rs"));
+}
 #[cfg(exact_box_edges)]
 mod box_edges {
     include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));

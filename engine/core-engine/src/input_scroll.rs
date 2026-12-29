@@ -426,16 +426,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// The axis of a scalar host observation (LLP 1172.002 E7). A measured
-    /// vertical list reports its window even when a row overflows sideways.
+    /// The axis of a scalar host observation (LLP 1172.002 E7). A windowed list
+    /// reports along its own axis even when a row overflows the other way.
     pub fn reports_scroll_x(&self, node: u32) -> bool {
+        if SELECT & exact_core_plan::WINDOWS != 0 {
+            if let Some((session, id)) = self.mounted_node(node) {
+                if session.lists_across(id) {
+                    return true;
+                }
+            }
+        }
         let listener = || {
             let (session, id) = self.mounted_node(node)?;
             Self::scroll_listener(session, id)?;
-            if SELECT & exact_core_plan::WINDOWS != 0
-                && session.window_position(id).is_some()
-                && !session.lists_across(id)
-            {
+            if SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some() {
                 return None;
             }
             session.core().computed_style(id)
@@ -443,8 +447,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A list inside a shelf shows other rows as the shelf moves.
         let moves = || {
             let (session, id) = self.mounted_node(node)?;
-            let along = !self.holds_window(node) || session.lists_across(id);
-            (session.moves_visible_rows(id) && along).then(|| session.core().computed_style(id))?
+            (session.moves_visible_rows(id) && !self.holds_window(node))
+                .then(|| session.core().computed_style(id))?
         };
         #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
         if let Some((session, id)) = self.mounted_node(node) {

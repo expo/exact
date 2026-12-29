@@ -787,6 +787,14 @@ fn refused_options(request: &Request, host: &str, standalone: bool) -> Option<Ou
         "macos" => macos::refused_options(request, profile),
         "windows" => refused_windows_options(request, profile),
         "ios" | "android" => refused_mobile_options(request, host == "ios", profile),
+        "web"
+            if request.string("host-pack").is_some()
+                || request.flag("allow-unpinned-host-pack") =>
+        {
+            Some(usage(
+                "Web builds do not use a host pack; omit --host-pack.",
+            ))
+        }
         _ => None,
     }
 }

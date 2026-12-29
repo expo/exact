@@ -367,7 +367,12 @@ fn image_events_release(sizes: bool) -> (super::MacosAppConfig, super::SelectedP
       image "assets/sample.png" alt="" load=loaded error=failed
       text status
 "#;
-    let typed = source.replace("loaded:", "loaded(e: ImageLoadEvent):");
+    let typed = source
+        .replace("loaded:", "loaded(e: ImageLoadEvent):")
+        .replace(
+            "alt=",
+            "placeholder=\"assets/small.png\" fadeDuration=250 alt=",
+        );
     let plan = contract::compile(if sizes { &typed } else { source }).unwrap();
     let selected = super::select_for_plan(&plan, &config, true);
     (config, selected)

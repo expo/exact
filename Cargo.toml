@@ -25,6 +25,7 @@ members = [
     "apple/tool",
     "apple/transport",
     "app-library/abi",
+    "app-library/build",
     "app-library/carrier",
     "app-library/fixtures",
     "app-library/sdk",
@@ -245,6 +246,7 @@ exclude = [
     "game",
     "uniform/checks",
     "uniform/linux",
+    "uniform/windows",
     "canvas-painter/checks",
     "js/test262",
 ]
