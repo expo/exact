@@ -447,8 +447,6 @@ fn prepare_inner(
         .filter(|r| r.app_source_maps)
         .map(|_| BTreeMap::new());
     let mut type_warning = None;
-    let web_prof = std::env::var_os("EXACT_DEV_PROFILE").is_some();
-    let t_web_ad = web_prof.then(std::time::Instant::now);
     let app_data_wasm_sha256 =
         match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
             app_data::specialize(
@@ -477,9 +475,6 @@ fn prepare_inner(
             Some(app_data::Input::Wasm(digest)) => Some(digest),
             None => None,
         };
-    if let Some(t) = t_web_ad {
-        eprintln!("[exact-profile]   web.app_data_specialize: {:.1}ms", t.elapsed().as_secs_f64() * 1000.0);
-    }
     OpenStage::Routes.report(options, census)?;
     let location_params = routes::location_params(&compiled);
     let location_rows = routes::location_rows(&compiled, &location_params);
@@ -701,21 +696,7 @@ fn prepare_inner(
         digest.update(b"exact-app-data-wasm\0");
         digest.update(wasm.as_bytes());
     }
-    let encoded_plan = plan.encode();
-    if let Ok(emit_path) = std::env::var("EXACT_EMIT_PLAN") {
-        if !emit_path.is_empty() {
-            let p = Path::new(&emit_path);
-            if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    invalid(format!("Cannot create parent for EXACT_EMIT_PLAN: {e}"), "Check EXACT_EMIT_PLAN")
-                })?;
-            }
-            std::fs::write(p, &encoded_plan).map_err(|e| {
-                invalid(format!("Cannot write EXACT_EMIT_PLAN: {e}"), "Check EXACT_EMIT_PLAN")
-            })?;
-        }
-    }
-    digest.update(&encoded_plan);
+    digest.update(plan.encode());
     let router_key = digest.clone().finalize().into();
     digest.update([u8::from(options.development)]);
     if census.session_selection {
@@ -1024,7 +1005,6 @@ fn prepare_inner(
         readers.is_empty(),
         snapshot.is_some(),
     );
-    let t_web_proj = web_prof.then(std::time::Instant::now);
     if threads > 1 {
         route_documents::project_parallel(&shared, &plan, census, &routes, threads, &mut out)?;
     } else {
@@ -1034,9 +1014,6 @@ fn prepare_inner(
             readers: &mut readers,
         };
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
-    }
-    if let Some(t) = t_web_proj {
-        eprintln!("[exact-profile]   web.route_documents.project ({} routes, threads={threads}): {:.1}ms", routes.len(), t.elapsed().as_secs_f64() * 1000.0);
     }
     OpenStage::Assemble.report(options, census)?;
     route_documents::project_early(
