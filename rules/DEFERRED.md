@@ -133,6 +133,8 @@ than the beta still needs that reason answered.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
+  Screens written in a compiled language wait for a screen that Contract cannot express
+  ([LLP 1279.001](../llp/1279.001-screens-in-a-compiled-language.rfc.md)).
 - **New proof layers.** Lean proofs of asynchronous behaviour (LLP 1172.024 step 6), the
   multi-executor spine of LLP 1201 over engines that do not ship, and properties that only an
   unlinked substrate reads wait until every seeded real-world defect class fails closed on the

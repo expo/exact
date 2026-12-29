@@ -31,7 +31,7 @@
     },
     "notification_actions": {
       "type": "object",
-      "description": "The buttons of a push on iOS, by the category that the push names. A press sends one POST with the app closed.",
+      "description": "The buttons of a push on iOS and Android, by the category that the push names. A press sends one POST with the app closed.",
       "x-ios-impact": "native-binary",
       "minProperties": 1,
       "additionalProperties": {
@@ -42,7 +42,7 @@
           "url": {
             "type": "string",
             "pattern": "^(https://[^/?#@\\\\{}\\s]+|http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?)(/[^#\\\\{}\\s]*)?$",
-            "description": "The fixed address that answers. Plain HTTP reaches only a server on the same Mac as the Simulator."
+            "description": "The fixed address that answers. Plain HTTP reaches only a server on the same Mac as the Simulator. Android refuses it."
           },
           "headers": {
             "type": "array",

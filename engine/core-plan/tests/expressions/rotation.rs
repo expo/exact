@@ -6,11 +6,12 @@ fn uikit_rotation_accepts_short_circuit_guards_and_checks_each_local() {
     use exact_plan::{bytecode::instructions, Opcode};
     for op in ["&&", "||"] {
         let mut plan = contract::compile(&format!(
-            r#"component App:
+            r#"fn turns(a: bool, b: bool) -> bool = a {op} b
+component App:
   state enabled = true
   state turned = false
   view:
-    view rotate=(enabled {op} turned ? "90deg" : "none")
+    view rotate=(turns(enabled, turned) ? "90deg" : "none")
 "#
         ))
         .unwrap();
@@ -29,9 +30,10 @@ fn uikit_rotation_accepts_short_circuit_guards_and_checks_each_local() {
             .collect::<Vec<_>>();
         assert_eq!(reads.len(), 2);
         for offset in reads {
-            plan.code.to_mut()[offset] = 1;
+            // Only locals 0 and 1 are bound.
+            let index = std::mem::replace(&mut plan.code.to_mut()[offset], 2);
             refuse_rotation(&plan);
-            plan.code.to_mut()[offset] = 0;
+            plan.code.to_mut()[offset] = index;
         }
         let drop = instructions(plan.code(expr))
             .map(Result::unwrap)

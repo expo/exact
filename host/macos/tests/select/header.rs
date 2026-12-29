@@ -72,6 +72,20 @@ component Tab(add: action()):
     ] {
         check(&page(header), true);
     }
+    for (alt, linked) in [("", true), ("Logo", false)] {
+        let header = format!(
+            r#"row:
+  image "assets/mark.png" alt="{alt}"
+  h2 "Library""#
+        );
+        let inline = check(&page(&header).replace(" title=\"Tip\"", ""), false);
+        assert!(!inline.native_hints && !inline.wordmark);
+        let selected = check(&page(&header), linked);
+        assert_eq!(
+            emit_links(&selected).1.contains("class MacWordmark"),
+            linked
+        );
+    }
     for (header, segments) in [
         (
             "h1 \"A\"\nrow role=\"tablist\":\n  button \"One\" role=\"tab\" press=go",

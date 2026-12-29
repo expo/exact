@@ -195,6 +195,12 @@ impl<S: Surface> Runner<S> {
         self.surface.input(Input::Visibility(!hidden), &mut self.cx);
         self.due = true;
     }
+    /// The current drawing, even when no new picture needs presenting.
+    #[cfg(feature = "capture")]
+    pub fn texture(&self) -> Option<Handle<Texture>> {
+        let target = self.gpu.as_ref()?.target?;
+        (target.size == self.size).then_some(target.texture)
+    }
     /// The last picture did not reach the display, so the next frame presents it again.
     pub fn skipped(&mut self) {
         self.owed = true;

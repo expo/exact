@@ -456,7 +456,7 @@ pub(crate) fn value(
 
 pub(crate) struct ValueBinding {
     js: String,
-    cache: Option<(BindingsId, Vec<String>)>,
+    cache: Option<(BindingsId, crate::derive::BindingInputs)>,
 }
 
 impl ValueBinding {
@@ -468,14 +468,17 @@ impl ValueBinding {
         let Some((id, inputs)) = self.cache else {
             return self.js;
         };
-        keep(
-            plan,
-            scope,
-            &format!("\"binding:{}\"", runtime_id(plan, id)),
-            inputs,
-            &self.js,
-            census,
-        )
+        let id = format!("\"binding:{}\"", runtime_id(plan, id));
+        // A derive has already read the frame to supply its input. If the
+        // expression makes no other row read, only a miss needs the frame.
+        if inputs.forwarded {
+            let deps = inputs.values.join(",");
+            let compute = census
+                .view_functions
+                .declare("items,k", &format!("return {}", self.js));
+            return format!("kept({id},k,[{deps}],{compute},items)");
+        }
+        keep(plan, scope, &id, inputs.values, &self.js, census)
     }
 }
 
@@ -501,7 +504,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::inputs(plan, code, scope)?;
+    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
     Ok(ValueBinding {
         js: value,
         cache: Some((id, inputs)),
@@ -540,7 +543,7 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// Only the leading equality can stand in for a selection read. The rest of
+// A leading == or != changes exactly when the row gains or loses selection. The rest of
 // the expression can depend on other inputs, including the selection itself.
 fn row_choice(
     plan: &Plan,
@@ -559,13 +562,13 @@ fn row_choice(
     }
     let arm = derive.owner?;
     let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
-    let item = ops.next()?;
-    if item.op != LoadItem {
-        return None;
-    }
-    let field = ops.next()?;
-    let read = ops.next()?;
-    if field.op != Field || ops.next()?.op != Eq {
+    let (a, b, c) = (ops.next()?, ops.next()?, ops.next()?);
+    let (item, field, read) = match (a.op, b.op, c.op) {
+        (LoadItem, Field, _) => (a, b, c),
+        (_, LoadItem, Field) => (b, c, a),
+        _ => return None,
+    };
+    if !matches!(ops.next()?.op, Eq | Opcode::Ne) {
         return None;
     }
     let owner = scope.owner(plan, Some(arm)).ok()?;
@@ -574,12 +577,21 @@ fn row_choice(
     }
     let id = read.args[0] as u32;
     let (ty, value) = match read.op {
-        LoadSlot
-            if plan.slots[id as usize].owner.is_none()
-                && !crate::leaf_updates::left_to_leaves(plan, id) =>
-        {
+        LoadSlot if !crate::leaf_updates::left_to_leaves(plan, id) => {
+            let slot = &plan.slots[id as usize];
+            if slot.owner.is_some() {
+                // A window can check a row before running its initializers.
+                // Only read state initialized outside the list.
+                if !scope.instances
+                    || scope.visit.is_some()
+                    || !plan.instance_value(id)
+                    || u64::from(plan.frame_cut(derive.owner, slot.owner)?) <= item.args[0]
+                {
+                    return None;
+                }
+            }
             let index = crate::resource::slots(plan).binary_search(&id).ok()?;
-            (plan.slots[id as usize].ty, format!("s{index}"))
+            (slot.ty, scope.slot(plan, id, index))
         }
         LoadDerive if crate::derive::validates(plan, id) => (
             plan.derives[id as usize].ty,

@@ -685,6 +685,12 @@ private let macSendSplitWidth = ";
     if selected.archive_plan.images || selected.video || selected.audio {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
     }
+    if selected.video_poster {
+        compile.arg(ws.join("apple/video/VideoPoster.swift"));
+        if selected.video_controls {
+            compile.arg(ws.join("apple/video/VideoPosterControls.swift"));
+        }
+    }
     if selected.video_part {
         compile.arg(ws.join("apple/video/VideoPart.swift"));
     }
