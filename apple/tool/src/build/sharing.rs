@@ -290,7 +290,7 @@ impl Commands {
     pub(super) fn configure_archive(&self, config: &mut super::CoreArchivePlan) {
         config.copy_image = self.copy_image;
         config.share_results = self.share_results;
-        config.show_file = self.show_file;
+        config.uikit.show_file = self.show_file;
         config.uikit.url_results = self.url_results;
         config.share_html = self.share_html;
         config.share_preview = self.share_preview;

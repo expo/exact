@@ -851,7 +851,7 @@ fn quick_look_selects_its_own_drain_without_a_share_sheet() {
     let commands = select(&plan, false, false, false).unwrap();
     let mut archive = crate::build::CoreArchivePlan::default();
     commands.configure_archive(&mut archive);
-    assert!(archive.show_file);
+    assert!(archive.uikit.show_file);
     let mut sources = Vec::new();
     emit(
         None,

@@ -152,7 +152,7 @@ impl swift_hooks::SwiftHooks {
             || self.video
             || self.canvas_capture
             || config.playback.audio
-            || config.show_file
+            || config.uikit.show_file
             || self.app_upload
             || self.app_download
             || self.drag_files

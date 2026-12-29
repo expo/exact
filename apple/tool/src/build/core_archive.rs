@@ -543,6 +543,7 @@ pub struct UIKitFeatures {
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
+    pub(super) show_file: bool,
     pub(super) url_results: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
@@ -719,7 +720,6 @@ pub struct CoreArchivePlan {
     pub wall_clock: bool,
     pub bundle_version: bool,
     pub share_results: bool,
-    pub show_file: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
     /// A `share` that names the picture for the sheet.
@@ -1004,7 +1004,10 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
         (plan.share_results, "exact_share_results"),
-        (plan.show_file, "exact_show_file"),
+        (
+            plan.uikit.show_file || mac && plan.mac_show_file,
+            "exact_show_file",
+        ),
         (plan.uikit.url_results, "exact_url_results"),
         (plan.share_html, "exact_share_html"),
         (plan.share_preview, "exact_share_preview"),
@@ -1029,7 +1032,6 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
-        (mac && plan.mac_show_file, "exact_show_file"),
         (plan.document_commands, "exact_document_commands"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),

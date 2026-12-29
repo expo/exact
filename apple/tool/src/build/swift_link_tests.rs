@@ -778,10 +778,8 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
 
 #[test]
 fn quick_look_needs_app_files_without_an_image_loader() {
-    let config = super::super::CoreArchivePlan {
-        show_file: true,
-        ..Default::default()
-    };
+    let mut config = super::super::CoreArchivePlan::default();
+    config.uikit.show_file = true;
     let mut sources = Vec::new();
     SwiftHooks::default().attach_image_sources(&mut sources, &config);
     assert_eq!(sources.len(), 1);

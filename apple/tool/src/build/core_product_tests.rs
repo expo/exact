@@ -1356,7 +1356,7 @@ fn canvas_queries_use_the_drawers_archive() {
 fn quick_look_requires_a_preview() {
     let mut product = Selected::of(&BuildAction::Link);
     for show in [false, true] {
-        product.config.show_file = show;
+        product.config.uikit.show_file = show;
         let mut args = Vec::new();
         product.link_frameworks(false, true, &mut args);
         assert_eq!(args.iter().any(|arg| arg == "QuickLook"), show);

@@ -532,7 +532,7 @@ impl Selected {
         if self.is_tier2() {
             args.extend(swift_args("-framework", ["CoreText", "CoreFoundation"]));
         }
-        if self.config.show_file {
+        if self.config.uikit.show_file {
             args.extend(swift_args("-framework", ["QuickLook"]));
         }
         if has_engine && (canvas || self.config.worlds) {
