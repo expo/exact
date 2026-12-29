@@ -61,6 +61,8 @@ component App:
                 let missing = missing.filter(|_| !module);
                 let result = classify_template(app.path(), sdk, &manifest);
                 assert!(!result.stampable);
+                assert_eq!(result.privacy_manifest.contains("35F9.1"), module);
+                assert_eq!(result.privacy_manifest.contains("C617.1"), module);
                 assert_eq!(
                     result.module_link,
                     missing.is_none(),

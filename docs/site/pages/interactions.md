@@ -1516,6 +1516,16 @@ To snap to cards outside the window on iOS and Android, use `scroll-snap-type="x
 
 macOS, Linux and Windows refuse a sideways list with `virtualized=true`. Without it, the list builds every item there.
 
+iOS and Android refuse it too, with `list.window-axis`, if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
+
+- A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
+- A `direction` on any element that can be something other than `"ltr"`.
+- A `flex-wrap` on any element that can be `"wrap-reverse"`.
+
+On the list itself, every host refuses a literal `direction="rtl"` or any `flex-wrap` other than `"nowrap"` (`lower-collection-flow`).
+
+To build such an app for iOS or Android, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
+
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 
 ```contract
@@ -1580,28 +1590,29 @@ component Notes:
 
 The list keeps the focus, so a second Delete works when the action selects another row. Without a selection the menu item is disabled. Edit > Delete is in the menu only if a list of the app has `delete`. iOS accepts `delete` on a list and has no command that runs it. A `delete` on a row stays the swipe of that one row.
 
-On macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list, and let the button call an action that takes a `ListActionEvent`:
+On iOS and macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list and give its button a `ListActionEvent` handler. In this example, hold B on iOS or right-click B on macOS to see `A,B,C`. Try D to see just `D`.
 
 ```contract
 component App:
-  state selected: string[] = []
-  state saved = ""
+  state selected: string[] = ["C", "A", "B"]
+  state saved = "-"
   action archive(e: ListActionEvent):
-    saved = e.keys.slice(0, 100).join(",")
+    saved = e.keys.slice(0, 4).join(",")
   view:
-    column:
-      list id="words" virtualized=true bind=selected contextPopover="actions" height=120:
-        for key in ["A", "B"] key=key:
-          row height=40:
-            text key
-      column role="menu" id="actions" popover="auto":
-        button "Archive" press=archive -exact-menu="edit"
+    column padding=24:
+      text `Archived [${saved}]`
+      column id="actions" role="menu" popover="auto":
+        button "Archive" press=archive popovertarget="actions" popovertargetaction="hide"
+      list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
+        for card in ["A", "B", "C", "D"] key=card:
+          row height=56:
+            text card
 ```
 
-- After a context click on a selected row, `e.keys` has all the selected keys in list order. After a click on another row, it has only that key, and the selection stays as it is.
-- With `-exact-menu="edit"`, Archive is also in the Edit menu, where it acts on the selection of the focused list. It is disabled there while this list has no focus or no selected row.
-- Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows, and write `contextPopover` on the list alone.
-- `exact check ios` refuses this menu. To act on one row there, put the button in the keyed row, or pass the row's key to an action that takes a string.
+- Opening the menu on a selected row captures the selected keys in list order. Opening it on another row captures only that key and leaves the selection intact.
+- Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows. Write `contextPopover` on the list alone.
+- On iOS, the button names the menu it closes with `popovertarget` and `popovertargetaction="hide"`. A long press opens the menu on a row. This declaration adds no swipe button or VoiceOver custom action.
+- On macOS, add `-exact-menu="edit"` to put Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 

@@ -218,3 +218,106 @@ fn what_is_not_displayed_has_no_place_on_the_page() {
         assert_eq!(read.hidden.len(), 2);
     }
 }
+
+/// A commanded dialog inside a covered page or native bar is omitted as a layer on the page walk,
+/// and drawn as its own part when presented over the covered page.
+#[cfg(exact_native)]
+#[test]
+fn a_commanded_dialog_over_a_covered_page_is_still_drawn() {
+    use exact_scene::{Covered, Dialog, Entry, Item, Kind, Node, Producer, Sides, Tables, Text};
+    let item = |id, kind: Kind, children| Item {
+        node: Node::new(id, 1, kind as u32, 0, 0., 0., 100., 20.),
+        children,
+    };
+    let mut sides = Sides::default();
+    sides.texts.insert(3, (Text::new(3), "Covered page".into()));
+    sides.texts.insert(5, (Text::new(5), "Dialog text".into()));
+    sides.texts.insert(7, (Text::new(7), "Top page".into()));
+    sides.entries.insert(
+        1,
+        (
+            Entry {
+                visit: 1,
+                node: 2,
+                outlet: 1,
+                order: 0,
+                ..Entry::default()
+            },
+            String::new(),
+        ),
+    );
+    sides.entries.insert(
+        2,
+        (
+            Entry {
+                visit: 2,
+                node: 6,
+                outlet: 1,
+                order: 1,
+                ..Entry::default()
+            },
+            String::new(),
+        ),
+    );
+    // Cover node 2 both via an entry above it (entry 2 -> node 6) and via a whole native bar cover.
+    sides
+        .covered
+        .insert(2, (Covered { node: 2, whole: 1 }, String::new()));
+    sides.dialogs.insert(
+        4,
+        (
+            Dialog {
+                node: 4,
+                kind: 1,
+                commanded: 1,
+                ..Dialog::default()
+            },
+            String::new(),
+        ),
+    );
+    let tables = Tables {
+        roots: vec![1],
+        items: vec![
+            item(1, Kind::Box, vec![2, 6]),
+            item(2, Kind::Box, vec![3, 4]),
+            item(3, Kind::Text, vec![]),
+            item(4, Kind::Box, vec![5]),
+            item(5, Kind::Text, vec![]),
+            item(6, Kind::Box, vec![7]),
+            item(7, Kind::Text, vec![]),
+        ],
+        sides,
+    };
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut s = exact_scene::Snapshot::default();
+    s.apply(&producer.walked(tables).unwrap().unwrap()).unwrap();
+
+    // Whole-page read: node 2 and 3 are covered, node 4 is collected in `layers` (not `covered`),
+    // and top page 6/7 is drawn.
+    let page = read(&s).unwrap();
+    assert_eq!(page.covered, [2, 3]);
+    assert_eq!(page.layers, [4]);
+    let page_texts: Vec<_> = page
+        .display
+        .iter()
+        .filter_map(|d| d.text.as_deref())
+        .collect();
+    assert_eq!(page_texts, ["Top page"]);
+
+    // Reading the commanded dialog as its own part draws it even though its enclosing page is covered.
+    let dialog = read_part(
+        &s,
+        Part {
+            top: Some(4),
+            ..Part::default()
+        },
+    )
+    .unwrap();
+    assert!(dialog.covered.is_empty());
+    let dialog_texts: Vec<_> = dialog
+        .display
+        .iter()
+        .filter_map(|d| d.text.as_deref())
+        .collect();
+    assert_eq!(dialog_texts, ["Dialog text"]);
+}

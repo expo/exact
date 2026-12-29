@@ -198,6 +198,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
+        (plan.uikit.grouped_labels, "exact_grouped_labels"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (
             plan.root_settings || plan.uikit.watch_state,
@@ -211,6 +212,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.screen_turn, "exact_screen_turn"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
+        (plan.uikit.scene_capture, "exact_scene_capture"),
         (plan.uikit.activities, "exact_activities"),
     ]));
     if product {
@@ -298,6 +300,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             ),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
+            (plan.uikit.brightness, "exact_window_requests"),
             (plan.sounds, "exact_sounds"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -440,6 +443,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
         (true, "exact_grouped_rows"),
+        (true, "exact_grouped_labels"),
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
         (true, "exact_tile_reorder"),
@@ -522,6 +526,8 @@ pub struct UIKitFeatures {
     pub(super) keyboard_accessory: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
+    pub(super) brightness: bool,
+    pub(super) scene_capture: bool,
     pub(super) bar_menus: bool,
     pub(super) title_editor: bool,
     pub(super) title_group: bool,
@@ -543,6 +549,7 @@ pub struct UIKitFeatures {
     pub(super) vector_clips: bool,
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
+    pub(super) grouped_labels: bool,
     pub(super) section_reorder: bool,
     pub(super) tile_reorder: bool,
     /// Whether a list windows the rows inside its sections.
@@ -809,6 +816,10 @@ pub(super) fn keyed_translation(plan: &exact_plan::Plan) -> bool {
 }
 
 impl CoreArchivePlan {
+    pub(super) fn screen_requests(&self) -> bool {
+        self.wakelock || self.uikit.orientationlock || self.uikit.brightness
+    }
+
     /// The literal session can decode only the tables of a single fixed label.
     pub fn fixed_text_root(plan: &exact_plan::Plan) -> bool {
         exact_core_plan::plain_text_root(plan)
@@ -936,9 +947,9 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
-    let screen = plan.wakelock || plan.uikit.orientationlock;
+    let screen = plan.screen_requests() || plan.uikit.scene_capture;
     reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock or orientationlock.".into());
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock, orientationlock, screenbrightness or exactPage().screenCaptured.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[

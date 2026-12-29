@@ -224,6 +224,11 @@ typealias UniformFont =
     }
   }
 
+  /// Says whether a node is under the pointer or pressed. Its colours are the renderer's.
+  func state(_ state: UniformState, _ node: UInt32, _ on: Bool) {
+    if exact_uniform_state(view, state.rawValue, node, on), !applying { refresh() }
+  }
+
   /// Whether the display link steps, and shows the next frame.
   private var steps: Bool {
     guard let link, !link.isPaused else { return false }
@@ -284,6 +289,12 @@ typealias UniformFont =
       if exact_uniform_tidy(view) { tidy() }
     }
   }
+}
+
+/// A state of an element, as `exact_uniform_state` numbers it.
+enum UniformState: UInt32 {
+  case over = 0
+  case held = 2
 }
 
 /// How the view that holds a drawing shows it. `ground` is the colour behind it, or 0 where that is

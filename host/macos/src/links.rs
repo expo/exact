@@ -1310,6 +1310,10 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
         @MainActor "scrollMacUniform(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
             "UniformPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "turnMacUniform(_ host: SessionView, over node: UInt32, _ on: Bool)" =>
+            "UniformPages.of(host)?.state(.over, node, on)";
+        @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool)" =>
+            "UniformPages.of(host)?.state(.held, node, on)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";
         @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
             ["{ uniformStill(host, view) }"], "[]";
@@ -1373,13 +1377,22 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
         "queryAppSessionURL(_ session: UnsafeMutableRawPointer) -> String" =>
             "stringBytes { exact_session_url(session, $0) }", r#""/""#;
     }
+    if selected.archive_plan.development {
+        hooks! { swift, !selected.origin && !selected.worker_engine;
+            "readMacSession(_ session: UnsafeMutableRawPointer, _ query: [UInt8]) -> String" =>
+                "query.withUnsafeBufferPointer { bytes in stringBytes { exact_session_drive(session, bytes.baseAddress, bytes.count, $0) } }", r#""{}""#;
+            "installMacSites(_ session: UnsafeMutableRawPointer, _ sites: Data) -> Bool" =>
+                "sites.withUnsafeBytes { exact_session_development_sites(session, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }", "false";
+        }
+    }
     hooks! { swift, selected.archive_plan.development;
         "startMacControlServerIfRequested(_ host: SessionView)" => [r#"{
   let args = ProcessInfo.processInfo.arguments
-  guard let idx = args.firstIndex(of: "--exact-control-socket"), idx + 1 < args.count else {
+  let session = args.firstIndex(of: "--host-socket")
+  guard let idx = session ?? args.firstIndex(of: "--exact-control-socket"), idx + 1 < args.count else {
     return
   }
-  let server = MacControlServer(socketPath: args[idx + 1], host: host)
+  let server = MacControlServer(socketPath: args[idx + 1], host: host, attached: session != nil)
   server.start()
   host.controlServerStorage = server
 }"#];
