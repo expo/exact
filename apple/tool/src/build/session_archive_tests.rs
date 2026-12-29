@@ -246,6 +246,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             focus_pairs: false,
             access_disabled: false,
             press_detail: mask & 2048 != 0,
+            pinch: false,
             layout_pan: mask & 4096 != 0,
             apple_backdrop: false,
             modal_panels: false,
