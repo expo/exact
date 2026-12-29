@@ -410,10 +410,9 @@ fn binding_in<const SELECT: u32>(
                 }
                 (Declaration::Set(value), Some(insets))
                     if !binding.written
-                        && matches!(
-                            original.as_str(),
-                            Some("-exact-grouped-label-inset-edge" | "-exact-grouped-card-inset")
-                        ) =>
+                        && original
+                            .as_str()
+                            .is_some_and(crate::presentation::grouped_margin) =>
                 {
                     let outer = i32::from(insets.outer);
                     Declaration::Set(match (id, value) {
