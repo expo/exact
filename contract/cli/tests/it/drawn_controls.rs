@@ -139,10 +139,10 @@ fn an_alerts_buttons_stay_the_platforms() {
 fn a_host_that_cannot_draw_it_refuses_the_app() {
     let app = App::new("host", "uniform", &button(""));
     let compiled = |host| contract::compile_path_ported_for_target(&app.page(), host);
-    for host in ["android", "ios", "linux", "macos"] {
+    for host in ["android", "ios", "linux", "macos", "windows"] {
         assert!(compiled(host).is_ok(), "{host}");
     }
-    let refused = compiled("windows").err().unwrap();
+    let refused = compiled("web").err().unwrap();
     assert!(refused[0].message.contains("`renderer`"), "{refused:?}");
 }
 
@@ -153,20 +153,47 @@ fn renderer_checks_follow_the_selected_host() {
     let source = std::fs::read_to_string(&path).unwrap();
     let mut session = contract::CompileSession::new();
     let mut check = |host| session.check_path_source_for_target(&path, &source, host);
-    for host in [Some("android"), Some("macos"), Some("ios"), None] {
+    for host in [
+        Some("android"),
+        Some("macos"),
+        Some("ios"),
+        Some("windows"),
+        None,
+    ] {
         let report = check(host);
         assert!(report.ok, "{host:?}: {:?}", report.diagnostics);
     }
-    for host in ["web", "windows"] {
-        let report = check(Some(host));
-        assert!(
-            !report.ok
-                && report
+    let report = check(Some("web"));
+    let mut found = report.diagnostics.iter();
+    assert!(
+        !report.ok && found.any(|d| d.error.message.contains("`renderer`")),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn apple_image_arrivals_need_the_platform_renderer() {
+    for (attr, name) in [
+        (r#"placeholder="assets/thumb.png""#, "`placeholder`"),
+        ("fadeDuration=250", "`fadeDuration`"),
+    ] {
+        let image = format!("      image \"assets/large.png\" alt=\"\" {attr}\n");
+        let app = App::new("image", "uniform", &image);
+        let path = app.page();
+        let source = std::fs::read_to_string(&path).unwrap();
+        let mut session = contract::CompileSession::new();
+        for host in ["ios", "macos"] {
+            let report = session.check_path_source_for_target(&path, &source, Some(host));
+            assert!(
+                report
                     .diagnostics
                     .iter()
-                    .any(|d| d.error.message.contains("`renderer`")),
-            "{host}: {:?}",
-            report.diagnostics
-        );
+                    .any(|d| d.error.message.contains(name)
+                        && d.error.message.contains("Remove `renderer`")),
+                "{host} {attr}: {:?}",
+                report.diagnostics
+            );
+        }
     }
 }

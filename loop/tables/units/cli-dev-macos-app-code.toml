@@ -1,5 +1,8 @@
 check = "cargo test -p exact-cli --lib -- --ignored an_edit_of_app_rs"
 
+builds = "The command builds a development host and the library of app.rs under the checkout's target directory."
+exclusive = ["build-directory"]
+
 gate = false
 
 package = "exact-cli"

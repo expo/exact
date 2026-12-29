@@ -35,6 +35,10 @@ pub(super) fn engine<C: crate::Sources>(
         targets.clone(),
         wake.clone(),
     )?;
+    #[cfg(all(windows, feature = "uniform"))]
+    let elsewhere = display.present_uniform(handle, wake.clone())?;
+    #[cfg(not(all(windows, feature = "uniform")))]
+    let elsewhere = false;
     #[cfg(feature = "picker-result")]
     if let Some((slot, _)) = &app.choice {
         if display.host.root_string(slot) != Some("") {
@@ -185,6 +189,9 @@ pub(super) fn engine<C: crate::Sources>(
             }
         });
         let show = move |frame: Frame, batch: Vec<Quad>, pixels, text| {
+            if elsewhere {
+                return Ok((frame, batch));
+            }
             frames
                 .send((frame, batch, pixels, text))
                 .map_err(|_| "presenter stopped")?;

@@ -321,3 +321,38 @@ fn symbol_effects_and_values_link_only_for_images_that_request_them() {
         }
     }
 }
+
+#[test]
+fn only_images_with_a_stand_in_or_a_fade_link_the_reader() {
+    use core_product::{Own, Selected};
+    for attr in ["", "fadeDuration=250", "placeholder=\"assets/small.png\""] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    image \"https://example.com/a.png\" alt=\"\" {attr}\n"
+        ))
+        .unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
+            .unwrap();
+        own.config.target = "aarch64-apple-ios".into();
+        own.config.catalogue = "rust-native".into();
+        own.config.piece = "session".into();
+        let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks {
+            images: true,
+            row_recycle: true,
+            row_raster: true,
+            ..Default::default()
+        };
+        hooks.select_image_readers(&plan, false);
+        let (mut header, mut swift) = (String::new(), String::new());
+        hooks
+            .link_images(&own.config, false, false, &mut header, &mut swift)
+            .unwrap();
+        hooks.emit(&mut swift);
+        let enabled = !attr.is_empty();
+        assert_eq!(args.iter().any(|a| a.contains("exact_image_fade")), enabled);
+        assert_eq!(header.contains("exact_snapshot_image_stand_in"), enabled);
+        assert_eq!(swift.contains("class ImageArrival"), enabled);
+        assert_eq!(swift.contains("func rowRasterNeedsImageView("), enabled);
+    }
+}

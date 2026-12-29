@@ -127,6 +127,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         })
     }
 
+    /// How far the content of a scroller is moved left and up on display.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn scrolled(&self, scroller: u32) -> [f32; 2] {
+        [self.offset_across(scroller), self.offset(scroller)].map(f32::round)
+    }
+
     #[cfg(feature = "pointing")]
     pub(super) fn pan_to(&mut self, scroller: u32, wanted: f32) {
         let Some(item) = self.snapshot.item(scroller) else {

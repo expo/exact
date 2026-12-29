@@ -3,6 +3,17 @@
 use super::*;
 use exact_scene::text::WhiteSpace::PreWrap;
 
+/// What shows behind a field on a page that another renderer draws: the nearest opaque background.
+#[cfg(feature = "drawn-elsewhere")]
+fn paper_of(view: &View<'_>, id: u32, palette: Palette) -> u32 {
+    let around = std::iter::successors(Some(id), |node| view.snapshot.parent(*node));
+    let mut fills = around
+        .filter_map(|node| palette.box_paint(view.snapshot, node))
+        .map(|paint| paint.background_light)
+        .filter(|rgba| rgba & 255 == 255);
+    crate::frame::opaque(fills.next().unwrap_or_else(|| palette.canvas()))
+}
+
 /// The text's box inside a field's border and padding. The editor covers it.
 pub fn field_content(view: &View<'_>, id: u32, rect: Rect) -> Rect {
     match view.companion.insets.get(&id) {
@@ -108,6 +119,8 @@ pub(super) fn field<const HARDWARE: bool>(
         let inside = grid.rect(rect).intersect(grid.clip(clip).rect);
         let paper = frame.pixel(inside.x + inside.w / 2, inside.y + inside.h / 2);
         let paper = paper.filter(|argb| argb >> 24 == 0xff);
+        #[cfg(feature = "drawn-elsewhere")]
+        let paper = paper.or_else(|| native.composes().then(|| paper_of(view, id, palette)));
         out.covers = Some(Covers::of(bounds, paper));
     }
     let several = flags & flag::FIELDMULTILINE != 0;

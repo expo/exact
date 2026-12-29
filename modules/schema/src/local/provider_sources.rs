@@ -326,6 +326,14 @@ pub(super) fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    if slug == "global-pointer" && schema.streams.iter().any(|s| s.name == "presses") {
+                        let why = match target {
+                            Target::Linux => "Wayland does not let an app observe clicks outside its windows.",
+                            Target::Windows => "The installed module has no Windows provider.",
+                            _ => "This host cannot report clicks outside the app.",
+                        };
+                        return format!("{why} Use pointerdown and pointerup inside your own window.");
+                    }
                     let places = schema.operations.iter().any(|op| op.name == "setBounds");
                     if slug == "desktop-window" && places && target == Target::Linux {
                         return "Wayland does not let an app place its window.".into();
