@@ -2877,7 +2877,7 @@ and on an ordinary tap.
 
 | Root attribute | Host | When the handler runs |
 |---|---|---|
-| [`notificationshow`](#hear-that-a-reminder-appeared) | Web and `exact test` | A local reminder appears while the page is visible |
+| [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
 | [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS and macOS | The person activates a local reminder without a destination |
 
 #### Hear a reminder tap
@@ -2896,7 +2896,7 @@ Linux, use `tapUrl` to open a page instead.
 
 #### Hear that a reminder appeared
 
-On the web, an app can update itself when one of its reminders appears while
+On iOS, macOS and the web, an app can update itself when a reminder appears while
 the person has the page in view. Import `notificationshow` and
 [`NotificationEvent`](#notificationevent), and name an action of the root component on its outermost
 node:
@@ -2918,7 +2918,13 @@ component App:
 `e.id`, `e.title` and `e.body` are what the app gave to `scheduleLocal`. The
 body is empty if the app gave none. The other three strings are `e.action`
 and `e.reply`, both empty on show, and `e.data`, the reminder’s data as JSON
-or `"{}"` if it has none. The action runs when the browser
+or `"{}"` if it has none. On iOS and macOS, build a standalone app. The
+action runs when the notification center chooses to present the reminder
+in front. The system can still silence a banner. We verified a live banner on
+the iOS simulator. On macOS we tested the adapter with a substitute notification
+center because the test app lacked permission to show a banner.
+
+On the web the action runs when the browser
 [shows the notification](https://developer.mozilla.org/en-US/docs/Web/API/Notification/show_event)
 and the page is visible. It does not run for a reminder that appears while the
 page is hidden, for one that another page or an earlier load of this page
@@ -2927,8 +2933,8 @@ press anything, so the action cannot do what a browser
 [allows only after a press](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation),
 such as asking for permission.
 
-`exact check` refuses `notificationshow` for iOS, macOS, Android, Linux and
-Windows. To open a page when the person taps the reminder on the first four, pass
+`exact check` refuses `notificationshow` for Android, Linux and Windows.
+On Android and Linux, to open a page when the person taps the reminder, pass
 `tapUrl` to `scheduleLocal`.
 
 `exact test` without a target also accepts `at`, and shows the reminder when

@@ -131,6 +131,9 @@ pub fn check_ios_product(
         check(classify::unlinked_list_placement(plan));
     }
     if canvas {
+        if let Err(message) = uikit_motion(plan, canvas) {
+            check(Some(("animation", message)));
+        }
         for refusal in selection::canvas_traits(plan) {
             check(Some(refusal));
         }
