@@ -32,7 +32,12 @@ pub struct Comparison {
 /// evaluator accepts the verified candidate bytes.
 pub trait PlanCheck {
     fn record_sha256(&self) -> [u8; 32];
-    fn verify(&self, bootstrap_sha256: &str, plan: &[u8]) -> std::result::Result<(), String>;
+    fn verify(
+        &self,
+        bootstrap_sha256: &str,
+        prior: &[u8],
+        plan: &[u8],
+    ) -> std::result::Result<(), String>;
 }
 
 /// Check the manifest against the recovery plan, the candidate plan and the candidate's
@@ -45,6 +50,7 @@ fn check_plan_needs(
     prior: (&Directory, &BundleManifest),
     next: (&Directory, &BundleManifest),
     needs: PlanNeeds,
+    build: Option<(&dyn PlanCheck, &str)>,
 ) -> Result<()> {
     if app.target != "ios-arm64" {
         return Ok(());
@@ -62,16 +68,18 @@ fn check_plan_needs(
         .contains_key("app.ibc")
         .then(|| asset(next.0, next.1, "app.ibc"))
         .transpose()?;
+    let prior = prior.unwrap_or_default();
+    if let Some((build, base)) = build {
+        let candidate = plan
+            .as_deref()
+            .filter(|_| next.1.assets.contains_key("hello.plan"))
+            .ok_or_else(|| Error::MissingAsset("hello.plan".into()))?;
+        build.verify(base, &prior, candidate).map_err(invalid)?;
+    }
     if plan.is_none() && ibc.is_none() {
         return Ok(());
     }
-    needs(
-        next.1,
-        &prior.unwrap_or_default(),
-        &plan.unwrap_or_default(),
-        ibc.as_deref(),
-    )
-    .map_err(invalid)
+    needs(next.1, &prior, &plan.unwrap_or_default(), ibc.as_deref()).map_err(invalid)
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -322,6 +330,11 @@ pub fn compare_with(
         (None, m)
     };
     let src = blobs(candidate)?;
+    let base = sha256_bytes(&raw);
+    let bootstrap_sha256 = encode_hex(base);
+    if ios.is_some() && app.target != "ios-arm64" {
+        return Err(invalid("select an iOS bootstrap for --ios-build"));
+    }
     if linux {
         if std::iter::once(id)
             .chain(release)
@@ -345,22 +358,21 @@ pub fn compare_with(
             &evolution(&source, &old)?,
             &evolution(&src, &new)?,
         )?;
-        check_plan_needs(&app, (&source, &old), (&src, &new), needs)?;
+        check_plan_needs(
+            &app,
+            (&source, &old),
+            (&src, &new),
+            needs,
+            ios.map(|build| (build, bootstrap_sha256.as_str())),
+        )?;
     }
 
-    let base = sha256_bytes(&raw);
     let digest = sha256_bytes(manifest_bytes);
     let mut comp = base.to_vec();
     comp.extend(id.sequence.to_be_bytes());
     comp.extend(id.manifest_sha256);
     comp.extend(digest);
     if let Some(build) = ios {
-        if app.target != "ios-arm64" {
-            return Err(invalid("select an iOS bootstrap for --ios-build"));
-        }
-        build
-            .verify(&encode_hex(base), &asset(&src, &new, "hello.plan")?)
-            .map_err(invalid)?;
         comp.extend(build.record_sha256());
     }
     let comparison = encode_hex(sha256_bytes(&comp));
@@ -409,7 +421,7 @@ pub fn compare_with(
         target: app.target,
         recovery: id,
         release,
-        bootstrap_sha256: encode_hex(base),
+        bootstrap_sha256,
         manifest_sha256: encode_hex(digest),
         manifest_bytes: manifest_bytes.len() as u64,
         comparison,

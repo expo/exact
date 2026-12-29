@@ -8,6 +8,9 @@ pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 #[serde(deny_unknown_fields)]
 pub struct LinkedValues {
     pub bodies: Vec<Vec<u8>>,
+    /// Whether the kind list distinguishes native controls that share a node or event.
+    #[serde(default)]
+    pub native_controls: bool,
     pub styles: Vec<String>,
     /// A fixed evaluator records these beside its bodies. Older records omit the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +52,7 @@ impl LinkedValues {
         })?;
         Ok(Self {
             bodies,
+            native_controls: true,
             kinds: if any_expression.is_none() {
                 Some(exact_core_link::kinds(plan)?)
             } else {
@@ -171,6 +175,7 @@ impl BuildRecord {
     pub fn missing_kinds(
         &self,
         plan: &exact_plan::Plan,
+        recovery: Option<&exact_plan::Plan>,
     ) -> std::result::Result<Vec<String>, String> {
         let own = self
             .links
@@ -183,6 +188,18 @@ impl BuildRecord {
             )?;
         let mut kinds = exact_core_link::kinds(plan)?;
         kinds.retain(|kind| own.binary_search(kind).is_err());
+        if !self.links.native_controls && !kinds.is_empty() {
+            let recovered: Vec<_> = recovery
+                .into_iter()
+                .flat_map(exact_core_plan::native_controls)
+                .collect();
+            kinds.retain(|kind| !recovered.contains(&kind.as_str()));
+            if let Some(kind) = exact_core_plan::native_controls(plan)
+                .find(|kind| kinds.iter().any(|name| name == kind))
+            {
+                return Err(format!("iOS plan kinds not checked. The record predates {kind} and the recovery plan does not establish support. Supply the recovery release that uses it or rebuild the app."));
+            }
+        }
         Ok(kinds)
     }
 
@@ -310,26 +327,15 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
         .map(|kind| format!("{PLACED_KIND}{kind}"));
     let routes = route_settings(plan);
-    let field = plan
-        .nodes
-        .iter()
-        .any(|n| n.node_type == exact_schema::NodeType::TextInput as u8);
-    let controls = [
-        field.then_some("node.TextInput"),
-        exact_core_plan::plan_uses_inline_controls(plan).then_some("layout.run-control"),
-    ];
-    let swipes = exact_core_plan::swipes::has_swipe_toggles(plan).then(|| SWIPE_TOGGLES.to_owned());
+    let controls = exact_core_plan::native_controls(plan).map(|kind| match kind {
+        "handlers.swipe-toggle" => SWIPE_TOGGLES.to_owned(),
+        _ => format!("{CONTROL}{kind}"),
+    });
     vectors
         .chain(fonts)
         .chain(placed)
         .chain(routes)
-        .chain(swipes)
-        .chain(
-            controls
-                .into_iter()
-                .flatten()
-                .map(|kind| format!("{CONTROL}{kind}")),
-        )
+        .chain(controls)
         .collect()
 }
 

@@ -118,7 +118,7 @@ impl PlanCheck for Build {
         self.digest
     }
 
-    fn verify(&self, bootstrap_sha256: &str, bytes: &[u8]) -> Result<(), String> {
+    fn verify(&self, bootstrap_sha256: &str, prior: &[u8], bytes: &[u8]) -> Result<(), String> {
         if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
             return Err(
                 "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
@@ -126,7 +126,10 @@ impl PlanCheck for Build {
         }
         let plan = exact_plan::Plan::decode(bytes)
             .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
-        let kinds = self.record.missing_kinds(&plan)?;
+        let recovery = (!self.record.links.native_controls)
+            .then(|| exact_plan::Plan::decode(prior).ok())
+            .flatten();
+        let kinds = self.record.missing_kinds(&plan, recovery.as_ref())?;
         let mut missing = 0;
         let mut offsets = Vec::new();
         self.record.each_missing(&plan, |offset| {

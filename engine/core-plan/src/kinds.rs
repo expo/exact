@@ -1,6 +1,11 @@
 //! The build record and the installed app compare an update's kinds with the release's
 //! (LLP 1172.014 E2). Even a plan that reuses every expression can need a new native view.
-use crate::{sites, sites::BindingKey, vocab::PropId, Counts};
+use crate::{
+    sites,
+    sites::BindingKey,
+    vocab::{NodeType, PropId},
+    Counts,
+};
 use alloc::{format, string::String, vec::Vec};
 use exact_core::layout_seam::LayoutKind;
 use exact_core::SmallSort;
@@ -9,6 +14,34 @@ use exact_plan::Plan;
 /// A press handler or href on a run needs the geometry of its enclosing paragraph.
 pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
     crate::any_run(plan, |n| crate::has_press_action(plan, n))
+}
+
+/// A press on a paragraph uses its own presenter, even when it has no runs.
+pub fn plan_uses_text_control(mounts: &crate::Mounts) -> bool {
+    let plan = mounts.plan();
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::Text as u8
+            && crate::has_press_action(plan, &node)
+            && !crate::runs::in_text(mounts, &node)
+    })
+}
+
+/// Native requirements that older expression records did not distinguish.
+pub fn native_controls(plan: &Plan) -> impl Iterator<Item = &'static str> {
+    let mut cache = Default::default();
+    let mounts = crate::Mounts::new(plan, &mut cache);
+    let field = plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::TextInput as u8 && !sites::color_input(plan, &node)
+    });
+    [
+        field.then_some("node.TextInput.field"),
+        sites::needs_color_well(plan).then_some("node.TextInput.color"),
+        plan_uses_text_control(&mounts).then_some("layout.text-control"),
+        plan_uses_inline_controls(plan).then_some("layout.run-control"),
+        crate::swipes::has_swipe_toggles(plan).then_some("handlers.swipe-toggle"),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// The keys of the census that an expression can add, and those that another check covers: a
@@ -52,14 +85,9 @@ pub fn kinds(plan: &Plan, used: &Counts) -> Vec<String> {
             kinds.push(format!("prop.semanticTag.{tag}"));
         }
     }
-    if crate::swipes::has_swipe_toggles(plan) {
-        kinds.push("handlers.swipe-toggle".into());
-    }
+    kinds.extend(native_controls(plan).map(String::from));
     if crate::any_run(plan, |_| true) {
         kinds.push("layout.run".into());
-    }
-    if plan_uses_inline_controls(plan) {
-        kinds.push("layout.run-control".into());
     }
     if crate::pads_runs(plan) {
         kinds.push("layout.run-padding".into());

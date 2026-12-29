@@ -143,7 +143,7 @@ fn seeded_a_record_names_what_native_code_covers() {
     let record = release(&app("", ""), true).1;
     let update = root().join("engine/core-products/fixtures/any-expression.contract");
     let update = contract::compile_path(&update).unwrap();
-    assert_eq!(record.missing_kinds(&update).unwrap(), [""; 0]);
+    assert_eq!(record.missing_kinds(&update, None).unwrap(), [""; 0]);
     for (state, view, kind) in [
         ("", "      text \"New\" testId=\"new\"\n", None),
         (
@@ -192,7 +192,7 @@ fn seeded_a_record_names_what_native_code_covers() {
             Some("command.openURL"),
         ),
     ] {
-        let missing = record.missing_kinds(&app(state, view)).unwrap();
+        let missing = record.missing_kinds(&app(state, view), None).unwrap();
         match kind {
             Some(kind) => assert!(
                 missing.iter().any(|name| name == kind),
@@ -252,9 +252,12 @@ fn a_swipe_toggle_needs_row_reporting_even_with_another_toggle() {
     for any in [true, false] {
         let old = saved_record(&before, any);
         assert_eq!(missing(&old, &next), 0);
-        assert_eq!(old.missing_kinds(&next).unwrap(), ["handlers.swipe-toggle"]);
+        assert_eq!(
+            old.missing_kinds(&next, None).unwrap(),
+            ["handlers.swipe-toggle"]
+        );
         assert!(saved_record(&next, any)
-            .missing_kinds(&next)
+            .missing_kinds(&next, None)
             .unwrap()
             .is_empty());
     }
@@ -274,7 +277,7 @@ fn check_control(before: &Plan, next: &Plan, kind: &str) {
 }
 
 #[test]
-fn an_inline_press_needs_inline_controls_even_with_other_buttons() {
+fn inline_and_standalone_presses_need_their_own_presenters_even_with_other_buttons() {
     let source = r#"component App:
   state count = 1
   action more:
@@ -282,23 +285,31 @@ fn an_inline_press_needs_inline_controls_even_with_other_buttons() {
   view:
     column:
       button "More" role="button" press=more
+      text "More"
       text:
         text "See "
         text "more"
 "#;
     let before = contract::compile(source).unwrap();
-    let next = contract::compile(
-        &source.replace("text \"more\"", "text \"more\" role=\"button\" press=more"),
-    )
-    .unwrap();
-    check_control(&before, &next, "layout.run-control");
-    for any in [true, false] {
-        let old = saved_record(&before, any);
-        assert_eq!(old.missing_kinds(&next).unwrap(), ["layout.run-control"]);
-        assert!(saved_record(&next, any)
-            .missing_kinds(&next)
-            .unwrap()
-            .is_empty());
+    for (label, kind) in [
+        ("more", "layout.run-control"),
+        ("More", "layout.text-control"),
+    ] {
+        let text = format!("text {label:?}");
+        let next = contract::compile(
+            &source.replace(&text, &format!("{text} role=\"button\" press=more")),
+        )
+        .unwrap();
+        check_control(&before, &next, kind);
+        for any in [true, false] {
+            let old = saved_record(&before, any);
+            assert_eq!(missing(&old, &next), 0);
+            assert_eq!(old.missing_kinds(&next, None).unwrap(), [kind]);
+            assert!(saved_record(&next, any)
+                .missing_kinds(&next, None)
+                .unwrap()
+                .is_empty());
+        }
     }
 }
 
@@ -314,17 +325,23 @@ fn a_fixed_evaluator_can_reuse_every_body_for_a_first_input() {
 "#;
     let before = contract::compile(source).unwrap();
     let next = contract::compile(&format!("{source}      input aria-label=\"Name\"\n")).unwrap();
-    check_control(&before, &next, "node.TextInput");
+    check_control(&before, &next, "node.TextInput.field");
     let mut old = saved_record(&before, false);
     assert_eq!(missing(&old, &next), 0);
-    assert_eq!(old.missing_kinds(&next).unwrap(), ["node.TextInput"]);
+    assert_eq!(
+        old.missing_kinds(&next, None).unwrap(),
+        ["node.TextInput", "node.TextInput.field"]
+    );
     assert!(saved_record(&next, false)
-        .missing_kinds(&next)
+        .missing_kinds(&next, None)
         .unwrap()
         .is_empty());
     old.links.kinds = None;
     let legacy: BuildRecord = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
-    assert!(legacy.missing_kinds(&next).unwrap_err().contains("Rebuild"));
+    assert!(legacy
+        .missing_kinds(&next, None)
+        .unwrap_err()
+        .contains("Rebuild"));
     let mut archive = core_archive::CoreArchivePlan::default();
     archive.uikit.delivery_check = true;
     let links = archive
@@ -333,4 +350,28 @@ fn a_fixed_evaluator_can_reuse_every_body_for_a_first_input() {
     assert!(links.contains(exact_plan::code_links::KINDS));
     assert!(!links.contains("node.TextInput"));
     assert!(!links.contains("lower: exact_core_eval::lower"));
+}
+
+#[test]
+fn a_color_well_and_a_text_field_need_distinct_presenters() {
+    let input = |ty: &str| {
+        contract::compile(&format!(
+            "component App:\n  view:\n    input {ty}aria-label=\"Name\"\n"
+        ))
+        .unwrap()
+    };
+    let color = input("type=\"color\" ");
+    let field = input("");
+    for (before, next, kind) in [
+        (&color, &field, "node.TextInput.field"),
+        (&field, &color, "node.TextInput.color"),
+    ] {
+        check_control(before, next, kind);
+        for any in [true, false] {
+            let old = saved_record(before, any);
+            let missing = old.missing_kinds(next, None).unwrap();
+            assert!(missing.iter().any(|name| name == kind), "{missing:?}");
+            assert!(old.missing_kinds(before, None).unwrap().is_empty());
+        }
+    }
 }

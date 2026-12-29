@@ -283,16 +283,7 @@ pub(super) fn text_sources(
         || symbols
         || pressed
         || exact_core_link::plan_uses_inline_controls(plan);
-    let text = exact_schema::NodeType::Text as u8;
-    let standalone = reloadable
-        || plan.nodes.iter().any(|node| {
-            node.node_type == text
-                && exact_core_plan::has_press_action(plan, &node)
-                && mounts
-                    .ancestors(&node)
-                    .iter()
-                    .all(|&id| plan.node(id).node_type != text)
-        });
+    let standalone = reloadable || exact_core_plan::plan_uses_text_control(&mounts);
     sources.swift(standalone, "controls/TextControl");
     let pills = reloadable || selection::appkit::inline_pills(plan);
     sources.swift(pills, "fonts/InlinePill");
