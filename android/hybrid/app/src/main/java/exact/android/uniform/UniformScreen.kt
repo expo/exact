@@ -33,8 +33,9 @@ private const val BENEATH = -500_000f
  */
 internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.Callback {
     private val view = SurfaceView(host.context)
-    /** Whether the surface is there and has the size of the canvas. */
-    private var ready = false
+    /** The size of the surface, or 0 without one. In a rotation it is told before the canvas has its own. */
+    private var width = 0
+    private var height = 0
     /** Whether whole frames show the page. */
     var shows = false
         private set
@@ -103,19 +104,21 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         leave()
         until = 0
         take(holder)
-        ready = width == host.width && height == host.height
+        this.width = width
+        this.height = height
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         leave()
-        ready = false
+        width = 0
         take(null)
     }
 
     /** Whether what the host draws on `canvas` is to be a whole frame. */
     fun takes(canvas: Canvas): Boolean {
         if (shows) return canvas === nowhere
-        if (!ready || !canvas.isHardwareAccelerated || canvas.isSharePicture || host.recordsPage) return false
+        if (width != host.width || height != host.height) return false
+        if (!canvas.isHardwareAccelerated || canvas.isSharePicture || host.recordsPage) return false
         if (host.scene.revision == 0L) return false
         val now = SystemClock.uptimeMillis()
         if (!isPlain()) {
