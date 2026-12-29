@@ -156,6 +156,22 @@ fn a_cached_derive_reads_a_visit_draft_once() {
 }
 
 #[test]
+fn forwarding_a_derived_row_field_reads_its_draft_once() {
+    let source = include_str!("../tests/fixtures/reply-visits.contract")
+        .replace(
+            "action edit",
+            "derive row = Detail(labels=[draft])\n  derive echo = row.labels\n  action edit",
+        )
+        .replace("value=draft", "value=(echo.at(0) ?? \"\")");
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    define(&plan, 1).unwrap();
+    assert_eq!(prelude(&plan).matches("routeLocal(").count(), 1);
+}
+
+#[test]
 fn only_arguments_independent_of_the_row_share_a_cache_entry() {
     let compiled = contract::compile(
         r#"component App:
@@ -200,22 +216,22 @@ if(deriveCache.size!==6)throw Error('expected two codes and one title per compon
 #[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
     let plain = runtime(false, false, false);
-    let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  view:\n    text label\n";
+    let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  derive caption = label + \"!\"\n  view:\n    text caption\n";
     let compiled = contract::compile(source).unwrap();
     let mut plan = Plan::new(&compiled);
     plan.facts.development = true;
     plan.facts.derive_cache.set(true);
     plan.facts.joined.set(true).unwrap();
     plan.facts.indexed.set(true).unwrap();
-    let mut scope = Scope::at_arm(&plan, plan.derives[1].owner.unwrap());
+    let mut scope = Scope::at_arm(&plan, plan.derives[2].owner.unwrap());
     scope.turns = true;
-    let expr = call(&plan, 1, &scope).unwrap();
+    let expr = call(&plan, 2, &scope).unwrap();
     let script = format!(
         r#"{}{plain}
 const $work={{derives:{{}}}};
 function read(k,label,index){{const items=[[1,label]],indices=[index];return {expr};}}
-if([read('x','A',0),read('x','A',1),read('x','B',1),read('y','B',1)].join('')!=='AABB')process.exit(1);
-if($work.derives[0]!==3||$work.derives[1]!==3)process.exit(1);
+if([read('x','A',0),read('x','A',1),read('x','B',1),read('y','B',1)].join('')!=='A!A!B!B!')process.exit(1);
+if([0,1,2].some(id=>$work.derives[id]!==3))process.exit(1);
 "#,
         prelude(&plan)
     );

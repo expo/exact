@@ -12,7 +12,7 @@ pub fn row_basis_independent(deps: &SubtreeDeps) -> bool {
 /// Whether the rows of a grid give what is in them the same height before and after that of the
 /// grid is definite. Flexible rows never do for a caller that is not `flexible`. For others they do
 /// unless they take less than a whole share, but see [`shares_minimum`].
-fn keeps_rows(s: &BoxStyle, flexible: bool, calc: &CalcTable) -> bool {
+pub(crate) fn keeps_rows(s: &BoxStyle, flexible: bool, calc: &CalcTable) -> bool {
     s.grid_container.auto_repeat[1].is_none()
         && !s.gap[1].reads_basis(calc)
         && (s.grid.rows.iter().chain(&s.grid_container.auto_tracks[1]))

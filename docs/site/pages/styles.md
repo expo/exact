@@ -97,6 +97,21 @@ To end a long title with dots, put `white-space="nowrap" overflow="hidden" text-
 
 For a wrapping paragraph, use `line-clamp=2` to show at most two lines. Exact supplies the clipping and ellipsis. Leave out `overflow="visible"` so the browser keeps that clipping.
 
+The number can change with state. Here the text shows as many whole lines as the card has room for:
+
+```contract
+component App:
+  state height = 0
+  derive lines = max(1, floor(height / 12))
+  action resized(w: number, h: number):
+    height = h
+  view:
+    column height="40vh" resize=resized:
+      text "Bone is the hard tissue that supports the body, protects its organs and lets the muscles move it." font-size=10 line-height=1.2 line-clamp=lines
+```
+
+The number must be whole and not negative, so round it with `floor` and give it a lower bound with `max`. `0` sets no limit. An update that computes any other number is refused, and the screen keeps its last state.
+
 ### Keep the end of a long file name
 
 On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.

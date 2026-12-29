@@ -182,6 +182,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "recorded_width",
             "answers_generally",
             "may_change",
+            "assert_stands",
             "asks_generally",
             "depth",
             "resizes",

@@ -236,6 +236,10 @@ const UNBOUNDED: u32 = u32::MAX / 2;
 type General<'a> =
     dyn Fn(&mut JobState, &mut Work, Question, &mut Budget) -> Option<FrameAnswer> + 'a;
 
+/// Asserts that a layout in the arena is the general solver's own answer to a question.
+#[cfg(debug_assertions)]
+type Anew<'a> = dyn Fn(Question, FragmentId, &FragmentArena) + 'a;
+
 /// Mutable session context for synchronous cold inline fast paths.
 /// Uses the job's existing `SolverRegistry` and shared stateless dispatch frames,
 /// so unused solvers link no code (P9) and deep recursion allocates no frames.
@@ -256,6 +260,8 @@ pub struct ColdContext<'a> {
     state: &'a mut JobState,
     work: &'a mut Work,
     general: Option<&'a General<'a>>,
+    #[cfg(debug_assertions)]
+    anew: &'a Anew<'a>,
     /// In a resize that can hand boxes over, the generation of the styles: a box that the fast
     /// path declined under them is handed over untried.
     known: Option<u64>,
@@ -537,6 +543,24 @@ impl<'a> ColdContext<'a> {
         };
         self.may_change.get().unwrap_or_else(find)
             && may_change_at_content_height(tree, arena, node)
+    }
+
+    /// Checks a layout that `node` keeps in `space` against the general solver's in it, if a height
+    /// in `node` is a percentage. Tests that count the work of a layout have none.
+    #[cfg(debug_assertions)]
+    pub fn assert_stands(
+        &self,
+        tree: &dyn LayoutTree,
+        node: NodeKey,
+        space: &ConstraintSpace,
+        kept: FragmentId,
+    ) {
+        if !row_basis_independent(tree.node_info(node).deps) {
+            let solver = tree.style(node).display.child_solver();
+            let kind = QuestionKind::Layout(*space);
+            let q = Question { solver, node, kind };
+            (self.anew)(q, kept, &self.state.arena);
+        }
     }
 
     /// Whether the turn only resizes a root.
@@ -1213,6 +1237,27 @@ impl<T: LayoutTree> Asking<'_, T> {
                 asking.answer_whole(work, q, budget)
             }
         };
+        #[cfg(debug_assertions)]
+        let anew = {
+            let (tree, registry) = (self.tree, self.registry);
+            let (session, generation) = (self.state.session, self.state.generation);
+            let builtin_solvers = self.state.builtin_solvers;
+            move |q: Question, kept: FragmentId, arena: &FragmentArena| {
+                let state = &mut JobState::new(session, generation);
+                state.builtin_solvers = builtin_solvers;
+                let mut work = state.work();
+                work.cold_depth = 0;
+                let mut asking = Asking {
+                    tree,
+                    registry,
+                    state,
+                };
+                let answer = asking.answer_whole(&mut work, q, &mut Budget::new(u32::MAX));
+                if let Some(FrameAnswer::Layout(id)) = answer {
+                    assert_same_boxes((arena, kept), (&asking.state.arena, id));
+                }
+            }
+        };
         let mut leaf_memos = core::mem::take(&mut self.state.leaf_memos);
         let mut intrinsic_memos = core::mem::take(&mut work.intrinsic_memos);
         let may_change = if resizes {
@@ -1237,6 +1282,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             state: self.state,
             work,
             general: hands_over.then_some(&general),
+            #[cfg(debug_assertions)]
+            anew: &anew,
             known,
             any_known,
             root: q.node,
@@ -1323,5 +1370,33 @@ impl<T: LayoutTree> Asking<'_, T> {
         w.recycle_frame(solver, top.solver);
         self.finish_inline_answer(w, top.caller.as_ref(), node, solver, input, answer);
         Some(Ok(()))
+    }
+}
+
+#[cfg(debug_assertions)]
+fn assert_same_boxes(
+    (arena, kept): (&FragmentArena, FragmentId),
+    (fresh, id): (&FragmentArena, FragmentId),
+) {
+    let read = |arena: &FragmentArena, id| {
+        arena.with(id, |f| {
+            let children = f
+                .children
+                .iter()
+                .map(|child| (child.offset, child.fragment));
+            (f.node, f.size, children.collect::<Vec<_>>())
+        })
+    };
+    let ((node, size, children), (_, anew, others)) = (read(arena, kept), read(fresh, id));
+    assert_eq!(
+        size, anew,
+        "{node:?} is not the size it has in the kept layout"
+    );
+    for ((at, child), (other_at, other)) in children.into_iter().zip(others) {
+        assert_eq!(
+            at, other_at,
+            "a box moves in {node:?} at the height it is given"
+        );
+        assert_same_boxes((arena, child), (fresh, other));
     }
 }

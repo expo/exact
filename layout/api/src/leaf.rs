@@ -10,7 +10,7 @@ mod simple;
 mod unread;
 pub use memo::measure_leaf_over;
 pub use unread::is_unread;
-pub(crate) use unread::{reads_baseline, GivenHeights, Role, Unread};
+pub(crate) use unread::{may_align_baselines, reads_baseline, GivenHeights, Role, Unread};
 mod metrics;
 use memo::*;
 pub use metrics::*;
