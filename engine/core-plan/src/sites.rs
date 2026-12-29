@@ -913,7 +913,7 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     })
 }
 
-/// Keep inline calendars, wheels and pages of choices out of button measurement.
+/// Keep calendars and selects with other presentations out of button measurement.
 pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     let kind = form_control(p, n)?;
     let days = cfg!(exact_date_metrics)
@@ -939,6 +939,7 @@ fn controls_of_kind(p: &Plan, kind: LayoutKind) -> impl Iterator<Item = NodesId>
 
 pub fn popup_button(p: &Plan, n: &NodesRow) -> bool {
     form_control(p, n) == Some(LayoutKind::Select)
+        && literal_text(p, n, PropId::ToolbarPlacement) != Some("search")
         && !node_bindings(p, n)
             .any(|b| b.is_prop(PropId::SelectWheel) || b.is_prop(PropId::NavigationPresentation))
 }

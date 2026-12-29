@@ -126,8 +126,9 @@ final class FieldProbe: ExactNativeInstance {
       }
       find(window)
     }
+    let deadline = DispatchTime.now() + 10
     func run(_ index: Int) {
-      guard index < steps.count else {
+      guard index < steps.count, failures.isEmpty else {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? (failures.isEmpty ? "visible" : failures.joined(separator: ", ")).write(
           to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
@@ -135,11 +136,21 @@ final class FieldProbe: ExactNativeInstance {
       }
       let (name, day, tongue, change) = steps[index]
       change()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-        failures += self.checkControls(name, window, day, tongue)
-        if name == "locale", Locale.current.identifier != "de_DE" { failures.append("no locale") }
+      func checkFrame() {
+        window.layoutIfNeeded()
+        var pending = self.checkControls(name, window, day, tongue)
+        if name == "text size", window.traitCollection.preferredContentSizeCategory != .accessibilityLarge {
+          pending.append("no text size change")
+        }
+        if name == "locale", Locale.current.identifier != "de_DE" { pending.append("no locale change") }
+        if !pending.isEmpty && DispatchTime.now() < deadline {
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { checkFrame() }
+          return
+        }
+        failures += pending
         run(index + 1)
       }
+      DispatchQueue.main.async { checkFrame() }
     }
     run(0)
   }
@@ -147,7 +158,7 @@ final class FieldProbe: ExactNativeInstance {
     -> [String]
   {
     var failures = [String]()
-    var choice: UIButton?
+    var menus = [String: UIButton]()
     var wheel: UIPickerView?
     var boxes = [String: UIButton]()
     var dates = [String: UIButton]()
@@ -158,7 +169,9 @@ final class FieldProbe: ExactNativeInstance {
         boxes[name] = view as? UIButton
       }
       if let picker = view as? UIPickerView { wheel = picker }
-      if view.accessibilityLabel == "Choice" { choice = view as? UIButton }
+      if let name = view.accessibilityLabel, name == "Choice" || name == "Limited choice" {
+        menus[name] = view as? UIButton
+      }
       if let date = view as? UIButton, let name = date.accessibilityLabel,
         ["Day", "Empty", "Arabic", "Sized", "Spoken", "Narrow", "Limited", "Limited empty"].contains(name)
       {
@@ -201,8 +214,11 @@ final class FieldProbe: ExactNativeInstance {
         failures.append("\(step) wheel lost its choices")
       }
     } else { failures.append("\(step) missing wheel") }
-    if let choice {
+    if menus.count != 2 { failures.append("\(step) menus \(menus.keys)") }
+    for (name, choice) in menus {
+      let limited = name == "Limited choice"
       let popup = UIButton(type: .system)
+      if limited { popup.maximumContentSizeCategory = .large }
       child.addSubview(popup)
       defer { popup.removeFromSuperview() }
       popup.updateTraitsIfNeeded()
@@ -210,17 +226,19 @@ final class FieldProbe: ExactNativeInstance {
       face.contentInsets = .zero
       face.titleLineBreakMode = .byTruncatingTail
       face.indicator = .popup
-      face.buttonSize = ["first", "value"].contains(step) ? .medium : .mini
-      face.title = "Alpha"
+      face.buttonSize = !limited && ["first", "value"].contains(step) ? .medium : .mini
+      // The wider option must set the frame even before it is selected.
+      face.title = "Beta group"
       popup.configuration = face
       let expected = popup.sizeThatFits(CGSize(width: 4096, height: 4096))
-      if choice.currentTitle != (step == "first" ? "Alpha" : "Beta")
+      if choice.currentTitle != (step == "first" ? "Alpha" : "Beta group")
+        || choice.titleLabel?.font.pointSize != popup.titleLabel?.font.pointSize
         || abs(choice.bounds.width - expected.width) > pixel
         || abs(choice.bounds.height - expected.height) > pixel
       {
-        failures.append("\(step) select \(choice.bounds.size) \(choice.currentTitle ?? "-") expected \(expected)")
+        failures.append("\(step) \(name) \(choice.bounds.size) font \(choice.titleLabel?.font.pointSize ?? 0) \(choice.currentTitle ?? "-") expected \(expected) font \(popup.titleLabel?.font.pointSize ?? 0)")
       }
-    } else { failures.append("\(step) missing select") }
+    }
     for (name, date) in dates {
       let native = UIButton(type: .system)
       native.traitOverrides.preferredContentSizeCategory = name.hasPrefix("Limited") ? min(category, .large) : category

@@ -42,9 +42,12 @@ component App:
           column -exact-max-text-size="large" align-items="flex-start":
             input type="date" bind=day aria-label="Limited"
             input type="date" bind=empty aria-label="Limited empty"
+            select appearance="auto" bind=choice aria-label="Limited choice" -exact-control-size="mini":
+              option "Alpha" value="a"
+              option "Beta group" value="b"
           select appearance="auto" bind=choice aria-label="Choice" -exact-control-size=(agreed ? "mini" : "regular"):
             option "Alpha" value="a"
-            option "Beta" value="b"
+            option "Beta group" value="b"
           select appearance="-exact-wheel" bind=choice aria-label="Wheel":
             option "Alpha" value="a"
             option "Beta" value="b"
