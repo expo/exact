@@ -1401,3 +1401,65 @@ fn login_item_installs_a_mac_only_package() {
         }
     }
 }
+
+#[test]
+fn live_watch_pulse() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = app.join("app.json");
+    fs::write(&manifest, r#"{
+      "app":{"id":"org.example.workout","name":"Workout"},
+      "grants":["device.health-read","device.workout-processing"],
+      "apple":{"permissions":{"NSHealthShareUsageDescription":"Show heart rate during your workout."}},
+      "watch":{"source":"watch.contract","component":"Workout"}
+    }"#).unwrap();
+    let run = |args: &str| {
+        exact_cli::run(
+            &args
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+            app,
+        )
+    };
+    for module in ["watch-pulse", "watch-workout"] {
+        let result = run(&format!("module install {module}"));
+        assert_eq!(result.verdict, Verdict::Pass, "{result:?}");
+    }
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    for (file, source) in [
+        (
+            "watch.contract",
+            include_str!("../../../modules/schema/src/local/install/watch-workout/watch.contract"),
+        ),
+        (
+            "app.contract",
+            include_str!("../../../modules/schema/src/local/install/watch-pulse/app.contract"),
+        ),
+    ] {
+        assert!(guide.contains(source), "{file}");
+        fs::write(app.join(file), source).unwrap();
+    }
+    let check = || run("check ios --strict");
+    let result = check();
+    assert_eq!(result.verdict, Verdict::Pass, "{result:?}");
+    let wrong_host = run("check android --strict");
+    assert!(
+        wrong_host
+            .findings
+            .iter()
+            .any(|f| f.message.contains("watch-pulse")),
+        "{wrong_host:?}"
+    );
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    doc["watch"]["sync"] = serde_json::json!({"state":["saved"]});
+    fs::write(manifest, doc.to_string()).unwrap();
+    let conflict = check();
+    assert!(
+        conflict
+            .findings
+            .iter()
+            .any(|f| f.message.contains("watch.sync") && f.message.contains("WatchConnectivity")),
+        "{conflict:?}"
+    );
+}

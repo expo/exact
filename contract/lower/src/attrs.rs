@@ -790,11 +790,12 @@ impl Lowerer<'_> {
         match target {
             tags::AttrTarget::Shorthand => self.bind_shorthand(a, scope, locals, font, bindings)?,
             tags::AttrTarget::Flex => {
+                let whole = self.literal_derives(&a.value, scope);
                 for (index, row) in [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis]
                     .into_iter()
                     .enumerate()
                 {
-                    let value = values::flex_component(&a.value, index)?;
+                    let value = values::flex_component(&whole, index)?;
                     let component = Attr { value, ..a.clone() };
                     let (code, ty) = self.typed_code(&component.value, scope, locals)?;
                     if index < 2 && ty.is_string() {

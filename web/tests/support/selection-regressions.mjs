@@ -1,3 +1,4 @@
+import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {fixtureReady} from './browser.mjs';
 import {expect, test} from 'bun:test';
 
@@ -641,6 +642,43 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       ${body}
     })()`));
     const exactRow = 'width:24ch;height:100px;font:16px/20px monospace;padding:0;border:0;scrollbar-width:none;overflow-wrap:anywhere';
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      test(`${mode} ${engine} a bordered textarea keeps the active end in view`, async () => {
+        const {html} = await publish(mode, source);
+        const host = await suiteBrowser(engine);
+        try {
+          const p = await host.newPage();
+          await p.setContent(html);
+          const results = await p.locator('#entry').evaluate(async (field, style) => {
+            const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const resize = async (box, width) => {
+              field.style.cssText = style + box;
+              field.focus();
+              const end = field.value.length;
+              field.setSelectionRange(end - 2, end, 'backward');
+              field.scrollTop = field.scrollHeight;
+              await frame();
+              field.style.width = width;
+              await frame();
+              const gap = field.scrollHeight - field.clientHeight - field.scrollTop;
+              field.blur();
+              return [gap, field.selectionStart, field.selectionEnd, field.selectionDirection];
+            };
+            return [
+              await resize(';box-sizing:content-box;border:1px solid', '16ch'),
+              // Missing the right border would leave room for the last letter.
+              await resize(';box-sizing:border-box;border:1px solid;border-right-width:12px;width:calc(24ch + 13px)', 'calc(23ch + 13px)'),
+            ];
+          }, exactRow);
+          for (const result of results) {
+            expect(result.slice(1)).toEqual([text.length - 2, text.length, 'backward']);
+            expect(result[0]).toBeLessThanOrEqual(4);
+          }
+        } finally {
+          await host.close();
+        }
+      });
+    }
     test(`${mode} a textarea measures through the active line and skips later paragraphs`, async () => {
       const {copies, gap, away} = await resizeProbe(`
         const copies = [];

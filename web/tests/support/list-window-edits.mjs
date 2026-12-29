@@ -40,8 +40,10 @@ export const edits = {
 `,
   focus: windowed => `component App
   state rows = ["A", "B"]
+  state moved = false
   action reorder
-    rows = ["B", "A"]
+    rows = moved ? ["B", "A"] : ${JSON.stringify(['A', ...Array.from({length:62}, (_, i) => String(i)), 'B'])}
+    moved = !moved
   view
     column${list(windowed, 'rows', `            button press=reorder testId=\`button-\${row}\`
               text row`)}
@@ -132,6 +134,9 @@ export async function observeEdit({ cli, engine }, kind, mode, source, change = 
       const focused = page.getByTestId('button-B');
       await focused.press('Space');
       await nextPaint(page);
+      expect(await page.evaluate(() => document.activeElement.closest('[aria-posinset]')?.getAttribute('aria-posinset'))).toBe('64');
+      await page.keyboard.press('Space');
+      await nextPaint(page);
       result = await page.getByTestId('list').evaluate(node => ({
         order:[...node.querySelectorAll('button')].map(button => button.textContent),
         focus:document.activeElement.dataset.testid ?? null,
@@ -202,11 +207,11 @@ export function registerWindowEdits(options) {
           expect(settled).toEqual(['1', '1']);
         }
       });
-      test(`${mode} reordered surviving rows settle in order and keep focus`, async () => {
-        expect(await observeEdit(options, 'focus', mode, edits.focus(true)))
-          .toEqual({ order:['B', 'A'], focus:'button-B' });
-      });
     }
+    test(`${mode} reordered surviving rows settle in order and keep focus`, async () => {
+      expect(await observeEdit(options, 'focus', mode, edits.focus(true)))
+        .toEqual({ order:['B', 'A'], focus:'button-B' });
+    });
     test(`${mode} window keeps a draft when its bound value stays equal`, async () => {
       const check = async change => {
         const { equal, changed } = await observeEdit(options, 'draft', mode, edits.draft(true), change);

@@ -770,13 +770,11 @@ pub(super) fn lift_tasks(
             };
             format!(" Or{hosts} declare a `state` in `{name}`, even one that nothing reads: each {each} then keeps its own tasks.")
         };
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`).{frame}"
-            ),
-            span,
-        );
+        let rule = match page {
+            true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),
+            false => format!("`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."),
+        };
+        ctx.refuse("syntax-child-request-place", rule + &frame, span);
         return None;
     };
     let mut wrappers = Vec::new();
