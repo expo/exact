@@ -1095,9 +1095,11 @@ component App:
   view:
     column:
       for station in stations key=station.id:
-        let active = station.id == picked
+        let active = picked == station.id
         let upcoming = station.id == next || station.id == another
+        let later = next != station.id
         text (upcoming ? "Next" : "")
+        text (later ? "Later" : "")
         button press=selectStation(station.id) aria-pressed=active:
           text (active ? "Playing" : "Listen")
         text `Picked ${picked}`
@@ -1129,4 +1131,99 @@ component App:
     assert_eq!(inputs_for(all.clone()), expected);
     all.reverse();
     assert_eq!(inputs_for(all), expected);
+}
+
+#[test]
+fn a_local_selection_keeps_other_tracks_and_players() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"type Track = { id: number }
+component App:
+  view:
+    column:
+      for n in [0, 2] key=n:
+        Player(start=n)
+
+component Player(start: number):
+  state picked = start
+  action play(id: number):
+    picked = id
+  view:
+    column:
+      for track in [Track(id=0), Track(id=1), Track(id=2)] key=track.id:
+        let idle = picked != track.id
+        button press=play(track.id):
+          text (idle ? "Play" : "Playing")
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const tracks = buttons(root);
+const before = tracks.map(n => n._row);
+assert.ok(before.every(Boolean));
+tracks[1].onclick(ev());
+assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
+assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
+"#,
+    );
+}
+
+#[test]
+fn a_forwarded_read_compares_the_value_and_a_direct_read_keeps_the_row() {
+    let compiled = contract::compile(
+        r#"type Sensor = { name: string, reading: number }
+component App:
+  state sensors = [Sensor(name="Roof", reading=1)]
+  view:
+    column:
+      for sensor in sensors key=sensor.name:
+        let label = sensor.name
+        text label
+        text `${label} ${sensor.reading}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.binding_graph.set(true);
+    plan.facts.derive_cache.set(true);
+    plan.facts.flat_view.set(true);
+    let mut scope = Scope::at_arm(&plan, plan.derives[0].owner);
+    scope.flat = true;
+    let mut census = crate::census::Census::default();
+    let mut reads = Vec::new();
+    for (i, binding) in plan.bindings.iter().enumerate() {
+        if binding.kind == exact_plan::BindingKind::Prop
+            && binding.id == exact_kernel_style::PropId::Text as u16
+        {
+            reads.push(
+                value(
+                    &plan,
+                    binding.expr,
+                    &scope,
+                    BindingsId(i as u32),
+                    "sample(items)".into(),
+                    &mut census,
+                )
+                .unwrap(),
+            );
+        }
+    }
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{}{}
+let calls=0;
+const sample=items=>{{ if(!items) throw Error("missing frame"); return ++calls; }};
+const d0=(_,items)=>items[0][0], k='sensor';
+const read=items=>[{}];
+for (const [row,want] of [[['Roof',1],'1,2'],[['Roof',2],'1,3'],[['Door',2],'4,5']]) {{
+  const got=read([row]).join();
+  if (got!==want) throw Error(got+' expected '+want);
+}}"#,
+        cache_runtime(&plan, false, false, false, false),
+        census.view_functions.take(),
+        reads.join(",")
+    ));
 }

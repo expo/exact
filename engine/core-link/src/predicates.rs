@@ -321,6 +321,10 @@ pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
     })
 }
 
+pub fn plan_uses_page_scroll(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
+}
+
 /// A list seek also needs the native scroll view to reveal the mounted row.
 pub fn plan_uses_element_scroll(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, n| {
@@ -997,6 +1001,15 @@ pub fn plan_uses_vertical_input(p: &Plan) -> bool {
 pub fn plan_uses_native_views(p: &Plan) -> bool {
     let native_view = NodeType::NativeView as u8;
     p.nodes.iter().any(|n| n.node_type == native_view)
+}
+
+/// A native view can get all its children from conditional or repeated sites.
+pub fn plan_uses_native_slots(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .filter_map(|node| node.parent)
+        .chain(exact_core_plan::mount_parents(p))
+        .any(|id| p.node(id).node_type == NodeType::NativeView as u8)
 }
 
 /// A text node can own inline runs directly or through a dynamic child site.

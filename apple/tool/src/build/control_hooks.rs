@@ -125,12 +125,22 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
-    /// Link the field checks, and the reader that they name where the app does not link it itself.
-    pub(crate) fn add_field_checks(&self, sources: &mut Vec<std::path::PathBuf>, reader: bool) {
+    /// Link the field checks, and what they name where the app does not link it itself: the
+    /// selection reader and a stand-in for the native events.
+    pub(crate) fn add_field_checks(
+        &self,
+        sources: &mut Vec<std::path::PathBuf>,
+        reader: bool,
+        native_input: bool,
+    ) {
         sources.swift(self.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(
             self.fields_acceptance && !reader,
             "selection/SelectionResult",
+        );
+        sources.swift(
+            self.fields_acceptance && !native_input,
+            "tool/tests/fields/NoNativeInput",
         );
     }
 
@@ -443,6 +453,9 @@ impl SwiftHooks {
                 let _ = writeln!(out, "typealias PasteFieldBase = {base}");
             }
             if self.textarea && self.markdown {
+                use contract_types::url::{allowed_schemes, UrlSink};
+                let schemes = allowed_schemes(UrlSink::Href, &[]);
+                let _ = writeln!(out, "let markdownSchemes = {schemes:?}");
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
             if self.vertical_input {
@@ -523,6 +536,7 @@ pub(crate) fn link_markdown(
 ) {
     if markdown {
         sources.push(crate::root().join("apple/selection/MarkdownEdit.swift"));
+        sources.push(crate::root().join("apple/selection/MarkdownStyle.swift"));
         sources.push(crate::root().join("apple/swift/MarkdownMenu.swift"));
         if moves {
             sources.push(crate::root().join("apple/selection/BlockMove.swift"));

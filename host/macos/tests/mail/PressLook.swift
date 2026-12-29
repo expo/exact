@@ -60,8 +60,8 @@ extension ExactMacAppDelegate {
     }
     /// What the window server draws of a view beside `control`. `presentation()` applies additive
     /// transforms in another order.
-    func drawn(_ view: NSView, _ control: NSView, held: Bool) -> CGRect {
-      let side = 400
+    func drawn(_ view: NSView, _ control: NSView, animation: CAAnimation? = nil) -> CGRect {
+      let side = 640
       let descriptor = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
       descriptor.usage = [.renderTarget, .shaderRead]
@@ -79,11 +79,11 @@ extension ExactMacAppDelegate {
       (box.bounds, box.anchorPoint, box.transform) =
         (source.bounds, source.anchorPoint, source.transform)
       box.position = CGPoint(
-        x: 200 + source.position.x - origin.x, y: 200 + source.position.y - origin.y)
+        x: 320 + source.position.x - origin.x, y: 320 + source.position.y - origin.y)
       box.backgroundColor = NSColor.white.cgColor
-      if held, let press = running(view, "transform")?.copy() as? CABasicAnimation {
-        press.beginTime = 1
-        box.add(press, forKey: nil)
+      if let copy = animation?.copy() as? CAAnimation {
+        copy.beginTime = 1
+        box.add(copy, forKey: nil)
       }
       root.addSublayer(box)
       (renderer.layer, renderer.bounds) = (root, root.bounds)
@@ -106,10 +106,22 @@ extension ExactMacAppDelegate {
       }
       return ink
     }
-    /// Whether a held view is drawn at a part of its size around the centre of its control.
-    func shrinks(_ view: NSView, _ control: NSView, to factor: CGFloat) -> Bool {
-      let (rest, now) = (drawn(view, control, held: false), drawn(view, control, held: true))
-      let whole = drawn(control, control, held: false)
+    /// The shadow scales around the centre of the control, even when the control is rotated.
+    func scales(_ view: NSView, _ control: NSView, to factor: CGFloat, hover: Bool = false) -> Bool
+    {
+      let animation =
+        hover ? view.layer?.animation(forKey: "exact.hover.transform") : running(view, "transform")
+      let (rest, now) = (drawn(view, control), drawn(view, control, animation: animation))
+      let whole = view === control ? rest : drawn(control, control)
+      if hover && view === control {
+        let size = control.bounds.size
+        let full =
+          control.frameRotation == 0 ? size : CGSize(width: size.height, height: size.width)
+        guard abs(now.width - full.width) <= 1, abs(now.height - full.height) <= 1 else {
+          fputs("Hover drew \(now.size), expected \(full)\n", stderr)
+          return false
+        }
+      }
       let want = CGRect(
         x: whole.midX + (rest.minX - whole.midX) * factor,
         y: whole.midY + (rest.minY - whole.midY) * factor,
@@ -128,9 +140,70 @@ extension ExactMacAppDelegate {
     let shadows = appOuterShadowCarriers(host, id)
     guard !shadows.isEmpty else { fatalError("the card has no shadow beside it") }
     let size = card.frame
+    func hoverColour() -> CGColor? {
+      let fill = (card as! SceneBoxView).fillLayer ?? card.layer!
+      let animation = fill.animation(forKey: "exact.hover.backgroundColor") as? CABasicAnimation
+      return animation.map { $0.toValue as! CGColor }
+    }
+    var failures = [String]()
+    let label = view("count") as! SceneIdentifiedView
+    if label.pad == nil { failures.append("missing leaf pad") }
+    let box = view("round") as! SceneBoxView
+    box.displayIfNeeded()
+    host.updateHover(box)
+    let flat = box.paint
+    box.paint = (card as! SceneBoxView).paint
+    box.updateLayer()
+    let key = "exact.hover.backgroundColor"
+    if box.fillLayer?.animation(forKey: key) == nil || box.layer?.animation(forKey: key) != nil {
+      failures.append("hover did not follow fill")
+    }
+    box.paint = flat
+    box.updateLayer()
+    if box.layer?.animation(forKey: key) == nil { failures.append("hover lost on flatten") }
+    func hoverValue(_ part: String) -> Any? {
+      (card.layer?.animation(forKey: "exact.hover." + part) as? CABasicAnimation)?.toValue
+    }
+    let half = view("half") as! SceneBoxView
+    host.updateHover(half)
+    if !scales(half, half, to: 2, hover: true) { failures.append("half size") }
+    if half.layer?.animation(forKey: key) != nil { failures.append("role cleared the fill") }
+    if #available(macOS 26, *) {
+      let edges = view("edges") as! SceneBoxView
+      edges.displayIfNeeded()
+      host.updateHover(edges)
+      if edges.paintSurface === edges || edges.paintSurface.layer?.animation(forKey: key) == nil
+        || edges.layer?.animation(forKey: key) != nil
+      {
+        failures.append("extended background")
+      }
+    }
+    func checkPose() {
+      for part in [card] + shadows where !scales(part, card, to: 2, hover: true) {
+        failures.append("hover scale on \(part)")
+      }
+      if !near(hoverValue("opacity") as? CGFloat, 0.45) { failures.append("hover opacity") }
+    }
+    host.updateHover(card)
+    checkPose()
+    guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("missing hover") }
     send(.leftMouseDown, card)
+    if hoverValue("transform") != nil || hoverValue("opacity") != nil {
+      failures.append("hover hid press pose")
+    }
+    let control = card as! SceneControlView
+    control.isDisabled = true
+    refreshHoverLook(host)
+    if hoverColour() == nil { failures.append("disabled press suppressed hover") }
+    control.isDisabled = false
+    refreshHoverLook(host)
+    guard hoverColour() == nil else {
+      fatalError(
+        "hover hid press, held \(String(describing: held(card, "background"))), path \(host.hoverPath.map { $0.node })"
+      )
+    }
     for part in [card] + shadows {
-      guard shrinks(part, card, to: 0.8) else { fatalError("a part of the card is out of place") }
+      guard scales(part, card, to: 0.8) else { fatalError("a part of the card is out of place") }
       guard near(faded(part), 0.6), near(part.alphaValue, 0.8) else {
         fatalError("\(part) fades to \(String(describing: faded(part)))")
       }
@@ -147,6 +220,11 @@ extension ExactMacAppDelegate {
         fatalError("\(part) after the release: \(String(describing: running(card, part)))")
       }
     }
+    checkPose()
+
+    guard hoverColour() != nil else { fatalError("release lost hover") }
+    host.updateHover(nil)
+    guard hoverColour() == nil else { fatalError("leave kept hover") }
     until("one press") { count() == "1 0" }
 
     // A revision while the button is down keeps the look and fits it to the new box.
@@ -154,7 +232,7 @@ extension ExactMacAppDelegate {
     let width = kept.frame.width
     send(.leftMouseDown, kept)
     until("the wider button") { kept.frame.width == width + 20 }
-    guard shrinks(kept, kept, to: 0.9), near(faded(kept), 0.25)
+    guard scales(kept, kept, to: 0.9), near(faded(kept), 0.25)
     else { fatalError("the revision changed the look") }
     send(.leftMouseUp, kept)
     guard held(kept, "transform") == nil, held(kept, "opacity") == nil
@@ -313,6 +391,22 @@ extension ExactMacAppDelegate {
 
     // A row that scrolls away gives its view to another row.
     let reused = card as! SceneControlView
+    host.updateHover(half)
+    half.resetForRecycle(newId: half.nodeId)
+    if half.layer?.animation(forKey: "exact.hover.transform") != nil {
+      failures.append("recycled flat box")
+    }
+    host.updateHover(card)
+    guard hoverColour() != nil else { fatalError("missing hover before recycle") }
+    let oldFill = reused.fillLayer
+    reused.resetForRecycle(newId: id)
+    for layer in [oldFill, reused.layer, reused.paintSurface.layer] + shadows.map({ $0.layer }) {
+      if layer?.animationKeys()?.contains(where: { $0.hasPrefix("exact.hover.") }) == true {
+        failures.append("recycled hover")
+      }
+    }
+    host.updateHover(nil)
+    if !failures.isEmpty { fatalError(failures.joined(separator: ", ")) }
     reused.setPressed(true)
     guard held(card, "transform") != nil else { fatalError("the card is not held") }
     reused.resetForRecycle(newId: id)

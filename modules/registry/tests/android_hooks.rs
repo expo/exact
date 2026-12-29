@@ -72,7 +72,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "apple",
         Refused("Sign in with Apple is not offered"),
     ),
-    ("@exact/sign-in", "google", Served("ExactSignIn.kt", &[])),
+    (
+        "@exact/sign-in",
+        "google",
+        Called("GoogleSignIn.kt", &[], &["signInWithGoogle"]),
+    ),
     (
         "@exact/local-auth",
         "core",
@@ -123,6 +127,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "@exact/notifications",
         "badge",
         Refused("Android has no call that sets the number on an icon"),
+    ),
+    (
+        "@exact/notifications",
+        "show",
+        Refused("Only the web reports that a reminder appeared"),
     ),
     (
         "@exact/notifications",

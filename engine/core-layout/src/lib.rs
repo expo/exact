@@ -38,6 +38,8 @@ mod leaf;
 pub mod math;
 mod modal;
 system_spacing! { mod spacing; }
+#[cfg(exact_native_slots)]
+mod slots;
 mod state;
 mod table;
 pub mod templates;
@@ -73,12 +75,9 @@ fn set_member(set: &mut BTreeSet<SlotId>, slot: SlotId, present: bool) -> bool {
 fn captions_children(kind: LayoutKind) -> bool {
     matches!(
         kind,
-        LayoutKind::Button
-            | LayoutKind::Svg
-            | LayoutKind::WebView
-            | LayoutKind::Video
-            | LayoutKind::NativeView
+        LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video
     ) || kind.is_form_control()
+        || (!cfg!(exact_native_slots) && kind == LayoutKind::NativeView)
 }
 
 fn slot_key(slot: SlotId) -> NodeKey {
@@ -850,6 +849,11 @@ impl LayoutDriver for CoreLayoutDriver {
                 "pending mount arguments changed"
             );
         }
+        let slotted = cfg!(exact_native_slots)
+            && !kind.is_top_layer()
+            && parent
+                .and_then(|p| self.nodes.find(&slot_key(p)))
+                .is_some_and(|p| p.kind == LayoutKind::NativeView);
         let is_caption = kind == LayoutKind::Metadata
             || parent
                 .and_then(|p| self.nodes.find(&slot_key(p)))
@@ -898,11 +902,20 @@ impl LayoutDriver for CoreLayoutDriver {
             if parent.is_none() {
                 self.set_viewport_space(space);
             }
-            let (key, viewport, shared) =
-                self.new_box(id, kind, style, &text, false, parent_key, space)?;
+            let (key, viewport, shared) = self.new_box(
+                id,
+                kind,
+                style,
+                &text,
+                false,
+                parent_key.filter(|_| !slotted),
+                space,
+            )?;
             if viewport.is_some() {
                 self.roots.push(id);
-                self.top_layer.extend(parent.map(|_| id));
+                if !slotted {
+                    self.top_layer.extend(parent.map(|_| id));
+                }
             }
             self.key_to_slot.insert(key, id);
             (Some(key), viewport, shared, meta_space)
@@ -916,7 +929,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 kind,
                 style: shared,
                 text,
-                root: NodeMeta::root(meta_space, viewport),
+                root: NodeMeta::root(meta_space, viewport, slotted),
                 is_caption,
                 markdown: false,
                 captions: None,
@@ -985,11 +998,29 @@ impl LayoutDriver for CoreLayoutDriver {
             }
             return Ok(());
         };
-        if self
+        if let Some(_root) = self
             .nodes
             .find(&slot_key(id))
-            .is_some_and(|m| m.viewport().is_some())
+            .and_then(|m| m.root.as_deref())
+            .filter(|r| r.viewport.is_some())
         {
+            #[cfg(exact_native_slots)]
+            if _root.slot_top.is_some() {
+                let at = self
+                    .roots
+                    .iter()
+                    .position(|&r| r == id)
+                    .ok_or(CoreFault::StaleSlot)?;
+                self.roots.remove(at);
+                let to = before
+                    .and_then(|b| self.roots.iter().position(|&r| r == b))
+                    .unwrap_or(self.roots.len());
+                self.roots.insert(to, id);
+                if self.txn_active && at != to {
+                    self.undo.push(DriverUndo::RootRemoved { slot: id, at });
+                    self.undo.push(DriverUndo::RootAdded(id));
+                }
+            }
             return Ok(());
         }
         if self.table_place_before(id, parent, before) {

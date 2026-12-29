@@ -99,6 +99,9 @@ impl State {
                 continue;
             };
             let fields = p.type_(row.ty).fields;
+            if fields.len <= 1 {
+                continue;
+            }
             let records = match (&self.graph.slots[cell].value, current) {
                 (Value::Record(old), Value::Record(new)) => Some((old, new)),
                 _ => None,
@@ -142,7 +145,9 @@ impl<const DATA: bool, const SELECT: u32> Image<'_, DATA, SELECT> {
         let value = self.resource(id, ResourcePart::Value, pc)?;
         if !whole && matches!(value, Value::Record(_)) {
             let fields = p.type_(p.resources[id as usize].ty).fields;
-            if u32::from(field) < fields.len {
+            // A sole field changes with its resource. Keep the resource cell so a
+            // second resource of the same type cannot wake this reader.
+            if fields.len > 1 && u32::from(field) < fields.len {
                 self.reads.remove(&source);
                 self.reads.insert(
                     self.state.graph.clock_source() + 1 + fields.start as usize + field as usize,

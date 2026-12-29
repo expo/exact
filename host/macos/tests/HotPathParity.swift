@@ -1262,6 +1262,7 @@ MainActor.assumeIsolated {
   checkHoverPath()
   checkDisplayNoneOwnership()
   checkHiddenContainer()
+  checkHiddenScroll()
   checkRouteVisibility()
   checkBoxLayerPixelParity()
   checkKeyListenersFocusPlacementAndScrollExtent()

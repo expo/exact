@@ -230,8 +230,10 @@ pub mod generated {
     // end in the current body, including a jump to its end.
     struct JumpChecks {
         boundaries: Vec<u64>,
-        jumps: Vec<(usize, u32)>,
-        bodies: Vec<(usize, usize)>,
+        // Both offsets fit the body's u32 byte length. A callback stores the
+        // count through its own jump, before any jumps inside the callback.
+        jumps: Vec<(u32, u32)>,
+        bodies: Vec<usize>,
         validated: [u64; 512],
     }
 

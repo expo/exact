@@ -87,21 +87,28 @@ pub(super) fn declares_call(declaration: &Value, call: &CompiledCall<'_>) -> boo
             .any(|entry| entry[kind] == call.operation)
 }
 
-/// Whether a declaration's own entry compiles to this event row.
+/// Whether a declaration's own entry compiles to this event row. A schema declares its event as a
+/// stream, which is raised as `emit` and has no budget.
 pub(super) fn declares_event(declaration: &Value, event: &CompiledEvent<'_>) -> bool {
+    let streamed = &declaration["streams"][event.name]["contract"];
+    let streamed = streamed["kind"] == "event"
+        && event.raised == "emit"
+        && streamed["hold"].as_u64() == Some(event.hold.into())
+        && event.budget == 0;
     let group = if declaration["kind"] == "module-schema" {
         "events"
     } else {
         "names"
     };
-    declaration[group]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|entry| {
-            entry["event"] == event.name
-                && entry["raised"] == event.raised
-                && entry["hold"].as_u64() == Some(event.hold.into())
-                && entry["budget"].as_u64().unwrap_or(0) == u64::from(event.budget)
-        })
+    streamed
+        || declaration[group]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| {
+                entry["event"] == event.name
+                    && entry["raised"] == event.raised
+                    && entry["hold"].as_u64() == Some(event.hold.into())
+                    && entry["budget"].as_u64().unwrap_or(0) == u64::from(event.budget)
+            })
 }

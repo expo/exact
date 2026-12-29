@@ -774,8 +774,11 @@ pub fn capture_shaders_with_assets(
     }
 
     let table = expected_table_with_assets(spec, target)?;
-    let made = (spec.make_world)(target.capabilities(), true)
-        .map_err(|e| format!("{}: construct hosted world failed: {}", spec.name, e.0))?
+    let mut world = (spec.make_world)(target.capabilities(), true)
+        .map_err(|e| format!("{}: construct hosted world failed: {}", spec.name, e.0))?;
+    // A bake only draws: the host that runs the game decides whether it takes a shake.
+    world.set_shake(|_| ());
+    let made = world
         .into_made(None, WallTime(0))
         .map_err(|e| format!("{}: into_made failed: {}", spec.name, e.0))?;
     let Made::Ready { mut world, .. } = made else {
