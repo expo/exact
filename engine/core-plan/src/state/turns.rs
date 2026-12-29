@@ -522,31 +522,67 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         page: exact_plan::page::Page,
     ) -> Result<bool, super::ActionError> {
-        let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
-            return Ok(false);
-        };
-        let current = data
+        let current = self
             .host_facts()
             .and_then(|f| f.window_page)
             .unwrap_or_default();
         if current == page {
             return Ok(false);
         }
+        self.update_host_value(
+            Some(page),
+            |plan, row| crate::host_facts::reads_window(plan, row, Some((current, page))),
+            |facts, next| core::mem::replace(&mut facts.window_page, next),
+        )
+    }
+
+    /// The engine has checked the record against all the readers of this name.
+    pub fn set_surface_record(
+        &mut self,
+        name: &str,
+        json: Option<&str>,
+    ) -> Result<bool, super::ActionError> {
+        if self
+            .host_facts()
+            .and_then(|f| f.surfaces.get(name))
+            .map(String::as_str)
+            == json
+        {
+            return Ok(false);
+        }
+        self.update_host_value(
+            json.map(String::from),
+            |plan, row| crate::host_facts::is_surface(plan, row, name),
+            |facts, next| facts.replace_surface(name, next),
+        )
+    }
+
+    fn update_host_value<T>(
+        &mut self,
+        next: T,
+        reads: impl Fn(&Plan, &exact_plan::ResourcesRow) -> bool,
+        replace: impl Fn(&mut HostFacts, T) -> T,
+    ) -> Result<bool, super::ActionError> {
+        let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
+            return Ok(false);
+        };
         let mut intents = ActionIntents::default();
         for &i in data.host_fact_rows() {
-            let row = &self.plan.resources[i];
-            if crate::host_facts::reads_window(&self.plan, row, Some((current, page))) {
+            if reads(&self.plan, &self.plan.resources[i]) {
                 intents.demands.insert(i, Demand::Refresh);
             }
         }
         if intents.demands.is_empty() {
             return Ok(false);
         }
-        let previous = data.replace_window_page(Some(page));
+        let Some(facts) = data.host_facts_mut() else {
+            return Ok(false);
+        };
+        let previous = replace(facts, next);
         let result = self.settle_intents(intents);
         if result.is_err() {
-            if let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) {
-                data.replace_window_page(previous);
+            if let Some(facts) = self.data_mut().and_then(|data| data.host_facts_mut()) {
+                replace(facts, previous);
             }
         }
         result.map(|_| true)

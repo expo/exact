@@ -372,12 +372,8 @@ book! {
         self.host_facts.as_ref().map_or(&[], |h| &h.rows)
     }
 
-    fn replace_window_page(
-        &mut self,
-        page: Option<exact_plan::page::Page>,
-    ) -> Option<exact_plan::page::Page> {
-        let facts = &mut self.host_facts.as_mut()?.sample;
-        core::mem::replace(&mut facts.window_page, page)
+    fn host_facts_mut(&mut self) -> Option<&mut host_facts::HostFacts> {
+        Some(&mut self.host_facts.as_mut()?.sample)
     }
 
     fn host_facts(&self) -> Option<&host_facts::HostFacts> {
