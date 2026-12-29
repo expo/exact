@@ -558,6 +558,8 @@ pub(crate) struct JobState {
     pub(crate) any_standing: bool,
     /// Whether one was recorded since a resize last looked for them (`forget_standing`).
     pub(crate) stands_anew: bool,
+    /// Whether a record may hold layouts at the widths of several turns.
+    pub(crate) any_widths: bool,
     /// Each box whose questions were forgotten, the first layout made since then, and how many
     /// boxes had been `edited`.
     #[cfg(debug_assertions)]

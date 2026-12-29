@@ -82,22 +82,19 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         .string(StringProperty::Href)
         .is_some_and(|s| !s.with_str(str::is_empty));
     let bar = owned(StringProperty::NavigationBar)?;
-    let disabled = props_read
-        .carried()
-        .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
-    let has_popover = props_read
-        .carried()
-        .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
-    let opens = props_read.carried().is_some_and(|c| {
-        matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
-            || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
-    });
+    let columns = props_read.carried();
+    let columns = columns.as_deref();
+    let column = |id: PropId| columns?.get(id as u16);
+    let disabled = matches!(column(PropId::Disabled), Some(Value::Bool(true)));
+    let has_popover = column(PropId::Popover).is_some();
+    let opens = matches!(column(PropId::Popovertarget), Some(Value::Str(s)) if !s.with_str(str::is_empty))
+        || matches!(column(PropId::Commandfor), Some(Value::Str(s)) if !s.with_str(str::is_empty));
     let node_type = if site.hidden {
         NodeType::View
     } else {
         NodeType::from_wire(site.node_type).expect("admitted node kind")
     };
-    let search_control = search_control(props_read.carried().as_deref());
+    let search_control = search_control(columns);
     let mut facts = fact::from_attrs(fact::BarAttrs {
         node_type: Some(node_type),
         role: role.as_deref(),
@@ -125,7 +122,7 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         disabled,
         node_type,
         search_control,
-        scopes_on_entry: scopes_on_entry(props_read.carried().as_deref()),
-        bar_flags: bar_flags(props_read.carried().as_deref()),
+        scopes_on_entry: scopes_on_entry(columns),
+        bar_flags: bar_flags(columns),
     })
 }

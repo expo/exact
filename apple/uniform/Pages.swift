@@ -33,7 +33,7 @@ typealias UniformFont =
   /// The parts by the node that each shows, or 0 for what is in no page and no sheet.
   private var parts: [UInt32: Part]
   private var carried: [UInt32: (PlatformView, NSObjectProtocol?)] = [:]
-  private weak var host: SessionView?
+  private(set) weak var host: SessionView?
   private var link: CADisplayLink?
   private var left = 0
   /// The last look that a part was drawn with.
@@ -42,6 +42,8 @@ typealias UniformFont =
   private var applying = false
   /// When a scroll last refreshed the pages.
   private var scrolledAt: CFTimeInterval = 0
+  /// What this went into the background with, until that is back or gone. Nothing may draw there.
+  private weak var away: AnyObject?
   /// Whether memory is to be given back soon.
   private var tidies = false
   private var given: [String: CGImage] = [:]
@@ -84,6 +86,26 @@ typealias UniformFont =
       NotificationCenter.default.addObserver(
         self, selector: #selector(displayChanged), name: name, object: nil)
     }
+    watch()
+  }
+
+  /// Draws what is left, and nothing from then on.
+  func leave(with scene: AnyObject) {
+    finish()
+    away = scene
+    link?.isPaused = true
+  }
+
+  /// Lets the system have the memory of what is drawn, unless it is on the screen again.
+  func hide() {
+    if away != nil { exact_uniform_hide(view) }
+  }
+
+  /// Shows what is up again, with what changed since it left with `scene`.
+  func comeBack(with scene: AnyObject) {
+    guard away === scene else { return }
+    away = nil
+    finish()
   }
 
   @objc private func displayChanged() { refresh() }
@@ -218,7 +240,7 @@ typealias UniformFont =
 
   /// Returns whether there is more to draw.
   @discardableResult private func refresh() -> Bool {
-    guard let host else { return false }
+    guard let host, away == nil else { return false }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
