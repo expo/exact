@@ -25,7 +25,9 @@ impl Helper {
             Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
             // A development page alone reaches it.
-            Helper::ListSteps | Helper::ActionEach => return None,
+            Helper::ListSteps => return None,
+            // Only an action that counts its list steps calls it.
+            Helper::ActionEach => return None,
             // `$graphemes` and `$segments` call its method.
             Helper::Clusters => return None,
             Helper::Range => ("$range", "range(count).length"),

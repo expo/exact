@@ -130,6 +130,7 @@ helpers! {
     // A development page stops where the native hosts stop. It counts each outermost
     // list call with what its callback does, so it never stops at work that they accept.
     ListSteps => include_str!("list-steps.js"),
+    // Maps or filters a list in an action that counts its steps. `s` is the action's `$step`.
     ActionEach => "function $ae(s,a,f,g){const r=[];for(let i=0;i<a.length;i++){s(1);const v=g(a[i],i);if(f&&!v)continue;r.push(f?a[i]:v)}return r}",
     // Adding a day to a positive remainder can round a fractional offset up to the next minute.
     Time => "const $time=(t,o,s)=>{const w=Math.trunc(t)+o*6e4;if(!(Math.abs(o)<=1080&&w>=-621355968e5&&w<=253402300799999))return'';const m=(w%864e5+(w<0?864e5:0))%864e5/6e4|0,h=m/60|0,d=h%12||12;return(s=='2-digit'&&d<10?'0':'')+d+':'+String(m%60).padStart(2,'0')+(h<12?' AM':' PM')};",
