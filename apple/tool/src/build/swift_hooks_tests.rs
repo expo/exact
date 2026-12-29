@@ -209,7 +209,9 @@ fn rust_queries_and_module_views_share_one_pump() {
         let linked = format!("{hooks}{queries}");
         assert_eq!(linked.matches("func pumpIbexCarrier(").count(), 1);
         assert_eq!(linked.contains("view.pumpAppModules()"), app_modules);
-        assert!(hooks.contains("return pumpQueries(view)"));
+        // An answer that leads to a module's call needs the second pass.
+        assert_eq!(hooks.contains("for _ in 0..<2 {"), app_modules);
+        assert!(hooks.contains("pumpQueries(view)"));
     }
 }
 
@@ -253,7 +255,7 @@ fn app_code_alone_uses_queries_worker_without_javascript_and_mixed_uses_ibex_car
     assert!(sources.iter().any(|p| p.ends_with("Queries.swift")));
     assert!(!sources.iter().any(|p| p.ends_with("IbexCarrier.swift")));
     assert!(swift.contains("exact_app_libraries_install(worker, exact_app_libraries())"));
-    assert!(swift.contains("return pumpQueries(view)"));
+    assert!(swift.contains("{ pumpQueries(view) }"));
     assert!(!swift.contains("IbexCarrierHost"));
     assert!(!swift.contains("dlopen("));
 

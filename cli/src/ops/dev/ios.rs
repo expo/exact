@@ -73,9 +73,7 @@ impl Modules {
     ) -> Result<(PathBuf, String)> {
         let id = bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?;
         if matches!(host, InteractiveHost::Standalone(_)) {
-            // Unlike `out`, this folder stays. The next build reads its last link there.
-            let kept = dev_cache(app, "dev-ios").join("standalone");
-            let product = actor::link_interactive(app, &kept)?;
+            let product = actor::link_interactive(app, &standalone(app))?;
             return Ok((product.bundle, product.identifier));
         }
         let product = self.stamp(app, &id, out)?;
@@ -186,60 +184,43 @@ pub(super) fn needs_restart(current: Option<Bundle<'_>>, next: Option<Bundle<'_>
     })
 }
 
-/// Digest of every app input except `app.rs`, so a pure `app.rs` edit can swap
-/// `Frameworks/AppCode.dylib` in the installed simulator bundle without reinstalling `Hello.app`.
-pub(super) fn non_code_digest(app: &Path) -> Option<String> {
-    let mut entries = Vec::new();
-    collect_non_code(app, app, &mut entries)?;
-    if app.join("app.ts").is_file() {
-        for path in exact_js_ts_build::calls::watch_inputs(app) {
-            if path.is_file() && !path.starts_with(app) {
-                entries.push((
-                    path.clone(),
-                    exact_toolchain::digest(&std::fs::read(&path).ok()?),
-                ));
-            }
-        }
+/// What `app.rs` was compiled from in the last build, for the host that this run keeps or for an
+/// app that was linked `whole`.
+pub(super) fn code_files(app: &Path, run_root: &Path, whole: bool) -> Vec<PathBuf> {
+    let Some(manifest) = app_code::file(app).and_then(|_| contract::Manifest::read(app).ok())
+    else {
+        return Vec::new();
+    };
+    let work = if whole {
+        standalone(app)
+    } else {
+        run_root.to_owned()
+    };
+    let mut build = app_code::Build::for_simulator(app, &manifest.json, work.join("app-code"));
+    let minimum = exact_apple_stamp::plist::minimum_os(&manifest, Some(build.minimum));
+    let minimum = minimum.unwrap_or_default();
+    if whole {
+        build.minimum = &minimum;
     }
-    entries.sort_unstable();
-    Some(exact_toolchain::digest(format!("{entries:?}").as_bytes()))
+    build.files()
 }
 
-fn collect_non_code(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, String)>) -> Option<()> {
-    for entry in std::fs::read_dir(dir).ok()? {
-        let entry = entry.ok()?;
-        let name = entry.file_name();
-        let text = name.to_string_lossy();
-        if text.starts_with('.') || matches!(text.as_ref(), "target" | "node_modules") {
-            continue;
-        }
-        let path = entry.path();
-        let meta = std::fs::symlink_metadata(&path).ok()?;
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            collect_non_code(root, &path, out)?;
-        } else if meta.is_file() && !text.ends_with(".log") {
-            let rel = path.strip_prefix(root).ok()?.to_owned();
-            if rel == Path::new("app.rs") {
-                continue;
-            }
-            out.push((rel, exact_toolchain::digest(&std::fs::read(&path).ok()?)));
-        }
-    }
-    Some(())
+/// Unlike the folder of a run, this one stays. The next build reads its last link there.
+fn standalone(app: &Path) -> PathBuf {
+    dev_cache(app, "dev-ios").join("standalone")
 }
 
-/// Atomically replaces `Frameworks/AppCode.dylib` inside an installed simulator `.app` bundle.
+/// Puts the library into an installed app. The running app keeps the file that it has open.
 pub(super) fn replace_dylib(compiled: &Path, bundle: &Path) -> Result<()> {
     let target = bundle.join(app_code::IOS_BUNDLED);
     let parent = target.parent().ok_or("missing Frameworks folder")?;
     std::fs::create_dir_all(parent)?;
     let staged = parent.join(format!("AppCode.dylib.tmp.{}", std::process::id()));
-    std::fs::copy(compiled, &staged)?;
-    std::fs::rename(&staged, &target)?;
-    Ok(())
+    let replaced = std::fs::copy(compiled, &staged).and_then(|_| std::fs::rename(&staged, &target));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    Ok(replaced?)
 }
 
 /// Reads the running session's current URL from the edit socket before an `app.rs` restart.
@@ -264,10 +245,10 @@ pub(super) fn current_url(dir: &Path) -> Option<String> {
     if raw.is_empty() {
         return None;
     }
-    if raw.contains("://") {
-        Some(raw)
-    } else if raw.starts_with('/') {
+    if raw.starts_with('/') {
         Some(format!("exact3://{raw}"))
+    } else if raw.contains("://") {
+        Some(raw)
     } else {
         Some(format!("exact3:///{raw}"))
     }
@@ -424,7 +405,7 @@ fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
     use std::{
         fs,
         io::{Read, Write},
-        os::unix::net::UnixListener,
+        os::unix::net::{UnixListener, UnixStream},
     };
 
     let temp = tempfile::tempdir_in("/tmp").unwrap();
@@ -443,7 +424,7 @@ fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
         path: &next,
         key: "core",
     };
-    assert!(!needs_restart(Some(Bundle { ..b }), Some(Bundle { ..n })));
+    assert!(!needs_restart(Some(b), Some(n)));
     fs::write(next.join(app_code::IOS_BUNDLED), b"v2").unwrap();
     assert!(needs_restart(Some(b), Some(n)));
 
@@ -454,29 +435,19 @@ fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
             let mut header = [0u8; 4];
             client.read_exact(&mut header).unwrap();
             assert_eq!(header, [0, 0, 0, 0]);
-            client.write_all(b"{\"url\":\"/notes/42\"}\n").unwrap();
+            client
+                .write_all(b"{\"url\":\"/notes/42?from=https://a.example\"}\n")
+                .unwrap();
         });
-        current_url(dir)
+        let url = current_url(dir);
+        // Lets `accept` return if the call above found no socket.
+        drop(UnixStream::connect(dir.join("edit")));
+        url
     });
-    assert_eq!(url.as_deref(), Some("exact3:///notes/42"));
-
-    let app = dir.join("app");
-    fs::create_dir(&app).unwrap();
-    fs::write(
-        app.join("app.contract"),
-        "component App:\n  view:\n    text \"a\"\n",
-    )
-    .unwrap();
-    fs::write(app.join("app.rs"), "v1").unwrap();
-    let d1 = non_code_digest(&app).unwrap();
-    fs::write(app.join("app.rs"), "v2").unwrap();
-    assert_eq!(non_code_digest(&app).unwrap(), d1);
-    fs::write(
-        app.join("app.contract"),
-        "component App:\n  view:\n    text \"b\"\n",
-    )
-    .unwrap();
-    assert_ne!(non_code_digest(&app).unwrap(), d1);
+    assert_eq!(
+        url.as_deref(),
+        Some("exact3:///notes/42?from=https://a.example")
+    );
 
     let dylib = dir.join("compiled.dylib");
     fs::write(&dylib, b"new-bytes").unwrap();

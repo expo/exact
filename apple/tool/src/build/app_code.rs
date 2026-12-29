@@ -1,8 +1,8 @@
 //! `app.rs` beside `app.contract`, as one library (LLP 1279 D1, D2). A development build opens it
 //! as the app starts, so an edit compiles no host. A release links it.
 use super::*;
-pub use exact_library_build::{file, sources};
-use exact_library_build::{run, write_changed, Built, CrateType, Package};
+pub use exact_library_build::{file, sends, sources};
+use exact_library_build::{grants, run, write_changed, Built, CrateType, Package};
 use std::{process::Command, result::Result};
 
 /// Its place in a development app for the Mac.
@@ -19,6 +19,7 @@ pub const NO_DELIVERY: &str =
 pub const NO_QUERIES: &str = "Use either app.rs or rust.module.package, not both.";
 pub const NO_DATA_ACTOR: &str = "Remove dataActor from app.json when using app.rs.";
 pub const NO_CANVAS: &str = "Use app.rs without a Canvas drawer or Rust world.";
+pub const NO_PRESS: &str = "Export the source that `press` in live_activities names from app.ts. app.rs cannot answer it yet.";
 pub const NO_BACKGROUND_TASKS: &str = "Remove background_tasks from app.json when using app.rs.";
 
 pub const HEADER: &str =
@@ -68,22 +69,12 @@ pub fn check_ios(
         .as_array()
         .is_some_and(|rows| !rows.is_empty()) =>
         NO_BACKGROUND_TASKS.into());
+    let press = |row: &serde_json::Value| row["press"].is_string();
+    let activities = manifest.json["live_activities"].as_array();
+    reject_if!(!app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
+        && activities.is_some_and(|rows| rows.iter().any(press)) => NO_PRESS.into());
+    grants(&manifest.json)?;
     sources(app)
-}
-
-/// Whether the code can send a request, so that the host links a sender.
-pub fn sends(manifest: &serde_json::Value) -> bool {
-    grants(manifest)
-        .lines()
-        .any(|line| line.split_whitespace().next() == Some("net.fetch"))
-}
-
-fn grants(manifest: &serde_json::Value) -> String {
-    let lines = manifest["grants"].as_array().into_iter().flatten();
-    lines
-        .filter_map(|line| line.as_str())
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 pub struct Build<'a> {
@@ -103,7 +94,19 @@ struct Platform {
     bundled: &'static str,
 }
 
-impl Build<'_> {
+impl<'a> Build<'a> {
+    /// For the host that `exact dev ios` keeps.
+    pub fn for_simulator(app: &'a Path, manifest: &'a serde_json::Value, work: PathBuf) -> Self {
+        let (target, minimum) = (catalogue::target(true), "16.0");
+        Self {
+            app,
+            manifest,
+            work,
+            target,
+            minimum,
+        }
+    }
+
     /// Puts the library into a development app after that was signed, so that an edit of `app.rs`
     /// leaves the signed program as it is. Returns the files that the library was compiled from.
     pub fn bundle(&self, bundle: &Path) -> Result<Vec<PathBuf>, String> {
@@ -188,7 +191,7 @@ impl Build<'_> {
         } else {
             ""
         };
-        let mut clang = Command::new("xcrun");
+        let mut clang = crate::tool_command("xcrun");
         clang.args(["--sdk", platform.sdk, "clang", "-target"]);
         clang.arg(format!(
             "{arch}-apple-{}{}{simulator}",
@@ -198,7 +201,17 @@ impl Build<'_> {
     }
 
     fn cargo(&self, release: bool) -> Result<Built, String> {
-        Package {
+        self.package(|package| package.build(release))
+    }
+
+    /// The files that the last development library was compiled from.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let built = self.package(|package| package.built(false));
+        built.map_or_else(|_| Vec::new(), |built| built.files)
+    }
+
+    fn package<T>(&self, act: impl Fn(Package) -> Result<T, String>) -> Result<T, String> {
+        act(Package {
             app: self.app,
             root: &root(),
             // Cargo does not compile again for another minimum.
@@ -206,13 +219,12 @@ impl Build<'_> {
             target: self.target,
             crate_type: CrateType::StaticLib,
             env: &[(self.platform()?.minimum, self.minimum)],
-        }
-        .build(release)
+        })
     }
 
     /// Names the libraries of this app and its grants, which are fixed when the app is built.
     fn entry(&self) -> Result<PathBuf, String> {
-        let grants = grants(self.manifest);
+        let grants = grants(self.manifest)?;
         let bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
         let text = format!(
             "#include <stddef.h>\n#include <stdint.h>\n\

@@ -210,7 +210,7 @@ void exact_mac_calls_close(void *);
     // A development host has the worker, and the app that it opens can have no app.ts.
     let optional = archive.development && archive.ibex_carrier && !store;
     let script_only = match archive.app_code {
-        true => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil && !macHasAppCode",
+        true => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil && !hasAppCode",
         false => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil",
     };
     swift_sources!(swift; calls => [r#"@MainActor func macLocalTurnsSettled(_ host: SessionView) -> Bool {
@@ -301,7 +301,6 @@ void exact_mac_calls_close(void *);
         true => app_code::LINKED,
         false => app_code::NONE,
     });
-    swift.push_str("let macHasAppCode = hasAppCode\n");
     match archive.app_socket {
         true => header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER),
         false => swift.push_str(exact_apple_tool::build::APP_SOCKET_STUB),

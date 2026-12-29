@@ -714,13 +714,7 @@ pub(super) fn stamp_with<'a>(
                 .and_then(|_| output.path.parent())
                 .unwrap_or(output.path)
                 .join("app-code");
-            let build = app_code::Build {
-                app: data_app,
-                manifest: &manifest.json,
-                work,
-                target: catalogue::target(true),
-                minimum: "16.0",
-            };
+            let build = app_code::Build::for_simulator(data_app, &manifest.json, work);
             let dylib = build.compile_bundle().map_err(Failure::check)?.library;
             rust_code = Some((build, dylib));
         }

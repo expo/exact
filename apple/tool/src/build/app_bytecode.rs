@@ -122,13 +122,7 @@ pub(super) fn resolve(
         admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
         return Ok(Some(bytes));
     }
-    if !authored && !sources.is_empty() && sidecar.is_file() {
-        let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
-        admit_kept(store, &bytes, &reserved()?, &actor)
-            .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
-        return Ok(Some(bytes));
-    }
-    if !authored && own.is_empty() && sidecar.is_file() {
+    if !authored && (!sources.is_empty() || own.is_empty()) && sidecar.is_file() {
         let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
         admit_kept(store, &bytes, &reserved()?, &actor)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;

@@ -84,32 +84,33 @@ impl App for Probe {
 
 exact_app::export!(Probe: count, held, release, add, put, blocks, boom, spin);
 
-static SPIN_GATE: (Mutex<[bool; 2]>, Condvar) = (Mutex::new([false; 2]), Condvar::new());
+pub struct Seen(Mutex<[usize; 2]>, Condvar);
+
+impl Seen {
+    const NONE: Self = Self(Mutex::new([0; 2]), Condvar::new());
+
+    pub fn see(&self, event: usize) {
+        self.0.lock().unwrap()[event] += 1;
+        self.1.notify_all();
+    }
+
+    pub fn until(&self, event: usize, count: usize) {
+        let seen = self.0.lock().unwrap();
+        let limit = Duration::from_secs(10);
+        let less = |seen: &mut [usize; 2]| seen[event] < count;
+        let waited = self.1.wait_timeout_while(seen, limit, less);
+        assert_eq!(waited.unwrap().0[event], count);
+    }
+}
+
+/// How many threads of the library started, and how many ended.
+static SPUN: Seen = Seen::NONE;
+static MAY_END: Seen = Seen::NONE;
 
 fn spin_wait() {
-    {
-        let mut state = SPIN_GATE.0.lock().unwrap();
-        state[0] = true;
-        SPIN_GATE.1.notify_all();
-    }
-    let locked = SPIN_GATE.0.lock().unwrap();
-    let _ = SPIN_GATE
-        .1
-        .wait_timeout_while(locked, Duration::from_secs(10), |state| !state[1]);
-}
-
-fn spin_wait_started() {
-    let locked = SPIN_GATE.0.lock().unwrap();
-    let (state, _) = SPIN_GATE
-        .1
-        .wait_timeout_while(locked, Duration::from_secs(10), |state| !state[0])
-        .unwrap();
-    assert!(state[0], "library worker thread never started");
-}
-
-fn spin_release() {
-    SPIN_GATE.0.lock().unwrap()[1] = true;
-    SPIN_GATE.1.notify_all();
+    SPUN.see(0);
+    MAY_END.until(0, 1);
+    SPUN.see(1);
 }
 
 unsafe extern "C" fn notify(context: *mut c_void, _refused: bool) {
@@ -131,11 +132,11 @@ impl Window {
         Self::granted(source, "")
     }
 
-    fn granted(source: &str, grants: &'static str) -> Self {
+    fn granted(source: &str, grants: &str) -> Self {
         Self::start(source, grants, true)
     }
 
-    fn start(source: &str, grants: &'static str, pass_plan: bool) -> Self {
+    fn start(source: &str, grants: &str, pass_plan: bool) -> Self {
         let plan = contract::compile(source).unwrap().encode();
         let measure = Box::new(crate::tests::Measured);
         let session = Session::boot::<true>(&plan, 1, 180., 200., 17., measure).unwrap();
@@ -276,18 +277,19 @@ fn closing_a_session_while_a_library_works_neither_hangs_nor_crashes() {
     let app = "component App:\n  resource work = spin() as shape string\n  view:\n    text work\n";
     let mut window = Window::open(app);
     window.pump();
-    spin_wait_started();
+    SPUN.until(0, 1);
     // SAFETY: the test owns the worker.
     assert!(!unsafe { exact_mac_calls_idle(window.worker) });
     drop(window);
-    spin_release();
+    assert_eq!(*SPUN.0.lock().unwrap(), [1, 0]);
+    MAY_END.see(0);
+    SPUN.until(1, 1);
 }
 
 #[cfg(exact_app_http)]
 mod network {
     //! The sender of these tests answers without connecting, so the relay is never used.
     use super::*;
-    use std::sync::{Condvar, Mutex};
 
     type Event = unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool;
 
@@ -330,25 +332,6 @@ mod network {
         window.until("added", &exact_plan::Value::str("added"));
     }
 
-    pub struct Seen(Mutex<[usize; 2]>, Condvar);
-
-    impl Seen {
-        const NONE: Self = Self(Mutex::new([0; 2]), Condvar::new());
-
-        pub fn see(&self, event: usize) {
-            self.0.lock().unwrap()[event] += 1;
-            self.1.notify_all();
-        }
-
-        pub fn until(&self, event: usize, count: usize) {
-            let seen = self.0.lock().unwrap();
-            let limit = Duration::from_secs(10);
-            let less = |seen: &mut [usize; 2]| seen[event] < count;
-            let waited = self.1.wait_timeout_while(seen, limit, less);
-            assert_eq!(waited.unwrap().0[event], count);
-        }
-    }
-
     /// How many requests started, and how many were cancelled.
     static SEEN: Seen = Seen::NONE;
     pub static BLOCKED: Seen = Seen::NONE;
@@ -376,11 +359,15 @@ mod network {
     }
 
     /// As the host's sender does, it reports the end of a cancelled request.
-    unsafe extern "C" fn cancel(task: *mut c_void, resume: bool) {
+    unsafe fn end(task: *mut c_void, resume: bool) {
         if !resume {
             let (out, event) = *Box::from_raw(task.cast::<(*const c_void, Event)>());
             event(out, 3, 0, std::ptr::null(), 0);
         }
+    }
+
+    unsafe extern "C" fn cancel(task: *mut c_void, resume: bool) {
+        end(task, resume);
         SEEN.see(usize::from(!resume));
     }
 
@@ -437,40 +424,12 @@ mod network {
         window.until("code", &exact_plan::Value::str("E_NETWORK"));
     }
 
-    /// Separate counters for the panic test so parallel tests do not contend on `SEEN`.
-    static PANIC_SEEN: (Mutex<[usize; 2]>, Condvar) = (Mutex::new([0; 2]), Condvar::new());
+    /// As `SEEN`, for the test that runs beside.
+    static PANIC_SEEN: Seen = Seen::NONE;
 
-    fn panic_see(event: usize) {
-        PANIC_SEEN.0.lock().unwrap()[event] += 1;
-        PANIC_SEEN.1.notify_all();
-    }
-
-    fn until_panic_seen(event: usize, count: usize) {
-        let seen = PANIC_SEEN.0.lock().unwrap();
-        let limit = Duration::from_secs(10);
-        let waited = PANIC_SEEN
-            .1
-            .wait_timeout_while(seen, limit, |seen| seen[event] < count);
-        assert_eq!(waited.unwrap().0[event], count);
-    }
-
-    unsafe extern "C" fn hold_for_panic(
-        _: *const u8,
-        _: usize,
-        _: *const u8,
-        _: usize,
-        out: *const c_void,
-        event: Event,
-    ) -> *mut c_void {
-        Box::into_raw(Box::new((out, event))).cast()
-    }
-
-    unsafe extern "C" fn control_for_panic(task: *mut c_void, resume: bool) {
-        if !resume {
-            let (out, event) = *Box::from_raw(task.cast::<(*const c_void, Event)>());
-            event(out, 3, 0, std::ptr::null(), 0);
-        }
-        panic_see(usize::from(!resume));
+    unsafe extern "C" fn cancel_after_panic(task: *mut c_void, resume: bool) {
+        end(task, resume);
+        PANIC_SEEN.see(usize::from(!resume));
     }
 
     #[test]
@@ -494,14 +453,12 @@ mod network {
 "#;
         let mut window = Window::granted(app, "net.fetch http://127.0.0.1:9");
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe {
-            exact_http_sender_install(window.worker, hold_for_panic, control_for_panic)
-        });
+        assert!(unsafe { exact_http_sender_install(window.worker, never, cancel_after_panic) });
         window.pump();
-        until_panic_seen(0, 1);
+        PANIC_SEEN.until(0, 1);
         crate::tests::pressed(&mut window.session, "crash");
         window.until("code", &exact_plan::Value::str("E_UNKNOWN"));
-        until_panic_seen(1, 1);
+        PANIC_SEEN.until(1, 1);
         assert_eq!(PANIC_SEEN.0.lock().unwrap()[0], 1);
         crate::tests::pressed(&mut window.session, "next");
         window.until("next", &NUMBER(1.));
