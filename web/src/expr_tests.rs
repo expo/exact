@@ -1334,9 +1334,9 @@ fn seeded_mapped_range_builds_only_the_result() {
         .split_once("};")
         .unwrap()
         .0;
-    let (_, small) = page.split_once("((p0)=>{").unwrap();
-    let (load, _) = small.split_once("(p0);})(10)").unwrap();
-    assert!(page.contains(&format!("((p0)=>{{{load}(p0);}})(1000)")));
+    let (_, small) = page.split_once("const p0=10;").unwrap();
+    let (load, _) = small.split_once("(p0);").unwrap();
+    assert!(page.contains(&format!("const p0=1000;{load}(p0);")));
     let rows = page
         .split_once(&format!("function {load}(p0){{"))
         .unwrap()

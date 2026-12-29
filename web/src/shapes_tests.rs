@@ -37,23 +37,24 @@ fn document(app: &tempfile::TempDir, development: bool) -> String {
 fn shared_action_captures_the_event_and_argument_but_not_names_in_text() {
     let source = r#"component App:
   state label = ""
-  action pick(row: number, event: MouseEvent):
-    label = `Press v or k to change rows. Selected ${row} with ${event.detail} clicks.`
+  action pick(row: number, suffix: string, event: MouseEvent):
+    label = `Press v or k to change rows. Selected ${row} with ${event.detail} clicks${suffix}`
   view:
     main:
       text label
       for i in range(3) key=i:
         column:
-          button "Pick" press=pick(i)
-          button "Next" press=pick(i + 1)
+          button "Pick" press=pick(i, "!")
+          button "Next" press=pick(i + 1, "!")
 "#;
     let page = document(&app(source), false);
     assert_eq!(page.matches("Press v or k").count(), 1);
-    assert_eq!(page.matches("(e,p0);})(").count(), 2);
+    assert_eq!(page.matches("(e,p0,p1);").count(), 2);
 
     let single = source.split_once("          button \"Next\"").unwrap().0;
     let page = document(&app(single), false);
-    assert!(page.contains("((p0)=>{const p1="));
+    assert!(page.contains("const p0="));
+    assert!(page.contains(r#",p1="!";const p2="#));
 }
 
 #[test]

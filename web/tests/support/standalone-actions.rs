@@ -1046,7 +1046,7 @@ fn standalone_actions_match_recorded_turns() {
             json!(["0"]),
             json!(["1"]),
             FOLDED_NEGATIVE,
-            r#"((p0)=>{write(0,finite(((s0>=0)?(s0-p0):0),"n"));})((-1));"#,
+            r#"const p0=(-1);write(0,finite(((s0>=0)?(s0-p0):0),"n"));"#,
         ),
         (
             branch_operand,
