@@ -2259,7 +2259,7 @@ The web, iOS, Android, Linux and macOS support reordering within a vertical list
 
 In a standalone iOS or macOS app, use the same action to reorder a [sideways list](#long-and-grouped-lists). Give each clip its own width. The estimate is for clips the list has yet to measure.
 
-```contract
+```text
 list id="strip" virtualized=true display="flex" flex-direction="row" height=72 width=220 gap=8 estimated-item-width=90 reorderdrop=moved:
   for clip in clips key=clip:
     column width=(clip == "A" ? 60 : clip == "C" ? 140 : 90) height=72:

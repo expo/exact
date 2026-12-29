@@ -200,7 +200,9 @@ impl SourceMap {
         let reads = (apple || target == "windows")
             .then(|| map.share_reads(full, target))
             .unwrap_or_default();
-        if matches!(target, "ios" | "windows") && !sites.shown_files.is_empty() {
+        // An Apple collection app has no file reader: its host's own refusal says so.
+        let collection = apple && map.collection_source().is_some();
+        if matches!(target, "ios" | "windows") && !sites.shown_files.is_empty() && !collection {
             // Quick Look uses the same grants but does not enable file sharing.
             let files = apple && !reads.is_empty() && map.shares_files_on(full, target);
             for (&call, (span, path)) in &sites.shown_files {
