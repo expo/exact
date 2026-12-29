@@ -785,6 +785,18 @@ impl<
     }
 
     #[cfg(feature = "web-links")]
+    pub(super) fn open_url(&mut self, commands: &[(String, Vec<Value>)]) {
+        let asked = commands.iter().find(|(name, _)| name == "openURL");
+        if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
+            #[cfg(feature = "reader")]
+            if crate::web_address(address) {
+                self.links.push(address.into());
+            }
+            self.browse(address);
+        }
+    }
+
+    #[cfg(feature = "web-links")]
     pub(super) fn preview_file(&self, commands: &[(String, Vec<Value>)]) {
         let Some(launch) = &self.browse else { return };
         let Some((_, args)) = commands.iter().find(|(name, _)| name == "showFile") else {
