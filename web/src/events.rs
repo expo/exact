@@ -1091,7 +1091,12 @@ fn runtime_for(
         out.push_str("});return;}");
     }
     if kinds.contains(&EventKind::Scrollsnapchange) {
-        removal.push_str(&compact_script(include_str!("snap-change.js")));
+        let script = include_str!("snap-change.js");
+        removal.push_str(&compact_script(&select_template(
+            script,
+            "marks",
+            hooks.window_snaps,
+        )));
         out.push_str("if(row.event[0]==='scrollsnapchange'){attachSnap(n,run);return;}");
     }
     if kinds.contains(&EventKind::Refresh) {

@@ -1,0 +1,234 @@
+// A virtualized strip that snaps, and a pager, hold the items near the screen (LLP 1070).
+import {expect} from 'bun:test';
+import {press, publishedPages, requested, text} from './support/published-pages.mjs';
+
+const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
+const {published} = publishedPages(engine);
+
+const COUNT = 2000;
+const app = (list, item) => `component App:
+  state more = 0
+  state said = ""
+  state wide = 390
+  state size = 120
+  action settled(e: SnapEvent):
+    said = \`\${said}\${e.snapTargetInline?.id ?? "-"}/\${e.snapTargetInline?.key ?? "-"} \`
+  action far:
+    scrollIntoView("strip", 1500, inline="start")
+  action glide:
+    scrollIntoView("strip", 900, inline="start", behavior="smooth")
+  action before:
+    more = 5
+  action widen:
+    wide = 500
+  action grow:
+    size = 150
+  view:
+    column width=wide:
+      list virtualized=true id="strip" testId="strip" display="flex" listStyle="none" height=96 ${list}:
+        for i in range(${COUNT} + more).map(n => n - more) key=i:
+          view id=\`card-\${i}\` height="100%" ${item} testId=\`item-\${i}\`:
+            input aria-label=\`Field \${i}\` width=60
+      row:
+        button "Far" press=far
+        button "Glide" press=glide
+        button "Before" press=before
+        button "Widen" press=widen
+        button "Grow" press=grow
+      text said testId="said"
+`;
+const cards = ['gap=8 scroll-snap-type="x mandatory" scrollsnapchange=settled', 'width=120 scroll-snap-align="start"'];
+const pages = ['gap=8 scroll-snap-type="x mandatory" scrollsnapchange=settled', 'width="100%" scroll-snap-align="center" scroll-snap-stop="always"'];
+const strips = [['cards', cards, 128], ['pages', pages, 398]];
+
+/** Waits until the strip has rested for several frames, and reads it. */
+const rest = page => page.getByTestId('strip').evaluate(async node => {
+  for (let last, still = 0; still < 12;) {
+    await new Promise(requestAnimationFrame);
+    const now = node.scrollLeft;
+    still = now === last ? still + 1 : 0;
+    last = now;
+  }
+  const port = node.getBoundingClientRect(), items = {};
+  for (const item of node.querySelectorAll('[data-testid^=item-]')) {
+    const box = item.getBoundingClientRect();
+    items[item.dataset.testid.slice(5)] = [box.left - port.left, box.right - port.left];
+  }
+  return {at: node.scrollLeft, end: node.scrollWidth - node.clientWidth, elements: node.querySelectorAll('*').length, items};
+});
+const near = (a, b, why) => expect(Math.abs(a - b), `${why}: ${a}, not ${b}`).toBeLessThanOrEqual(1);
+/** The strip rests with the item `key` at its start, has its neighbours, and few others. */
+const rests = (seen, key, why) => {
+  near(seen.items[key]?.[0], 0, why);
+  expect(seen.items[key + 1], why).toBeDefined();
+  expect(Object.keys(seen.items).length, why).toBeLessThan(20);
+};
+const scroll = (page, left, behavior = 'instant') =>
+  page.getByTestId('strip').evaluate((node, to) => node.scrollTo(to), {left, behavior});
+
+for (const [name, [list, item], pitch] of strips) {
+  published(`${name}: a jump lands on its item, which stays there`, `snap-jump-${name}`, app(list, item), '/', async page => {
+    let seen = await rest(page);
+    rests(seen, 0, 'start');
+    near(seen.end, COUNT * pitch - 8 - 390, 'extent');
+    expect(seen.elements).toBeLessThan(400);
+    await press(page, 'Far');
+    rests(await rest(page), 1500, 'command');
+    await press(page, 'Glide');
+    rests(await rest(page), 900, 'smooth command');
+    await scroll(page, 700 * pitch + 20);
+    rests(await rest(page), 700, 'script');
+    await scroll(page, 1e7);
+    seen = await rest(page);
+    near(seen.items[COUNT - 1][1], 390, 'end');
+    await scroll(page, 0);
+    rests(await rest(page), 0, 'back');
+  }, [], {}, engine);
+
+  published(`${name}: a resize and new items leave the resting item in its place`, `snap-rest-${name}`, app(list, item), '/', async page => {
+    await rest(page);
+    await press(page, 'Far');
+    await rest(page);
+    // Every frame of the resize shows the item at its place.
+    const drift = await page.getByTestId('strip').evaluate(async node => {
+      const item = node.querySelector('[data-testid=item-1500]');
+      let most = 0;
+      [...document.querySelectorAll('button')].find(button => button.textContent === 'Widen').click();
+      for (let i = 0; i < 12; i++) {
+        await new Promise(requestAnimationFrame);
+        await new Promise(done => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = done;
+          channel.port2.postMessage(0);
+        });
+        most = Math.max(most, Math.abs(item.getBoundingClientRect().left - node.getBoundingClientRect().left));
+      }
+      return most;
+    });
+    expect(drift).toBeLessThanOrEqual(1);
+    let seen = await rest(page);
+    rests(seen, 1500, 'resize');
+    if (name === 'pages') near(seen.items[1500][1], 500, 'page');
+    await press(page, 'Before');
+    seen = await rest(page);
+    rests(seen, 1500, 'insertion');
+    near(seen.at, 1505 * (name === 'pages' ? 508 : pitch), 'offset');
+  }, [], {}, engine);
+
+  published(`${name}: a field keeps its focus out of view, and typing brings it back`, `snap-focus-${name}`, app(list, item), '/', async page => {
+    await rest(page);
+    await page.getByRole('textbox', {name: 'Field 1', exact: true}).focus();
+    await rest(page);
+    await scroll(page, 600 * pitch);
+    const seen = await rest(page);
+    rests(seen, 600, 'away');
+    expect(Object.keys(seen.items)).toContain('1');
+    await page.keyboard.type('a');
+    const back = await rest(page);
+    expect(back.items[1][0]).toBeGreaterThanOrEqual(-1);
+    expect(back.items[1][1]).toBeLessThanOrEqual(391);
+    expect(await page.evaluate(() => document.activeElement.value)).toBe('a');
+  }, [], {}, engine);
+
+  published(`${name}: each rest names its item once`, `snap-event-${name}`, app(list, item), '/', async page => {
+    await rest(page);
+    for (const i of [300, 301, 5]) {
+      await scroll(page, i * pitch, 'smooth');
+      await page.waitForFunction(id => document.querySelector('[data-testid=said]').textContent.includes(`card-${id}/${id} `), i);
+      await rest(page);
+    }
+    expect(await text(page, 'said')).toBe('card-300/300 card-301/301 card-5/5 ');
+  }, [], {}, engine);
+}
+
+published('a strip comes back at its item from another page', 'snap-back', `${requested}
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  action far:
+    scrollIntoView("strip", 1500, inline="start")
+  view:
+    column width=390 navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        list virtualized=true id="strip" testId="strip" display="flex" listStyle="none" height=96 ${pages[0].replace(' scrollsnapchange=settled', '')}:
+          for i in range(${COUNT}) key=i:
+            view height="100%" ${pages[1]} testId=\`item-\${i}\`:
+              text \`\${i}\`
+        button "Far" press=far
+        link "Second" href="/second"
+      if top(nav).name == "second":
+        h1 "Second"
+`, '/', async page => {
+    await rest(page);
+    await press(page, 'Far');
+    rests(await rest(page), 1500, 'command');
+    await page.getByRole('link', {name: 'Second'}).click();
+    await page.getByRole('heading', {name: 'Second'}).waitFor();
+    await page.goBack();
+    await page.getByTestId('strip').waitFor();
+    rests(await rest(page), 1500, 'back');
+  }, [], {}, engine);
+
+published('cards of a computed width follow it', 'snap-computed',
+  app(cards[0] + ' estimated-item-width=size', 'width=size scroll-snap-align="start"'), '/', async page => {
+    await rest(page);
+    await press(page, 'Far');
+    rests(await rest(page), 1500, 'command');
+    await press(page, 'Grow');
+    const seen = await rest(page);
+    rests(seen, 1500, 'new width');
+    near(seen.at, 1500 * 158, 'offset');
+  }, [], {}, engine);
+
+published('a pager without snap positions holds the pages near the screen', 'pager',
+  app('gap=8 padding-left=10 padding-right=20', 'width="100%"'), '/', async page => {
+    rests({items: Object.fromEntries(Object.entries((await rest(page)).items).map(([key, [from, to]]) => [key, [from - 10, to]]))}, 0, 'start');
+    await press(page, 'Far');
+    const seen = await rest(page);
+    rests(seen, 1500, 'command');
+    near(seen.items[1500][1], 360, 'page');
+  }, [], {}, engine);
+
+for (const [name, [list, item], pitch] of strips)
+  published(`${name}: a wheel comes to rest on an item far along`, `snap-wheel-${name}`, app(list, item), '/', async page => {
+    await rest(page);
+    await page.getByTestId('strip').hover({position: {x: 200, y: 80}});
+    for (let i = 0; i < 12; i++) {
+      await page.mouse.wheel(pitch * 1.5, 0);
+      await rest(page);
+    }
+    const {at, items} = await rest(page), key = Math.round(at / pitch);
+    expect(key).toBeGreaterThan(10);
+    rests({items}, key, 'wheel');
+  }, [], {}, engine);
+
+// Only Chromium lets a test move a finger.
+if (engine === 'chromium')
+  for (const [name, [list, item]] of strips)
+    published(`${name}: a drag moves to the next item, and a fling stops on one`, `snap-touch-${name}`, app(list, item), '/', async page => {
+      await rest(page);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: true});
+      /** Moves a finger to the left in `steps` of `ms`, and lifts it after `hold`. */
+      const swipe = async (distance, steps, ms, hold) => {
+        let at = Date.now() / 1000;
+        const send = (type, x) => cdp.send('Input.dispatchTouchEvent',
+          {type, timestamp: at, touchPoints: x === undefined ? [] : [{x, y: 80}]});
+        await send('touchStart', 350);
+        for (let i = 1; i <= steps; i++) {
+          at += ms / 1000;
+          await send('touchMove', 350 - distance * i / steps);
+        }
+        at += hold / 1000;
+        await send('touchEnd');
+      };
+      await swipe(name === 'pages' ? 300 : 100, 20, 30, 300);
+      rests(await rest(page), 1, 'slow drag');
+      const built = Math.max(...Object.keys((await rest(page)).items).map(Number));
+      await (name === 'pages' ? swipe(200, 5, 8, 0) : swipe(330, 8, 2, 0));
+      const seen = await rest(page), key = Number(Object.entries(seen.items).find(([, [left]]) => Math.abs(left) <= 1)?.[0]);
+      rests(seen, key, 'fling');
+      // `scroll-snap-stop` ends the fling at the next page.
+      if (name === 'pages') expect(key).toBe(2);
+      else expect(key).toBeGreaterThan(built);
+    }, [], {}, engine);
