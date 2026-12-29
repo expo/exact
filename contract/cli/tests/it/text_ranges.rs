@@ -313,8 +313,8 @@ fn a_passive_reader_gives_its_menu_button_a_selection() {
       text marked
 "#;
     assert_eq!(refused(source, "ios").2, "");
-    for host in ["android", "web", "linux"] {
-        assert!(refused(source, host).2.contains("-exact-menu"));
+    for host in ["macos", "windows", "android", "web", "linux"] {
+        assert!(refused(source, host).2.contains("-exact-menu"), "{host}");
     }
     for invalid in [
         source.replace("sandbox=\"\"", "sandbox=\"allow-scripts\""),

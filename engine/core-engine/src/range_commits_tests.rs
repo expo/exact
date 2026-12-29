@@ -345,23 +345,33 @@ fn enclosing_offsets_keep_the_edit_name_and_never_round_or_clip() {
 
 #[cfg(exact_reader_selection)]
 #[test]
-fn a_reader_press_passes_the_dom_offsets_and_the_copied_text() {
-    let mut app = open_with(
-        r#"component App:
+fn a_reader_press_supplies_the_selection_only_to_an_unbound_parameter() {
+    let press = |action: &str, handler: &str| {
+        let mut app = open_with(&format!(
+            r#"component App:
+  state id = "second"
   state log = ""
-  action mark(s: Selection):
-    log = `${s.start}-${s.end}: ${s.text} (${s.rects.length})`
+  action {action}
   view:
     column:
       iframe "/chapter.html" id="chapter" sandbox="" height=120
-      button "Mark Read" id="mark" aria-controls="chapter" -exact-menu="selection" press=mark
+      button "Mark Read" id="mark" aria-controls="chapter" -exact-menu="selection" press={handler}
       text log
-"#,
-    );
-    let value = "selection 5 10 none change 10 20 40 16\n漢字";
+"#
+        ));
+        let value = "selection 5 10 none change 10 20 40 16\n漢字";
+        let verdict = app.post("mark", NativeEvent::Activate, 0, value).0;
+        (verdict, app.log())
+    };
     assert_eq!(
-        app.post("mark", NativeEvent::Activate, 0, value).0,
-        Verdict::Accepted
+        [
+            press("mark:\n    log = \"read\"", "mark"),
+            press("mark(chapter: string):\n    log = chapter", "mark(id)"),
+            press(
+                "mark(s: Selection):\n    log = `${s.start}-${s.end}: ${s.text} (${s.rects.length})`",
+                "mark",
+            ),
+        ],
+        ["read", "second", "5-10: 漢字 (1)"].map(|text| (Verdict::Accepted, text.to_owned()))
     );
-    assert_eq!(app.log(), "5-10: 漢字 (1)");
 }

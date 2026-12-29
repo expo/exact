@@ -3767,8 +3767,10 @@ component App:
       text marked
 ```
 
-The action receives the selection when the person chooses it. `text` is
-plain text as copied. `rects` gives the lines in the reader's coordinates.
+When the person chooses the action, WebKit reads the current selection.
+Omit the trailing `Selection` parameter if the action needs only the arguments
+you supply. In the record, `text` is plain text as copied. `rects` gives one
+rectangle per line in the reader's coordinates, one per column for vertical text.
 To locate the passage, count UTF-16 code units in `document.body.textContent`
 from zero up to `start` and stop before `end`. Count every text node,
 including spaces, line breaks and ruby readings. In

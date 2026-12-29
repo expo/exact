@@ -77,6 +77,9 @@ final class SessionView: UIView {
       }
       wait { done }
     }
+    func rects(_ answer: String) -> [Double] {
+      answer.prefix { $0 != "\n" }.split(separator: " ").dropFirst(5).map { Double($0)! }
+    }
     let old = load("")
     select(old, 0)
     let menu = old.readerActions()
@@ -88,6 +91,7 @@ final class SessionView: UIView {
     wait { host.answers.count == 1 }
     precondition(host.answers[0].hasPrefix("selection 7 14 none change "))
     precondition(host.answers[0].hasSuffix("\nあの本を読む。"))
+    precondition(rects(host.answers[0]).count == 4)
     old.becomeFirstResponder()
     old.copy(nil)
     let next = load("<ruby>漢字<rt>かんじ</rt></ruby>")
@@ -96,6 +100,12 @@ final class SessionView: UIView {
     sender.sendAction(next.readerActions()[0])
     wait { host.answers.count == 2 }
     precondition(host.answers[1].hasPrefix("selection 5 12 none change "))
+    let vertical = load("<p style='writing-mode:vertical-rl;height:4em'>あの<b>本</b>を読む。</p>")
+    select(vertical, 0)
+    sender.sendAction(vertical.readerActions()[0])
+    wait { host.answers.count == 3 }
+    let columns = rects(host.answers[2])
+    precondition(columns.count == 8 && columns[4] + columns[6] <= columns[0], host.answers[2])
     print("passed", host.answers)
   }
 }

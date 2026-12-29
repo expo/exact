@@ -240,6 +240,7 @@ fn main() {
         // The general native engine accepts every plan. Release archives select their handlers.
         if enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_selection_events");
+            println!("cargo:rustc-cfg=exact_reader_selection");
             println!("cargo:rustc-cfg=exact_scroll_drags");
             println!("cargo:rustc-cfg=exact_snap_changes");
             println!("cargo:rustc-cfg=exact_load_sizes");

@@ -54,11 +54,16 @@ extension WKWebView {
       const start = prefix.toString().length;
       const end = start + r.toString().length;
       if (start === end) return;
+      const node = r.startContainer;
+      const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+      const vertical = getComputedStyle(element).writingMode !== "horizontal-tb";
       const lines = [];
       for (const box of r.getClientRects()) {
         if (!box.width || !box.height) continue;
         const line = lines.at(-1);
-        if (line && box.top < line.bottom && box.bottom > line.top) {
+        if (line && (vertical
+          ? box.left < line.right && box.right > line.left
+          : box.top < line.bottom && box.bottom > line.top)) {
           line.left = Math.min(line.left, box.left);
           line.right = Math.max(line.right, box.right);
           line.top = Math.min(line.top, box.top);

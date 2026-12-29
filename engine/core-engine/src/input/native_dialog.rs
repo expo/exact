@@ -34,7 +34,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 end,
                 Value::list(sample.fragments),
             ]);
-            return self.deliver_action_args(id, event, &[record], writes);
+            return self.deliver_action(id, event, Some(record), writes);
         }
         // A swipe can close during layout without a scroll completion.
         #[cfg(any(not(exact_core_product), exact_swipe_toggles))]

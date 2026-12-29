@@ -146,6 +146,11 @@ fn ios_refuses_what_its_reader_cannot_do_and_names_a_remedy() {
 
 #[test]
 fn only_a_reader_with_a_selection_button_links_the_menu() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        swift_link, BuildAction,
+    };
+
     let app = app();
     let source = FRAME.replace(
         "  view:",
@@ -157,6 +162,15 @@ fn only_a_reader_with_a_selection_button_links_the_menu() {
     ] {
         let plan = contract::compile(&(source.clone() + extra)).unwrap();
         admit_ios_plan(&plan, app.path(), false).unwrap();
-        assert_eq!(exact_core_link::reader::selection(&plan), menu);
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let mut sources = Vec::new();
+        swift_link::select_opt_in_hosts(&plan, app.path(), false, false, false, &mut sources, &own)
+            .unwrap();
+        let swift = sources.iter().any(|p| p.ends_with("reader/ReaderSelection.swift"));
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let core = archive.product_rustflags().contains(&"exact_reader_selection");
+        assert_eq!((swift, core), (menu, menu));
     }
 }
