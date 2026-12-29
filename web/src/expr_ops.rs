@@ -1,5 +1,27 @@
 use super::*;
 
+// A branch shares the live prefix. Record a local only if an arm pops it,
+// as a short circuit does with its left operand. The tail is in pop order.
+struct SavedLocals {
+    shared: usize,
+    tail: Vec<Entry>,
+}
+
+impl SavedLocals {
+    fn capture(&mut self, locals: &[Entry], keep: usize) {
+        self.tail
+            .extend(locals[keep..self.shared].iter().rev().cloned());
+        self.shared = keep;
+    }
+
+    fn switch(&mut self, locals: &mut Vec<Entry>) {
+        let mut yes = locals.split_off(self.shared);
+        yes.reverse();
+        locals.extend(self.tail.drain(..).rev());
+        self.tail = yes;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_ops(
     plan: &Plan,
@@ -14,7 +36,8 @@ pub(super) fn lower_ops(
 ) -> Checked<Entry> {
     let mut stack = Vec::<Entry>::new();
     let mut send_key = None;
-    let mut choices: Vec<(Entry, _, _, _, _)> = vec![];
+    type Choice = (Entry, SavedLocals, Vec<Entry>, usize, usize);
+    let mut choices: Vec<Choice> = vec![];
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
     let mut projected_record = false;
@@ -26,9 +49,24 @@ pub(super) fn lower_ops(
         statements: String,
         prefix: usize,
         stack: Vec<Entry>,
-        locals: Vec<Entry>,
+        locals: SavedLocals,
     }
     let mut joins: Vec<Join> = vec![];
+    // Outer branches can only share a shorter or equal prefix.
+    let capture = |choices: &mut [Choice], joins: &mut [Join], locals: &[Entry], keep| {
+        for (_, prior, ..) in choices.iter_mut().rev() {
+            if prior.shared <= keep {
+                break;
+            }
+            prior.capture(locals, keep);
+        }
+        for join in joins.iter_mut().rev() {
+            if join.locals.shared <= keep {
+                break;
+            }
+            join.locals.capture(locals, keep);
+        }
+    };
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Vec<Entry>, String, usize, bool)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
@@ -71,7 +109,7 @@ pub(super) fn lower_ops(
                     .last()
                     .is_some_and(|j| j.end == i.pc && j.callbacks == callbacks.len())
                 {
-                    let join = joins.pop().unwrap();
+                    let mut join = joins.pop().unwrap();
                     let base = join.stack.len();
                     let test = join.test;
                     let condition = test.condition();
@@ -79,14 +117,15 @@ pub(super) fn lower_ops(
                     let mut yes_statements = join.statements;
                     let pure = yes_statements.is_empty() && no_statements.is_empty();
                     let staged = ordered && !pure;
-                    for (prefix, values, saved) in [
-                        ("l", &mut locals[..], join.locals),
-                        ("b", &mut stack[..base], join.stack),
+                    join.locals.tail.reverse();
+                    for (prefix, values, saved, start) in [
+                        ("l", &mut locals[..], join.locals.tail, join.locals.shared),
+                        ("b", &mut stack[..base], join.stack, 0),
                     ] {
                         let name = || format!("{prefix}{}_", i.pc);
                         let arms =
                             staged.then(|| (&mut yes_statements, &mut no_statements, name()));
-                        merge_entries(values, saved, &condition, arms, scope)?;
+                        merge_entries(values, saved, start, &condition, arms, scope)?;
                     }
                     let statement_branch = join.value.is_none();
                     match join.value {
@@ -154,6 +193,7 @@ pub(super) fn lower_ops(
                     let item = &locals[at];
                     let style_type = if filter { item } else { &body }.style_type;
                     let empty = item.empty || filter && body.value == Some(Value::Bool(false));
+                    capture(&mut choices, &mut joins, &locals, at);
                     locals.truncate(at);
                     stack = caller;
                     let result = if !scope.page
@@ -236,6 +276,12 @@ pub(super) fn lower_ops(
                     None
                 }
                 Opcode::DropLocal => {
+                    capture(
+                        &mut choices,
+                        &mut joins,
+                        &locals,
+                        locals.len().saturating_sub(1),
+                    );
                     let local = locals.pop().ok_or("resource local")?;
                     if let Some((argument, start)) = local.binding {
                         if let Some(body) = stack.last_mut() {
@@ -266,7 +312,11 @@ pub(super) fn lower_ops(
                     } else {
                         (pop(&mut stack)?, stack.len())
                     };
-                    choices.push((test, locals.clone(), stack.clone(), statements.len(), base));
+                    let saved = SavedLocals {
+                        shared: locals.len(),
+                        tail: Vec::new(),
+                    };
+                    choices.push((test, saved, stack.clone(), statements.len(), base));
                     None
                 }
                 Opcode::Unwrap => {
@@ -297,7 +347,7 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Pop => pop(&mut stack).map(|_| None)?,
                 Opcode::Jump => {
-                    let (condition, saved, saved_stack, prefix, base) =
+                    let (condition, mut saved, saved_stack, prefix, base) =
                         choices.pop().ok_or("resource branch")?;
                     let yes = match stack.len().checked_sub(base) {
                         Some(0) => None,
@@ -305,6 +355,7 @@ pub(super) fn lower_ops(
                         _ => return Err("resource branch stack shape".into()),
                     };
                     let yes_statements = statements.split_off(prefix);
+                    saved.switch(&mut locals);
                     joins.push(Join {
                         end: id as usize,
                         callbacks: callbacks.len(),
@@ -313,7 +364,7 @@ pub(super) fn lower_ops(
                         statements: yes_statements,
                         prefix,
                         stack: std::mem::replace(&mut stack, saved_stack),
-                        locals: std::mem::replace(&mut locals, saved),
+                        locals: saved,
                     });
                     None
                 }

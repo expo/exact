@@ -1197,6 +1197,28 @@ for (const s of ["峰&😀!", "'''", '&&<']) {
 }
 
 #[test]
+fn a_nested_arm_can_replace_an_outer_local() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+
+    let mut plan = PlanBuilder::new(0, 0);
+    let mut b = Asm::new();
+    let (other, inner, end) = (b.label(), b.label(), b.label());
+    b.number(9.).bind_local();
+    b.number(1.).bind_local();
+    b.bool(true).jump_if_false(other);
+    b.number(0.).jump(end).place(other);
+    b.bool(false).jump_if_false(inner);
+    b.drop_local().number(2.).bind_local();
+    b.number(0.).jump(end).place(inner);
+    b.drop_local().number(3.).bind_local().number(0.);
+    b.place(end).op(Opcode::Pop, &[]);
+    b.load_local(0).load_local(1).list(2);
+    let code = plan.code(b);
+    let js = crate::expr::expr(&crate::plan::Plan::new(plan.plan()), code).unwrap();
+    assert_eq!(js, "[9,(true?1:(false?2:3))]");
+}
+
+#[test]
 fn short_circuit_reads_do_not_own_their_arguments_initializer() {
     let plan = contract::compile(
         r#"fn visible(a: bool, b: bool) -> bool = a || !(a || b)
