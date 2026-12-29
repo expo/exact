@@ -3,10 +3,19 @@
 #[path = "desktop/isolated.rs"]
 mod isolated;
 
-use exact_windows::clipboard::write_image;
+use exact_windows::{
+    clipboard::{self, Pictures},
+    Artwork,
+};
+use std::{cell::Cell, fs};
 use windows::Win32::{
     Foundation::*,
-    System::{DataExchange::*, Memory::*, Ole::CF_DIB, StationsAndDesktops::*},
+    System::{
+        DataExchange::*,
+        Memory::*,
+        Ole::{CF_DIB, CF_UNICODETEXT},
+        StationsAndDesktops::*,
+    },
     UI::WindowsAndMessaging::*,
 };
 use windows_core::{w, Owned, Result};
@@ -23,11 +32,11 @@ impl Drop for Restore {
 #[ignore = "requires a new noninteractive Windows window station"]
 fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> {
     let mut bytes = vec![];
-    let mut png = png::Encoder::new(&mut bytes, 1, 2);
-    png.set_color(png::ColorType::Rgb);
+    let mut png = png::Encoder::new(&mut bytes, 2, 2);
+    png.set_color(png::ColorType::Rgba);
     png.write_header()
         .unwrap()
-        .write_image_data(&[255, 0, 0, 0, 0, 255])
+        .write_image_data(&[255, 0, 0, 255, 0, 0, 0, 128, 0, 0, 255, 255, 255, 0, 0, 0])
         .unwrap();
     unsafe {
         let name = windows_core::HSTRING::from(format!("ExactClipboard{}", std::process::id()));
@@ -60,23 +69,75 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
             None,
             None,
         )?;
-        write_image(&bytes, || Some(window)).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let mut art = Artwork::default();
+        art.folder = Some(folder.path().to_owned());
+        let asset = "assets/dots.png";
+        art.pictures.insert(asset.into(), bytes.clone());
+        let pictures = Pictures(art.into());
+        let file = folder.path().join("dots.png");
+        let data = "app:/data/dots.png";
+        fs::write(&file, &bytes).unwrap();
+        for source in [asset, "./assets/dots.png", data] {
+            pictures.copy(window, source, || true).unwrap();
+        }
         let sequence = GetClipboardSequenceNumber();
-        assert!(write_image(&bytes[..20], || Some(window)).is_err());
-        assert!(write_image(&bytes, || None).is_err());
+        fs::write(&file, &bytes[..20]).unwrap();
+        assert!(pictures.copy(window, data, || true).is_err());
+        fs::File::create(file)
+            .unwrap()
+            .set_len((64 << 20) + 1)
+            .unwrap();
+        assert_eq!(
+            pictures.copy(window, data, || true).unwrap_err(),
+            "PAYLOAD_TOO_LARGE"
+        );
+        assert_eq!(
+            pictures
+                .copy(window, "assets/missing.png", || true)
+                .unwrap_err(),
+            "UNREADABLE_SOURCE"
+        );
+        let active = Cell::new(true);
+        assert!(pictures
+            .copy(window, asset, || active.replace(false))
+            .is_err());
+        let active = Cell::new(true);
+        assert!(pictures
+            .copy(window, asset, || {
+                if !active.replace(false) {
+                    clipboard::lost_focus(window);
+                }
+                true
+            })
+            .is_err());
         assert_eq!(GetClipboardSequenceNumber(), sequence);
         OpenClipboard(Some(window))?;
         let block = HGLOBAL(GetClipboardData(CF_DIB.0.into())?.0);
-        assert!(GlobalSize(block) >= 48);
+        assert!(GlobalSize(block) >= 56);
         let raw = GlobalLock(block);
         assert!(!raw.is_null());
-        let dib = std::slice::from_raw_parts(raw.cast::<u8>(), 48);
-        assert_eq!(&dib[..8], &[40, 0, 0, 0, 1, 0, 0, 0]);
+        let dib = std::slice::from_raw_parts(raw.cast::<u8>(), 56);
+        assert_eq!(&dib[..8], &[40, 0, 0, 0, 2, 0, 0, 0]);
         assert_eq!(&dib[8..12], &(-2i32).to_le_bytes());
         assert_eq!(&dib[12..16], &[1, 0, 32, 0]);
-        assert_eq!(&dib[40..], &[0, 0, 255, 0, 255, 0, 0, 0]);
+        assert_eq!(
+            &dib[40..],
+            &[0, 0, 255, 0, 127, 127, 127, 0, 255, 0, 0, 0, 255, 255, 255, 0]
+        );
         let _ = GlobalUnlock(block);
         CloseClipboard()?;
+        let started = Cell::new(false);
+        let newer = Cell::new(false);
+        pictures
+            .copy(window, asset, || {
+                if started.replace(true) && !newer.replace(true) {
+                    clipboard::write(window, ["newer"].into_iter()).unwrap();
+                }
+                true
+            })
+            .unwrap();
+        assert!(IsClipboardFormatAvailable(CF_UNICODETEXT.0.into()).is_ok());
         DestroyWindow(window)?;
     }
     Ok(())

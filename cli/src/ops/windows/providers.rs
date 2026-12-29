@@ -238,16 +238,7 @@ pub(super) fn link(
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
-    let (feature, variant) = match runner {
-        api::Runner::Script => ("script", "Script"),
-        api::Runner::Web => ("web", "Web"),
-        api::Runner::Streams => ("streams", "Streams"),
-        api::Runner::Sockets => ("sockets", "Sockets"),
-        _ => ("standard", "Standard"),
-    };
     let mut built_surface = super::SurfaceBuild::default();
-    let mut extra_args = String::new();
-    let mut feature = format!("{feature:?}");
     if let Some(library) = surfaces {
         let out = root.join("target/exact-windows/surface");
         let file = folder.join("surface.dll");
@@ -257,6 +248,49 @@ pub(super) fn link(
             read,
             digest: Some(digest),
         };
+    }
+    let (stage, manifest) = program(
+        stage,
+        &source,
+        runner,
+        app.providers.as_deref().unwrap_or_default(),
+        &libraries,
+        built_surface.digest,
+    )?;
+    let sdk = Sdk {
+        host: "Windows",
+        root: &source,
+        lock: &lock,
+        manifest: &manifest,
+        builds: &builds.join("v1"),
+        key: key(&source)?,
+    };
+    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
+        // The program then runs on a computer without the C runtime's installer. Every crate
+        // gets the flag, because some compile C or C++ for the same runtime.
+        cargo.env("RUSTFLAGS", "-Ctarget-feature=+crt-static");
+    })?;
+    Ok(built_surface)
+}
+
+fn program(
+    stage: &Stage,
+    source: &Path,
+    runner: api::Runner,
+    identity: &str,
+    libraries: &[(String, [u8; 32])],
+    surface: Option<[u8; 32]>,
+) -> Result<(Stage, String), String> {
+    let (feature, variant) = match runner {
+        api::Runner::Script => ("script", "Script"),
+        api::Runner::Web => ("web", "Web"),
+        api::Runner::Streams => ("streams", "Streams"),
+        api::Runner::Sockets => ("sockets", "Sockets"),
+        _ => ("standard", "Standard"),
+    };
+    let mut extra_args = String::new();
+    let mut feature = format!("{feature:?}");
+    if let Some(digest) = surface {
         extra_args = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
     }
@@ -271,7 +305,6 @@ pub(super) fn link(
             &quoted(&source.join("host/windows/manifest.rs"))?,
         )
         .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
-    let identity = app.providers.as_deref().unwrap_or_default();
     let (mut modules, mut packages) = (String::new(), String::new());
     for name in &stage.packages {
         modules.push_str(&format!("mod {name};\n"));
@@ -288,20 +321,7 @@ fn main() {{
     );
     let mut stage = stage.clone();
     stage.files.insert("src/main.rs".into(), main.into_bytes());
-    let sdk = Sdk {
-        host: "Windows",
-        root: &source,
-        lock: &lock,
-        manifest: &manifest,
-        builds: &builds.join("v1"),
-        key: key(&source)?,
-    };
-    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
-        // The program then runs on a computer without the C runtime's installer. Every crate
-        // gets the flag, because some compile C or C++ for the same runtime.
-        cargo.env("RUSTFLAGS", "-Ctarget-feature=+crt-static");
-    })?;
-    Ok(built_surface)
+    Ok((stage, manifest))
 }
 
 #[cfg(test)]

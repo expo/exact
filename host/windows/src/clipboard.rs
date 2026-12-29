@@ -65,13 +65,21 @@ fn lf(units: impl Iterator<Item = u16>) -> impl Iterator<Item = u16> {
 /// Copy Unicode text, including the case where a chunk ends between CR and LF.
 /// The caller owns the window and decides whether the input may write.
 pub fn write<'a>(hwnd: HWND, chunks: impl Iterator<Item = &'a str> + Clone) -> Result<()> {
-    publish(hwnd, TEXT, unicode(chunks)?)
+    publish(hwnd, TEXT, unicode(chunks)?, || true)
 }
 
-fn publish(hwnd: HWND, format: u32, block: Owned<HGLOBAL>) -> Result<()> {
+fn publish(
+    hwnd: HWND,
+    format: u32,
+    block: Owned<HGLOBAL>,
+    current: impl FnOnce() -> bool,
+) -> Result<()> {
     unsafe {
         // Finish allocation and conversion before disturbing the clipboard.
         let _clipboard = Clipboard::open(hwnd)?;
+        if !current() {
+            return Ok(());
+        }
         EmptyClipboard()?;
         SetClipboardData(format, Some(HANDLE(block.0)))?;
         std::mem::forget(block);
@@ -187,17 +195,20 @@ pub fn replacement(
     Ok((command == WM_CUT).then(String::new))
 }
 
-/// Prepare a top-down CF_DIB before asking the session whether it still owns the copy.
 #[cfg(feature = "clipboard-image")]
-pub fn write_image(
-    bytes: &[u8],
-    owner: impl FnOnce() -> Option<HWND>,
-) -> std::result::Result<(), String> {
-    use windows::Win32::System::Ole::CF_DIB;
-    let picture = exact_linux_api::copied_raster(bytes)?;
-    let block = bitmap(picture).map_err(|e| e.to_string())?;
-    let window = owner().ok_or("writeImage requires the active window")?;
-    publish(window, CF_DIB.0.into(), block).map_err(|e| e.to_string())
+const INTERVAL: windows_sys::core::PCWSTR = windows_sys::core::w!("ExactCopyInterval");
+
+#[cfg(feature = "clipboard-image")]
+fn interval(window: HWND) -> usize {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(window.0, INTERVAL) as usize }
+}
+
+/// Invalidate copies even when the same window regains focus during decoding.
+#[cfg(feature = "clipboard-image")]
+pub fn lost_focus(window: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetPropW;
+    let next = interval(window).wrapping_add(1);
+    unsafe { SetPropW(window.0, INTERVAL, next as _) };
 }
 
 #[cfg(feature = "clipboard-image")]
@@ -229,18 +240,10 @@ fn bitmap(picture: exact_linux_api::Raster) -> Result<Owned<HGLOBAL>> {
     }
 }
 
-#[cfg(all(
-    feature = "clipboard-image",
-    feature = "own-pictures",
-    feature = "modules"
-))]
+#[cfg(feature = "clipboard-image")]
 pub struct Pictures(pub std::sync::Arc<crate::Artwork>);
 
-#[cfg(all(
-    feature = "clipboard-image",
-    feature = "own-pictures",
-    feature = "modules"
-))]
+#[cfg(feature = "clipboard-image")]
 impl crate::modules::Service for Pictures {
     fn invoke(
         &mut self,
@@ -249,9 +252,7 @@ impl crate::modules::Service for Pictures {
         args: &crate::modules::Fields,
     ) -> std::result::Result<crate::modules::Json, String> {
         use crate::modules::Json;
-        use std::io::Read;
         use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        const LIMIT: u64 = 64 << 20;
         if operation != exact_core_plan::clipboard_identity::WRITE_IMAGE {
             return Err(format!("Unknown clipboard operation {operation}"));
         }
@@ -260,6 +261,29 @@ impl crate::modules::Service for Pictures {
             .get("source")
             .and_then(Json::as_str)
             .ok_or("UNREADABLE_SOURCE")?;
+        self.copy(HWND(window), source, || {
+            !context.cancelled() && unsafe { GetForegroundWindow() } == window
+        })?;
+        Ok(Json::Null)
+    }
+}
+
+#[cfg(feature = "clipboard-image")]
+impl Pictures {
+    pub fn copy(
+        &self,
+        window: HWND,
+        source: &str,
+        live: impl Fn() -> bool,
+    ) -> std::result::Result<(), String> {
+        use std::io::Read;
+        use windows::Win32::System::Ole::CF_DIB;
+        const LIMIT: u64 = 64 << 20;
+        let focus = interval(window);
+        let sequence = unsafe { GetClipboardSequenceNumber() };
+        if !live() {
+            return Err("writeImage requires the active window".into());
+        }
         let mut file = Vec::new();
         let bytes = if let Some(picture) = self.0.pictures.get(source.trim_start_matches("./")) {
             picture
@@ -276,10 +300,16 @@ impl crate::modules::Service for Pictures {
         if bytes.len() as u64 > LIMIT {
             return Err("PAYLOAD_TOO_LARGE".into());
         }
-        write_image(bytes, || {
-            (!context.cancelled() && unsafe { GetForegroundWindow() } == window)
-                .then_some(HWND(window))
-        })?;
-        Ok(Json::Null)
+        let picture = exact_linux_api::copied_raster(bytes)?;
+        let block = bitmap(picture).map_err(|e| e.to_string())?;
+        if !live() || focus != interval(window) {
+            return Err("writeImage requires the active window".into());
+        }
+        publish(window, CF_DIB.0.into(), block, || {
+            live()
+                && focus == interval(window)
+                && sequence == unsafe { GetClipboardSequenceNumber() }
+        })
+        .map_err(|e| e.to_string())
     }
 }
