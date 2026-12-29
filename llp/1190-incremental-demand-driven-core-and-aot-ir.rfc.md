@@ -383,6 +383,12 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
+When a keyed list among siblings grows at the end, every old occurrence
+keeps its index. Check its item, reads and local writes as for an unchanged
+order. Appending a third counter skips the two earlier buttons and both
+labels. A press on a retained button updates its count as in a full render
+(`keyed_siblings_retain_local_writes_across_insertions_and_key_changes`).
+
 The collection directory groups sixteen consecutive parent slots so
 nearby parents share one directory entry. A group holds its first
 collection inline. When a second parent arrives, the group switches to

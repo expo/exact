@@ -487,7 +487,8 @@ component App:
                 assert!(s.target(&format!("item-{n}")).is_some());
             });
             // On the second landing the open drawer is also retained.
-            assert_eq!(skipped, if sole { n - 1 } else { 3 + usize::from(n == 2) });
+            let neighbours = if sole { 0 } else { 3 + usize::from(n == 2) };
+            assert_eq!(skipped, n - 1 + neighbours);
         }
     }
 }
@@ -1032,6 +1033,8 @@ fn keyed_siblings_retain_local_writes_across_insertions_and_key_changes() {
     names = ["a:/0", "a", "a:/"]
   action shrink:
     names = ["a:/", "a"]
+  action append:
+    names = ["a:/", "a", "b"]
   view:
     column:
       if open:
@@ -1055,8 +1058,11 @@ component Counter(label: string):
     .unwrap();
     let mut sessions = pair(&p, FRAMES);
     let slot = sessions[0].target("count-a:/").unwrap();
-    for (turn, id) in [0, 1, 0, 2, 0].into_iter().enumerate() {
-        action(&mut sessions, id);
+    for (turn, id) in [0, 1, 0, 2, 3, 0].into_iter().enumerate() {
+        let kept = action(&mut sessions, id);
+        if id == 3 {
+            assert!(kept >= 4, "both earlier buttons and labels stand");
+        }
         let saved = saved_nodes(&mut sessions, |s| {
             let button = s.target("a:/").unwrap();
             s.dispatch(button, EventKind::Press, None).unwrap();
