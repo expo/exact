@@ -1647,9 +1647,10 @@ component Entries:
 ```
 
 - The new list has a height when `resize` runs, so `restore` can place the row there.
-- `restoring` keeps the scroll events of the new list from replacing the saved row before it is in place.
+- While `restoring` is true, a scroll event of the new list does not replace the saved row. The event of `scrollIntoView` itself comes later and saves the same row again.
 - If the saved row is gone, or nobody has scrolled, the list opens at its start.
-- `exact check windows` refuses this example. The other hosts accept it, with the [limits of `resize` on iOS](contract-grammar.md#scrolling-and-layout).
+- `exact check linux` accepts this example, but on Linux the list opens at its start.
+- `exact check windows` refuses it. On iOS, `resize` has [limits](contract-grammar.md#scrolling-and-layout).
 
 ### Let people swipe a card to delete it
 
