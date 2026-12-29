@@ -339,7 +339,9 @@ component App:
             button "Done" press=done
 ```
 
-These choices are for the search of a route's `header` on iOS. `exact check` refuses them on the other hosts.
+To keep the title, Back and bar buttons visible while searching on iOS, write `hidesNavigationBar=false` on an `input type="search"` directly inside the `header`. This leaves the field where iOS puts it. A change during a search applies to the next search. Other hosts already keep the bar visible.
+
+`exact check` accepts the options in the following table only for a route’s header search on iOS.
 
 | Write | Result |
 | --- | --- |

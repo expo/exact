@@ -314,6 +314,7 @@
     {"id": 316, "name": "textReplacement", "kind": "bool"},
     {"id": 386, "name": "smartInsertDelete", "kind": "bool"},
     {"id": 317, "name": "searchResultsPlacement", "kind": "str"},
+    {"id": 406, "name": "hidesNavigationBar", "kind": "bool"},
     {"id": 318, "name": "springload", "kind": "bool"},
     {"id": 319, "name": "draggable", "kind": "bool"},
     {"id": 320, "name": "transferText", "kind": "str"},

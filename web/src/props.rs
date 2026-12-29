@@ -138,7 +138,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             NotYet("link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"),
         P::Springload =>
             Inert("the browser owns drag navigation for ordinary links"),
-        P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
+        P::SearchBarPlacement | P::SearchScopeActivation | P::HidesNavigationBar =>
+            Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
