@@ -717,7 +717,7 @@ fn the_bridge_reports_that_a_drag_takes_the_press() {
         .unwrap();
     let raw = std::ptr::from_mut(&mut session).cast();
     let inf = f64::INFINITY;
-    let mut step = |phase, y, t| unsafe {
+    let step = |phase, y, t| unsafe {
         exact_gesture_step_pointer(raw, 1, phase, 0., y, t, inf, inf, &1, 1)
     };
     assert_eq!(step(0, 0., 0.), BRIDGE_STATE_POSSIBLE);

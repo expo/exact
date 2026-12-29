@@ -1,0 +1,9 @@
+type VisionBox = { x: number, y: number, width: number, height: number }
+type DetectedBarcode = { rawValue: string, format: string, boundingBox: VisionBox }
+type DetectedBarcodes = { barcodes: DetectedBarcode[], width: number, height: number }
+type TextLine = { rawValue: string, boundingBox: VisionBox }
+type DetectedText = { lines: TextLine[], width: number, height: number }
+
+module:
+  async detectBarcodes(image: string, formats: string[]?) -> DetectedBarcodes
+  async detectText(image: string) -> DetectedText

@@ -817,6 +817,8 @@ pub(super) fn project<const MOTION: bool>(
             rect,
             title,
             runs,
+            #[cfg(feature = "uniform")]
+            words: uniform::lines(scene, node),
             name,
             description: (meta.described_by.as_ref())
                 .map(|ids| describe(node, ids))

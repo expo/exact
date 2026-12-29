@@ -6,9 +6,13 @@ fn covered_view() -> String {
     .unwrap();
     let mut plan = Plan::new(&compiled);
     plan.facts.development = true;
+    covered_region(&plan)
+}
+
+fn covered_region(plan: &Plan) -> String {
     plan.facts.binding_graph.set(true);
     hidden(
-        &plan,
+        plan,
         0,
         &Scope::default(),
         ",inert:covered",
@@ -35,6 +39,93 @@ fn covered_runtime(seed: &str) -> String {
     } else {
         runtime
     }
+}
+
+#[test]
+fn a_list_count_does_not_retain_the_items() {
+    let compiled = contract::compile(
+        r#"component App:
+  state tags: number[] = [1]
+  derive count = tags.length
+  derive empty = tags.isEmpty()
+  derive head = first(tags) ?? 0
+  derive ids = tags.map(tag => tag + 1)
+  derive size = ids.length
+  derive top = first(ids) ?? 0
+  derive copies = [1].map(tag => tags).length
+  action add:
+    tags = tags.concat([2])
+  view:
+    column:
+      text `${count} ${empty} ${head} ${size} ${top} ${copies}`
+      button "Add" press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |ids: &[usize]| {
+        let codes = || ids.iter().map(|&i| plan.derives[i].body).collect();
+        let scope = Scope::default();
+        let view = inputs(&plan, codes(), &scope).unwrap();
+        let text = version_inputs(&plan, codes(), &scope, Version::Text, false).unwrap();
+        assert_eq!(text.values, view);
+        // Only the first expression guards the rows while the view is covered.
+        let guard = vec![plan.derives[ids[0]].body];
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert_eq!(members.values, view);
+        view
+    };
+    assert_eq!(read(&[0, 1]), ["s0?.length"]);
+    assert_eq!(read(&[0, 2]), ["s0"]);
+    assert_eq!(read(&[2, 0]), ["s0"]);
+    assert_eq!(read(&[4]), ["d3('')?.length"]);
+    assert_eq!(read(&[4, 5]), ["d3('')"]);
+    assert_eq!(read(&[5, 4]), ["d3('')"]);
+    assert_eq!(read(&[6]), ["s0"]);
+}
+
+#[test]
+fn a_list_count_does_not_retain_the_items_while_covered() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  tab home "/"
+  tab more "/more"
+  notfound
+component App:
+  state tags: number[] = [1]
+  action add:
+    tags = tags.concat([2])
+  view:
+    column:
+      if tags.length > 0:
+        for id in [1, 2] key=id:
+          text `${id} of ${tags.length}`
+      button "Add" press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let view = covered_region(&plan);
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{}{}
+const assert = require('node:assert/strict'), k = '';
+let s0, builds = 0, walks = 0;
+function sample() {{ builds++; return s0.length; }}
+function each() {{ walks++; return []; }}
+const read = (tags, covered) => {{ s0 = tags; return {view}; }};
+assert.equal(read([1], false), 1);
+assert.equal(read([2], false), 1);
+read([3], true);
+assert.deepEqual([builds, walks], [1, 1]);
+read([3, 4], true);
+assert.deepEqual([builds, walks], [1, 2]);
+assert.equal(read([3, 4], false), 2);
+assert.equal(builds, 2);
+"#,
+        cache_runtime(&plan, true, false, false, true),
+        scope_runtime(&plan, "", None)
+    ));
 }
 
 #[test]
@@ -1230,4 +1321,25 @@ for (const [row,want] of [[['Roof',1],'1,2'],[['Roof',2],'1,3'],[['Door',2],'4,5
         census.view_functions.take(),
         reads.join(",")
     ));
+}
+
+#[test]
+fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
+    let source = include_str!("../tests/fixtures/reply-visits.contract")
+        .replace(
+            "  state asked",
+            "  derive next = list.rows.map(id => id + 1)\n  state asked",
+        )
+        .replace(
+            "                button press=open",
+            "                text `${next.length}`\n                button press=open",
+        );
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+    let guard = "?undefined:d0('')?.length";
+    assert!(site
+        .files
+        .values()
+        .any(|file| String::from_utf8_lossy(file).contains(guard)));
 }

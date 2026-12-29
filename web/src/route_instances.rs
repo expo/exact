@@ -1,7 +1,6 @@
 //! Per-instance arm-local and framed-component state lowering for the static web route runtime.
 use crate::events::Template;
 use crate::plan::Plan;
-use crate::resource::sources;
 use exact_plan::RegionKind;
 use serde_json::json;
 
@@ -79,8 +78,12 @@ pub(crate) fn instances(
     if plan.facts.cold_region.is_some() {
         return Ok(view);
     }
-    let mut local_slots = plan.slots.iter().filter(|s| s.owner.is_some());
-    let delayed = local_slots.clone().any(|s| sources::delayed(plan, s));
+    let mut local_slots = plan
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.owner.is_some());
+    let delayed = local_slots.clone().any(|(id, _)| plan.delayed_slot(id));
     let snapshot = slots.snapshot(plan);
     let mut runtime = kept::instances(plan, development, delayed, startup, slots);
     let own = slots.keeps();
@@ -127,7 +130,7 @@ pub(crate) fn instances(
         // Kept visits and early input replay refer to init by name. With only
         // delayed locals, the fallback is always null (sources::initial).
         let shared = own || plan.facts.adoption.get().is_some_and(|a| a.locals);
-        let (signature, value) = if shared || local_slots.any(|s| sources::constant(plan, s)) {
+        let (signature, value) = if shared || local_slots.any(|(id, _)| !plan.delayed_slot(id)) {
             (
                 "function routeLocal(slot,key,init){",
                 "{value:init?init():read()[slot]}",
