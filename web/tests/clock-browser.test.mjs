@@ -7,7 +7,7 @@ import {fixtureReady,publishedPage,webPublisher} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
 // Compile before the tests, so that their limits time the browser alone.
 const exact=webPublisher(process.env.EXACT_BIN);
-const traces=['cargo','test','-q','-p','exact-static-web','--test','clock'];
+const traces=['cargo','test','-q','-p','exact-static-web','--test','all'];
 if(Bun.spawnSync([...traces,'--no-run'],{cwd:root,stdout:'inherit',stderr:'inherit'}).exitCode)throw Error('the clock traces did not build');
 
 async function command(args){const p=Bun.spawn(args,{cwd:root,stdout:'pipe',stderr:'inherit'}),out=await new Response(p.stdout).text();expect(await p.exited,out).toBe(0);return out;}
@@ -43,7 +43,7 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
     }
     const actual=await compare();
     await compare(s=>s,'page');await compare(s=>s,'mount');
-    const trace=await command([...traces,tabs?'clock_tabs_runner_trace':'clock_runner_trace','--','--nocapture']);
+    const trace=await command([...traces,tabs?'clock::clock_tabs_runner_trace':'clock::clock_runner_trace','--','--nocapture']);
     expect(actual).toEqual(JSON.parse(/CLOCK_TRACE=(.*)/.exec(trace)[1]));
     const seeds=[
       ['fires every keystroke',s=>s.replace('n+t.d','n')],
@@ -475,6 +475,46 @@ for (const [name, source, later, keyed] of [
       expect(await read('log')).toBe('1000,1000,4999.5,4999.5,');
     });
   } finally { rmSync(dir, {recursive: true, force: true}); }
+}, 60000);
+
+const trackedClock = injected + 'globalThis.pending=()=>[...queue.keys()];';
+
+test('a task that joins an armed deadline runs in declaration order', async () => {
+  await withClockPage('tied-deadline.contract', {}, async (page, url) => {
+    await page.addInitScript({content: trackedClock});
+    await page.goto(url);
+    await page.waitForFunction(() => !!document.querySelector('[data-testid=join]')?.onclick);
+    await page.evaluate('advance(10)');
+    await page.getByTestId('join').dispatchEvent('click');
+    expect(await page.evaluate('pending()')).toEqual([1]);
+    await page.evaluate('advance(20)');
+    expect(await page.getByTestId('log').textContent()).toBe('AB');
+  });
+}, 60000);
+
+test('only mounted rows fire at a shared deadline', async () => {
+  await withClockPage('tied-rows.contract', {}, async (page, url) => {
+    await page.addInitScript({content: trackedClock});
+    const remove = () => page.getByTestId('remove').dispatchEvent('click');
+    const removeFirst = async () => {
+      await page.goto(url);
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=remove]')?.onclick);
+      expect(await page.getByTestId('A').textContent()).toBe('Pending');
+      await remove();
+      expect(await page.getByTestId('A').count()).toBe(0);
+      expect(await page.evaluate('pending()')).toEqual([1]);
+    };
+    await removeFirst();
+    await page.evaluate('advance(20)');
+    expect(await page.getByTestId('log').textContent()).toBe('B');
+    expect(await page.getByTestId('B').textContent()).toBe('Done');
+
+    await removeFirst();
+    await remove();
+    expect(await page.evaluate('pending()')).toEqual([]);
+    await page.evaluate('advance(20);staleFire()');
+    expect(await page.getByTestId('log').textContent()).toBe('');
+  });
 }, 60000);
 
 const STORM = `component App:

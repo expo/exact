@@ -380,6 +380,7 @@ const EVENTS: &[EventKind] = {
         Press,
         Key,
         Navigate,
+        Reachstart,
         Reachend,
         Hover,
         Pointerdown,
@@ -414,6 +415,7 @@ const COMMANDS: &[(&str, u64)] = &[
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
     ("preventDefault", 0),
+    ("stopPropagation", 0),
     ("scrollIntoView", 4),
     ("showModal", 1),
     ("close", 0),
@@ -1389,7 +1391,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let bare = exact_core_plan::Links {
         data: None,
         fetches: None,
-        ..links
+        ..links.with_windows_events()
     };
     let supported = |admission: Result<_, String>| {
         admission.and_then(|a| exact_core_plan::require_supported::<{ u32::MAX }>(&a))
@@ -1417,10 +1419,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
-    let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral)
-        .with_windows_fields(true)
-        .with_clipboard_writer(true)
-        .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
+    const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+    let links = exact_core_plan::Links {
+        native: Some(&const { DESKTOP.native.unwrap().with_windows_display(true) }),
+        ..DESKTOP
+    }
+    .with_windows_events()
+    .with_clipboard_writer(true)
+    .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
     match supported(links.admit_selected::<true>(plan)) {
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),

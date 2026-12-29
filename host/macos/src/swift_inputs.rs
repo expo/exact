@@ -18,7 +18,7 @@ pub(super) fn swift_imports(work: &Path) -> Vec<String> {
 
 pub(super) fn frameworks(s: &SelectedPlan) -> Vec<String> {
     let mut names = vec!["AppKit", "CoreText", "QuartzCore", "Security"];
-    names.extend(s.archive_plan.images.then_some("ImageIO"));
+    names.extend((s.archive_plan.images || s.archive_plan.canvas_capture).then_some("ImageIO"));
     names.extend(s.webview.then_some("WebKit"));
     names.extend((s.audio || s.video || s.worlds).then_some("AVFoundation"));
     names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
@@ -116,12 +116,17 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         ),
         (
             s.archive_plan.images
+                || s.archive_plan.canvas_capture
                 || s.video
                 || s.audio
                 || s.drag_files
                 || s.archive_plan.app_upload
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",
+        ),
+        (
+            s.archive_plan.canvas_capture,
+            "apple/surface/swift/CanvasCapture.swift",
         ),
         (s.audio, "apple/video/AudioPlayer.swift"),
         (

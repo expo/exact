@@ -1464,8 +1464,8 @@
         "field-drops-authored-focus"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }\n",
-      "replace": "    #endif\n    if kind == .focus && seeded(\"field-drops-authored-focus\") { return }\n    if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }\n"
+      "find": "    let target = hears ? snapshot.nativeTarget(id) : nil\n",
+      "replace": "    if kind == .focus && seeded(\"field-drops-authored-focus\") { return }\n    let target = hears ? snapshot.nativeTarget(id) : nil\n"
     },
     {
       "file": "Field.swift",

@@ -369,6 +369,55 @@ fn a_grid_at_its_maximum_wraps_vertical_text_in_its_items() {
     }
 }
 
+/// They do so too where another height leaves every width as it is: around text of a given width in
+/// a grid, text at its maximum width, or a column that wraps. They keep their height if the item is
+/// not asked for that width. The boxes are Chromium's.
+#[test]
+fn a_grid_at_its_maximum_shrinks_its_rows_where_no_width_changes() {
+    let item = |display| {
+        let mut item = style(display);
+        item.min_size[1] = px(30.);
+        item
+    };
+    let of_width = |width| vertical(|words| words.size[1] = px(width));
+    let mut given_column = item(Display::Grid);
+    given_column.grid.columns = vec![GridTrackSize::Length(px(40.))];
+    let mut wrapping = column();
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    wrapping.max_size[0] = px(30.);
+    let mut part = style(Display::Block);
+    part.size = [px(20.), px(50.)];
+    let parts = [0., 20., 40.].map(|x| [x, 0., 20., 50.]);
+    let limited = vertical(|words| words.max_size[1] = px(16.));
+    let of_height = || vertical(|words| words.size = [px(80.), px(30.)]);
+    let cases = [
+        (item(Display::Grid), of_width(20.), 60., [20., 60.], &[][..]),
+        (given_column, of_width(20.), 200., [20., 200.], &[]),
+        (item(Display::Grid), of_height(), 60., [30., 80.], &[]),
+        (item(Display::Block), of_height(), 80., [30., 80.], &[]),
+        (item(Display::Block), limited, 60., [16., 60.], &[]),
+        (item(Display::Block), of_width(30.), 200., [30., 200.], &[]),
+        (
+            item(Display::Flex),
+            node(wrapping, parts.map(|_| node(part.clone(), vec![])).into()),
+            60.,
+            [30., 60.],
+            &parts,
+        ),
+    ];
+    for (item, content, height, [width, content_height], inside) in cases {
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(60.);
+        let page = node(grid, vec![node(item, vec![content])]);
+        let boxes = [
+            [0., 0., 320., 60.],
+            [0., 0., 320., height],
+            [0., 0., width, content_height],
+        ];
+        assert_boxes(page, &[&boxes, inside].concat());
+    }
+}
+
 /// A percentage can make an item lower than what is in it. Its text wraps in that height, whether
 /// the grid has a maximum, a height or neither. The boxes are Chromium's.
 #[test]

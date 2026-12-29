@@ -36,6 +36,9 @@ pub const ANDROID_ALARMS_MANIFEST: &str = include_str!("../android/alarms/Androi
 pub const ANDROID_PUSH_SOURCE: &str = include_str!("../android/PushProvider.kt");
 /// What Firebase may declare in an app's manifest.
 pub const ANDROID_PUSH_MANIFEST: &str = include_str!("../android/push/AndroidManifest.xml");
+/// What the build adds for `notification_actions`: the buttons of a message, and the receiver that they wake.
+pub const ANDROID_ANSWERS_SOURCE: &str = include_str!("../android/PushAnswer.kt");
+pub const ANDROID_ANSWERS_MANIFEST: &str = include_str!("../android/answers/AndroidManifest.xml");
 /// The native library in Firebase's archives that the build links, by Maven coordinate and entry.
 pub const ANDROID_PUSH_NATIVE: (&str, &str) = (
     "androidx.datastore:datastore-core-android:1.1.7",
@@ -499,6 +502,15 @@ pub fn schema() -> ModuleSchema {
             policy: CoordinatorPolicy::Share,
         }],
         shapes: vec![subscription(), push_event(), ShapeDecl {
+            name: "NotificationEvent".into(),
+            fields: ["id", "action", "reply", "data"].map(|name| FieldDecl {
+                name: name.into(),
+                ty: TypeRef::String { max_bytes: None },
+                optional: false,
+                doc: String::new(),
+            }).into(),
+            doc: "A notification activation. An ordinary tap has an empty action.".into(),
+        }, ShapeDecl {
             name: "NotificationSettings".into(),
             fields: ["authorizationStatus", "alertSetting", "badgeSetting"].map(|name| FieldDecl {
                 name: name.into(),
