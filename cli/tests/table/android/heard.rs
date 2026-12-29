@@ -290,11 +290,13 @@ fn scroll_drag_listeners_match_each_native_host() {
         );
     }
     let web = check("web", &list);
-    let text = format!("{:?}", web.findings);
-    assert!(
-        text.contains("`scrolldragstart`") && text.contains("Only Android"),
-        "{text}"
-    );
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for event in ["`scrolldragstart`", "`scrolldragend`"] {
+        let said = |d: &&exact_diag::Diagnostic| d.message.contains(event);
+        let note = web.findings.iter().find(said).unwrap();
+        assert!(note.message.contains("Only Android"), "{note:?}");
+        assert_eq!(note.range.as_ref().unwrap().line, 6, "{note:?}");
+    }
 }
 
 #[test]

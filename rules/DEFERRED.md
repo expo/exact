@@ -161,7 +161,7 @@ than the beta still needs that reason answered.
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login.
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released still barcode and text recognition in `@exact/vision` on iOS and macOS under the same waiver. Face detection stays separate.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android, with iOS, macOS and the desktops to follow. Textures as inputs, several passes and compute stay out.
 
@@ -259,7 +259,9 @@ than the beta still needs that reason answered.
   web's `WebSocket` under a `net.websocket` grant, with at most eight sockets
   open in one actor and 1 MiB in one message.
   The same waiver opens the actor to the web, in development and release
-  builds, with the same limits. Android remains closed.
+  builds, with the same limits. The owner also released computed package
+  keys in confined actors on iOS and macOS and in `exact test` under the
+  waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
   Other new globals, durable state, streaming source results and heap migration
   remain deferred.
 

@@ -709,7 +709,7 @@ const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS a
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks. \
-    On the web, import `notificationshow` and `NotificationEvent` and write `column notificationshow=arrived` on the root component's outermost node. `action arrived(e: NotificationEvent)` runs when a reminder of this page appears while the page is visible, and reads `e.id`, `e.title`, `e.body` and `e.data`.";
+    On standalone iOS, macOS and the web, import `notificationshow` and `NotificationEvent` and write `column notificationshow=arrived` on the root component's outermost node. `action arrived(e: NotificationEvent)` runs when a reminder of this page appears while the page is visible, and reads `e.id`, `e.title`, `e.body` and `e.data`.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
@@ -724,7 +724,7 @@ fn command_text(name: &str) -> String {
         "openWindow" => "; `openWindow(location)` opens a route in a window. The app needs `routes`",
         "showPane" | "hidePane" => "; `showPane(route)` and `hidePane(route)` show and hide the list of a route with `split`",
         "copyImage" => r##"; `copyImage("#chart")` copies a picture of the mounted element with `id="chart"` on iOS and macOS. Declare `clipboard.write` in app.json"##,
-        "showFile" => "; `showFile(\"app:/data/plan.pdf\", title=\"Plan.pdf\")` opens Quick Look on macOS, another app on Android, and a tab or download on the web. macOS and Android need a grant such as `fs.read app:/data` in app.json, and the web gets the file from `shareFiles` in app.ts",
+        "showFile" => "; `showFile(\"app:/data/plan.pdf\", title=\"Plan.pdf\")` opens Quick Look on iOS and macOS, another app on Android and Windows, or a tab or download on the web. These native hosts need a grant such as `fs.read app:/data` in app.json, and the web gets the file from `shareFiles` in app.ts",
         "copyText" => "; declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit on iOS, macOS, Android and web",
         "requestMIDIAccess" | "sendMIDI" => "; no host runs the built-in MIDI yet, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`",
         "motion" => "; `motion(transition=\"none\")` shows every change that this action makes at once: no `transition` or `-exact-layout-transition` plays, on any element. A transition that already runs on something else goes on, and the next action plays its transitions as usual. Web and Android. `motion(\"card\", then=advance)` runs `action advance` once when the element with `id=\"card\"` has finished what this action makes it play: transitions, a finite animation, a layout change or its exit. It runs right after the action when nothing plays, and never when another action turns the motion around. Web",

@@ -97,9 +97,13 @@ pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
 pub(crate) const SHOW_ROWS: bool = HOST_TOOL || cfg!(exact_show_file);
 pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
-/// The feature serves the GTK window. It can be on in a tool that checks plans for every host.
-pub(crate) const fn motion_results(apple: bool, gtk: bool) -> bool {
-    cfg!(all(exact_motion_results, not(feature = "motion-results"))) || HOST_TOOL && (apple || gtk)
+/// The feature serves the GTK window. It can be on in a tool that checks plans for every host,
+/// and beside a native engine in one workspace build.
+pub(crate) const fn motion_results(apple: bool, gtk: bool, android: bool) -> bool {
+    cfg!(all(
+        exact_motion_results,
+        any(exact_native, not(feature = "motion-results"))
+    )) || HOST_TOOL && (apple || gtk || android)
 }
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
@@ -338,6 +342,12 @@ pub(crate) fn lookup_for(
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        #[cfg(all(exact_view_timelines, any(not(exact_core_product), exact_native)))]
+        "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset"
+            if !uikit =>
+        {
+            None
+        }
         // AppKit, Android and GTK follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"

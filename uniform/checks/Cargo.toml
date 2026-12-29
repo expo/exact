@@ -37,9 +37,12 @@ path = "page/main.rs"
 [target.'cfg(target_os = "android")'.dev-dependencies]
 exact-uniform-android = { path = "../android" }
 
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dev-dependencies]
+exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
-exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+exact-uniform-linux = { path = "../linux" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-uniform-apple = { path = "../apple" }

@@ -139,17 +139,12 @@ fn collection(
     if drawing.is_some() {
         return Err("Linux drawings need an ordinary Contract app.".into());
     }
-    if reminders || api::providers::clipboard(plan.plan()) {
-        if plan.account_partition().is_some() {
-            let uses = match reminders {
-                true => "scheduleLocal, cancelLocal or setAppBadge",
-                false => "the clipboard",
-            };
-            return Err(format!(
-                "Use {uses} with a device-local collection on Linux. Omit the account partition."
-            )
-            .into());
-        }
+    let account = plan.account_partition().is_some();
+    if reminders && account {
+        return Err("Use scheduleLocal, cancelLocal or setAppBadge with a device-local collection on Linux. Omit the account partition.".into());
+    }
+    let clipboard = api::providers::clipboard(plan.plan());
+    if reminders || clipboard && !account {
         let app = providers::window(map, plan.plan(), dev, release, Some(bytes))?;
         return Ok((app, plan.plan().clone()));
     }
@@ -164,7 +159,7 @@ fn collection(
             "Use app.ts without bundled bytecode or a Rust worker in a Linux collection.".into(),
         );
     }
-    if plan.account_partition().is_none() {
+    if !account {
         if !script {
             return api::origin::describe(root, bytes, dev);
         }
@@ -205,7 +200,10 @@ fn collection(
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
-    api::account::prepare(root, bytes, config, dev, module, &streams)
+    let linked = clipboard
+        .then(|| providers::input(root, plan.plan()))
+        .transpose()?;
+    api::account::prepare(root, bytes, config, dev, module, linked, &streams)
 }
 
 pub(super) fn check_collection(
@@ -214,8 +212,19 @@ pub(super) fn check_collection(
     plan: &exact_plan::collection::CollectionPlan,
 ) -> Result<(), api::Refusals> {
     let (app, plan) = collection(map, bytes, plan, false, false)?;
-    surface::library(map, &plan, &app)?;
-    Ok(())
+    let more = surface::library(map, &plan, &app)?.is_some();
+    Ok(draws(map.compiled_app_root(), &app, more)?)
+}
+
+/// Refuses what the uniform renderer does not draw on Linux yet (LLP 1172.023.007 D18). `more` says
+/// whether the app has canvases or signed updates.
+fn draws(root: &Path, app: &api::App, more: bool) -> Result<(), String> {
+    let plain =
+        matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_none());
+    if plain && !more || !providers::uniform(root)? {
+        return Ok(());
+    }
+    Err("The uniform renderer draws no Linux app with a canvas, a collection, live activities, a Rust query worker or signed updates yet. Remove `renderer` from app.json.".into())
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -227,10 +236,13 @@ pub(super) fn check(
     plan: &exact_plan::Plan,
 ) -> Result<api::App, api::Refusals> {
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
-        return setting.prepare(map, plan, None).map(|(app, _)| app);
+        let (app, _) = setting.prepare(map, plan, None)?;
+        draws(map.compiled_app_root(), &app, true)?;
+        return Ok(app);
     }
     let (app, _) = ordinary(map, plan, false, None)?;
-    surface::library(map, plan, &app)?;
+    let more = surface::library(map, plan, &app)?.is_some();
+    draws(map.compiled_app_root(), &app, more)?;
     Ok(app)
 }
 
@@ -348,6 +360,7 @@ fn described(
             .views
             .iter()
             .any(|v| plan.str(v.package).starts_with("local/"))
+        || providers::uniform(root)?
     {
         if package.is_some() {
             return Err("Linux module calls cannot be combined with a Rust query worker".into());
@@ -419,6 +432,17 @@ struct Extras {
 }
 
 fn compile(
+    root: &Path,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
+    let (app, plan, extras) = compiled(root, dev, release)?;
+    let more = extras.surfaces.is_some() || extras.updates.is_some();
+    draws(root, &app, more)?;
+    Ok((app, plan, extras))
+}
+
+fn compiled(
     root: &Path,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
@@ -667,7 +691,7 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if app.provider(plan).app_http() || secure_source {
         packages.push("ca-certificates");
     }
-    if app.provider(plan).base() == api::Provider::Account {
+    if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
     if api::live::drawing(app).is_some() {
@@ -997,6 +1021,9 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
+    if provider == api::Provider::Providers && providers::uniform(&r.cwd)? {
+        depends.push_str(", libvulkan1, mesa-vulkan-drivers | vulkan-icd");
+    }
     if updates.is_some() && !depends.contains("ca-certificates") {
         depends.push_str(", ca-certificates");
     }
@@ -1035,8 +1062,8 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
     if let Some(identity) = installed {
         result["host"]["delivery"] = json!(identity);
     }
-    let notice = if provider.base() == api::Provider::Account {
-        let auth = &api::account::get(&app)?.auth;
+    let notice = if let Some(api::Payload::Account(account)) = &app.payload {
+        let auth = &account.auth;
         let (callback, requires) = match auth.grant {
             api::account::Grant::Code => (Some(&auth.callback_uri), "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts."),
             api::account::Grant::Password => (None, "The app asks for the user name and password. Development and portable builds keep separate accounts."),

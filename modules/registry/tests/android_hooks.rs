@@ -128,7 +128,7 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "show",
-        Refused("Only the web reports that a reminder appeared"),
+        Refused("iOS, macOS and the web report when a reminder appears"),
     ),
     (
         "@exact/notifications",

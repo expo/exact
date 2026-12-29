@@ -1,6 +1,6 @@
 # Develop and build for Android
 
-Exact builds an Android app as an APK for 64-bit Arm phones and emulators. There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install). There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
 
 ## Install the tools
 
@@ -50,7 +50,27 @@ An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) build
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app, such as `exact press`, work on the web and iOS only. On Android, use `adb` with a development build, which is what `exact build android` makes:
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app work on the web and iOS only, except `exact press`. For the rest, use `adb`. Both need a development build, which is what `exact build android` makes.
+
+### Press by testId
+
+Open the app on a device or an emulator, then run `exact press` in the app's folder:
+
+```sh
+exact press android "save"
+exact press android "qty" --action "Reset quantity"
+```
+
+The first command presses the element with that `testId`. The second runs [an action that the element offers to TalkBack](../accessibility.md#offer-a-buttons-press-on-another-element), by the name that TalkBack speaks, and leaves the focus where it is. This includes the Delete of a row with `delete=`, and "Move up" and "Move down" on a reorder handle.
+
+- Both use the element's accessibility node, as TalkBack does, and send no touch. TalkBack itself does not run. To test a touch, use `adb shell input tap` as below.
+- An unknown name fails, and the message lists the names that the element offers. A disabled button, an element that TalkBack cannot reach and a press that the app refuses fail with the reason.
+- The app must be in front. If a popover and the page share a `testId`, the popover takes the press. With several devices connected, name one in `ANDROID_SERIAL`.
+- The command reports a refusal from the press itself. It does not wait for later work such as a network reply. If Android stops waiting for the app, the press may still run. Read the screen before trying again.
+- An APK from `--profile app-drop` or a release does not answer. One from `--host-pack` answers only if the pack was made from a development build.
+- `exact test` has no Android device to run on. It runs `tap "qty" action "Reset quantity"` without a device, also with `--target android`.
+
+### List the elements on the screen
 
 ```sh
 adb shell dumpsys activity com.example.app | grep '^ *element '
@@ -63,15 +83,15 @@ The first command prints a line for each element that the page and its open shee
   element [63,373][1017,499] testId="save" text="Save"
 ```
 
-The numbers are the left, top, right and bottom edges in pixels of the screen. The text is the element's text or its `aria-label`, and it is empty for a password field. The page behind an open modal dialog is left out, as are the contents of a web view. This script presses the middle of the element with a `testId`:
+The numbers are the left, top, right and bottom edges in pixels of the screen. The text is the element's text or its `aria-label`, and it is empty for a password field. The page behind an open modal dialog is left out, as are the contents of a web view. This script taps the middle of the element with a `testId`:
 
 ```sh
-press() {
+tap() {
   set -- $(adb shell dumpsys activity com.example.app |
     sed -nE "s/^ *element \[(.*),(.*)\]\[(.*),(.*)\] testId=\"$1\" .*/\1 \2 \3 \4/p" | head -1)
   [ $# = 4 ] && adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 }
-press save
+tap save
 ```
 
 `adb exec-out screencap -p > page.png` takes a screenshot. An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists them once the page has been still for a second.
@@ -82,7 +102,7 @@ For `animation` and `-exact-exit-animation`, check and build require a complete 
 
 For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, [put a complete literal in each arm of a condition](../styles.md#layer-gradients-behind-a-container). Check and build refuse an interpolated angle, a computed string and a `match`.
 
-Run `adb logcat -s Exact:W` with a development build. Each refusal below logs one warning naming `launch` or the action, the property and the fix.
+Run `adb logcat -s Exact:W` with a development build. Each refusal below logs a warning naming `launch` or the action, the property and the fix. Any refused action logs its reason after `session error`.
 
 - For `border-width`, write a number such as `border-width=0.5` or include the unit in the string, as in `border-width="0.5px"`. A nonzero width like `"0.5"` lacks a unit.
 - For `z-index`, write an integer such as `z-index=2` or use `z-index="auto"`. A fractional level such as `"0.5"` is invalid.

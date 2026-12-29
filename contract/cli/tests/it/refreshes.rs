@@ -272,11 +272,8 @@ fn refreshes_names_this_component_s_resources_once_each() {
         "type-refreshes-duplicate"
     );
     let plan = contract::compile(&src("chats, feed")).unwrap();
-    assert_eq!(
-        plan.mutation_refreshes.len(),
-        4,
-        "chats and feed, and fav's and star's feed"
-    );
+    let refreshed: u32 = plan.mutations.iter().map(|m| m.refreshes.len).sum();
+    assert_eq!(refreshed, 4, "chats and feed, and fav's and star's feed");
 }
 
 #[test]

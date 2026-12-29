@@ -138,6 +138,45 @@ fn image_results_link_only_the_selected_callbacks() {
 }
 
 #[test]
+fn only_a_load_action_with_a_parameter_links_the_source_size() {
+    use core_product::{Own, Selected};
+
+    for (parameter, reads) in [("", false), ("(e: ImageLoadEvent)", true)] {
+        let source = format!(
+            r#"component App:
+  state ready = false
+  action done{parameter}:
+    ready = true
+  view:
+    image "assets/photo.jpg" load=done
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut host = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        host.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
+            .unwrap();
+        let archive = CoreArchivePlan {
+            images: true,
+            target: "aarch64-apple-ios".into(),
+            catalogue: "rust-native-images".into(),
+            piece: "shown".into(),
+            ..host.config
+        };
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.image_events = ImageEvents::select(&plan, true, false);
+        let mut swift = String::new();
+        hooks
+            .link_images(&archive, false, false, &mut String::new(), &mut swift)
+            .unwrap();
+        assert_eq!(
+            archive.product_rustflags().contains(&"exact_load_sizes"),
+            reads
+        );
+        assert_eq!(swift.contains("let size: CGSize?"), reads);
+    }
+}
+
+#[test]
 fn cache_reader_follows_the_loading_choice() {
     let plan = contract::compile(include_str!("../../tests/images/offline.contract")).unwrap();
     let mut hooks = swift_hooks::SwiftHooks::default();
