@@ -1135,7 +1135,7 @@ To let a command or an agent act in the app, press `a` in the `exact dev` termin
 
 ```sh
 exact press ios increment
-exact type ios search --text "Milk"
+exact type ios search "Milk"
 exact scroll ios list --to end
 exact back ios
 ```
@@ -1145,6 +1145,29 @@ Press `a` again to turn input off. Each `exact dev` starts with it off. Without 
 Commands that would replace what you have on screen are refused: `open`, `clock`, `reopen`, `answer`, `undo`, `set-style` and `set-token`. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
 
 This works for an app that runs in the development host of `exact dev ios`. If `exact dev ios` links the app with its own Swift code, the commands are refused and say that it has no listener. For a picture of the screen, run `xcrun simctl io booted screenshot screen.png`.
+
+### Look inside the Mac app
+
+Open the app with `exact dev macos`, or press `m` in the `exact dev` terminal. In a second terminal in the same folder, these commands read the app's front window without bringing it forward:
+
+```sh
+exact show macos
+exact inspect macos count
+exact requests macos
+```
+
+To let commands act in the app, press `a` in the `exact dev` terminal. The key applies to the iOS or Mac app that you opened last. You can also start with `exact dev macos --agent-input`. Then these commands work, with your account and your data:
+
+```sh
+exact press macos increment
+exact type macos search "Milk"
+```
+
+- Name `macos` in each command. Without a host, a command does not reach the Mac app. While an iOS app and a Mac app are both shared, it is refused and asks for `ios` or `macos`.
+- `exact inspect macos` needs a test ID. `exact press macos` refuses `--action`, so omit it for an ordinary press.
+- In an app with a [collection](data.md#keep-records-in-a-collection), `exact show macos` works, but `inspect`, `requests`, `press` and `type` are refused.
+- `exact close macos` stops sharing the app and leaves it open. Press `m` to share it again.
+- `scroll`, `back`, `style`, `lookup` and `wait` do not take `macos`. To scroll or go back from a script, [send commands to a build's socket](platforms/macos.md#capture-and-measure-a-hidden-window).
 
 ## Walk the app with exact verify
 

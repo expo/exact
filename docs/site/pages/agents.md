@@ -49,6 +49,8 @@ A session keeps the app it compiled at its first `open`. After you edit the sour
 
 To drive the files of one platform without its host, open with `--target`, as in `exact open / --target macos`. [Run the tests as another platform](testing.md#run-the-tests-as-another-platform) lists the platforms and what the option decides.
 
+To read or act in the iOS or Mac app that `exact dev` has open, see [Look inside the app you have open](testing.md#look-inside-the-app-you-have-open).
+
 ## Test and verify
 
 Write tests in `app.test.contract` and run them with `exact test`. `exact verify` walks the app's screens, URLs and requests on its own. See [Test and verify an app](testing.md).

@@ -147,6 +147,7 @@ Run `exact dev` in the app's directory. It builds the app, serves the web build 
 | `I` | Pick an iOS Simulator, then open the app in it. |
 | `m` | Build and open the native macOS app. |
 | `r` | Rebuild now. |
+| `a` | Turn [input from commands](testing.md#look-inside-the-app-you-have-open) on or off in the iOS or macOS app that you opened last. |
 | `l` | Show or hide the iOS Simulator's logs. |
 | `?` | List the keys. |
 | `q` | Quit. |
