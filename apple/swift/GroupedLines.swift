@@ -3,7 +3,7 @@ import UIKit
 @MainActor func groupedSheetGround(_ host: SessionView, _ id: UInt32) -> UIColor? {
   guard let site: ExactSceneSite = host.snapshot?.row(id, .site), site.grouped_edges & 32 != 0
   else { return nil }
-  return .systemGroupedBackground
+  return GroupedLines.pageColour
 }
 
 // An inspector or sidebar can hand its ground back to the controller.
@@ -15,7 +15,7 @@ import UIKit
   if paint.background_light == 0 && paint.background_dark == 0 {
     fill = nil
   } else if site.grouped_edges & 32 != 0 {
-    fill = .systemGroupedBackground
+    fill = host.entryByNode[id] == nil ? .systemGroupedBackground : GroupedLines.pageColour
   } else {
     fill = site.grouped_edges & 64 != 0 ? .secondarySystemGroupedBackground : nil
   }
@@ -25,6 +25,12 @@ import UIKit
 // The card's background and its separator path share one coordinate system.
 // Moving the scroll view or its adjusted edge never moves individual lines.
 @MainActor final class GroupedLines {
+  // A medium sheet can replace the system colour with material. Give its controller
+  // and page the same opaque pixels while following changes in their own traits.
+  static let pageColour = UIColor { traits in
+    UIColor(cgColor: UIColor.systemGroupedBackground.resolvedColor(with: traits).cgColor)
+  }
+
   let sidebars = SidebarLists()
   private(set) var shapes: [UInt32: CAShapeLayer] = [:]
 

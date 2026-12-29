@@ -1072,13 +1072,13 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("positive", "", ""),
         (
             "sheet",
+            "return GroupedLines.pageColour",
             "return .systemGroupedBackground",
-            "return .systemBackground",
         ),
         (
             "ground",
-            "fill = .systemGroupedBackground",
-            "fill = .systemBackground",
+            "? .systemGroupedBackground : GroupedLines.pageColour",
+            "? .systemBackground : GroupedLines.pageColour",
         ),
         (
             "surface",

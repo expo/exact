@@ -310,6 +310,10 @@ final class List: UIScrollView {
     scene.marks[1] = 32
     let content = UIView()
     content.backgroundColor = groupedSheetGround(host, 1)
+    precondition(content.backgroundColor != .systemGroupedBackground)
+    host.entryByNode[1] = ExactSceneEntry(visit: scene.visit)
+    precondition(groupedColours(host, 1, paint).0 == content.backgroundColor)
+    host.entryByNode[1] = nil
     for style in [UIUserInterfaceStyle.light, .dark] {
       for level in [UIUserInterfaceLevel.base, .elevated] {
         let traits = UITraitCollection(traitsFrom: [
