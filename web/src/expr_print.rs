@@ -276,20 +276,20 @@ pub(crate) fn event_arguments(
     }
     let mut scope = scope.clone();
     scope.ordered = true;
-    let (bindings, checks) = action_arguments(plan, handler.action, args, |_, code| {
+    let (bindings, checks, end) = action_arguments(plan, handler.action, args, |_, code| {
         census.expression(plan, code, &scope, site)
     });
-    bindings + &checks + &body
+    bindings + &checks + &body + &end
 }
 
-// Each handler has its own scope. Bind the arguments there in order before
-// checking any of them, just as the caller does for a component callback.
+// Return the bindings, checks and closing code separately. A callback can
+// stop propagation between evaluating all its arguments and checking them.
 pub(crate) fn action_arguments(
     plan: &Plan,
     action: exact_plan::ActionsId,
     args: exact_plan::ArgsRange,
     mut expression: impl FnMut(usize, Code) -> String,
-) -> (String, String) {
+) -> (String, String, String) {
     use std::fmt::Write;
     let params = plan.action(action).params;
     let mut bindings = String::new();
@@ -306,13 +306,18 @@ pub(crate) fn action_arguments(
                 checks.push_str(&format!("{check}(p{index},{name});"));
             }
         }
+        // Keep the compact single call. The extra declaration costs more
+        // after compression on pages with a pair of navigation buttons.
+        if args.len == 1 {
+            return ("((p0)=>{".into(), checks, format!("}})({value});"));
+        }
         bindings.push_str(if index == 0 { "const " } else { "," });
         write!(bindings, "p{index}={value}").unwrap();
     }
     if !bindings.is_empty() {
         bindings.push(';');
     }
-    (bindings, checks)
+    (bindings, checks, String::new())
 }
 
 pub(super) fn load_slot(

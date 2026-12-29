@@ -239,9 +239,10 @@ fn emit_action_prop_arg(
     let event = acts.clone().or_else(|| stops.then(|| "e".to_owned()));
     let mut action_scope = scope.clone();
     action_scope.ordered = true;
-    let (bindings, mut checks) = expr::action_arguments(plan, ua.target, ua.curried, |ci, code| {
-        census.expression(plan, code, &action_scope, &format!("{site}:c{ci}"))
-    });
+    let (bindings, mut checks, end) =
+        expr::action_arguments(plan, ua.target, ua.curried, |ci, code| {
+            census.expression(plan, code, &action_scope, &format!("{site}:c{ci}"))
+        });
     let call_body =
         if let Some((_caller_def, caller_action_idx)) = plan.component_action_prop(ua.target) {
             let mut passed = Vec::with_capacity(curried_count + remaining);
@@ -283,7 +284,7 @@ fn emit_action_prop_arg(
         inner.insert_str(0, stop);
     }
     let params: Vec<_> = rem_params.into_iter().chain(event).collect();
-    let callback = format!("({})=>{{{bindings}{inner}}}", params.join(","));
+    let callback = format!("({})=>{{{bindings}{inner}{end}}}", params.join(","));
     if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
         format!("Object.assign({callback},{{within:{test}}})")
     } else {
