@@ -1343,3 +1343,31 @@ fn motion_results() {
         include_str!("MotionResultsWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "holds a retired AppKit worker through a second window's restart"]
+fn restart_worker_window() {
+    exercise_list_fixture(
+        true,
+        "WorkerRestart",
+        r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action another:
+    openWindow(path("home"), reuse=false)
+  action signOut:
+    restartSession(path("login"))
+  view:
+    column:
+      button "Another" press=another testId="another"
+      button "Sign out" commandfor="confirm" command="show-modal" testId="ask"
+      dialog id="confirm" role="dialog" aria-label="Sign out?":
+        button "Confirm" press=signOut testId="logout"
+      list virtualized=true height=120 estimated-item-height=40:
+        for n in range(20) key=n:
+          text n.toString()
+"#,
+        include_str!("RestartWindow.swift"),
+    );
+}

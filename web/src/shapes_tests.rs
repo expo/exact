@@ -37,23 +37,24 @@ fn document(app: &tempfile::TempDir, development: bool) -> String {
 fn shared_action_captures_the_event_and_argument_but_not_names_in_text() {
     let source = r#"component App:
   state label = ""
-  action pick(row: number, event: MouseEvent):
-    label = `Press v or k to change rows. Selected ${row} with ${event.detail} clicks.`
+  action pick(row: number, suffix: string, event: MouseEvent):
+    label = `Press v or k to change rows. Selected ${row} with ${event.detail} clicks${suffix}`
   view:
     main:
       text label
       for i in range(3) key=i:
         column:
-          button "Pick" press=pick(i)
-          button "Next" press=pick(i + 1)
+          button "Pick" press=pick(i, "!")
+          button "Next" press=pick(i + 1, "!")
 "#;
     let page = document(&app(source), false);
     assert_eq!(page.matches("Press v or k").count(), 1);
-    assert_eq!(page.matches("(e,p0);})(").count(), 2);
+    assert_eq!(page.matches("(e,p0,p1);").count(), 2);
 
     let single = source.split_once("          button \"Next\"").unwrap().0;
     let page = document(&app(single), false);
-    assert!(page.contains("((p0)=>{const p1="));
+    assert!(page.contains("const p0="));
+    assert!(page.contains(r#",p1="!";const p2="#));
 }
 
 #[test]
@@ -351,6 +352,43 @@ fn only_local_reads_and_forwarded_mouse_records_project_the_point() {
         let html = document(&app(&source.replace("x = e.clientX", body)), false);
         assert_eq!(html.contains("exactoffset"), reads, "{body}");
     }
+}
+
+#[test]
+fn routed_handlers_share_code_without_sharing_state() {
+    let padding = "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES);
+    let page = document(
+        &app(&format!(
+            r#"routes nav:
+  home "/":
+    detail "/studio/:id"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        First()
+        Second()
+{counters}"#,
+            counters = ["First", "Second"]
+                .map(|name| format!(
+                    r#"component {name}:
+  state label = "Ready"
+  state count = 0
+  action mark:
+    count = count + 1
+    label = label == "Ready" ? "routeWrite(42,k,{padding}" : "Ready"
+  view:
+    button label press=mark
+"#
+                ))
+                .concat()
+        )),
+        false,
+    );
+    assert_eq!(page.matches("routeWrite(42,k,").count(), 1);
+    assert!(page.contains(r#"(k,1,"count#1",0);"#) && page.contains(r#"(k,3,"count#2",2);"#));
 }
 
 #[test]

@@ -83,6 +83,7 @@ pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
             | Order
             | Rotate
             | LineHeight
+            | LineClamp
             | FontSize
             | ColumnGap
             | RowGap

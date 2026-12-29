@@ -975,11 +975,11 @@ impl<C: Sources> Display<C> {
         } else {
             let wake = Arc::new(wake);
             let notify = Arc::downgrade(&wake);
-            #[cfg(feature = "picture-preview")]
-            let pictures = reads::provider(program.app.plan(), &calls, notify.clone())?;
             #[cfg(feature = "loopback")]
             let local = calls.local_get().is_some();
             let http = reads::open(program.app.plan(), &calls, notify.clone())?;
+            #[cfg(feature = "picture-preview")]
+            let pictures = reads::provider(program.app.plan(), &calls, &http, notify.clone())?;
             let mut host = Host::boot_window_measured(
                 (&program.app, &program.admitted),
                 (id, &program.url),
