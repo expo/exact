@@ -511,6 +511,12 @@ fn swift_code(text: &str, path: Option<&Path>) -> String {
     code
 }
 
+pub(super) fn declares_history(text: &str) -> bool {
+    const NAME: &str = "ExactNavigationHistory";
+    text.contains(NAME)
+        && swift_words(&swift_code(text, None)).any(|word| word.trim_matches('`') == NAME)
+}
+
 pub(super) fn declares_controller(text: &str) -> bool {
     if !text.contains("viewController") {
         return false;

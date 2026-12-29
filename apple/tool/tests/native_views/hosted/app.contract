@@ -1,0 +1,31 @@
+use hosted-page from "local/hosted-page"
+
+routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  state held = false
+  action hold:
+    held = true
+  action release:
+    held = false
+  action open:
+    nav = push(nav, "/detail")
+  view:
+    main width="100%" height="100%" position="relative" navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
+          if e.name == "home":
+            header:
+              h2 "Home"
+            button "Open page" press=open min-height=72
+          else:
+            header:
+              if held:
+                button id="back" press=release:
+                  image "symbol:back" alt="Back"
+              h2 "Hosted"
+            hosted-page url="pages://local/A" flex=1 min-height=0
+            if !held:
+              button "Hold" press=hold min-height=56

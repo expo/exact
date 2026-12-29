@@ -447,6 +447,8 @@ than the beta still needs that reason answered.
   children in app-owned views on iOS and macOS (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
   app-owned iOS views, including dictionary lookups inside a Contract sheet.
+  The owner released Back through a pushed iOS widget’s history under
+  the same waiver (LLP 1172.008.003 D5).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

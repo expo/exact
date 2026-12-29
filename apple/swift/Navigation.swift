@@ -847,6 +847,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         nav.viewControllers.first !== controller
         && (entry.backGuarded
           || (nav.topViewController === controller && inspectorGuardsDetail(self, nav)))
+      if projectWidgetBack(self, entry, controller, nav, guarded) { return }
       guard (item.routeBackAction != nil) != guarded else { return }
       worked("back-guard-update", entry.node)
       // backAction preserves UIKit's button appearance and replaces its tap action.
@@ -1397,3 +1398,7 @@ private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
 private func setRouteMotion(_: some UIView, _: ExactSceneEntry, _: UIViewController) {}
 private func configureFullscreenMotion(_: some UIView, _: UINavigationController) {}
 private func installRouteSwipe(_: some UIView, _: UINavigationController) {}
+
+@MainActor private func projectWidgetBack(
+  _: some UIView, _: ExactSceneEntry, _: UIViewController, _: UINavigationController, _: Bool
+) -> Bool { false }

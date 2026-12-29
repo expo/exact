@@ -518,6 +518,11 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
+    sources.swift(
+        (reloadable || exact_core_plan::back_guards_required(plan))
+            && own.packages.may_supply_history(),
+        "native-views/WidgetBack",
+    );
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     hooks.select_push =

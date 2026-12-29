@@ -556,11 +556,14 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     let mut installed = Packages::default();
     installed.enable_installed_abi();
     assert!(installed.may_embed_controller());
+    assert!(installed.may_supply_history());
     let sibling = root.join("modules/other/ios/Provider.swift");
     fs::write(
         &sibling,
         r##"class Card {
         // override var viewController: UIViewController? { nil }
+        // extension Page: ExactNavigationHistory {}
+        let info = "ExactNavigationHistory"
         /* outer /* nested */ var viewController */
         let log = "var viewController"
         let message = "title \(label ?? "var viewController")"
@@ -574,12 +577,17 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     )
     .unwrap();
     assert!(!providers.may_embed_controller());
+    assert!(!providers.may_supply_history());
+    fs::write(&sibling, "extension Card: ExactNavigationHistory {}").unwrap();
+    assert!(providers.may_supply_history());
+    assert!(!providers.may_embed_controller());
     fs::write(
         &sibling,
         "import LocalFirst\nclass Card: LocalOther_MapView { override var /* child */ viewController: UIViewController? { dictionary } }",
     )
     .unwrap();
     assert!(providers.may_embed_controller());
+    assert!(!providers.may_supply_history());
     assert!(!providers.independent_providers());
     fs::remove_file(&sibling).unwrap();
     assert!(!providers.independent_providers());
