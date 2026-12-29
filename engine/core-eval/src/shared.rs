@@ -97,14 +97,24 @@ mod cache {
 
     /// Eligibility is fixed for the session, even when a guard changes its reads.
     #[derive(Default)]
-    pub struct Shareable(RefCell<(Vec<Option<bool>>, CheckedInputs)>);
+    pub struct Shareable(RefCell<Option<Box<Eligibility>>>);
+
+    struct Eligibility {
+        found: Vec<Option<bool>>,
+        checked: CheckedInputs,
+    }
 
     impl Shareable {
         fn get(&self, plan: &Plan, derive: u32) -> bool {
-            let (found, checked) = &mut *self.0.borrow_mut();
-            if found.is_empty() {
-                *found = readers(plan);
-            }
+            let mut cache = self.0.borrow_mut();
+            let Eligibility { found, checked } = cache
+                .get_or_insert_with(|| {
+                    Box::new(Eligibility {
+                        found: readers(plan),
+                        checked: CheckedInputs::default(),
+                    })
+                })
+                .as_mut();
             *found[derive as usize].get_or_insert_with(|| candidate(plan, derive, checked))
         }
     }
