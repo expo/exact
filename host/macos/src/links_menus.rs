@@ -332,7 +332,6 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         } else {
             r#"extension MacAlertPresentation {
   @inline(__always) func installKeys(on alert: NSAlert) {}
-  @inline(__always) func syncButtons(in snapshot: Snapshot) {}
 }
 "#
         },

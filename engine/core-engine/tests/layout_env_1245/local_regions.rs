@@ -835,6 +835,34 @@ component App
 
 #[cfg(exact_native)]
 #[test]
+fn overlay_policy_belongs_to_the_authored_port() {
+    let plan = compile(
+        r#"component App
+  view
+    column
+      scroll height=100 testId="compact" -exact-scroller-style="overlay"
+        text "Compact"
+      scroll height=100 testId="regular" -exact-scroller-style="system"
+        text "Regular"
+"#,
+    );
+    let mut inputs = host(sample_at(900., 640.).viewport());
+    inputs.column = exact_core_plan::StyleColumn::Mac;
+    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let mut policy = |id| {
+        scene
+            .row::<exact_scene::ScrollPolicy>(node_id(&mut engine, id))
+            .map(|(row, _)| row.indicators)
+    };
+    assert_eq!(policy("compact"), Some(4));
+    assert_eq!(policy("regular"), None);
+}
+
+#[cfg(exact_native)]
+#[test]
 fn duo_scroll_policy_compares_the_mounted_controller_with_the_live_port() {
     use exact_core_plan::NativeBand;
     use exact_engine_api::Event;
@@ -918,6 +946,7 @@ fn duo_scroll_policy_compares_the_mounted_controller_with_the_live_port() {
         let sample = exact_engine_api::ScrollMeasurement {
             adjusted: inset,
             frame: exact_engine_api::SegmentRect::new(0., 0., 466., 678.),
+            gutters: [0; 2],
             phase: 0,
             content: exact_engine_api::SegmentRect::new(0., 0., 466., 1340.5),
         };

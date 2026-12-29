@@ -880,6 +880,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(
+            sites
+                .scroller_style
+                .and_then(|span| crate::module_targets::scroller_style_refusal(target, span)),
+        );
         if let Some(error) = sites
             .scroll_clip_margin
             .and_then(|span| crate::module_targets::scroll_clip_margin_refusal(target, span))

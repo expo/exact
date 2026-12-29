@@ -167,7 +167,7 @@ typedef struct {
 } ExactScrollTerms;
 typedef struct { float x, y, width, height; } ExactSegmentRect;
 typedef struct {
-    uint8_t phase;
+    uint8_t phase, gutters[2];
     ExactSafeAreaInsets adjusted;
     ExactSegmentRect frame, content;
 } ExactScrollMeasurement;
