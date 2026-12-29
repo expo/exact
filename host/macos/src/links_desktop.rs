@@ -304,8 +304,10 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
     if selected.workspace {
-        swift_sources!(swift; selected.archive_plan.accessibility_actions => ["final class MacWorkspaceTable: NSTableView {}\n"]
-            else "typealias MacWorkspaceTable = NSTableView\n");
+        if !selected.workspace_activation {
+            swift_sources!(swift; selected.archive_plan.accessibility_actions => ["final class MacWorkspaceTable: NSTableView {}\n"]
+                else "typealias MacWorkspaceTable = NSTableView\n");
+        }
         use exact_scene::state::*;
         let mask = SELECTED | PRESSED;
         if selected.archive_plan.mac_table {

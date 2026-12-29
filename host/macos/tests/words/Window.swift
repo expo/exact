@@ -65,6 +65,20 @@ extension ExactMacAppDelegate {
       }
       settle()
     }
+    if CommandLine.arguments.contains("--remove-row") {
+      press("one-level")
+      press("sort-last")
+      press("sort-last")
+      let rect = table.rect(ofRow: 0)
+      precondition(table.selectedRow == 1 && table.numberOfRows == 2)
+      click(table, rect)
+      precondition(table.numberOfRows == 1)
+      click(table, rect, count: 2)
+      precondition(host.snapshot!.text(id("counts")) == "2/1")
+      precondition(host.snapshot!.text(id("edits")) == "0/")
+      workspace.toggleTable()
+      return
+    }
     func click(_ index: Int) {
       click(header, header.headerRect(ofColumn: index))
     }

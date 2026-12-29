@@ -851,13 +851,15 @@ mod subtitle;
 #[test]
 #[ignore = "sorts a keyed Contract table in an AppKit workspace window"]
 fn seeded_workspace_table_headers() {
-    let home = exercise_window(
+    let home = build_window_fixture(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/words"),
         &workspace_root().join("target/macos-words"),
         "Words",
         include_str!("words/Window.swift"),
-        false,
+        WindowMode::Offscreen,
     );
+    run_window(&home, "Words", ["--exact-background", "--remove-row"]);
+    run_window(&home, "Words", ["--exact-background"]);
     let report = fs::read_to_string(home.path().join("report.json")).unwrap();
     eprintln!("{report}");
     for i in 0..5 {
