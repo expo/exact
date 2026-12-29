@@ -424,7 +424,7 @@ component App:
 
 ### Let VoiceOver move between some rows of a list
 
-On iOS, `-exact-rotor` adds a named entry to VoiceOver's rotor that moves between the rows you choose. Here a person can go from one missed answer to the next:
+On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor that moves between the rows you choose. Here a person can go from one missed answer to the next:
 
 ```contract
 component App:
@@ -445,7 +445,7 @@ component App:
 - The rotor follows the order of the rows in the list, not the order of `keys`. When no row matches, VoiceOver does not offer the entry.
 - Moving to a row does not press it. In a row with several controls, VoiceOver goes to the first one.
 - Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row. It also refuses `virtualized=true`, so leave that out.
-- The web, macOS, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
+- The web, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
 
 ## Actions beyond a press
 

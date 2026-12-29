@@ -1371,6 +1371,7 @@ typealias MacTitleCell = MacCaptionCell
             "func macName(_ stored: @autoclosure () -> String?) -> String? { stored() }\n",
         );
     }
+    swift_sources!(swift; selected.archive_plan.list_rotors => [include_str!("../swift/ListRotors.swift")]);
     swift_sources!(swift; selected.heading => [include_str!("../swift/Headings.swift")]);
     swift_sources!(swift; selected.tier2 && !selected.heading => [
         "@inline(__always) func headMacText(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}\n"

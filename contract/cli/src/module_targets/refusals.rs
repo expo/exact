@@ -41,7 +41,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: exact_core_plan::list_rotors,
         site: |sites| sites.list_rotors,
         message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",

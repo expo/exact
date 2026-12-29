@@ -255,3 +255,22 @@ fn modal_popover() {
         );
     }
 }
+
+#[test]
+#[ignore = "searches the same VoiceOver rotor across a list update in an AppKit window"]
+fn list_rotor() {
+    let mut rows: Vec<_> = (1..=2000).map(|n| n.to_string()).collect();
+    for (index, label) in [(0, "A"), (1, "B"), (1499, "C"), (1999, "D")] {
+        rows[index] = label.into();
+    }
+    let source = include_str!("../../../../apps/apple-list/a-rotor.contract")
+        .replace(
+            r#"rows: string[4] = ["A", "B", "C", "D"]"#,
+            &format!("rows: string[2000] = {rows:?}"),
+        )
+        .replace(
+            "text `Presses ${presses}`",
+            r#"text `Presses ${presses}` testId="count""#,
+        );
+    exercise_list_fixture(false, "Rotor", &source, include_str!("RotorWindow.swift"));
+}
