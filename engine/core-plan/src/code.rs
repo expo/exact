@@ -209,7 +209,7 @@ pub(crate) enum Value {
 
 #[derive(Debug)]
 pub(crate) enum ExpressionError {
-    Computed,
+    Opcode(Opcode),
     Shape,
 }
 
@@ -241,44 +241,25 @@ impl Scan {
         exact_plan::bytecode::instructions(bytes).map(|step| step.expect("validated instruction"))
     }
 
-    fn steps<'a>(&'a mut self, bytes: &'a [u8]) -> impl Iterator<Item = Instruction> + 'a {
-        Self::instructions(bytes).inspect(|_| {
+    pub fn walk(&mut self, bytes: &[u8], mut f: impl FnMut(Instruction)) {
+        for i in Self::instructions(bytes) {
             #[cfg(test)]
             {
                 self.instructions += 1;
             }
-        })
-    }
-
-    pub fn walk(&mut self, bytes: &[u8], f: impl FnMut(Instruction)) {
-        self.steps(bytes).for_each(f);
-    }
-
-    fn operations<'a>(&'a mut self, bytes: &'a [u8]) -> impl Iterator<Item = Opcode> + 'a {
-        self.steps(bytes).map(|i| i.op).filter(|op| {
-            !matches!(
-                op,
-                Opcode::Bool | Opcode::Str | Opcode::Number | Opcode::Return
-            )
-        })
+            f(i);
+        }
     }
 
     pub fn literal(&mut self, bytes: &[u8]) -> Result<Value, ExpressionError> {
         Self::scalar(bytes).ok_or_else(|| {
-            if self.operations(bytes).next().is_some() {
-                ExpressionError::Computed
-            } else {
-                ExpressionError::Shape
-            }
+            let mut error = ExpressionError::Shape;
+            self.walk(bytes, |i| match i.op {
+                Opcode::Bool | Opcode::Str | Opcode::Number | Opcode::Return => {}
+                op => error = ExpressionError::Opcode(op),
+            });
+            error
         })
-    }
-
-    // Only a diagnostic needs the last operation of a computed expression.
-    pub fn last_operator(bytes: &[u8]) -> Opcode {
-        Self::default()
-            .operations(bytes)
-            .last()
-            .expect("computed expression")
     }
 }
 

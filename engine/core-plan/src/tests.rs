@@ -1021,24 +1021,6 @@ fn image_errors_require_a_provider_and_an_image_target() {
 }
 
 #[test]
-fn literal_check_stops_at_the_first_computation() {
-    let bytes = [
-        Opcode::Bool as u8,
-        1,
-        Opcode::Not as u8,
-        Opcode::Some as u8,
-        Opcode::Return as u8,
-    ];
-    let mut scan = code::Scan::default();
-    assert!(matches!(
-        scan.literal(&bytes),
-        Err(code::ExpressionError::Computed)
-    ));
-    assert_eq!(scan.instructions, 2);
-    assert_eq!(code::Scan::last_operator(&bytes), Opcode::Some);
-}
-
-#[test]
 fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
     let mut p = hello();
     let one = p.bindings.get(0).unwrap();

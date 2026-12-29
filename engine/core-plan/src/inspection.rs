@@ -348,13 +348,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         } else if words && !apple && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
-            let bytes = code_at(b.expr);
-            match scan.literal(&bytes) {
+            match scan.literal(&code_at(b.expr)) {
                 Ok(value) => {
                     literals::inspect::<SELECT>(p, links, b, key, rule, value, &mut c, &mut emit)
                 }
                 Err(code::ExpressionError::Shape) => emit("expression.literal-shape"),
-                Err(code::ExpressionError::Computed) => {
+                Err(code::ExpressionError::Opcode(op)) => {
                     use exact_core::scene_delta::{Field, StringProperty::NavigationBar};
                     if words
                         && matches!(
@@ -490,7 +489,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
-                        && exact_core_eval::supported_opcode(code::Scan::last_operator(&bytes))
+                        && exact_core_eval::supported_opcode(op)
                     {
                         match rule {
                             Lower::ControlType => emit(&format!("value.{key}")),
