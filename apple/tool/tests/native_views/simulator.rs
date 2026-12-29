@@ -772,3 +772,48 @@ fn goal_gauge() -> exact_apple_tool::Result<()> {
         include_str!("Goal.swift"),
     )
 }
+
+#[test]
+#[ignore = "edits attributed text through a UIKit input method on Simulator"]
+fn reading_editor_preserves_annotations() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift_in, strings};
+
+    let fixture = repo_root().join("apple/tool/tests/native_views");
+    let app = fixture.join("widgets");
+    let product = exact_apple_tool::build::build_simulator_app(
+        "reading-editor",
+        &app.join("readings.contract"),
+    )?;
+    let out = product.bundle.parent().unwrap();
+    let probe = out.join("edits");
+    let args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-parse-as-library",
+        "-target",
+        "arm64-apple-ios17.0-simulator",
+        "-I",
+        ".",
+        "-L",
+        ".",
+        "-lLocalReadingEditor",
+        "-lExactAppModules",
+        "-lExactModules",
+        fixture.join("ReadingEdits.swift").to_str().unwrap(),
+        "-o",
+        probe.to_str().unwrap(),
+    ]);
+    run_swift_in(out, &args, out)?;
+    let mut device = Simulator::named("reading-editor")?;
+    let result = device.run_probe(&probe);
+    device.delete()?;
+    let output = result?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    Ok(())
+}

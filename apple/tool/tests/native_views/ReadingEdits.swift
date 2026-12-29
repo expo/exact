@@ -1,0 +1,94 @@
+import CoreText
+import ExactAppModules
+import LocalReadingEditor
+import UIKit
+
+@main struct ReadingEdits {
+  struct Change: Decodable { let args: [ReadingDocument] }
+
+  @MainActor static func main() throws {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let root = UIViewController()
+    window.rootViewController = root
+    window.makeKeyAndVisible()
+    var edits = [ReadingDocument]()
+    let events = ExactNativeEvents(
+      emit: { _, value in
+        let change = try! JSONDecoder().decode(Change.self, from: Data(value.utf8))
+        edits.append(change.args[0])
+      }, onIntrinsicSize: { _ in })
+    let initial = ReadingDocument(
+      text: "🌱生の声を生かす",
+      readings: [
+        Reading(start: 2, end: 3, reading: "なま"),
+        Reading(start: 6, end: 7, reading: "い"),
+      ], revision: 0)
+    func props(_ document: ReadingDocument) throws -> [String: String] {
+      ["document": String(decoding: try JSONEncoder().encode(document), as: UTF8.self)]
+    }
+    let provider = LocalReadingEditorProvider()
+    let widget = try provider.views["reading-editor"]!.create(
+      module: provider.init(context: ExactModuleContext()), props: props(initial),
+      events: events)
+    let field = widget.view as! UITextView
+    field.frame = CGRect(x: 0, y: 100, width: 320, height: 180)
+    root.view.addSubview(field)
+    defer { widget.destroy() }
+    precondition(field.becomeFirstResponder())
+    field.selectedRange = NSRange(2..<2)
+    field.insertText("今")
+    let first = Reading(start: 3, end: 4, reading: "なま")
+    let second = Reading(start: 7, end: 8, reading: "い")
+    let inserted = ReadingDocument(text: "🌱今生の声を生かす", readings: [first, second], revision: 1)
+    precondition(edits == [inserted])
+    let key = NSAttributedString.Key(kCTRubyAnnotationAttributeName as String)
+    func annotated(_ offset: Int) -> Bool {
+      field.textStorage.attribute(key, at: offset, effectiveRange: nil) != nil
+    }
+    for (span, value, kept) in [(7..<8, "活", [first]), (3..<8, "生の声を活", [])] {
+      let count = edits.count
+      field.selectedRange = NSRange(span)
+      if span.count == 1 {
+        field.insertText(value)
+      } else {
+        field.setMarkedText("せい", selectedRange: NSRange(2..<2))
+        try widget.setProps(props(inserted))
+        precondition(field.markedTextRange != nil && edits.count == count)
+        field.setMarkedText(value, selectedRange: NSRange(5..<5))
+        precondition(edits.count == count)
+        field.unmarkText()
+      }
+      precondition(field.selectedRange == NSRange(8..<8))
+      precondition(edits.count == count + 1 && edits.last!.readings == kept)
+      precondition(edits.last!.text == "🌱今生の声を活かす")
+      precondition(!annotated(7) && annotated(3) == !kept.isEmpty)
+      try widget.setProps(props(edits.last!))
+      field.undoManager!.undo()
+      precondition(field.text == inserted.text && annotated(3) && annotated(7))
+      precondition(edits.count == count + 2 && edits.last!.readings == inserted.readings)
+      precondition(edits.last!.revision == Double(edits.count))
+    }
+    field.undoManager!.redo()
+    precondition(edits.count == 6 && edits.last!.readings.isEmpty)
+    field.undoManager!.undo()
+    field.selectedRange = NSRange(7..<8)
+    field.setMarkedText("い", selectedRange: NSRange(1..<1))
+    field.insertText("活")
+    precondition(edits.count == 8 && edits.last!.readings == [first])
+    field.undoManager!.undo()
+    field.selectedRange = NSRange(7..<8)
+    field.insertText("生")
+    precondition(edits.count == 10 && edits.last!.readings == [first])
+    field.undoManager!.undo()
+    precondition(annotated(7))
+    let reset = ReadingDocument(text: inserted.text, readings: [second], revision: 12)
+    field.setMarkedText("なま", selectedRange: NSRange(2..<2))
+    try widget.setProps(props(reset))
+    precondition(field.markedTextRange != nil)
+    field.unmarkText()
+    precondition(edits.count == 11 && !field.undoManager!.canUndo)
+    precondition(field.text == inserted.text && !annotated(3) && annotated(7))
+    precondition(field.textStorage.attribute(.font, at: 3, effectiveRange: nil) != nil)
+    print("passed")
+  }
+}

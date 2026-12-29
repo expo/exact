@@ -156,6 +156,21 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/process/lib.rs").into(),
             ),
         ],
+        "reading-editor" => {
+            macro_rules! source {
+                ($path:literal) => {
+                    ($path.into(), include_str!(concat!(
+                        "../../../../apple/tool/tests/native_views/widgets/modules/reading-editor/",
+                        $path
+                    )).into())
+                };
+            }
+            vec![
+                source!("module.contract"),
+                source!("ios/ReadingDocument.swift"),
+                source!("ios/ReadingEditor.swift"),
+            ]
+        }
         "reading-text" => vec![
             (
                 "apple/Reading.swift".into(),
@@ -242,7 +257,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
                     .into(),
             )
         }
