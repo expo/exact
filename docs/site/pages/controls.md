@@ -630,6 +630,8 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 Use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. The picker stays blank until an option matches the bound value.
 
+An option can have an empty value, as in `option "All rooms" value=""`, and a person can choose it again after another. On the web, the blank is a hidden, disabled `option` in front of yours, also with an empty value. A browser test that selects by the value `""` finds the blank and cannot choose it, so select your option by its label.
+
 The closed `select` shows its choice on one line. If the choice is too wide, iOS makes it smaller at the accessibility text sizes, down to half, and then ends it with “…”. At the other sizes it ends with “…” at once. Keep the choices short, or put a longer explanation in a text below.
 
 ```contract
