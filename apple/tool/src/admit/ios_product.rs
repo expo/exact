@@ -48,11 +48,20 @@ pub fn check_ios_product(
     }
     let tier2 = !is_origin && selection::needs_tier2_text(plan);
     match build::check_worlds(app_dir, &manifest.json) {
-        Ok((rows, _)) => refusals.extend(
-            build::canvas_refusals(plan, &rows)
-                .into_iter()
-                .map(|message| app_error(Some("surfaces".into()), message, None)),
-        ),
+        Ok((rows, _)) => {
+            if let Err(message) = build::capture_folders(plan, &manifest.json, &rows) {
+                refusals.push(app_error(
+                    Some("command.captureScreenshot".into()),
+                    message,
+                    None,
+                ));
+            }
+            refusals.extend(
+                build::canvas_refusals(plan, &rows)
+                    .into_iter()
+                    .map(|message| app_error(Some("surfaces".into()), message, None)),
+            );
+        }
         Err(finding) => {
             let mut error = app_error(finding.actual, finding.message, finding.expected);
             error.range = finding.range;
@@ -103,6 +112,9 @@ pub fn check_ios_product(
             refusals.push(app_error(Some(key.into()), message.into(), None));
         }
     };
+    if has_world && exact_core_plan::show_file_required(plan) {
+        check(Some(build::sharing::SHOW_FILE));
+    }
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if selection::tab_targets(plan).any(|id| {
         last_prop(plan, &plan.node(id), PropId::DropAccept)
@@ -110,6 +122,9 @@ pub fn check_ios_product(
             .is_some_and(|t| t != "x-exact/file" && exact_core_plan::file_drop_filter(t))
     }) {
         check(Some(("dropAccept", "Put the file filter on a view. A native iOS tab takes only a local type such as `x-exact/card`.")));
+    }
+    if !standalone {
+        check(classify::unlinked_list_strip(plan));
     }
     if canvas || is_origin {
         check(selection::unlinked_file_drops(plan));
@@ -138,6 +153,7 @@ pub fn check_ios_product(
         check(classify::unlinked_atom_faces(plan));
         check(classify::unlinked_orientationlock(plan));
         check(classify::unlinked_pane_choice(plan));
+        check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));
     }
     if is_origin {
@@ -272,6 +288,13 @@ pub fn check_ios_product(
     let named = refusals.get(first_mode).map(|r| r.message.clone());
     let is_new = |message: &String| named.as_ref() != Some(message);
     let background = modules::requests_background_audio(&manifest.json);
+    // `playback` stops at the background mode of a shared player.
+    if background && !standalone {
+        refusals.extend(
+            classify::unlinked_video_poster(plan)
+                .map(|(key, m)| app_error(Some(key.into()), m.into(), Some(m.into()))),
+        );
+    }
     let mode_error = match playback(plan, &manifest.json, standalone) {
         Err((_, message)) if background => Some(message.to_owned()),
         Err((key, message)) => {
@@ -355,7 +378,9 @@ pub fn check_ios_product(
                 refusals.extend(errors.map(IosAdmissionRefusal::from));
             }
         }
-    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
+    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new())
+        .and_then(|()| modules::ios_remote_notification(&manifest.json, plan))
+    {
         if is_new(&message) {
             refusals.push(app_error(None, message, None));
         }

@@ -1361,28 +1361,30 @@ component App:
 }
 
 #[test]
-fn seeded_push_buttons_need_a_push_a_kept_login_and_ios() {
+fn seeded_push_buttons_need_a_push_a_kept_login_and_a_phone() {
     let dir = TempDir::new("push-buttons");
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/notifications/tests/push-answer");
     let read = |file: &str| fs::read_to_string(fixture.join(file)).unwrap();
     let (page, script, manifest) = (read("app.contract"), read("app.ts"), read("app.json"));
     let path = dir.path().join("app.contract");
-    let mut check = |page: &str, script: &str, manifest: &str, host| {
+    let check = |page: &str, script: &str, manifest: &str, host| {
         fs::write(dir.path().join("app.ts"), script).unwrap();
         fs::write(dir.path().join("app.json"), manifest).unwrap();
         // A session keeps what it read, and each case changes the files.
         CompileSession::new().check_path_source_for_target(&path, page, host)
     };
-    let report = check(&page, &script, &manifest, Some("ios"));
-    assert!(
-        report.ok && report.diagnostics.is_empty(),
-        "{:?}",
-        report.diagnostics
-    );
+    for host in ["ios", "android"] {
+        let report = check(&page, &script, &manifest, Some(host));
+        assert!(
+            report.ok && report.diagnostics.is_empty(),
+            "{host}: {:?}",
+            report.diagnostics
+        );
+    }
     // Only the Apple and Android hosts load `exact:secrets`, so the web case keeps no login.
     let open = manifest.replace("Bearer {secret:session}", "Bearer open");
-    for host in ["android", "macos", "web"] {
+    for host in ["macos", "web"] {
         let report = check(
             &page.replace("    send login = signIn()\n", "    send login = other()\n"),
             "export function other(): boolean { return true }\n",
@@ -1437,11 +1439,17 @@ fn seeded_push_buttons_need_a_push_a_kept_login_and_ios() {
             "value",
         ),
     ] {
-        let report = check(page, script, manifest, Some("ios"));
-        let found = report
-            .diagnostics
-            .iter()
-            .any(|d| d.error.message.contains(reason));
-        assert!(!report.ok && found, "{reason}: {:?}", report.diagnostics);
+        // Android refuses the presence policy of a grant before it looks at the buttons.
+        let hosts = &["ios", "android"][..if reason.starts_with("Add") { 1 } else { 2 }];
+        for host in hosts.iter().copied() {
+            let report = check(page, script, manifest, Some(host));
+            let mut found = report.diagnostics.iter();
+            let found = found.any(|d| d.error.message.contains(reason));
+            assert!(
+                !report.ok && found,
+                "{host}: {reason}: {:?}",
+                report.diagnostics
+            );
+        }
     }
 }

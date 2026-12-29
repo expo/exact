@@ -1,6 +1,6 @@
 //! Trusted browser sources use the same staged inputs for TypeScript and esbuild.
 use crate::{
-    bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, Tools,
+    bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, Tools, ACTOR_GLOBALS,
     TARGET_ECMASCRIPT_EDITION,
 };
 use sha2::{Digest, Sha256};
@@ -36,6 +36,7 @@ type Files = BTreeMap<String, Vec<u8>>;
 #[derive(Default)]
 pub struct AppBundleCache {
     last: Option<Box<(BundleKey, Files)>>,
+    stage: snapshot::StageCache,
     builds: usize,
 }
 
@@ -55,7 +56,7 @@ struct BundleKey {
     contract_reads: BTreeMap<String, String>,
     types: String,
     exports: Vec<String>,
-    account: bool,
+    factory: Option<Factory>,
     rust: Option<(RustModule, Vec<String>)>,
 }
 
@@ -72,29 +73,20 @@ pub struct RustModule {
 /// Builds the module that answers the named sources.
 pub type RustBuild<'a> = &'a mut dyn FnMut(&[String]) -> Result<RustModule, BuildError>;
 
-// A save can race staging. Hash the private copies that both tools will read.
-fn staged_sources(root: &Path) -> std::io::Result<BTreeMap<PathBuf, [u8; 32]>> {
-    let mut sources = BTreeMap::new();
-    let mut pending = vec![PathBuf::new()];
-    while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(root.join(&dir))? {
-            let entry = entry?;
-            let path = dir.join(entry.file_name());
-            if entry.file_type()?.is_dir() {
-                pending.push(path);
-            } else {
-                let mut digest = Sha256::new();
-                std::io::copy(&mut fs::File::open(entry.path())?, &mut digest)?;
-                sources.insert(path, digest.finalize().into());
-            }
-        }
-    }
-    Ok(sources)
+/// A page that must be able to start app.ts again gets a function in place of the module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Factory {
+    /// One instance per login.
+    Login,
+    /// The instance that `dataActor` keeps, and others. The page gives the first one the host of
+    /// `exact-actor.mjs`, whose names `WebSocket` and `setTimeout` replace the browser's.
+    Client,
 }
 
-/// Wrap a checked graph in the same per-login factory as named app.ts sources.
-pub fn account_esm<'a>(
+/// Wrap a checked graph in the same factory as named app.ts sources.
+pub fn factory_esm<'a>(
     tools: &Tools,
+    factory: Factory,
     entry: &str,
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     maps: Option<&mut Vec<crate::SourceMap>>,
@@ -123,7 +115,7 @@ pub fn account_esm<'a>(
         Command::new(tools.bundler()),
         stage.path(),
         entry,
-        true,
+        Some(factory),
         maps.is_some(),
     )?;
     if let Some(inputs) = maps {
@@ -186,7 +178,7 @@ pub fn bundle_app_sources(
     contract_dts: &str,
     expected_sources: &[String],
     handlers: &[&str],
-    account: bool,
+    factory: Option<Factory>,
     rust: Option<RustBuild<'_>>,
     cache: Option<&mut AppBundleCache>,
     mut observe: impl FnMut(&Path),
@@ -196,17 +188,28 @@ pub fn bundle_app_sources(
     types.push_str(include_str!("web-storage.d.ts"));
     let mut probes = BTreeSet::new();
     let mut roots = snapshot::PackageRoots::default();
-    let staged = snapshot::stage(app, "app.ts", None, Some(&mut roots), Some(&mut probes));
+    let mut cache = cache;
+    let staged = snapshot::stage_cached(
+        app,
+        "app.ts",
+        Some(&mut roots),
+        Some(&mut probes),
+        cache.as_deref_mut().map(|c| &mut c.stage),
+    );
     for path in probes {
         observe(&path);
     }
     let mut snapshot = staged?;
     if snapshot.work.http {
         types.insert_str(0, "/// <reference path=\"./__exact_http.d.ts\" />\n");
-        fs::write(
-            snapshot.path().join("__exact_http.d.ts"),
-            include_str!("web-http.d.ts"),
-        )?;
+        let http_dts = include_str!("web-http.d.ts");
+        fs::write(snapshot.path().join("__exact_http.d.ts"), http_dts)?;
+        if cache.is_some() {
+            snapshot.digests.insert(
+                PathBuf::from("__exact_http.d.ts"),
+                Sha256::digest(http_dts.as_bytes()).into(),
+            );
+        }
     }
     let mut own = expected_sources.to_vec();
     let mut module = None;
@@ -243,12 +246,12 @@ pub fn bundle_app_sources(
             app: app.to_owned(),
             app_id: app_id.to_owned(),
             tools: tools.clone(),
-            sources: staged_sources(snapshot.path())?,
+            sources: std::mem::take(&mut snapshot.digests),
             settings: settings.clone(),
             contract_reads: contract_reads.clone(),
             types: types.clone(),
             exports: exports.iter().map(|name| name.to_string()).collect(),
-            account,
+            factory,
             rust: module.clone(),
         };
         if let Some((previous, files)) = cache.last.as_deref() {
@@ -307,7 +310,8 @@ pub fn bundle_app_sources(
                 .filter_map(|(i, part)| (keep || i % 2 == 0).then_some(part))
                 .collect::<String>()
         };
-        let for_login = |source: &str| select(source, "/*login*/", account);
+        let ends = |source: &str| select(source, "/*login*/", factory.is_some());
+        let for_login = |source: &str| select(source, "/*login*/", factory == Some(Factory::Login));
         let source = for_login(include_str!("web-storage.mjs"))
             .replace("__EXACT_DATABASE_NAME__", &database);
         fs::write(stage.join("__exact_storage.mjs"), source)?;
@@ -315,7 +319,7 @@ pub fn bundle_app_sources(
             bundler.arg("--inject:./__exact_storage.mjs");
         }
         if http {
-            let source = for_login(include_str!("web-http.mjs"));
+            let source = ends(include_str!("web-http.mjs"));
             let source = select(&source, "/*rust*/", module.is_some()).replace(
                 "__EXACT_UPLOAD_GRANTS__",
                 &upload_grants(&stage)?.to_string(),
@@ -338,7 +342,7 @@ pub fn bundle_app_sources(
         }
     }
     bundler.args(crate::define::setting_args(settings));
-    let mut files = emit(bundler, &stage, "__exact_entry.mjs", account, false)?;
+    let mut files = emit(bundler, &stage, "__exact_entry.mjs", factory, false)?;
     if let Some((module, _)) = module {
         files.insert("exact-rust.wasm".into(), module.wasm);
     }
@@ -353,22 +357,31 @@ fn emit(
     mut bundler: Command,
     stage: &Path,
     entry: &str,
-    account: bool,
+    factory: Option<Factory>,
     source_map: bool,
 ) -> Result<Files, BuildError> {
     if source_map {
         bundler.args(["--sourcemap=external", "--sources-content=false"]);
     }
-    if account {
+    if let Some(factory) = factory {
         // A fresh entry URL would still share its dependencies through the browser's
         // module map. Cache only the factory. Its body owns every module initializer.
         let path = serde_json::json!(format!("./{entry}"));
         let source = format!("import * as app from {path}; __exactLogin.sources = app;");
         fs::write(stage.join("__exact_login.mjs"), source)?;
+        let banner = "--banner:js=export async function create(__exactLogin){";
+        if factory == Factory::Client {
+            fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
+            bundler.arg(format!("--inject:./{ACTOR_GLOBALS}"));
+            bundler.arg(format!(
+                "{banner}const __exact_turn_host=__exactLogin.host;"
+            ));
+        } else {
+            bundler.arg(banner);
+        }
         bundler.args([
             "./__exact_login.mjs",
             "--supported:top-level-await=true",
-            "--banner:js=export async function create(__exactLogin){",
             "--footer:js=return __exactLogin.sources;}",
         ]);
     } else {
@@ -407,7 +420,7 @@ fn emit(
             .filter(|s| s.ends_with(".mjs"))
             .ok_or_else(|| bundle_error(format!("Unexpected web output {path}")))?;
         let bytes = fs::read(snapshot::input(stage, path)?)?;
-        if account {
+        if factory.is_some() {
             let source = std::str::from_utf8(&bytes).map_err(|e| bundle_error(e.to_string()))?;
             let alloc = oxc_allocator::Allocator::default();
             let parsed =
@@ -417,7 +430,7 @@ fn emit(
                 || !parsed.module_record.dynamic_imports.is_empty()
             {
                 return Err(bundle_error(
-                    "Use static import paths so every account module is instantiated per login",
+                    "Use static import paths, so that every module of app.ts can start again with it",
                 ));
             }
         }

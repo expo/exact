@@ -186,6 +186,7 @@ pub struct Sites {
     pub resources: Vec<Declared>,
     /// The plan's actions, a child's lifted `name#N` included.
     pub actions: Vec<Declared>,
+    /// Only root tasks have spans here. Component timers follow them in the plan.
     pub(crate) timers: Vec<Span>,
     pub(crate) sequences: Vec<Span>,
     /// Authored property and event tokens used by host diagnostics.
@@ -230,6 +231,9 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// The path of each showFile call, with its value when literal.
+    pub shown_files:
+        std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Option<String>)>,
     /// A grip that offers both copy and move.
     pub reorder_copy: Option<Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.

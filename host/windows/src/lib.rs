@@ -241,6 +241,17 @@ impl<C: Sources> Animation<C> {
     }
 }
 
+const fn forms<C: Sources>() -> bool {
+    #[cfg(feature = "forms")]
+    {
+        C::FORMS
+    }
+    #[cfg(not(feature = "forms"))]
+    {
+        false
+    }
+}
+
 const LINKS: Links = Links {
     data: None,
     fetches: None,
@@ -252,8 +263,9 @@ const LINKS: Links = Links {
     all(feature = "text-export", not(feature = "outside")),
     feature = "before-unload"
 ))]
-const fn display_tables() -> exact_core_plan::native_tables::NativeTables {
-    let tables = exact_core_plan::native_tables::NativeTables::DYNAMIC;
+const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeTables {
+    let tables =
+        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(forms::<C>());
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -269,6 +281,7 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     let tables = tables
+        .with_windows_display(forms::<C>())
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
@@ -430,14 +443,28 @@ impl Program {
             || C::DATA
             || !C::NAMES.is_empty()
             || !offline;
-        let mut links = LINKS;
+        let mut links = Links {
+            native: Some(&const { LINKS.native.unwrap().with_windows_display(forms::<C>()) }),
+            ..LINKS
+        };
         if needs_wake {
             #[cfg(any(feature = "artwork", feature = "surfaces"))]
-            let window = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+            let window = {
+                const DESKTOP: Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+                Links {
+                    native: Some(
+                        &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
+                    ),
+                    ..DESKTOP
+                }
+            };
             #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
-            let window = match pictures {
-                true => exact_core_link::dynamic_images(StyleColumn::Neutral),
-                false => exact_core_link::dynamic(StyleColumn::Neutral),
+            let window = Links {
+                native: links.native,
+                ..match pictures {
+                    true => exact_core_link::dynamic_images(StyleColumn::Neutral),
+                    false => exact_core_link::dynamic(StyleColumn::Neutral),
+                }
             };
             links = exact_core_link::split_readers(window, false);
         } else if plan.mutations.is_empty()
@@ -476,7 +503,7 @@ impl Program {
         #[cfg(any(feature = "range-text", feature = "before-unload"))]
         let links = if guarded || range {
             Links {
-                native: Some(&const { display_tables() }),
+                native: Some(&const { display_tables::<C>() }),
                 ..links
             }
         } else {
@@ -502,7 +529,7 @@ impl Program {
             }
             #[cfg(not(feature = "outside"))]
             let links = Links {
-                native: Some(&const { display_tables().with_text_export() }),
+                native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
             };
             links
@@ -524,8 +551,7 @@ impl Program {
         };
         // The checks below read a sound plan, and name an unsupported construct for Windows.
         let plan = plan.into_plan();
-        #[cfg(feature = "forms")]
-        let links = links.with_windows_fields(C::FORMS);
+        let links = links.with_windows_events();
         let admitted = Host::<C>::admit(plan.clone(), links);
         if admitted.is_err() {
             links.admit(&plan)?;
@@ -618,6 +644,8 @@ impl Program {
             #[cfg(feature = "forms")]
             ("setSelectionRange", 3 | 4) if C::FORMS => false,
             ("copyText", 1) if writer => false,
+            #[cfg(feature = "outside")]
+            ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
             #[cfg(feature = "outside")]
             ("openURL" | "setScheme", 1) | ("blur", 0) if C::OUTSIDE => false,
             #[cfg(feature = "player")]
@@ -1128,3 +1156,6 @@ impl<C: Sources> Display<C> {
         self.dispatch(input, show)
     }
 }
+
+#[cfg(all(feature = "outside", any(windows, test)))]
+mod shown_file;

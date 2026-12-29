@@ -521,33 +521,19 @@ fn focus_within_requires_a_host_that_knows_both_elements() {
         .replace("state open = true", "state last: FocusEvent? = none")
         .replace("!e.within", "last != some(e)")
         .replace("open = false", "last = some(e)");
-    for host in ["web", "android", "linux"] {
+    for host in ["web", "ios", "macos", "android", "linux"] {
         for source in [source, &compare] {
             let out = check_focus(host, source);
             assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
         }
     }
-    for host in ["ios", "macos", "windows"] {
-        let out = check_focus(host, source);
-        let error = finding(&out, "[focus-within-target]").unwrap();
-        let range = error.range.as_ref().unwrap();
-        assert_eq!(&source[range.start..range.end], "within");
-        assert!(error.message.contains("Target web, Android or Linux"));
-        if host != "windows" {
-            let out = check_focus(host, &compare);
-            assert!(finding(&out, "[focus-within-target]").is_some());
-            let presence = check_focus(host, &compare.replace("last != some(e)", "last == none"));
-            assert_eq!(
-                presence.verdict,
-                Verdict::Pass,
-                "{host} {:?}",
-                presence.findings
-            );
-            let ids = source.replace("!e.within", "e.relatedTarget == none");
-            let out = check_focus(host, &ids);
-            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
-        }
-    }
+    let out = check_focus("windows", source);
+    let error = finding(&out, "[focus-within-target]").unwrap();
+    let range = error.range.as_ref().unwrap();
+    assert_eq!(&source[range.start..range.end], "within");
+    assert!(error
+        .message
+        .contains("target web, iOS, macOS, Android or Linux"));
 }
 
 #[test]

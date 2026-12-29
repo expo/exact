@@ -357,6 +357,15 @@ fn route_shell_builds_one_document_per_pattern() {
 
 #[test]
 fn parallel_route_projection_is_byte_identical_to_sequential() {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(compare_projection)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn compare_projection() {
     let mut items = String::new();
     for i in 1..=24 {
         items.push_str(&format!(
@@ -421,10 +430,18 @@ component App
         let mut census = census::Census::default();
         std::rc::Rc::get_mut(&mut census.publication_work)
             .unwrap()
-            .available_threads = Some(threads);
+            .available_threads = Some(8);
+        census.jobs.limit = std::num::NonZeroUsize::new(threads);
         let publication = prepare_recorded(&request, &mut census).unwrap();
         assert!(census.route_cases.len() >= 25);
         assert_eq!(census.publication_work.native_route_invariants.get(), 1);
+        if threads > 1 {
+            assert!(!census
+                .publication_work
+                .projection_threads
+                .borrow()
+                .contains(&std::thread::current().id()));
+        }
         assert_eq!(
             census.publication_work.projection_threads.borrow().len(),
             if threads == 1 { 0 } else { threads }
@@ -800,20 +817,28 @@ fn scripted_controls_share_a_number_unless_a_child_names_them() {
             ));
         }
     }
+    for colour in ["#ff0000", "#ff0000", "#ffff00"] {
+        source.push_str(&format!(
+            "        button press=show appearance=\"none\":\n          :active:\n            background-color=(open ? \"{colour}\" : \"#000000\")\n          text \"Paint\"\n"
+        ));
+    }
     let (_temp, mut request) = regressions_tests::fixture(&source);
     request.development = false;
     let site = prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     let buttons: Vec<_> = html
-        .split("type:\"button\",'data-exact-control':'")
-        .skip(1)
+        .split("type:\"button\",")
+        .filter_map(|rest| rest.split_once("'data-exact-control':'").map(|(_, id)| id))
         .map(|rest| rest.split_once('\'').unwrap().0)
         .collect();
-    let [first, second, plain, same] = buttons[..] else {
+    let [first, second, plain, same, red, also_red, yellow] = buttons[..] else {
         panic!("{buttons:?}: {html}");
     };
     assert_ne!(first, second);
     assert_eq!(plain, same);
+    assert_eq!(red, also_red);
+    assert_ne!(red, yellow);
+    assert_eq!(html.matches("[data-exact-press-").count(), 4);
     for number in buttons {
         assert!(html.contains(&format!(r#"[data-exact-control="{number}"]"#)));
     }

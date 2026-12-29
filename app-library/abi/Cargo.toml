@@ -1,0 +1,11 @@
+[package]
+name = "exact-library-abi"
+description = "The C interface between Exact and a library of an app's code (LLP 1279 D1)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+test = false
+doctest = false

@@ -474,7 +474,7 @@ fn fixes_formatting_and_host_settings_use_the_open_buffer() {
     let edit = &actions[0]["edit"]["changes"][&uri][0];
     assert_eq!(edit["range"], d["range"]);
     assert_eq!(edit["newText"], "column");
-    let video = "component App:\n  view:\n    video src=\"https://example.com/movie.mp4\" controls=true width=320 height=180 poster=\"https://example.com/cover.jpg\"\n";
+    let video = "component App:\n  view:\n    video src=\"https://example.com/movie.mp4\" controls=true width=320 height=180 crossorigin=\"anonymous\"\n";
     editor.edit(&uri, 2, video);
     let refusal = editor.diagnostics(&uri);
     assert!(refusal["diagnostics"]
@@ -482,7 +482,7 @@ fn fixes_formatting_and_host_settings_use_the_open_buffer() {
         .unwrap()
         .iter()
         .any(|d| d["message"].as_str().unwrap().contains("[ios]")
-            && d["message"].as_str().unwrap().contains("poster")));
+            && d["message"].as_str().unwrap().contains("crossorigin")));
     let unformatted = "component App:\n  view:\n    text     \"Hello\"   \n";
     editor.edit(&uri, 3, unformatted);
     editor.diagnostics(&uri);

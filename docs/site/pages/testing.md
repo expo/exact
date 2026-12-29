@@ -219,6 +219,10 @@ file. The test never shows a system prompt.
 With the `denied` preference, `scheduleLocal` and `setAppBadge` fail
 with `PermissionDenied`, and `clearAppBadge` still succeeds.
 
+An app that hears [`notificationshow`](../../@main/modules/PACKAGES.md#hear-that-a-reminder-appeared)
+hears each granted reminder at once, or when `clock` reaches its `at`. After
+`prefer visibility-state hidden` the reminder appears unheard.
+
 ### Test a local view
 
 Put `views.test.json` beside `modules/sensor/module.contract`. Use the view's
@@ -924,7 +928,7 @@ Without `--target`, a step such as `answer call "openBrowser"` is refused if the
 
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
 
-The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`.
+The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
 
 `exact open` and `exact verify` take the same option, for one platform:
 
@@ -937,6 +941,25 @@ exact open / --target macos
 - `exact show`, `exact inspect`, `exact set-token` and the other commands that name no host act on the platform the session opened with.
 - A session keeps its platform. To switch, or to go back to no target, run `exact close` first.
 - `exact open web` and `exact open ios` run on those hosts and refuse `--target`.
+
+### Run a file on the iPhone simulator
+
+On a Mac with Xcode, run `exact test ios phone.test.contract` beside `app.contract` to test the app in UIKit. Omit the file to run `app.test.contract`. Each test without `on`, or with `ios` in its list, starts from a fresh install.
+
+```contract-test
+test "Read the title after scrolling" on ios:
+  tap "list" drag 0 -80 over 300
+  expect text "title" == "Title"
+```
+
+A test can use these steps:
+
+- `at "/notes/1"` chooses the URL that the app opens. Put it before the other steps. The default is `/`.
+- `tap "id"` presses a control, `type "id" "text"` replaces the text of a field, and `back` leaves a screen. A disabled control fails the step, and so does `back` on the first screen.
+- `tap "id" drag 0 -80 over 300` drags a scroll view along the axis that it scrolls. The time is a whole number from 1 to 10,000 milliseconds. Without `over`, it is 300.
+- `expect text "id" == "…"` compares the text that UIKit shows. An element that is hidden or missing fails, even for `""`.
+
+Any other step or form of `tap`, `type` or drag makes the test `unknown`, and the app does not open for it. Keep tests that need `clock`, `answer fetch` or `expect state` in another file, without `on ios`, and run them with plain `exact test`.
 
 ### Run a file in a browser
 
@@ -964,7 +987,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `prefer pointer coarse` | Open the page as on a touch screen, which also matches `hover: none`. `tap` still sends a mouse click. The default is `fine`. |
 | `prefer permission.notifications granted` | Give or refuse (`denied`) the browser’s permission for notifications. |
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
-| `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
+| `stored draft "unfinished"` | Restore a root state declared with `persist` or `restore` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a `restore` state or one in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
 | `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` makes itself](#answer-the-requests-of-appts-in-a-browser). |
 | `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |

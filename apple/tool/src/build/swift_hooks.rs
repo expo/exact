@@ -400,6 +400,7 @@ pub(super) struct SwiftHooks {
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
+    pub popover_range: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -413,6 +414,8 @@ pub(super) struct SwiftHooks {
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    /// The plan reads the other element of a focus move.
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,
@@ -593,6 +596,7 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub canvas_capture: bool,
     pub surface_events: bool,
     pub sdui: bool,
     pub canvas_field_events: bool,
@@ -879,9 +883,10 @@ impl SwiftHooks {
             && (self.owner.scroll_completion || self.owner.scroll_phase || universal)
         {
             scroll = "CompletionScroll";
-        } else if self.row_recycle && self.owner.scroll_changes {
+        } else if self.row_recycle && (self.owner.scroll_changes || self.owner.list_strip) {
             scroll = "ReportingScroll";
         }
+        out.when(self.owner.list_strip, "@MainActor func listAcross(_ scroll: UIScrollView) -> Bool { (scroll as? ReportingScroll)?.reportAxis == 1 }\n");
         let label = swift(self.button || self.field, "ControlLabel", "UILabel");
         let _ = writeln!(
             out,

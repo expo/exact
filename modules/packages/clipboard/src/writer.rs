@@ -43,6 +43,7 @@ impl ClipboardWriter {
         self.admit(crate::WRITE_TEXT, &args, &[], foreground)
     }
 
+    #[cfg(any(target_os = "ios", target_os = "macos", test))]
     pub(crate) fn begin_png(&mut self, png: &[u8], foreground: bool) -> Option<u64> {
         self.admit("writePng", &Default::default(), &[("png", png)], foreground)
     }

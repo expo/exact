@@ -31,7 +31,7 @@
     },
     "notification_actions": {
       "type": "object",
-      "description": "The buttons of a push on iOS, by the category that the push names. A press sends one POST with the app closed.",
+      "description": "The buttons of a push on iOS and Android, by the category that the push names. A press sends one POST with the app closed.",
       "x-ios-impact": "native-binary",
       "minProperties": 1,
       "additionalProperties": {
@@ -42,7 +42,7 @@
           "url": {
             "type": "string",
             "pattern": "^(https://[^/?#@\\\\{}\\s]+|http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?)(/[^#\\\\{}\\s]*)?$",
-            "description": "The fixed address that answers. Plain HTTP reaches only a server on the same Mac as the Simulator."
+            "description": "The fixed address that answers. Plain HTTP reaches only a server on the same Mac as the Simulator. Android refuses it."
           },
           "headers": {
             "type": "array",
@@ -1401,6 +1401,7 @@
         "sources": {
           "type": "array",
           "minItems": 1,
+          "maxItems": 32,
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         }
@@ -2308,7 +2309,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "Only `audio`, for playback in the background. `background_tasks` and grants add the other UIBackgroundModes entries.",
+              "description": "`audio` for background playback or `remote-notification` with the `notifications.push` grant. `background_tasks` and grants add the other UIBackgroundModes entries.",
               "x-ios-impact": "native-binary"
             },
             "icon": {

@@ -807,15 +807,20 @@ fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
 }
 
 #[test]
-fn embedded_popovers_link_the_rectangle_reader_only_for_a_source_rect() {
-    for rect in ["", ", sourceRect=DOMRect(x=20, y=32, width=64, height=18)"] {
+fn embedded_popovers_select_only_the_requested_anchor_readers() {
+    for rect in [
+        "",
+        ", sourceRect=DOMRect(x=20, y=32, width=64, height=18)",
+        ", selectionStart=1, selectionEnd=3",
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   action open:
     showPopover("panel", source="page"{rect})
   view:
     column:
-      button "Define" id="page" press=open
+      textarea id="page" aria-label="Sentence"
+      button "Define" press=open
       column popover="manual" id="panel":
         text "Word"
 "#
@@ -823,6 +828,13 @@ fn embedded_popovers_link_the_rectangle_reader_only_for_a_source_rect() {
         .unwrap();
         let bindings = host_without("").emit(&plan).unwrap();
         let needed = !rect.is_empty();
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|p| p.ends_with("PopoverRange.swift")),
+            rect.contains("selectionStart")
+        );
         for cfg in ["exact_popover_side", "exact_popover_rect"] {
             assert_eq!(bindings.required_cfgs.contains(&cfg), needed, "{cfg}");
         }
@@ -1465,5 +1477,24 @@ fn only_section_disclosures_link_the_list_accessory() {
         }
         let path = crate::root().join("apple/panes/SectionDisclosure.swift");
         assert_eq!(bindings.required_sources.contains(&path), linked, "{view}");
+    }
+}
+
+#[test]
+fn rounded_clips_require_both_a_radius_and_overflow() {
+    for (attrs, linked) in [
+        ("", false),
+        ("border-radius=18", false),
+        (r#"overflow="clip""#, false),
+        (r#"border-radius=18 overflow="clip" padding=16"#, true),
+        (r#"border-radius=18 overflow="hidden""#, true),
+    ] {
+        let plan = plan(&format!("box {attrs}:\n      text \"Card\""));
+        let bindings = host_without("").emit(&plan).unwrap();
+        let selected = bindings
+            .required_sources
+            .iter()
+            .any(|p| p.ends_with("clip/RoundedClip.swift"));
+        assert_eq!(selected, linked, "{attrs}");
     }
 }

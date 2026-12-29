@@ -61,6 +61,22 @@ Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as
 }
 ```
 
+### Ignore the click that activates the window
+
+By default, a click on an enabled button in an inactive window activates the window and presses the button. To only activate the window, set `-exact-accepts-first-click=false` on the button. A click in the active window still presses it.
+
+```contract
+component App:
+  state count = 0
+  action grade:
+    count = count + 1
+  view:
+    button "Good" press=grade -exact-accepts-first-click=false
+```
+
+- Put the button in the window's content. Native toolbar and alert buttons refuse the attribute.
+- `exact check` refuses the attribute for any other host, whether you name it (as in `exact check ios`) or configure it under `host` in `app.json`. In an app that also ships there, put the Mac button under `if page.platform == "macos":`, with `page` from `exactPage()`, or in a [component file for macOS](../contract.md#use-another-file-on-one-platform).
+
 ### What a relaunch opens
 
 A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
@@ -174,7 +190,28 @@ With `alternate`, Option reveals the item in the place of the one above it. Writ
 
 The standard menus are in the language of your app's [translated text](../contract.md#translated-text). With `strings/en.json` and `strings/ja.json`, the Edit menu reads 編集 for a person whose Mac is in Japanese, and System Settings lists both languages for your app. A choice with `setLocale` changes the menus at the next launch. Without strings tables, set `"lang": "ja"` in `app.json` for Japanese menus. Languages without a table in `host/macos/src/menu_titles.rs` use English menu titles.
 
-**Open at login.** On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a menu bar app without a helper. If macOS needs approval, offer a button to open Login Items in System Settings.
+### Choose when the app is in the Dock
+
+For an app that lives in the menu bar, put `-exact-menu="status"` on a button and set `host.macos.activationPolicy` in `app.json`:
+
+```json app.json
+{
+  "host": { "macos": { "activationPolicy": "automatic" } }
+}
+```
+
+- `regular` is the default. The app has a Dock icon and the standard menus.
+- `accessory` gives the app no Dock icon and no standard menus. `exact check macos` refuses it when `launch_handler.client_mode` selects `navigate-new`. Use `automatic` for an app that opens each document in a new window.
+- `automatic` starts the app as an accessory. It becomes a regular app while an ordinary window is open, and an accessory again when no such window is left.
+- An app whose collection has [`partition account`](../sign-in.md#keep-records-per-account) takes only `regular`. `exact check macos` refuses the other two.
+
+With `accessory` or `automatic`, the main window starts hidden if the first page has an enabled status button. Call `focus()` in an action to show it. Without such a button, the window opens at launch.
+
+With `automatic`, minimized windows, tabs and document windows count as open. Panels, popovers, sheets and a main window that is hidden behind its status item do not.
+
+### Open at login
+
+On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a menu bar app without a helper. If macOS needs approval, offer a button to open Login Items in System Settings.
 
 ```contract
 use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
@@ -1141,7 +1178,9 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 ## Preview a document
 
-On macOS, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
+For files under `app:/`, call [`showFile("app:/data/plan.pdf", title="Plan")`](../../../@main/modules/BUILTINS.md#show-a-file) in a standalone app with `"fs.read app:/data"` in the `grants` of `app.json`. Quick Look sends the arrow keys to the control that had focus. Call `showFile` for the next row to replace the document and title without moving the window. Space and Escape close it and return focus to the control.
+
+If Swift keeps the files, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
 
 ```json app.json
 {

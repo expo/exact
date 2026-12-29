@@ -588,6 +588,13 @@ pub fn mac_popover_side(plan: &Plan) -> bool {
     mac_popover_anchor(plan) || selects_style(plan, |style| style == StyleId::PositionArea)
 }
 
+pub(crate) fn rounded_clips(plan: &Plan) -> bool {
+    selects_style(plan, |s| s == StyleId::BorderRadiusTopLeft)
+        && selects_style(plan, |s| {
+            matches!(s, StyleId::OverflowX | StyleId::OverflowY)
+        })
+}
+
 pub(crate) fn emits_paint(plan: &Plan) -> bool {
     selects_style(plan, paint_style)
 }
@@ -1447,7 +1454,7 @@ pub use viewport::{
     appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
     keyboard_geometry, show_borders, viewport, viewport_preferences,
 };
-pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage};
+pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage, screen_turn};
 
 pub use exact_core_plan::geometry_hierarchy as native_chain;
 pub use exact_core_plan::reads_resource;

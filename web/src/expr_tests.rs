@@ -1372,3 +1372,65 @@ fn seeded_nested_text_uses_the_enclosing_rows_cache() {
         assert!(caches(&changed), "a read outside the cell lost its cache");
     }
 }
+
+#[test]
+fn unused_record_fields_emit_no_action_statements() {
+    let source = r#"type Row = {
+  id: string,
+  title: string,
+  body: string,
+}
+component App:
+  state row: Row = Row(id="a", title="T", body="B")
+  action only(r: Row):
+    let u = r.body
+  action read(e: Row):
+    let u = e.title
+  action hear(key: string, e: KeyboardEvent):
+    let u = e.key
+  view:
+    column:
+      button "Only" press=only(row) keydown=hear
+      for item in [row] key=item.id:
+        button item.title press=read(item)
+"#;
+    let parameters = source
+        .replace("r.body", "r")
+        .replace("e.title", "e")
+        .replace("e.key", "e");
+    let html = build(source).unwrap();
+    assert!(html == build(&parameters).unwrap());
+}
+
+#[test]
+fn unused_unwrapped_index_still_refuses_out_of_bounds() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+
+    let mut builder = PlanBuilder::new(0, 1);
+    let mut body = Asm::new();
+    body.number(7.0)
+        .list(1)
+        .number(1.0)
+        .call(Stdlib::At)
+        .simple(Opcode::Unwrap)
+        .bind_local()
+        .drop_local();
+    let code = builder.code(body);
+    builder.action("read", &[], &[], code);
+    let plan = builder.finish().unwrap();
+    let plan = crate::plan::Plan::new(&plan);
+    let mut scope = crate::expr::Scope::default();
+    let refusal = crate::expr::lower(&plan, code, &scope).unwrap_err();
+    assert!(refusal.contains("state assignment"), "{refusal}");
+
+    scope.turns = true;
+    let js = crate::expr::lower(&plan, code, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"try {{
+    {js}
+    throw Error("discarded the bounds check");
+}} catch (error) {{
+    if (error.message !== "UnwrapNone") throw error;
+}}"#
+    ));
+}

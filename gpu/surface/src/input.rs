@@ -97,6 +97,8 @@ pub struct Wheel {
     pub precise: bool,
     /// None from a wheel with steps, which has no start and no end.
     pub phase: Option<Phase>,
+    /// Those of the steps that arrive as one. Steps with others arrive apart. Only Android says.
+    pub modifiers: Modifiers,
     /// Whether the fingers are off the trackpad and the scroll runs out by itself. It has a
     /// `Down` and an `Up` of its own.
     pub momentum: bool,
@@ -118,5 +120,34 @@ pub struct Pinch {
 pub struct Key<'a> {
     /// The [`KeyboardEvent.code`](https://www.w3.org/TR/uievents-code/) name, such as `KeyA`.
     pub code: &'a str,
+    /// The [`KeyboardEvent.key`](https://www.w3.org/TR/uievents-key/) value of the press: the text
+    /// that the keyboard's layout gives it, such as `é`, or a name, such as `Enter`. A dead key is
+    /// `Dead`, and the next press has the whole character. Empty on a host that does not say, which
+    /// is every one but Android.
+    pub key: &'a str,
     pub down: bool,
+    /// Whether the key was down already.
+    pub repeat: bool,
+    /// Only Android says. `alt` is false when it chose the character, as AltGr does.
+    pub modifiers: Modifiers,
+}
+impl<'a> Key<'a> {
+    /// A key whose layout and modifiers are not known.
+    pub fn new(code: &'a str, down: bool) -> Self {
+        Self {
+            code,
+            key: "",
+            down,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }
+    }
+    /// The character that this press types. A release, a shortcut and a named key type none.
+    pub fn text(&self) -> Option<&'a str> {
+        let Modifiers {
+            control, alt, meta, ..
+        } = self.modifiers;
+        let typed = self.down && !(control || alt || meta) && self.key.chars().count() == 1;
+        typed.then_some(self.key)
+    }
 }

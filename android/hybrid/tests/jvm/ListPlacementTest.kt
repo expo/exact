@@ -44,7 +44,7 @@ object ListPlacementTest {
                 buf.putInt(7).put((MASK_GEOM or MASK_SCROLL or MASK_CHILDREN).toByte())
                 buf.putInt(generation).put(KIND_SCROLL.toByte()).put(0.toByte())
                 buf.putInt(FLAG_SCROLLS).putInt(0)
-                buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(viewport)
+                buf.putFloat(0f).putFloat(0f).putFloat(if (viewport == 0f) 0f else 320f).putFloat(viewport)
                 buf.put((if (snap != null) 32 else if (top == null) 0 else 8).toByte())
                 snap?.let {
                     buf.put(2).put(3)
@@ -227,9 +227,29 @@ object ListPlacementTest {
         }
     }
 
+    /** Under `display: none` the layout gives a scroller and its content no box. */
+    private fun checkHidden() {
+        for (placed in listOf(false, true)) with(Trace()) {
+            fun show(port: Float, content: Float) {
+                viewport = port
+                extent = content
+                publish(placed = placed)
+            }
+            show(200f, 2000f)
+            node.scrollY = 700f
+            show(0f, 0f)
+            show(200f, 2000f)
+            check(node.scrollY == 700f) { "a hidden scroller came back at ${node.scrollY}" }
+            show(0f, 0f)
+            show(200f, 500f)
+            check(node.scrollY == 300f) { "a scroller with fewer rows came back at ${node.scrollY}" }
+        }
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         checkDelivery()
+        checkHidden()
         for (shift in listOf(0f, 20f)) with(Trace()) {
             extent = 20000f
             wrappers = listOf(listOf("8", "1", "0", "100"))

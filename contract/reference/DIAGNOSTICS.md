@@ -3759,7 +3759,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=.
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length.
 ```
 
 ### `type-post-message`
@@ -4801,7 +4801,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, canOpenURL, openURL, restartSession, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, canOpenURL, openURL, restartSession, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, setWindowAlwaysOnTop, setWindowIgnoreMouseEvents, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -4935,7 +4935,7 @@ component Home:
 ### `type-window-opacity`
 
 ```text
-`setWindowOpacity(opacity)` takes the window's opacity as a number from 0 (unseen) to 1 (opaque)
+`setWindowOpacity(opacity[, durationMs])` takes an opacity from 0 to 1 and an optional nonnegative duration in milliseconds
 ```
 
 ### `type-write-add-key`
@@ -7286,6 +7286,28 @@ component App:
 
 ```text
 8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`
+```
+
+### `lower-fixed-text`
+
+```contract
+component App:
+  view:
+    column gap=8:
+      text "Opening times" font-size=22
+      text "Mon" font-size=16
+      text "Tue" font-size=16
+      text "Wed" font-size=16
+      text "Thu" font-size=16
+      text "Fri" font-size=16
+      text "Sat" font-size=16
+      text "Sun" font-size=16
+      text "Closed on public holidays" font-size=13
+      text "Call ahead" font-size=13
+```
+
+```text
+4:38 warning [lower-fixed-text] 10 of this app's 10 text sizes are plain numbers, first `font-size=22` here, and such text keeps its size when a reader sets larger text in the system or the browser. Write `font-size="max(22px, 1.375rem)"` instead: it grows with that setting and is never smaller than 22. Where text must keep its size, `font-size="22px"` says so
 ```
 
 ### `lower-flex-basis`
@@ -10336,15 +10358,19 @@ Place a Viewfinder from @exact/media to call … on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
+Remove `…` on … or use it in a macOS entry.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
+Remove notificationclick on …. Only iOS and macOS deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+Use notificationclick with scheduleLocal in the same app.
 Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web and Android only
+`…` cannot place children in the `slot` of `…`. Use a column around the view and its children on this target or build for iOS or macOS.
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
@@ -10477,6 +10503,7 @@ component A:
 ### `contract-ts-driver`
 
 ```text
+A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest
@@ -10566,6 +10593,7 @@ saved entry `…` is no longer declared; rebuild the bake
 ### `contract-use-duplicate`
 
 ```text
+`use * as …` takes the name `…`, which another `use` brings too; choose another alias
 `use …` brings the … `…` declared in …, and another `use` already brought the one declared in …: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`
 ```
 
@@ -10592,6 +10620,13 @@ Import `…` from an app or package source.
 ```text
 `…` is a shape declared in `…`, and this file's `…` is a `fn`; rename one, then name the shape in a `use`
 `…` is a … declared in `…`, which this file does not name
+```
+
+### `contract-use-namespace`
+
+```text
+`…` is a …, and `use * as` reaches only what an expression or an action can call: import it by name, as in `use … from "…"`
+`…`, from `use * as …`, can only be called through, as in `….…(…)` in an expression or an action: import a component, a style or a type by name, as in `use … from …`
 ```
 
 ### `contract-use-package`
@@ -10629,6 +10664,7 @@ keep the app and its Contract source on the same filesystem path root
 ### `contract-use-shadows`
 
 ```text
+`use * as …` takes the name `…`, which already has a meaning in this file; choose another alias
 `use …` brings a … `…` that this file declares too; rename one with `as`
 ```
 
@@ -10999,7 +11035,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+Only the Mac, iOS, Android and Linux hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
 Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
@@ -11299,7 +11335,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `focus-within-target`
 
 ```text
-`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`.
+`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Omit `within` or target web, iOS, macOS, Android or Linux.
 ```
 
 ### `image-load-target`

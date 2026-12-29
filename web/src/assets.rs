@@ -63,11 +63,20 @@ impl Stamp {
 pub(crate) struct Fingerprint {
     stamp: Stamp,
     pub digest: String,
-    woff2_digest: Option<String>,
-    pub published_path: String,
+    /// What the site has for it: one file, or the pieces of a font that is split by script.
+    pub files: Vec<Published>,
+    font: bool,
     pub dims: Option<Option<(u32, u32)>>,
     /// The file was an icon of the app when it was read.
     icon: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Published {
+    pub path: String,
+    pub digest: String,
+    /// The `unicode-range` of a piece of a font. Empty for a whole file.
+    pub range: String,
     emitted: Option<Emitted>,
 }
 
@@ -79,10 +88,13 @@ struct Emitted {
 }
 
 impl Fingerprint {
-    pub fn published_digest(&self) -> &str {
-        self.woff2_digest.as_deref().unwrap_or(&self.digest)
+    /// The file that stands for the asset. Of a font, it has the common characters.
+    pub fn published_path(&self) -> &String {
+        &self.files[0].path
     }
+}
 
+impl Published {
     pub fn reuse(&self, to: &Path) -> std::io::Result<(u64, Option<usize>)> {
         let emitted = self
             .emitted
@@ -112,16 +124,30 @@ impl Fingerprint {
 
 pub(crate) type Cache = BTreeMap<String, Fingerprint>;
 
-/// The fonts that one build encoded, by the digest of the source. Each has the digest and the
-/// bytes of its WOFF2 file. A build that emits its page twice encodes each font once.
+pub(crate) fn published(assets: &Cache) -> impl Iterator<Item = &Published> + Clone {
+    assets.values().flat_map(|asset| &asset.files)
+}
+
+/// The fonts that one build encoded, by the digest of the source. A build that emits its page
+/// twice encodes each font once.
 pub(crate) struct Faces {
     quality: brotlic::Quality,
-    encoded: BTreeMap<String, (String, Vec<u8>)>,
+    jobs: crate::CheckJobs,
+    encoded: BTreeMap<String, Vec<Encoded>>,
+}
+
+/// One WOFF2 file: a font, or a piece of it.
+#[derive(Clone)]
+struct Encoded {
+    piece: &'static str,
+    range: String,
+    digest: String,
+    file: Vec<u8>,
 }
 
 impl Faces {
     /// Only a published site needs the smallest files, which take much longer to make.
-    pub fn new(published: bool) -> Self {
+    pub fn new(published: bool, jobs: crate::CheckJobs) -> Self {
         let quality = if published {
             brotlic::Quality::best()
         } else {
@@ -129,6 +155,7 @@ impl Faces {
         };
         Self {
             quality,
+            jobs,
             encoded: BTreeMap::new(),
         }
     }
@@ -138,22 +165,42 @@ impl Faces {
     fn encode(&mut self, fonts: &[(&str, Fingerprint, Vec<u8>)]) -> Result<usize, String> {
         let known = |font: &Fingerprint| self.encoded.contains_key(&font.digest);
         let new: Vec<_> = fonts.iter().filter(|(_, font, _)| !known(font)).collect();
+        let mut pieces = Vec::new();
+        for (name, font, bytes) in new {
+            let whole = || {
+                vec![crate::font_pieces::Piece {
+                    name: "",
+                    range: String::new(),
+                    sfnt: bytes.clone(),
+                }]
+            };
+            let split = crate::font_pieces::split(bytes).unwrap_or_else(whole);
+            pieces.extend(split.into_iter().map(|piece| (name, &font.digest, piece)));
+        }
         let encoded = crate::output_measure::in_parallel(
-            &new,
-            |(_, _, bytes)| bytes.len(),
-            |(_, _, bytes)| {
-                let file = crate::woff2::encode(bytes, self.quality)?;
+            &pieces,
+            &self.jobs,
+            |(_, _, piece)| piece.sfnt.len(),
+            |(_, _, piece)| {
+                let file = crate::woff2::encode(&piece.sfnt, self.quality)?;
                 Ok::<_, String>((format!("{:x}", Sha256::digest(&file)), file))
             },
         );
         let mut size = 0;
-        for ((name, font, _), encoded) in new.into_iter().zip(encoded) {
-            let encoded = encoded.map_err(|why| {
+        let mut fonts = BTreeMap::<_, Vec<_>>::new();
+        for ((name, source, piece), file) in pieces.into_iter().zip(encoded) {
+            let (digest, file) = file.map_err(|why| {
                 format!("Cannot encode the font {name} as WOFF2 because {why}. Use a valid TTF or OTF file")
             })?;
-            size += encoded.1.len();
-            self.encoded.insert(font.digest.clone(), encoded);
+            size += file.len();
+            fonts.entry(source.clone()).or_default().push(Encoded {
+                piece: piece.name,
+                range: piece.range,
+                digest,
+                file,
+            });
         }
+        self.encoded.extend(fonts);
         Ok(size)
     }
 }
@@ -182,7 +229,7 @@ impl Collected {
     pub(crate) fn urls(&self) -> BTreeMap<String, String> {
         self.fingerprints
             .iter()
-            .map(|(name, fp)| (name.clone(), fp.published_path.clone()))
+            .map(|(name, fp)| (name.clone(), fp.published_path().clone()))
             .collect()
     }
 }
@@ -1164,12 +1211,15 @@ pub(crate) fn collect(
         let (font, icon) = (fonts.contains(name), icons.contains(name));
         let prior = installed
             .and_then(|assets| assets.get(name))
-            .filter(|asset| asset.woff2_digest.is_some() == font);
+            .filter(|asset| asset.font == font);
         if let Some(previous) = prior.filter(|asset| {
-            let kept = || asset.emitted.as_ref().is_some_and(|e| e.path.exists());
+            let kept = |file: &Published| file.emitted.as_ref().is_some_and(|e| e.path.exists());
             // The icons are decoded only after a read, so an image that becomes one is read again.
             let checked = asset.icon || !icon;
-            asset.stamp == stamp && asset.dims.is_some() && checked && (!emit || kept())
+            asset.stamp == stamp
+                && asset.dims.is_some()
+                && checked
+                && (!emit || asset.files.iter().all(kept))
         }) {
             result.fingerprints.insert(name.into(), previous.clone());
             return Ok(None);
@@ -1183,23 +1233,32 @@ pub(crate) fn collect(
         result.reads += 1;
         result.hashed += bytes.len();
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let emitted = prior
-            .filter(|asset| asset.digest == digest)
-            .and_then(|asset| asset.emitted.clone());
+        let same = prior.filter(|asset| asset.digest == digest);
+        let files = same.map_or_else(
+            || {
+                vec![Published {
+                    path: hashed_path(name, &digest),
+                    digest: digest.clone(),
+                    range: String::new(),
+                    emitted: None,
+                }]
+            },
+            |asset| asset.files.clone(),
+        );
         let file = Fingerprint {
             stamp,
-            published_path: hashed_path(name, &digest),
             digest,
-            woff2_digest: None,
+            files,
+            font,
             dims: Some(crate::img_dims::decode(&bytes)),
             icon,
-            emitted,
         };
         Ok(Some((file, bytes)))
     };
-    let publish = |result: &mut Collected, name: &str, file: Fingerprint, bytes: Vec<u8>| {
+    let publish = |result: &mut Collected, name: &str, file: Fingerprint, bytes: Vec<Vec<u8>>| {
         if emit {
-            result.files.insert(file.published_path.clone(), bytes);
+            let files = file.files.iter().map(|file| file.path.clone());
+            result.files.extend(files.zip(bytes));
         }
         result.fingerprints.insert(name.into(), file);
     };
@@ -1211,15 +1270,28 @@ pub(crate) fn collect(
     result.hashed += faces.encode(&pending)?;
     for (name, mut font, _) in pending {
         // The build record tracks the source. The URL and artifact identify the served bytes.
-        let (digest, encoded) = &faces.encoded[&font.digest];
+        let encoded = &faces.encoded[&font.digest];
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-        font.published_path = hashed_path(&format!("{stem}.woff2"), digest);
-        font.woff2_digest = Some(digest.clone());
-        publish(&mut result, name, font, encoded.clone());
+        let installed = std::mem::take(&mut font.files);
+        let files = encoded.iter().map(|encoded| {
+            let piece = if encoded.piece.is_empty() { "" } else { "." };
+            let file = format!("{stem}{piece}{}.woff2", encoded.piece);
+            let path = hashed_path(&file, &encoded.digest);
+            let before = installed.iter().find(|file| file.path == path);
+            Published {
+                emitted: before.and_then(|file| file.emitted.clone()),
+                path,
+                digest: encoded.digest.clone(),
+                range: encoded.range.clone(),
+            }
+        });
+        font.files = files.collect();
+        let bytes = encoded.iter().map(|encoded| encoded.file.clone());
+        publish(&mut result, name, font, bytes.collect());
     }
     let mut collect = |result: &mut Collected, name: &str, required: bool| {
         if let Some((file, bytes)) = read(result, name, required)? {
-            publish(result, name, file, bytes);
+            publish(result, name, file, vec![bytes]);
         }
         Ok::<_, String>(())
     };
@@ -1237,7 +1309,7 @@ pub(crate) fn collect(
             .dims
             .flatten()
             .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
-        let art = crate::projection::props::artwork::template(&asset.published_path, dims);
+        let art = crate::projection::props::artwork::template(asset.published_path(), dims);
         result.templates.insert(name.clone(), art);
     }
     for file in icon_files(plan) {

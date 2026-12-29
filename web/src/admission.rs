@@ -12,6 +12,50 @@ use crate::{
     provenance,
 };
 
+/// Check the browser test hint against the compiled app, without publishing routes.
+pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> bool {
+    use crate::app_data::{self, Input};
+
+    let Some((manifest, _)) = map.admitted_manifest() else {
+        return false;
+    };
+    if !manifest.declared || !app.join("app.ts").is_file() {
+        return false;
+    }
+    let Ok(root) = app.canonicalize() else {
+        return false;
+    };
+    let mut resolve = |path: &Path| path.canonicalize();
+    let mut compiled = plan.clone();
+    let manifest = &manifest.json;
+    match app_data::specialize(
+        &mut compiled,
+        map,
+        &root,
+        manifest,
+        true,
+        &mut resolve,
+        None,
+    ) {
+        Ok(Some(Input::TypeScript(inputs, module))) => {
+            // Local imports have already been checked against their generated interfaces.
+            module.local_imports
+                || matches!(app_data::types::check(&root, plan, map, &inputs), Ok(None))
+        }
+        Ok(Some(Input::Owned(_))) => crate::modules::Modules::init(
+            manifest,
+            &mut Plan::new(&compiled),
+            map,
+            &root,
+            &mut Default::default(),
+            &mut Default::default(),
+            &mut resolve,
+        )
+        .is_ok(),
+        _ => false,
+    }
+}
+
 /// Check a saved or unsaved Contract entry with the web publisher.
 pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
     let mut session = contract::CompileSession::new();
@@ -22,11 +66,20 @@ pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
 /// Run web admission against the editor's entry and imported buffers. The development page keeps
 /// parts that a release leaves out, so it can refuse an app that a release accepts.
 pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Vec<Diagnostic> {
+    check_session_with_jobs(entry, session, &Default::default())
+}
+
+/// Limit concurrent work for both checks, counting the caller.
+pub fn check_session_with_jobs(
+    entry: &Path,
+    session: &mut contract::CompileSession,
+    jobs: &crate::CheckJobs,
+) -> Vec<Diagnostic> {
     let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
-    let mut findings = check_build(entry, session, false);
+    let mut findings = check_build(entry, session, false, jobs);
     if !findings.iter().any(refused) {
         findings.extend(
-            check_build(entry, session, true)
+            check_build(entry, session, true, jobs)
                 .into_iter()
                 .filter(refused),
         );
@@ -38,6 +91,7 @@ fn check_build(
     entry: &Path,
     session: &mut contract::CompileSession,
     development: bool,
+    jobs: &crate::CheckJobs,
 ) -> Vec<Diagnostic> {
     let app = entry.parent().unwrap_or(Path::new("."));
     // The publisher uses a canonical root. The overlay itself may not exist on disk.
@@ -61,6 +115,7 @@ fn check_build(
     };
     let mut census = crate::census::Census::default();
     census.check_only = true;
+    census.jobs = jobs.clone();
     let mut findings = match crate::prepare_checked(&options, &mut census, Some(&compiled)) {
         Err(errors) => errors,
         Ok(prepared) => prepared

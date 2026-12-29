@@ -8,7 +8,7 @@ use crate::{
     active::{events::replace_once, reached, single_visit, visit_row},
     census::Census,
     diagnostic::unsupported,
-    plan::Plan,
+    plan::{has_prop, Plan},
     projection::{nodes, props, Page},
 };
 use exact_kernel_style::PropId;
@@ -796,49 +796,32 @@ fn query_param(entry: &str, name: &str) -> String {
 pub(crate) fn call(
     plan: &Plan,
     f: exact_plan::Stdlib,
-    stack: &mut Vec<String>,
+    args: &[impl AsRef<str>],
 ) -> Result<String, String> {
     use exact_plan::Stdlib::*;
-    let pop = |s: &mut Vec<String>| s.pop().ok_or("route argument".to_string());
+    let arg = |i: usize| args.get(i).map(AsRef::as_ref).ok_or("route argument");
+    let first = arg(0)?;
+    let step = || choose(declared(plan).capture_on_write, "routeNext", "routeMove");
     Ok(match f {
         EncodeRouteSegment => {
             plan.facts.route_encode.set(true);
-            format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\\\0]/.test(v))throw Error('PathParameter: Use a path segment without separators or NUL');return urlEncode(v)}})({})",pop(stack)?)
+            format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\\\0]/.test(v))throw Error('PathParameter: Use a path segment without separators or NUL');return urlEncode(v)}})({first})")
         }
-        Select => {
-            let name = pop(stack)?;
-            let nav = pop(stack)?;
-            format!("routeMove('select',{nav},{name})")
-        }
-        Back => format!("routeMove('back',{},'')", pop(stack)?),
-        Stack => format!("{}.stack", pop(stack)?),
-        Depth | Top => {
-            let router = pop(stack)?;
-            match f {
-                Depth if !plan.facts.development && !stateful(plan) => "visitCount".into(),
-                Depth => format!("{router}.stack.length"),
-                _ if router == "nav" => "routeTop()".into(),
-                _ => format!("{router}.stack.at(-1)"),
-            }
-        }
+        Select => format!("{}('select',{first},{})", step(), arg(1)?),
+        Back => format!("{}('back',{first},'')", step()),
+        Stack => format!("{first}.stack"),
+        Depth if !plan.facts.development && !stateful(plan) => "visitCount".into(),
+        Depth => format!("{first}.stack.length"),
+        Top if first == "nav" => "routeTop()".into(),
+        Top => format!("{first}.stack.at(-1)"),
         SearchParam => {
-            let name = pop(stack)?;
-            let entry = pop(stack)?;
-            query_param(&entry, &name)
+            let (entry, name) = (first, arg(1)?);
+            query_param(entry, name)
         }
         Push | Replace | Go | Open | Reset => {
-            let url = pop(stack)?;
-            let nav = pop(stack)?;
-            let verb = match f {
-                Push => "push",
-                Replace => "replace",
-                Go => "go",
-                Reset => "reset",
-                _ => "open",
-            };
-            format!(r#"routeMove("{verb}", {nav}, {url})"#)
+            format!(r#"{}("{}", {first}, {})"#, step(), f.name(), arg(1)?)
         }
-        Fragment => format!("{}[5]", pop(stack)?),
+        Fragment => format!("{first}[5]"),
         _ => return Err(format!("route {f:?} standard function")),
     })
 }
@@ -1030,6 +1013,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .next()
         .ok_or("route landing needs a root node")?;
     let root = format!("r.querySelector('[data-k=n{root}]')");
+    let adaptive = !plan.route_splits.is_empty();
     let frames = plan
         .nodes
         .iter()
@@ -1037,16 +1021,13 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .filter(|(_, node)| visit_row(plan, node).is_some() || single_visit(plan, node))
         .map(|(site, _)| format!("[data-k^='n{site}[']"))
         .collect::<Vec<_>>();
+    let query = |selector: &str| format!("r.querySelector(`{selector}`)||{root}");
+    let key = r#"[data-k$=',"${visit[0]}:0"]]']"#;
     let pane = match frames.as_slice() {
-        _ if !plan.route_splits.is_empty() => {
-            format!(r#"r.querySelector(`[data-exact-visit="${{visit[0]}}"]`)||{root}"#)
-        }
+        _ if adaptive => query(r#"[data-exact-visit="${visit[0]}"]"#),
         [] => root,
-        [frame] => format!(r#"r.querySelector(`[data-k$=',"${{visit[0]}}:0"]]']{frame}`)||{root}"#),
-        _ => format!(
-            r#"r.querySelector(`[data-k$=',"${{visit[0]}}:0"]]']:is({})`)||{root}"#,
-            frames.join(",")
-        ),
+        [frame] => query(&format!("{key}{frame}")),
+        _ => query(&format!("{key}:is({})", frames.join(","))),
     };
     let overlay = (0..plan.nodes.len()).any(|id| {
         dialog_or_popover(plan, id)
@@ -1079,12 +1060,9 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     source = select_template(&source, "overlay-scroll", overlay);
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
     // A list beside its detail is not on top.
-    let headings = if split::selected(plan) {
-        "' :is(h1,h2,h3,h4,h5,h6,[role=heading]):not([data-route-top=false] *)'"
-    } else {
-        "' :is(h1,h2,h3,h4,h5,h6,[role=heading])'"
-    };
-    source = source.replace("/*headings*/", headings);
+    let hidden = pick(split::selected(plan), ":not([data-route-top=false] *)");
+    let headings = format!("' :is(h1,h2,h3,h4,h5,h6,[role=heading]){hidden}'");
+    source = source.replace("/*headings*/", &headings);
     let pane_frames = pane_frames(plan);
     let frame = choose(pane_frames, "data-route-pane", "data-route-frame");
     source = source.replace("/*frame*/", frame);
@@ -1110,6 +1088,12 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
+    let split_field = adaptive && !blur.is_empty();
+    let shell = plan.facts.route_options.client_shell;
+    let autofocus = (shell || split_field) && has_prop(plan.view_bindings(), PropId::Autofocus);
+    let source = select_template(&source, "split-editor", split_field && autofocus);
+    let source = select_template(&source, "editor-only", !shell);
+    let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());
     let source = select_template(&source, "tx-split", plan.facts.tx_split);
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
@@ -1120,6 +1104,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let sweep = !options.deferred_local && crate::mutation::order_route_gates(plan, &mut source)?;
     let esm = crate::app_data::esm::enabled(plan);
     let esm_sweep = esm && crate::mutation::repeat_page_gates(plan);
+    let source = select_template(&source, "client", plan.facts.app_module.client.is_some());
     let source = select_template(&source, "esm-sweep", esm_sweep);
     let source = select_template(&source, "esm-batch", esm && !esm_sweep);
     let source = select_template(&source, "gate-sweep", sweep);
@@ -1131,9 +1116,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
     let source = select_template(&source, "route-delivery", !options.deferred_local && !bare);
     let source = select_template(&source, "tab-focus", plan.routes.iter().any(|r| r.tab));
-    let autofocus = plan.facts.route_options.client_shell
-        && crate::plan::has_prop(plan.view_bindings(), PropId::Autofocus);
-    let source = select_template(&source, "arrival-autofocus", autofocus);
     let visit_params = parameterized || options.has_continuation;
     let source = select_template(&source, "path-params", parameterized);
     let source = select_template(&source, "visit-params", visit_params);
@@ -1142,6 +1124,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
     let source = select_template(&source, "answers", sources::drops_answers(plan));
+    let source = select_template(&source, "router-store", ops.store);
+    let source = select_template(&source, "project-router", ops.capture_on_write);
     let source = select_template(&source, "guard-reset", refusable_tabs(plan));
     let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
@@ -1165,7 +1149,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
-    let source = select_template(&source, "reset", ops.reset || refusable_tabs(plan));
+    let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
     let source = select_template(&source, "tabs", expanded);
@@ -1183,13 +1167,12 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     }
     let slots = crate::resource::slots(plan);
     let source = kept::session(plan, &source, plan.facts.development)?;
-    let source = select_template(&source, "split-push", !plan.route_splits.is_empty());
+    let source = select_template(&source, "split-push", adaptive);
     let source = select_template(&source, "mint-id", redo || ops.replace);
     let source = select_template(&source, "redo", redo);
     let source = select_template(&source, "saved-router", redo && ops.saved);
     let source = select_template(&source, "stamp-skip", !slots.is_empty());
     let source = select_template(&source, "native-pop", native);
-    let source = select_template(&source, "stack-prefix", native);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
     let source = select_template(&source, "development", plan.facts.development);
@@ -1216,19 +1199,14 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let arrival_overlay = [pick(overlay, OVERLAY), pick(embed, EMBED_MODAL)].concat();
     // A navigationSplit push moves focus into the detail. Adaptive columns
     // keep focus in an interactive list while its selected detail changes.
-    let covered = if plan.route_splits.is_empty() && split::bound(plan) {
-        ",[data-route-top=false]:not([data-route-width]),[data-route-top=false]:not([data-route-width]) *"
-    } else if !plan.route_splits.is_empty() {
-        ",[data-route-top=false]:not([data-route-list]),[data-route-top=false]:not([data-route-list]) *"
-    } else if split::selected(plan) {
-        ",[data-route-top=false],[data-route-top=false] *"
-    } else {
-        ""
-    };
+    let width = pick(split::bound(plan), ":not([data-route-width])");
+    let exclude = choose(adaptive, ":not([data-route-list])", width);
+    let covered = format!("[data-route-top=false]{exclude}");
+    let cover = pick(split::selected(plan), format!(",{covered},{covered} *"));
     crate::bindings::hooks(
         &source,
         &[
-            ("/*arrival.cover*/", covered),
+            ("/*arrival.cover*/", &cover),
             ("/*arrival.pane*/", &pane),
             ("/*arrival.overlay*/", &arrival_overlay),
             ("/*route.blur*/", &blur),

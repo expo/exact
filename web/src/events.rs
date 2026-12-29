@@ -5,8 +5,8 @@ use crate::control_emission::{
 };
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
 #[path = "events/selection.rs"]
-mod selection;
-pub(crate) use selection::{selects_formats, selects_source, selects_tables, source_selection};
+pub(crate) mod selection;
+pub(crate) use selection::{selects_formats, selects_source, selects_tables};
 pub(crate) use wanted::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
@@ -67,6 +67,8 @@ pub(crate) struct Lowered {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disposition {
     Lowered(Lowered),
+    /// Native drag boundaries have no browser event. Drop these bindings before selecting script.
+    Inert,
     Refused(&'static str),
 }
 
@@ -235,12 +237,34 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::ExactDetentChange => Disposition::Refused("Remove -exact-detent-change and use responsive layout or display the requested stop."),
         E::Accessibilityfocuschange => Disposition::Refused("The web does not expose screen reader focus to a page. Remove `accessibilityfocuschange` and keep the controls on screen."),
-        E::Scrolldragstart => Disposition::Refused("The web does not send `scrolldragstart`. Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag."),
-        E::Scrolldragend => Disposition::Refused("The web does not send `scrolldragend`. Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation."),
+        E::Scrolldragstart | E::Scrolldragend => Disposition::Inert,
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
         E::Longpress => Disposition::Lowered(Lowered { dom: "longpress", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
     }
 }
+pub(crate) fn omit_inert(plan: &mut Plan) {
+    let inert = |h: &HandlersRow| matches!(disposition(h.event), Disposition::Inert);
+    if !plan.handlers.iter().any(inert) {
+        return;
+    }
+    // Map both ends of each node's handler range into the compacted table.
+    let mut offsets = Vec::with_capacity(plan.handlers.len() + 1);
+    let mut kept = 0;
+    plan.handlers.retain(|h| {
+        offsets.push(kept);
+        let keep = !inert(h);
+        kept += u32::from(keep);
+        keep
+    });
+    offsets.push(kept);
+    for node in plan.nodes.to_mut() {
+        let range = &mut node.handlers;
+        let start = offsets[range.start as usize];
+        range.len = offsets[(range.start + range.len) as usize] - start;
+        range.start = start;
+    }
+}
+
 pub(crate) fn admit(kind: EventKind) -> Result<Lowered, String> {
     admit_for(kind, false)
 }
@@ -250,6 +274,7 @@ pub(crate) fn admit_for(kind: EventKind, window: bool) -> Result<Lowered, String
     }
     match disposition(kind) {
         Disposition::Lowered(row) => Ok(row),
+        Disposition::Inert => Err(format!("{kind:?} has no browser listener")),
         Disposition::Refused(reason) => Err(reason.into()),
     }
 }
@@ -1163,11 +1188,12 @@ fn runtime_for(
         out.push_str("if(row.event[0]==='paste'){attachPaste(n,run);return;}");
     }
     let drag = drags(kinds);
-    removal.push_str(
-        &hooks
-            .drop_tokens
-            .scripts(hooks.drag_record, drag, hooks.inert),
-    );
+    removal.push_str(&hooks.drop_tokens.scripts(
+        hooks.drag_record,
+        drag,
+        hooks.cancel_drag_entry,
+        hooks.inert,
+    ));
     if drag {
         out.push_str("if(row.event[0]==='dragenter'||row.event[0]==='dragleave'){(n._drag??={})[row.event[0]]=run;return;}");
     }
@@ -1365,11 +1391,11 @@ pub(crate) fn row_wire(
 ) -> Result<(String, String), String> {
     let helper = runtime_for(kinds, multi, false, cold, routed, rows);
     let mut click = rows.click.to_owned();
+    click.push_if(rows.native_views, "if(!row.nativeView)");
     click.push_if(
-        rows.retain_events,
+        rows.retain_events || rows.native_views,
         "if(node.onclick!==(row.press?node._door:null))",
     );
-    click.push_if(rows.native_views, "if(!row.nativeView)");
     click.push_str("node.onclick=row.press?node._door:null;");
     if rows.native_views || rows.file_input || kinds.iter().any(|kind| multi || extended(*kind)) {
         click = attachment(multi, &click, rows.retain_events, rows.native_views);

@@ -517,10 +517,10 @@ fn compile_loaded_once(
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
     if manifest.json["renderer"] == "uniform"
-        && !matches!(host, None | Some("android" | "ios" | "macos"))
+        && !matches!(host, None | Some("android" | "ios" | "linux" | "macos"))
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
+            "Only the Mac, iOS, Android and Linux hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -703,7 +703,7 @@ fn compile_loaded_once(
         {
             return Err(invalid_manifest("Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.".into(), &app_root.join("app.json")));
         }
-        if host.is_none_or(|host| host == "ios") {
+        if host.is_none_or(|host| matches!(host, "ios" | "android")) {
             let pushes = exact_module_schema::local::subscribes_to_push(plan);
             manifest
                 .check_push_answers(&app_root, pushes && file.routes.is_some())

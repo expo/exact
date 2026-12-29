@@ -12,6 +12,7 @@ mod copy;
 mod cover;
 mod gradient;
 mod letter;
+mod links;
 mod lower;
 mod outline;
 mod parts;
@@ -26,12 +27,14 @@ mod whole;
 mod workers;
 
 pub use again::{Again, Stand, Stood, again};
+pub use atlas::forget_letters;
 pub use bytes::Bytes;
 pub use copy::{COPY_WGSL, Copier, Pull};
 pub use cover::uncover;
 pub use exact_uniform_text::{Face, GlyphKey};
 pub use gradient::{Gradient, Ramp};
 pub use letter::{Letter, LetterKey};
+pub use links::mark_links;
 pub use lower::{
     Apart, Corners, Fade, Glyph, Group, Image, Item, Lack, Outlined, Page, Quad, Scheme, Shape,
     lower,
