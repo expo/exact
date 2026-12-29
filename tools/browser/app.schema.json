@@ -1195,6 +1195,12 @@
           "default": true,
           "description": "Whether users can install and run the watch app without the iPhone app."
         },
+        "bundleIdSuffix": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]+$",
+          "default": "watchkitapp",
+          "description": "The label appended to the iPhone bundle ID for the watch app. Omit the dot. The names share and widgets are reserved."
+        },
         "sync": {
           "type": "object",
           "additionalProperties": false,

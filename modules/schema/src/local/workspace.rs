@@ -102,7 +102,7 @@ impl Workspace {
         }
         if !targets.is_empty() {
             unit.schema.providers[0].targets.clear();
-            add_sources(&root, targets, &mut unit.schema, &mut ws.consulted)?;
+            add_sources(&root, targets, &mut unit.schema, &mut ws.consulted, bound)?;
             if let [target] = targets {
                 install::document_provider(&mut unit.schema, *target);
             }

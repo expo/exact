@@ -408,7 +408,7 @@ impl Host {
         hooks.tap_positions = plan.uses_tap_positions();
         // An embedded host can receive its first swipe after the seed plan.
         hooks.gesture_cues = hooks.gestures;
-        hooks.swipe_haptics = hooks.gestures;
+        hooks.changes_swipes = hooks.gestures;
         hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
         hooks.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         hooks.field_length = selection::field_length(plan);
@@ -429,6 +429,7 @@ impl Host {
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
+        hooks.symbol_scale = hooks.images && selection::symbol_scale(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
         hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
         hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);

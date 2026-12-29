@@ -1,12 +1,19 @@
 //! `exactBodyFrom`: a request body that is an app file, or a part of it, which the transport
 //! reads while it sends (LLP 1185.002 D4). Only [`read`] leads to the code that checks and opens
 //! a file, so an app whose transport does not name it links none of that code.
+#[cfg(feature = "vm")]
 use crate::capsec::js_str;
 use crate::capsec_carriers::{CarrierError, ExactHttpCarrier};
-use exact_grants::{AppFilePart, HttpMethod};
+use exact_grants::AppFilePart;
+#[cfg(feature = "vm")]
+use exact_grants::HttpMethod;
+#[cfg(feature = "vm")]
 use ibex_value::Value;
+#[cfg(feature = "vm")]
 use ibex_vm::object::get_prop_result;
+#[cfg(feature = "vm")]
 use ibex_vm::Vm;
+#[cfg(feature = "vm")]
 use std::borrow::Cow;
 use std::fs::File;
 use std::ops::Range;
@@ -27,6 +34,7 @@ impl From<Vec<u8>> for RequestBody {
 }
 
 /// Reads the option of a call that has one, given the call's method.
+#[cfg(feature = "vm")]
 pub type Read = fn(&mut Vm, Value, &str) -> Result<Upload, Value>;
 
 type Open = fn(&ExactHttpCarrier, &str, Upload, u64) -> Result<Option<Arc<FilePart>>, CarrierError>;
@@ -98,6 +106,7 @@ impl Progress {
 }
 
 /// The [`Read`] of a transport that sends files. It reads the option's fields once.
+#[cfg(feature = "vm")]
 pub fn read(vm: &mut Vm, option: Value, method: &str) -> Result<Upload, Value> {
     if let Some(HttpMethod::Get | HttpMethod::Head) = HttpMethod::parse(method) {
         return Err(vm.make_type_error("fetch: a GET or HEAD request cannot have a body"));
@@ -106,6 +115,7 @@ pub fn read(vm: &mut Vm, option: Value, method: &str) -> Result<Upload, Value> {
     Upload::new(part).map_err(|refused| refused.into_js_error(vm))
 }
 
+#[cfg(feature = "vm")]
 fn file_part(vm: &mut Vm, option: Value) -> Result<AppFilePart, Value> {
     if let Some(path) = js_str(vm, option) {
         return Ok(AppFilePart::whole(path));
@@ -132,6 +142,7 @@ fn file_part(vm: &mut Vm, option: Value) -> Result<AppFilePart, Value> {
     Ok(AppFilePart { path, start, end })
 }
 
+#[cfg(feature = "vm")]
 fn byte_offset(vm: &mut Vm, name: &str, value: Value) -> Result<Option<u64>, Value> {
     const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
     if value.is_undefined() {

@@ -27,6 +27,12 @@ fn shared(html: &str) -> Vec<&str> {
     starts.map(|(at, _)| &html[at + 6..]).collect()
 }
 
+/// How often the scripts of `html` hold `text`.
+fn printed(html: &str, text: &str) -> usize {
+    let scripts = html.split("<script").skip(1);
+    scripts.map(|script| script.matches(text).count()).sum()
+}
+
 const SOURCES: &str = r#"type Row = { id: string }
 source load() -> Row[]:
   url "https://expr.example/rows"
@@ -398,12 +404,7 @@ component App:
   action edit(value: string):
     text = value
 "#;
-    let count = |html: &str| {
-        let scripts = html.split("<script").skip(1);
-        scripts
-            .map(|s| s.matches("more than ten items").count())
-            .sum::<usize>()
-    };
+    let count = |html: &str| printed(html, "more than ten items");
     assert_eq!(count(&in_place(source).unwrap()), 3);
     let html = build(source).unwrap();
     assert_eq!(count(&html), 1);
@@ -768,4 +769,45 @@ fn a_colour_page_prints_each_long_function_once() {
         .collect();
     let (before, after) = sizes[2];
     assert!(after * 3 <= before * 2, "{after} of {before} bytes");
+}
+
+/// The keys of rows in the view and in a component's factory call the page's function.
+#[test]
+fn row_keys_call_a_shared_function() {
+    let source = r#"fn slug(kind: string, n: number) -> string =
+  n > 10 ? `${kind} after the tenth row of the list` : `${kind} row ${n.toFixed(2)} of the list`
+component App:
+  state n = 2
+  state kind = "a"
+  action more:
+    n = n + 1
+  view:
+    column:
+      button "More" press=more
+      for i in range(n) key=slug(kind, i):
+        text `first ${i}` testId=`first-${i}`
+      for i in range(n) key=slug("b", i):
+        text `second ${i}` testId=`second-${i}`
+      Rows(kind=kind, n=n)
+      Rows(kind="c", n=n)
+component Rows(kind: string, n: number):
+  view:
+    column:
+      for i in range(n) key=slug(kind, i):
+        text `${kind} ${i}` testId=`${kind}-${i}`
+      for i in range(n) key=slug("d", i):
+        text `${kind} other ${i}` testId=`${kind}-other-${i}`
+"#;
+    let bodies = |html: &str| printed(html, "after the tenth row");
+    let html = build(source).unwrap();
+    let expanded = in_place(source).unwrap();
+    assert!(html.contains("function _c0(k,$p)"));
+    assert_eq!(bodies(&expanded), 4);
+    assert_eq!((shared(&html).len(), bodies(&html)), (1, 1));
+    let ids = ["first-1", "second-1", "a-1", "c-other-1"].map(String::from);
+    let [shown, in_place] = pages(&[html, expanded], &ids).try_into().unwrap();
+    assert_eq!(shown, in_place);
+    for (id, text) in engine(source, &ids) {
+        assert_eq!(shown[&id], text);
+    }
 }

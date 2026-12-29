@@ -211,12 +211,6 @@ impl Part<'_> {
         })
         .skip(1)
     }
-
-    /// Whether another entry of the navigation covers the node. The view that shows a part of a
-    /// page moves away with it.
-    fn covers(self, s: &Snapshot, node: u32) -> bool {
-        self.top.is_none() && s.navigation_covered(node)
-    }
 }
 
 /// What a node's children are in.
@@ -228,6 +222,9 @@ struct Inside {
     clipper: Option<u32>,
     /// The control that draws the children's text as its own.
     control: Option<u32>,
+    /// Whether another entry of the navigation or a native bar covers it. The view that shows a part
+    /// of a page moves away with it, so what is in a part has none.
+    covered: bool,
 }
 
 impl Inside {
@@ -331,7 +328,9 @@ impl Accum<'_> {
         let item = s.item(node).ok_or("missing node; publish the node")?;
         let kind = Kind::of(item.node.kind).ok_or("missing kind; publish its scene kind")?;
         let mut inside = within.of(s, &item.node);
-        if self.part.covers(s, node) {
+        inside.covered |= self.part.top.is_none() && s.starts_cover(node);
+        debug_assert!(self.part.top.is_some() || inside.covered == s.navigation_covered(node));
+        if inside.covered {
             self.covered.push(node);
         } else if let Some(control) = within.control {
             self.owned.push((node, control));

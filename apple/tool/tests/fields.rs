@@ -502,12 +502,16 @@ fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -
         development: false,
         reference: false,
     };
-    let app = if matches!(name, "measured" | "inline-keyboard") {
+    let app = if matches!(name, "measured" | "inline-keyboard" | "pointer-tips") {
         build::build_app_core_from(options, name, &path)?
     } else {
         build::build_app_from(options, name, &path)?
     };
-    let mut device = Simulator::named(name)?;
+    let mut device = if name == "pointer-tips" {
+        Simulator::pad(name)?
+    } else {
+        Simulator::named(name)?
+    };
     device.install(&app)?;
     let file = format!("{suite}.json");
     let report = device.documents(&app)?.join(&file);
@@ -720,4 +724,11 @@ fn comment_fonts_on_uikit() -> Result<()> {
         ),
     ];
     run_checks("field-decorations", "decorations", &source, &assets).map(drop)
+}
+
+#[test]
+#[ignore = "rests an indirect pointer over adjacent days on an iPad simulator"]
+fn pointer_titles_follow_the_day_under_the_pointer() -> Result<()> {
+    let source = include_str!("fields/pointer-tips.contract");
+    run_checks("pointer-tips", "pointer-tips", source, &[]).map(drop)
 }
