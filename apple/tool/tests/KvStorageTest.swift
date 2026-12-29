@@ -40,6 +40,10 @@ struct LocalKvStorage_ListKeysArgs {
     try await read(first, "theme:mode", false, "draft")
     try await read(second, "theme:mode", false, nil)
     try await read(second, "theme:mode", true, "dark")
+    try await write("theme:mode", "edited", false)
+    try await write("theme:mode", "light", true)
+    try await read(first, "theme:mode", false, "edited")
+    try await read(second, "theme:mode", true, "light")
     for persistent in [true, false] {
       let keys = ["AAA", "aaG", "aaa", String(repeating: "a", count: 191)]
       for key in keys { try await write(key, key, persistent) }
@@ -68,6 +72,6 @@ struct LocalKvStorage_ListKeysArgs {
     try await read(first, "theme:mode", false, nil)
     let next = KvStorageModule()
     try await read(next, "theme:mode", false, nil)
-    try await read(next, "theme:mode", true, "dark")
+    try await read(next, "theme:mode", true, "light")
   }
 }

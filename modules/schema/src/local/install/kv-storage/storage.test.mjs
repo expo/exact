@@ -24,6 +24,10 @@ test("only persistent keys cross sessions of the same app", async () => {
   assert.equal(await first.getItem(draft), "draft");
   assert.equal(await second.getItem(draft), null);
   assert.equal(await second.getItem(saved), "");
+  await first.setItem({...draft, value: "edited"});
+  await first.setItem({...saved, value: "published"});
+  assert.equal(await first.getItem(draft), "edited");
+  assert.equal(await second.getItem(saved), "published");
   assert.equal(await other.getItem(saved), null);
   assert.deepEqual(await other.listKeys({prefix: "", persistent: true}), []);
   first.destroy();

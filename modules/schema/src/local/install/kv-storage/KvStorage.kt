@@ -17,6 +17,9 @@ private fun ExactModuleContext.sessionValues() =
 
 private val keyPattern = Regex("[A-Za-z0-9_-][A-Za-z0-9._:-]{0,190}")
 
+// FileChannel.lock rejects overlapping locks in one VM. Serialize only this provider's sessions.
+private object StoreLock
+
 private fun File.item(key: String): File {
     val file = File(this, "$key.kv")
     require(file.canonicalFile == file && (!file.exists() || file.isFile))
@@ -26,7 +29,7 @@ private fun File.item(key: String): File {
 private fun <T> persistent(context: ExactModuleContext, use: (File) -> T): T {
     val app = checkNotNull(context.androidContext).applicationContext
     val root = File(app.filesDir.canonicalFile, "source-kv")
-    return synchronized(app) {
+    return synchronized(StoreLock) {
         check(root.canonicalFile == root && (root.mkdirs() || root.isDirectory))
         RandomAccessFile(File(root, ".lock"), "rw").use { lock ->
             lock.channel.lock().use { use(root) }
