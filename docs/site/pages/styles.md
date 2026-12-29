@@ -63,6 +63,8 @@ You can also write `top=(open ? some("3px") : none)`. Use one kind of present va
 
 A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
 
+A `scroll` or a virtualized list inside a part that `display="none"` hides keeps its place on the web, iOS, macOS and Android. A person who switches between two such parts finds each where they left it.
+
 ### Size a component where it is used
 
 A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
