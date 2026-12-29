@@ -31,7 +31,14 @@ pub(super) fn share_instance_props(
     shared: &BTreeSet<String>,
     ctx: &Ctx<'_>,
 ) -> Result<(), SyntaxError> {
-    if shared.is_empty() {
+    // Without derives, placement sees each expression as written. Keep the
+    // view borrowed when placement would copy every expression unchanged.
+    if shared.is_empty()
+        || (derives.is_empty()
+            && Node::walk(view)
+                .flat_map(Node::exprs)
+                .all(|e| derives::share_props_trivial(e, shared)))
+    {
         return Ok(());
     }
     let derive_map = derives
