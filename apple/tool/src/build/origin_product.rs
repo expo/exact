@@ -223,6 +223,7 @@ pub(super) fn account_archive<'a>(
         catalogue,
         archive,
         origin,
+        update_script: hooks.checks_script(),
         button_hints: hooks.button_hints,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,

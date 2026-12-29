@@ -182,6 +182,13 @@ pub(crate) fn script(
         js.push_str(ROOT);
         "document.currentScript.remove();"
     };
+    if cold || census.split_regions {
+        js.extend(crate::press_keys::split(plan));
+    } else if !data_module && !census.tx_split && census.embed.is_none() {
+        let start = js.len();
+        js.extend(crate::press_keys::held(authored.unwrap_or(cap_plan), false));
+        page.boot.held_len = js.len() - start;
+    }
     if let Some(drag) = crate::height_drag::selected(plan) {
         page.drag_style = drag.style()?;
         drag.script(&mut js);
@@ -564,13 +571,7 @@ pub(crate) fn script(
             plan,
             development,
             delivery,
-            [
-                development || routed,
-                bare,
-                draft,
-                preparation_failures,
-                has_kept,
-            ],
+            [bare, draft, preparation_failures, has_kept],
         );
         if paths.as_ref().is_some_and(|paths| paths.cache) {
             // Reentry suspends the outer table until the nested turn accepts or refuses.

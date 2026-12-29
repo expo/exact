@@ -944,6 +944,37 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     )
     .unwrap();
     assert!(super::selected(app.path()).unwrap().is_some());
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let account = origin.as_ref().unwrap();
+    assert!(account.account_sources);
+    for json in [None, Some(Vec::new())] {
+        let hooks = swift_hooks::SwiftHooks {
+            delivery: delivery::hooks(&json, &origin, None),
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("exact_ibex_update_loads("), json.is_some());
+        let archive = origin_product::account_archive("rust", account.archive, account, &hooks);
+        let (_, args) = delivery::archive_command(
+            catalogue::target(false),
+            "account-origin",
+            Some(archive),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_update_script")),
+            json.is_some()
+        );
+    }
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
@@ -969,6 +1000,30 @@ export async function welcome() { return {subject: await read("totp.entries") ==
             .map_err(|why| why.to_string())
     };
     assert!(resolve(source).unwrap());
+    // The bundler resolves .cjs to .cts even when the Contract import walk misses it.
+    fs::write(
+        app.path().join("vault.cts"),
+        r#"export { read } from "exact:secrets";"#,
+    )
+    .unwrap();
+    let indirect = source.replace("exact:secrets", "./vault.cjs");
+    assert!(resolve(&indirect).unwrap());
+    for entry in [source, &indirect] {
+        let protected = resolve(&entry.replace(
+            "secret.keep totp.entries",
+            "secret.keep totp.entries biometry-current-set",
+        ))
+        .unwrap_err();
+        for word in [
+            "iOS",
+            "collection",
+            "biometry-current-set",
+            "totp.entries",
+            "secret.keep",
+        ] {
+            assert!(protected.contains(word), "{protected}");
+        }
+    }
     let denied =
         resolve(&source.replace("secret.keep totp.entries", "secret.keep other")).unwrap_err();
     assert!(denied.contains("totp.entries"), "{denied}");
