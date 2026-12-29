@@ -1063,27 +1063,50 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     let seed = SeedDirectory::new("wrong-archive")?;
     let control = build_seed("notes", false, &seed.0, &|_| Ok(()))?;
     let revision = artifact(&control.executable)?.revision;
-    let wrong = build_seed("notes", false, &seed.0, &|args| {
-        let matches: Vec<_> = args
-            .iter_mut()
-            .filter(|arg| arg.ends_with("/libexact_apple_shown.a"))
-            .collect();
-        let [arg]: [_; 1] = matches
-            .try_into()
-            .map_err(|_| "the Notes seed needs one shown archive argument")?;
-        *arg = archive.display().to_string();
-        Ok(())
-    })?;
-    check_map("notes", &ledger::product_link_map(&wrong)?, None)?;
-    refuse(
-        same_digest(
-            "notes",
-            "Notes.app/Notes",
-            &artifact(&wrong.executable)?.revision,
-            &revision,
-        ),
-        "notes: Notes.app/Notes differs from its recorded bytes",
-    );
+    check_map("notes", &ledger::product_link_map(&control)?, None)?;
+    let plain = catalogue::read(RELEASE.simulator)?
+        .join("rust")
+        .join(catalogue::target(RELEASE.simulator))
+        .join("release/libexact_apple_shown.a");
+    // The origin and ordinary request selectors can share one address.
+    // Force the origin symbol for the map check. The plain archive omits
+    // Notes' field defaults and leaves the map clean, so only its bytes differ.
+    for (replacement, origin) in [(&archive, true), (&plain, false)] {
+        let wrong = build_seed("notes", false, &seed.0, &|args| {
+            let matches: Vec<_> = args
+                .iter_mut()
+                .filter(|arg| arg.ends_with("/libexact_apple_shown.a"))
+                .collect();
+            let [arg]: [_; 1] = matches
+                .try_into()
+                .map_err(|_| "the Notes seed needs one shown archive argument")?;
+            *arg = replacement.display().to_string();
+            if origin {
+                args.extend(strings(&[
+                    "-Xlinker",
+                    "-u",
+                    "-Xlinker",
+                    "_exact_origin_links_requests",
+                ]));
+            }
+            Ok(())
+        })?;
+        let map = check_map("notes", &ledger::product_link_map(&wrong)?, None);
+        if origin {
+            refuse(map, "notes: 1 live _exact_origin_links_requests entries");
+        } else {
+            map?;
+        }
+        refuse(
+            same_digest(
+                "notes",
+                "Notes.app/Notes",
+                &artifact(&wrong.executable)?.revision,
+                &revision,
+            ),
+            "notes: Notes.app/Notes differs from its recorded bytes",
+        );
+    }
     drop(seed);
 
     for app in APPS {
