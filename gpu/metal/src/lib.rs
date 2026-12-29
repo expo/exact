@@ -653,6 +653,10 @@ impl MetalDevice {
             body,
         });
     }
+    /// Lets go of the upload memory kept for the next submission, which then takes new.
+    pub fn trim(&mut self) {
+        self.belt = Default::default();
+    }
     pub fn lose_device(&mut self) {
         if self.lost {
             return;

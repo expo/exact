@@ -424,6 +424,7 @@ fn skipped_runtime_binding(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
                 Some(
                     exact_kernel_style::StyleId::ContentVisibility
                         | exact_kernel_style::StyleId::ContainIntrinsicHeight
+                        | exact_kernel_style::StyleId::TouchCallout
                 )
             )
             && !is_dynamic(plan, binding.expr))
@@ -528,9 +529,80 @@ enum Version<'a> {
     Resource,
 }
 
+impl Version<'_> {
+    fn is_view(self) -> bool {
+        matches!(self, Self::Full | Self::Text)
+    }
+}
+
 struct VersionInputs {
     values: Vec<String>,
     router: Option<usize>,
+}
+
+// Only the leading equality can stand in for a selection read. The rest of
+// the expression can depend on other inputs, including the selection itself.
+fn row_choice(
+    plan: &Plan,
+    scope: &Scope,
+    derive: &exact_plan::DerivesRow,
+    kind: Version,
+) -> Option<(String, String, Code)> {
+    use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadItem, LoadSlot};
+    if !kind.is_view()
+        || plan.facts.development
+        || !scope.flat
+        || scope.root_text
+        || scope.component_def.is_some()
+    {
+        return None;
+    }
+    let arm = derive.owner?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
+    let item = ops.next()?;
+    if item.op != LoadItem {
+        return None;
+    }
+    let field = ops.next()?;
+    let read = ops.next()?;
+    if field.op != Field || ops.next()?.op != Eq {
+        return None;
+    }
+    let owner = scope.owner(plan, Some(arm)).ok()?;
+    if plan.region(owner.frame_region(item.args[0])?).kind != exact_plan::RegionKind::Each {
+        return None;
+    }
+    let id = read.args[0] as u32;
+    let (ty, value) = match read.op {
+        LoadSlot
+            if plan.slots[id as usize].owner.is_none()
+                && !crate::leaf_updates::left_to_leaves(plan, id) =>
+        {
+            let index = crate::resource::slots(plan).binary_search(&id).ok()?;
+            (plan.slots[id as usize].ty, format!("s{index}"))
+        }
+        LoadDerive if crate::derive::validates(plan, id) => (
+            plan.derives[id as usize].ty,
+            crate::derive::call(plan, id, scope).ok()?,
+        ),
+        _ => return None,
+    };
+    if !matches!(
+        plan.type_(ty).kind,
+        exact_plan::TypeKind::String | exact_plan::TypeKind::Number
+    ) {
+        return None;
+    }
+    let row = owner.row_item(plan, item.args[0])?;
+    let consumed = ops.next()?.pc as u32;
+    Some((
+        format!("{row}[{}]", field.args[0]),
+        value,
+        Code {
+            offset: derive.body.offset + consumed,
+            len: derive.body.len - consumed,
+        },
+    ))
 }
 
 fn version_inputs(
@@ -541,13 +613,12 @@ fn version_inputs(
     navigation: bool,
 ) -> Result<VersionInputs, String> {
     let mut values = BTreeSet::new();
-    if matches!(kind, Version::Full | Version::Text)
-        && plan.facts.replies.reads_live_markdown(&codes)
-    {
+    if kind.is_view() && plan.facts.replies.reads_live_markdown(&codes) {
         values.insert("!!liveReader".to_owned());
     }
     let mut router = navigation && plan.router.is_some();
     let mut slots = BTreeMap::new();
+    let mut choices = Vec::new();
     let mut pending = codes;
     let mut derives = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -567,7 +638,12 @@ fn version_inputs(
                 let body = plan.derives[id as usize].body;
                 let effects = crate::derive::effects(plan, body);
                 if !crate::derive::validates(plan, id) {
-                    if effects.nonliteral {
+                    if let Some((field, selection, rest)) =
+                        row_choice(plan, scope, &plan.derives[id as usize], kind)
+                    {
+                        choices.push((field, selection));
+                        pending.push(rest);
+                    } else if effects.nonliteral {
                         pending.push(body);
                     }
                 } else if kind != Version::Resource || effects.resource {
@@ -591,8 +667,7 @@ fn version_inputs(
                     continue;
                 }
                 Opcode::LoadSlot
-                    if matches!(kind, Version::Full | Version::Text)
-                        && crate::leaf_updates::left_to_leaves(plan, id) =>
+                    if kind.is_view() && crate::leaf_updates::left_to_leaves(plan, id) =>
                 {
                     continue;
                 }
@@ -648,6 +723,12 @@ fn version_inputs(
             narrow
         }
     }));
+    // A direct read anywhere in the subtree already invalidates the row on every move.
+    for (field, selection) in choices {
+        if !values.contains(&selection) {
+            values.insert(format!("{field}==={selection}"));
+        }
+    }
     if !scope.flat && kind != Version::Resource {
         // A row is kept until an input changes, and a shared component reads its caller
         // only through its parameters.
@@ -696,9 +777,7 @@ fn visit_inputs(
     let Some((visit, depth)) = members::visit(plan, &plan.node(node), scope) else {
         return version_inputs(plan, all, scope, version, false);
     };
-    let item = scope
-        .item(depth, scope.uses_route_frames(plan))
-        .ok_or("Missing visit scope")?;
+    let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
     let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
     let mut deps = version_inputs(plan, all, scope, version, false)?;
     if resources.is_empty() {

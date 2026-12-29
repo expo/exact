@@ -124,6 +124,7 @@ pub(super) fn place_simple_abs_children(
                         earlier,
                         budget,
                         depth,
+                        None,
                     );
                     // The width offered is final, though not fixed.
                     let solved = solved.map(|id| (id, cold.last_serial()));

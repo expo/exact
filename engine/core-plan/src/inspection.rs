@@ -5,6 +5,8 @@ use crate::sites::{node_bindings, BindingKey};
 mod census;
 mod events;
 mod literals;
+#[cfg(not(exact_core_no_std))]
+mod pages;
 mod plan_checks;
 mod resources;
 mod selected;
@@ -242,6 +244,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let key =
             rule_key(b.kind, b.id) | (u128::from(switch_size) << 24) | (u128::from(look) << 25);
         let (rule_idx, _) = rules.get_or_insert_with(key, || {
+            // WebKit reads this declaration directly. The binding still needs a slot
+            // for node checks, but contributes no native admission key.
+            if support::browser_only(&b) {
+                return (String::new(), None, 0, [0; 4]);
+            }
             let key = if look {
                 "table.looks".into()
             } else if switch_size {
@@ -473,6 +480,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     } else if !c.computed
                         && !dynamic_field_type
                         && !b.is_prop(PropId::KeepMounted)
+                        && !b.is_prop(PropId::FontShorthand)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
@@ -542,7 +550,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     };
     a.count_str("style-binding.implied", implied_count, true);
     for (key, _, n, _) in rules.values() {
-        a.count_str(key, *n, true);
+        if !key.is_empty() {
+            a.count_str(key, *n, true);
+        }
     }
     a.count_str(
         "layout.typography-unlinked",
@@ -792,27 +802,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         #[cfg(not(exact_core_no_std))]
         if uikit && native_tables::page_fits(p, &n) {
-            let last = |style| {
-                n.bindings
-                    .iter()
-                    .filter(|&id| p.binding(id).is_style(style))
-                    .last()
-            };
-            let height = last(StyleId::Height).filter(|&id| {
-                !matches!(p.binding(id).direct_text(p), Some("auto" | "fit-content"))
-            });
-            let full_min = last(StyleId::MinHeight).filter(|&id| {
-                p.binding(id)
-                    .direct_text(p)
-                    .and_then(|s| {
-                        ["%", "dvh", "svh", "lvh", "vh"]
-                            .iter()
-                            .find_map(|unit| s.strip_suffix(unit))
-                    })
-                    .and_then(exact_core::style_ir::literal::basis_points)
-                    .is_some_and(|n| n >= 10_000)
-            });
-            if let Some(id) = height.or(full_min) {
+            if let Some(id) = pages::fixed_height(p, &n) {
                 let key = "navigationDetent.page-height";
                 site(NodeBinding(node_id, id), key);
                 a.count_str(key, 1, true);
@@ -820,6 +810,19 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         for id in n.handlers.iter() {
             if let Some(key) = match p.handler(id).event {
+                #[cfg(not(exact_core_product))]
+                event @ (E::Dblclick | E::Longpress | E::Swipeleft | E::Swiperight)
+                    if matches!(host, AppKit | AndroidCanvas | AdmissionHost::Gtk)
+                        && !(host == AppKit && event == E::Dblclick)
+                        && !presentation::has_gesture(p, &n) =>
+                {
+                    Some(match event {
+                        E::Dblclick => "handlers.gesture.dblclick",
+                        E::Longpress => "handlers.gesture.longpress",
+                        E::Swipeleft => "handlers.gesture.swipeleft",
+                        _ => "handlers.gesture.swiperight",
+                    })
+                }
                 E::Contextmenu
                     if PARAGRAPH_MENUS
                         && host == AppKit

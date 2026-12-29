@@ -31,6 +31,7 @@ impl LayoutJob {
         Box::pin(async move {
             finished!(self, "txn_revalidate_roots", "turn");
             self.state.placed.get_mut().clear();
+            self.state.arena.expect(self.tree.most_boxes());
             self.state.txn.validating = true;
             let result = self.validate(roots, slices).await;
             self.state.txn.validating = false;
