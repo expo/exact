@@ -70,7 +70,7 @@ struct ProgressiveBlurProbe {
     let header = blur(2, CGRect(x: 0, y: 0, width: width, height: box))
     let label = UIView(frame: CGRect(x: 48, y: 4, width: 24, height: 24))
     label.backgroundColor = .red
-    host.materialMountTarget(for: header).addSubview(label)
+    let content = host.materialMountTarget(for: header)
 
     func draw() -> (Int, Int) -> SIMD3<Int> {
       let context = CGContext(
@@ -94,6 +94,9 @@ struct ProgressiveBlurProbe {
       if !condition { fatalError(message) }
     }
 
+    // Mount the first child at index zero after the first picture is in place.
+    host.layoutIfNeeded()
+    content.insertSubview(label, at: 0)
     var pixel = draw()
     let rows = stride(from: 2, to: box, by: 6).map { contrast(pixel, $0) }
     check(rows[0] < 24, "the top is not blurred: \(rows)")
@@ -145,6 +148,25 @@ struct ProgressiveBlurProbe {
     pass(60)
     let changed = draw()(24, 2)
     check(changed.y > 200 && changed.x < 60, "a change behind the box was missed: \(changed)")
+    // A scroll or animation outside the picture must not wake the blur.
+    let border = UIView(frame: host.bounds)
+    border.layer.borderWidth = 1
+    host.insertSubview(border, belowSubview: header)
+    let hidden = SceneScroll(frame: border.bounds)
+    border.addSubview(hidden)
+    let motion = CountingLayer()
+    motion.shown = CountingLayer()
+    hidden.layer.addSublayer(motion)
+    let effect = header.subviews[0] as! UIVisualEffectView
+    for kind in ["hidden", "transparent", "outside"] {
+      hidden.isHidden = kind == "hidden"
+      hidden.alpha = kind == "transparent" ? 0 : 1
+      border.frame.origin.x = kind == "outside" ? 400 : 0
+      host.layoutIfNeeded()
+      ProgressiveBlur.layout(effect)
+      hidden.contentOffset.y += 1
+      check(!effect.layer.needsLayout(), "observed a scroll in \(kind) content")
+    }
     // Two boxes must not keep each other awake. Each may take its three looks once.
     let second = blur(3, CGRect(x: 24, y: 0, width: 20, height: 12))
     CFRunLoopRunInMode(.defaultMode, 0.2, false)
@@ -152,6 +174,7 @@ struct ProgressiveBlurProbe {
     CFRunLoopRunInMode(.defaultMode, 0.6, false)
     check(counter.drawn <= 6, "\(counter.drawn) looks at rest")
     second.removeFromSuperview()
+    border.removeFromSuperview()
 
     // An animation moves the green from the first columns to the last ones, for as long as it runs.
     counter.bounds.size = CGSize(width: 40, height: 40)
@@ -188,7 +211,7 @@ struct ProgressiveBlurProbe {
     /// The colour of the blur's own picture, `x` and `y` points from its top left corner.
     func texel(of view: UIView, _ x: Int, _ y: Int) -> [Int] {
       let picture = view.subviews[0] as! UIVisualEffectView
-      let image = picture.contentView.layer.sublayers!.first!.contents as! CGImage
+      let image = picture.layer.sublayers!.first!.contents as! CGImage
       var texel = [UInt8](repeating: 0, count: 4)
       CGContext(
         data: &texel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
@@ -304,7 +327,6 @@ struct ProgressiveBlurProbe {
       row.backgroundColor = color
       list.addSubview(row)
     }
-    let effect = header.subviews[0] as! UIVisualEffectView
     radius(3)
     CATransaction.flush()
     list.contentOffset.y = 100
@@ -313,6 +335,7 @@ struct ProgressiveBlurProbe {
     list.contentOffset.y = 200
     let growing = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
     growing.backgroundColor = .red
+    growing.addSubview(UIView())  // Exercise the background behind a child.
     host.insertSubview(growing, belowSubview: header)
     func animate(_ view: UIView, _ path: String, _ from: Any, _ to: Any) {
       view.layer.speed = 0
@@ -335,7 +358,7 @@ struct ProgressiveBlurProbe {
       return [texel(of: header, 15, 20), texel(of: header, 80, 20), texel(of: header, 20, 50)]
     }
     let middle = picture()
-    let surface = effect.contentView.layer.sublayers!.first!
+    let surface = effect.layer.sublayers!.first!
     check(
       surface.frame == CGRect(x: 0, y: 0, width: 100, height: box), "blur size \(surface.frame)")
     for view in [list, growing, effect] { view.layer.removeAllAnimations() }
@@ -344,10 +367,12 @@ struct ProgressiveBlurProbe {
     let greenRow = [0, 255, 0, 255]
     let blueRow = [0, 0, 255, 255]
     check(surface.frame == effect.bounds && end == [red, red, blueRow], "wrong end picture \(end)")
+    check(scrolled == greenRow, "missed nested scroll \(scrolled)")
+    check(middle[2] == greenRow, "wrong middle row \(middle[2])")
+    check(middle[1] == greenRow, "wrong middle width \(middle[1])")
     check(
-      scrolled == greenRow && middle[1] == greenRow && middle[2] == greenRow
-        && abs(middle[0][0] - 128) <= 1 && abs(middle[0][2] - 128) <= 1,
-      "scroll \(scrolled), halfway \(middle), end \(end)")
+      abs(middle[0][0] - 128) <= 1 && abs(middle[0][2] - 128) <= 1,
+      "wrong middle colour \(middle[0])")
     renderer.layer = nil
     print("PROGRESSIVE_BLUR_PASSED")
   }

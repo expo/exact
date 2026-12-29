@@ -96,6 +96,56 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "the blur stayed where its box rests",
         ),
         (
+            "view.layer.insertSublayer(picture",
+            "view.contentView.layer.insertSublayer(picture",
+            "the foreground lost its left edge",
+        ),
+        (
+            "if child.isHidden { continue }",
+            "",
+            "observed a scroll in hidden content",
+        ),
+        (
+            "if child.opacity <= 0,",
+            "if false,",
+            "observed a scroll in transparent content",
+        ),
+        (
+            "guard layer.bounds.insetBy",
+            "guard true || layer.bounds.insetBy",
+            "observed a scroll in outside content",
+        ),
+        (
+            "var children = model.sublayers ?? []",
+            "var children = (model.sublayers ?? []).filter { $0.contents == nil }",
+            "inner blur lost the outer blur",
+        ),
+        (
+            "view.layer.presentation()?.bounds.size",
+            "Optional(view.bounds.size)",
+            "blur size",
+        ),
+        (
+            "context.addPath(layer.outline)",
+            "context.addPath(model.outline)",
+            "wrong middle width",
+        ),
+        (
+            "if let color = layer.backgroundColor",
+            "if let color = model.backgroundColor",
+            "wrong middle colour",
+        ),
+        (
+            "animated ? model.presentation() ?? layer : layer",
+            "layer",
+            "wrong middle row",
+        ),
+        (
+            "if let scroll = child.delegate as? UIScrollView { scrolls.insert(scroll) }",
+            "",
+            "missed nested scroll",
+        ),
+        (
             "context.setFillColor(effect.standIn",
             "context.setFillColor(UIColor.clear",
             "the blur lost the glass under it",

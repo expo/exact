@@ -13,7 +13,7 @@ final class ProgressiveBlur {
   private static let token = NSObject()
   private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
-  /// Blurs behind `view` and draws into its content view, which clips and sizes the result.
+  /// Blurs behind `view` and draws under its content view.
   static func set(_ view: UIVisualEffectView, _ radius: Float?) {
     let current = objc_getAssociatedObject(view, key) as? ProgressiveBlur
     guard let radius, radius > 0 else {
@@ -53,8 +53,8 @@ final class ProgressiveBlur {
 
   private init(_ view: UIVisualEffectView) {
     self.view = view
-    picture.zPosition = -CGFloat(1 << 34)
-    view.contentView.layer.insertSublayer(picture, at: 0)
+    // A child can take index zero in contentView. Snapshots follow layer order, even at a lower z.
+    view.layer.insertSublayer(picture, at: 0)
   }
 
   private func observe() {
@@ -200,9 +200,12 @@ private struct Backdrop {
   /// move between commits, and a scroll must invalidate the picture in the same commit.
   private mutating func canRenderTogether(_ layer: CALayer, animated: inout Bool) -> Bool {
     for child in layer.sublayers ?? [] {
+      if child.isHidden { continue }
+      let changes = child.animationKeys() != nil
+      if child.opacity <= 0, !changes || (child.presentation()?.opacity ?? 0) <= 0 { continue }
       if child.delegate is UIVisualEffectView { return false }
       if let scroll = child.delegate as? UIScrollView { scrolls.insert(scroll) }
-      if child.animationKeys() != nil { animated = true }
+      animated = animated || changes
       if !canRenderTogether(child, animated: &animated) { return false }
     }
     return true
@@ -215,21 +218,21 @@ private struct Backdrop {
     if above == nil {
       let visible = context.boundingBoxOfClipPath
       let effect = model.delegate as? UIVisualEffectView
-      var animated = false
-      if effect == nil,
-        model.sublayers?.isEmpty ?? true
-          || !layer.isPlain && canRenderTogether(model, animated: &animated)
-      {
-        moving = moving || animated
+      if effect == nil, model.sublayers?.isEmpty ?? true || !layer.isPlain {
         let spread = layer.shadowOpacity > 0 ? 3 * layer.shadowRadius + 32 : 0
-        if layer.bounds.insetBy(dx: -spread, dy: -spread).intersects(visible) {
+        guard layer.bounds.insetBy(dx: -spread, dy: -spread).intersects(visible) else {
+          return false
+        }
+        var animated = false
+        if canRenderTogether(model, animated: &animated) {
+          moving = moving || animated
           let picture = animated ? model.presentation() ?? layer : layer
           picture.render(in: context)
+          return false
         }
-        return false
       }
       if layer.masksToBounds, !layer.bounds.intersects(visible) { return false }
-      if let effect {
+      if let effect, effect.effect != nil {
         context.setFillColor(effect.standIn.resolvedColor(with: effect.traitCollection).cgColor)
         context.addPath(effect.outline(layer))
         context.fillPath()
