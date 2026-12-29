@@ -125,16 +125,7 @@ unsafe extern "system" fn diagnostic(
             CStr::from_ptr((*info).p_message),
         )
     };
-    // Some layers supply the rule only in pMessageIdName. Keep the bracketed
-    // form that callers also receive from older layers.
-    let message = message.to_string_lossy();
-    let id = id.and_then(|s| s.to_str().ok()).filter(|s| !s.is_empty());
-    let message = match id {
-        Some(name) if !message.contains(&format!("[ {name} ]")) => {
-            format!("[ {name} ] {message}").into()
-        }
-        _ => message,
-    };
+    let message = with_rule(id, message);
     // Plain queues reset completed buffers individually while their peers are in flight;
     // the boundary tests assert exact flags for both kinds of pool directly.
     if severity == vk::DebugUtilsMessageSeverityFlagsEXT::WARNING
@@ -149,29 +140,25 @@ unsafe extern "system" fn diagnostic(
     vk::FALSE
 }
 
+/// Some layers supply the rule only in pMessageIdName. Keep the bracketed form
+/// that callers also receive from older layers.
+fn with_rule<'a>(id: Option<&CStr>, message: &'a CStr) -> std::borrow::Cow<'a, str> {
+    let message = message.to_string_lossy();
+    match id.and_then(|s| s.to_str().ok()).filter(|s| !s.is_empty()) {
+        Some(id) if !message.contains(&format!("[ {id} ]")) => format!("[ {id} ] {message}").into(),
+        _ => message,
+    }
+}
+
 #[test]
 fn diagnostics_keep_the_rule_when_the_layer_omits_it_from_the_text() {
-    let log = Diagnostics::default();
-    let id = c"SYNC-HAZARD-READ-AFTER-WRITE";
-    let plain = vk::DebugUtilsMessengerCallbackDataEXT::default().message(c"hazard");
-    let named = plain.message_id_name(id);
-    for info in [
-        plain,
-        named,
-        named.message(c"[ SYNC-HAZARD-READ-AFTER-WRITE ] hazard"),
-    ] {
-        // SAFETY: The strings, callback data and log live through the call.
-        unsafe {
-            diagnostic(
-                vk::DebugUtilsMessageSeverityFlagsEXT::ERROR,
-                vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION,
-                &info,
-                (&raw const log).cast_mut().cast(),
-            );
-        }
-    }
-    let named = "ERROR: [ SYNC-HAZARD-READ-AFTER-WRITE ] hazard";
-    assert_eq!(log.into_inner().unwrap(), ["ERROR: hazard", named, named]);
+    let id = Some(c"SYNC-HAZARD-READ-AFTER-WRITE");
+    let named = "[ SYNC-HAZARD-READ-AFTER-WRITE ] hazard";
+    assert_eq!(with_rule(None, c"hazard"), "hazard");
+    assert_eq!(with_rule(Some(c""), c"hazard"), "hazard");
+    assert_eq!(with_rule(id, c"hazard"), named);
+    let bracketed = c"[ SYNC-HAZARD-READ-AFTER-WRITE ] hazard";
+    assert_eq!(with_rule(id, bracketed), named);
 }
 
 impl Instance {
