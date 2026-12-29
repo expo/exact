@@ -435,7 +435,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else if crate::routes::joined(plan) {
         let offset = owner.frame_offset(plan, 0);
         if owner.shift() != 0 && plan.facts.flat_view.get() {
-            owner.record_inherited_rows(plan);
+            owner.record_inherited_rows(plan, d.body);
         }
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         format!("items{slice}")

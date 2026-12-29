@@ -1,6 +1,6 @@
 //! The list chooses its sheet once, after class expansion (LLP 1245.000 S3).
 
-use super::{err, is, looks, m, metric, mv, n, s, Attr, Expr, LowerError, Node, Span, StyleId};
+use super::{err, is, m, metric, mv, n, s, Attr, Expr, LowerError, Node, Span, StyleId};
 
 /// `listStyle`'s styles (LLP 1084 D2), UIKit's three list appearances.
 const STYLES: [&str; 3] = ["inset-grouped", "grouped", "plain"];
@@ -9,24 +9,31 @@ const STYLES: [&str; 3] = ["inset-grouped", "grouped", "plain"];
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Look {
     pub style: &'static str,
+    pub sidebar: bool,
     /// Less space between the sections, with the space beside a label as it is.
     pub compact: bool,
     /// Rows that keep to the readable width of their pane, where the platform has one.
     pub readable: bool,
 }
 
-pub(super) fn look(written: &str, span: Span) -> Result<Look, LowerError> {
+pub(super) fn look(written: &str, span: Span, ios: bool) -> Result<Look, LowerError> {
     let refuse = |message: String| err("lower-grouped-list", message, span);
     let mut words = written.split_ascii_whitespace();
     let first = words.next().unwrap_or_default();
+    let sidebar = first == "sidebar";
+    if sidebar && words.next().is_some() {
+        return refuse(r#"Write `listStyle="sidebar"` alone without modifiers."#.into());
+    }
+    let first = if sidebar { "inset-grouped" } else { first };
     let Some(style) = STYLES.into_iter().find(|style| *style == first) else {
         return refuse(format!(
-            "`listStyle=\"{written}\"` is not a list style; styles: {}, or `none` for rows of your own drawing",
-            STYLES.join(", ")
+            "`listStyle=\"{written}\"` is not a list style; styles: {}{} or `none` for rows of your own drawing",
+            STYLES.join(", "), if ios { ", sidebar," } else { "," }
         ));
     };
     let mut look = Look {
         style,
+        sidebar,
         compact: false,
         readable: false,
     };
@@ -100,8 +107,8 @@ pub(crate) struct Sheet {
     pub(super) windowed: bool,
 }
 
-pub(crate) fn sheet(tag: &str, attrs: &[Attr]) -> Result<Option<Sheet>, LowerError> {
-    let look = looks(tag, attrs)?;
+pub(crate) fn sheet(tag: &str, attrs: &[Attr], ios: bool) -> Result<Option<Sheet>, LowerError> {
+    let look = super::looks_for(tag, attrs, ios)?;
     let style = look.map(|look| look.style);
     let windowed = crate::collection::is_virtual_list(tag, attrs);
     let mut inset = None;
