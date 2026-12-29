@@ -499,10 +499,24 @@ struct ContainerMaskMain {
     check(instance.titleLengths == [1, 2], "expected UTF-16 lengths [1, 2], got \(instance.titleLengths)")
     setTitle(decomposed)
     check(mount.instance === instance && instance.titleLengths == [1, 2], "identical props must skip setProps")
+    let overlay = UIView(frame: container.bounds)
+    container.addSubview(overlay)
+    overlay.layer.zPosition = 2
+    instance.view.layer.zPosition = 2
     mount.teardown(keepingDisplay: true)
     check(mount.instance == nil && instance.view.superview == nil, "departure kept the native instance")
-    check(container.subviews.count == 1 && !container.subviews[0].isUserInteractionEnabled,
-          "departure lost the native picture or left it interactive")
+    check(container.subviews.count == 2 && container.subviews.last === overlay,
+          "departure moved the native picture above the overlay")
+    let picture = container.subviews[0]
+    check(picture.layer.zPosition == 2 && picture.frame == instance.view.frame,
+          "departure changed the native picture's geometry")
+    check(!picture.isUserInteractionEnabled && picture.accessibilityElementsHidden,
+          "departure left the native picture interactive")
+    picture.removeFromSuperview()
+    setTitle(decomposed)
+    mount.instance!.view.isHidden = true
+    mount.teardown(keepingDisplay: true)
+    check(container.subviews == [overlay], "departure revealed a hidden native view")
 
     let first = UIViewController()
     let next = UIViewController()

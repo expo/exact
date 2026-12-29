@@ -443,7 +443,7 @@ impl Loader<'_, '_> {
         }) {
             return Err(vec![locate(member, super::name_error(
                 "contract-module-kind",
-                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` and `present` operations."),
+                format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` operations."),
                 span,
             ))]);
         }

@@ -474,6 +474,11 @@ pub(crate) fn check_auto_min_col(
 /// automatic minimum is 0 (CSS Grid 2 §6.6, §12.5).
 fn room_for_minimum(spanned: &[crate::tracks::Track], gap: LayoutUnit) -> Option<[i64; 2]> {
     use crate::tracks::Breadth;
+    if let [track] = spanned {
+        let width = i64::from(track.base.raw());
+        let grows = track.min == Breadth::Auto && matches!(track.max, Breadth::Flex(_));
+        return grows.then_some([width, width - 1]);
+    }
     let (mut flexible, mut least, mut room) = (0, i64::MAX, 0);
     let (mut weight, mut alike) = (0, true);
     for track in spanned {

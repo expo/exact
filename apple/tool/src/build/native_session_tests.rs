@@ -781,6 +781,27 @@ fn a_format_command_needs_the_markdown_editor_of_the_product_builder() {
 }
 
 #[test]
+fn a_motion_end_requires_the_product_builder() {
+    let plan = contract::compile(
+        r#"component App:
+  state moved = false
+  action done:
+    moved = false
+  action go:
+    moved = true
+    motion("card", then=done)
+  view:
+    button "Go" id="card" press=go
+"#,
+    )
+    .unwrap();
+    let refused = host_without("").emit(&plan).err().unwrap();
+    assert!(refused
+        .to_string()
+        .contains("command.motion.then requires the iOS product builder"));
+}
+
+#[test]
 fn seeded_gesture_commits_link_a_bridge_even_before_the_first_handler() {
     let linked = Host::default()
         .appearance()

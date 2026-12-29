@@ -66,6 +66,11 @@ pub(super) fn select(
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
     let share = captured || uses_share(plan);
+    let motion_results = exact_core_plan::uses_motion_results(plan);
+    reject_if!(limited && motion_results => (
+        "command.motion.then",
+        "Use a standalone UIKit app for `motion(…, then=…)` or run the action directly.",
+    ));
     let reveal_results = !plan.reveal_actions().is_empty();
     let selection_results = range && (captured || !plan.selection_actions().is_empty());
     let url_results = captured || query || reply;
@@ -155,6 +160,7 @@ pub(super) fn select(
         share_html: captured || share_html_required(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
+        motion_results: captured || motion_results,
         selection_results,
         text_ranges,
         open_url,
@@ -242,6 +248,7 @@ pub(super) struct Commands {
     pub share_preview: bool,
     pub reveal: bool,
     pub reveal_results: bool,
+    pub motion_results: bool,
     pub selection_results: bool,
     pub text_ranges: bool,
     pub scheme: bool,
@@ -282,6 +289,7 @@ pub(super) fn emit(
     } else if !commands.field_drain
         && (commands.share
             || commands.reveal
+            || commands.motion_results
             || commands.scheme
             || commands.open_url
             || commands.flash
@@ -325,6 +333,8 @@ pub(super) fn emit(
         sources.swift(commands.share_preview, "share-preview/Preview");
         sources.swift(!commands.share_preview, "share-preview/None");
     }
+    sources.swift(commands.motion_results, "motion/MotionResults");
+    sources.swift(commands.motion_results, "motion/AnswerMotion");
     sources.swift(commands.reveal, "swift/Reveal");
     sources.swift(commands.reveal, "reveal/RevealOffset");
     let results = commands.reveal && commands.reveal_results;

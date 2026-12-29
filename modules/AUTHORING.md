@@ -1902,17 +1902,34 @@ must be listed. An import used only for its type brings in no provider.
   `press` and `change`, are dropped on a covered page. All events are dropped
   when the view is `disabled` or the app sets `inert` on it or around it.
 
-In an async function in `app.ts`, you can await an `async` or `present`
-operation. For example, add `import { describe as describeMeter } from "local/meter"`
-and call `await describeMeter({ label: "A" })`.
+In an async function in `app.ts`, you can await an `async` operation. For
+example, add `import { describe as describeMeter } from "local/meter"` and call
+`await describeMeter({ label: "A" })`.
+
+Call a `present` operation directly from an action in Contract, because the
+press does not carry over to `app.ts`. If the module declares
+`present choose() -> string`, write:
+
+```contract
+use choose from "local/meter"
+
+component App:
+  mutation choice as shape string
+  action pick:
+    send choice = choose()
+  view:
+    button "Choose a meter" press=pick
+```
+
+Importing `choose` in `app.ts` reports `contract-ts-press`.
 
 TypeScript imports use the declared operation name. Since
 `import` is a keyword, give it a local alias with
 `import { import as importWord } from "local/meter"` and call
 `await importWord({ label: "A" })`.
 
-Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
-published values and view bindings in Contract.
+Use `Uint8Array` for bytes. Keep `read` and `present` operations,
+subscriptions, published values and view bindings in Contract.
 
 On iOS and macOS, a Swift operation can throw one of these errors. `exact module
 new` writes the import that they need:

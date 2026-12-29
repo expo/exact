@@ -99,6 +99,9 @@ pub(super) struct WindowState {
     /// The motions that the host has yet to answer for.
     #[cfg(exact_motion_results)]
     pub(super) motions: Vec<super::motion_results::Motion>,
+    /// The id, node and parent of each mounted card that has an exit.
+    #[cfg(exact_motion_results)]
+    pub(super) motion_exits: Vec<(String, u32, Option<u32>)>,
     /// Only the command that issued a ticket may answer it.
     #[cfg(all(
         not(exact_core_no_std),
