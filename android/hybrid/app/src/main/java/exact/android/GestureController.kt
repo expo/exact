@@ -358,7 +358,7 @@ class GestureController(
             if (wanted != registered) {
                 // The runtime checks whether the swipe still accepts the held direction.
                 val replacing = wanted != null && wanted.copy(spec = registered.spec) == registered
-                if (replacing && Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec)) {
+                if (replacing && Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec, registered.contactWidth.toDouble())) {
                     registered.spec = wanted.spec
                     continue
                 }
@@ -788,9 +788,9 @@ class GestureController(
                     val id = hitGestureChain[it]
                     registrations[id]?.let { binding ->
                         binding.contactSequence++
-                        // The knee can become a percentage during this contact.
                         if ("swipe" in binding.spec) {
-                            Native.gestureMeasure(h, id.toLong(), (scene.nodes[id]?.width ?: 0f).toDouble())
+                            binding.contactWidth = scene.nodes[id]?.width ?: 0f
+                            if ('%' in binding.spec) Native.gestureMeasure(h, id.toLong(), binding.contactWidth.toDouble())
                         }
                     }
                     id.toLong()

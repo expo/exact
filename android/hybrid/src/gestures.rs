@@ -165,8 +165,14 @@ impl HybridGestureSession {
     }
 
     /// Update a swipe if its recognizer and the held direction still apply.
-    pub fn retune(&mut self, node: u64, from: &str, to: &str) -> bool {
-        self.runtime.retune(node, from, to)
+    pub fn retune(&mut self, node: u64, from: &str, to: &str, contact_width: f64) -> bool {
+        self.runtime.retune_at_width(
+            node,
+            from,
+            to,
+            exact_motion::gesture::program::SwipeHaptic::Outward,
+            Some(contact_width),
+        )
     }
 
     /// Gives the layout width of `node` before a contact begins on it.

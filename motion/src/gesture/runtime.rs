@@ -726,6 +726,34 @@ impl SwipePlace<'_> {
     }
 }
 
+impl SingleProgram {
+    // A card caught at an open offset tracks the finger all the way back to the knee.
+    fn hold_origin(&self, x: f64) -> (f64, f64, f64) {
+        match self.bounds {
+            TransferBounds::Clamp { min, max } => (x, min.min(x), max.max(x)),
+            TransferBounds::RubberBand {
+                min,
+                max,
+                resistance,
+                ..
+            } => {
+                let open = matches!(
+                    self.release,
+                    ReleaseRule::CommitThreshold { committed_target: Some(_), threshold, .. }
+                        if x.abs() >= threshold
+                );
+                let (min, max) = if open {
+                    (min.min(x), max.max(x))
+                } else {
+                    (min, max)
+                };
+                (rubber_band_inv(x, min, max, resistance), min, max)
+            }
+            TransferBounds::Unbounded => (x, f64::NEG_INFINITY, f64::INFINITY),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_single_event(
     pid: ProgramId,
@@ -766,30 +794,7 @@ fn apply_single_event(
             *place.origin = place.authored(program, engine);
             let caught_scalar =
                 read_bound_scalar(program.property, program.channel, start.value) - *place.origin;
-            let committed_rest = matches!(
-                program.release,
-                ReleaseRule::CommitThreshold {
-                    committed_target: Some(_),
-                    threshold,
-                    ..
-                } if caught_scalar.abs() >= threshold
-            );
-            let (dyn_clamp_min, dyn_clamp_max) = match program.bounds {
-                TransferBounds::Clamp { min, max } => {
-                    (min.min(caught_scalar), max.max(caught_scalar))
-                }
-                TransferBounds::RubberBand { min, max, .. } if committed_rest => {
-                    (min.min(caught_scalar), max.max(caught_scalar))
-                }
-                TransferBounds::RubberBand { min, max, .. } => (min, max),
-                TransferBounds::Unbounded => (f64::NEG_INFINITY, f64::INFINITY),
-            };
-            let origin_scalar = match program.bounds {
-                TransferBounds::RubberBand { resistance, .. } => {
-                    rubber_band_inv(caught_scalar, dyn_clamp_min, dyn_clamp_max, resistance)
-                }
-                _ => caught_scalar,
-            };
+            let (origin_scalar, dyn_clamp_min, dyn_clamp_max) = program.hold_origin(caught_scalar);
             let haptics = SchmittTracker::new(&program.haptics, caught_scalar);
             *active = Some(ActiveSingle {
                 token: start.token,

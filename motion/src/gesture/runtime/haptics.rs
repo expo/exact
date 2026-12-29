@@ -2,8 +2,7 @@
 use super::{GestureRuntime, RegisteredProgram, SwipeHaptic};
 use crate::gesture::dsl::{parse_clauses, GestureClause};
 use crate::gesture::program::{
-    rubber_band_inv, CrossingDirection, GestureProgram, GestureProgramEvent, HapticCue,
-    HapticThreshold, ReleaseRule, TransferBounds,
+    CrossingDirection, GestureProgram, GestureProgramEvent, HapticCue, HapticThreshold, ReleaseRule,
 };
 use crate::gesture::types::MAX_HAPTIC_THRESHOLDS;
 
@@ -120,6 +119,18 @@ impl GestureRuntime {
         to: &str,
         default: SwipeHaptic,
     ) -> bool {
+        self.retune_at_width(node, from, to, default, None)
+    }
+
+    /// A host that kept the width locally can send it with the change instead of at touch-down.
+    pub fn retune_at_width(
+        &mut self,
+        node: u64,
+        from: &str,
+        to: &str,
+        default: SwipeHaptic,
+        contact_width: Option<f64>,
+    ) -> bool {
         let (Ok(from), Ok(to)) = (parse_clauses(from, default), parse_clauses(to, default)) else {
             return false;
         };
@@ -166,30 +177,16 @@ impl GestureRuntime {
                 }
             }
             next.node = node;
-            next.measure(width);
+            next.measure(contact_width.unwrap_or(width));
             updates.push((id, program, active, next));
         }
         for (id, program, active, next) in updates {
-            if let (
-                Some(hold),
-                TransferBounds::RubberBand {
-                    min,
-                    max,
-                    resistance,
-                    ..
-                },
-            ) = (
-                active.as_mut().filter(|_| next.bounds != program.bounds),
-                next.bounds,
-            ) {
-                // Measure the next delta from the pointer now. Invert the new
-                // rubber band so a stationary pointer leaves the card in place.
+            if let Some(hold) = active.as_mut().filter(|_| next.bounds != program.bounds) {
+                // Count the next delta from the pointer and the distance already on screen.
                 let x = hold.last_presented_scalar;
                 hold.began_input = self.arena.pan_translation(id);
                 hold.caught_scalar = x;
-                hold.origin_scalar = rubber_band_inv(x, min, max, resistance);
-                hold.dyn_clamp_min = min;
-                hold.dyn_clamp_max = max;
+                (hold.origin_scalar, hold.dyn_clamp_min, hold.dyn_clamp_max) = next.hold_origin(x);
                 hold.haptics = SchmittTracker::new(&next.haptics, x);
             }
             *program = next;

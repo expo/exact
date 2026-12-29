@@ -166,13 +166,41 @@ pub fn gesture_cues(plan: &Plan) -> bool {
     })
 }
 
-/// A gesture read from state can change under a held pointer. A fixed gesture in
-/// an otherwise computed dataset still needs no retuning.
+/// A state slot or an interpolation can draw the swipe text from elsewhere in the plan.
+/// A choice between literal gestures needs only the clauses in its own arms.
 #[cfg(not(exact_core_product))]
 pub fn changes_swipes(plan: &Plan) -> bool {
-    plan.nodes
-        .iter()
-        .any(|node| may_have_gesture(plan, &node) && known_gesture(plan, &node).is_none())
+    let swipe = |text: &str| text.contains("swipe");
+    if !plan.strings.iter().any(swipe) {
+        return false;
+    }
+    plan.bindings.iter().any(|b| {
+        if !b.is_prop(PropId::Dataset)
+            || crate::native_tables::literal_string(plan, b.expr).is_some()
+            || whole_gesture(plan, &b).is_some()
+        {
+            return false;
+        }
+        let mut join = 0;
+        let mut literal = false;
+        for i in gesture_code(plan, &b) {
+            // The next key or the end of the record follows the last arm.
+            if i.pc == join && matches!(i.op, Opcode::Str | Opcode::NativeProps) {
+                return !literal;
+            }
+            match i.op {
+                Opcode::Jump if !literal => return true,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                    join = join.max(i.args[0] as usize);
+                }
+                Opcode::Str if swipe(plan.str(StrId(i.args[0] as u32))) => return true,
+                Opcode::NativeProps => return true,
+                _ => {}
+            }
+            literal = i.op == Opcode::Str;
+        }
+        false
+    })
 }
 
 /// Only explicit cues play on a trackpad.

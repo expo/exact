@@ -759,6 +759,12 @@ fn gestures_select_measurement_and_feedback_independently() {
         ),
         (r#""tap(taps=2)" dblclick=act"#, false, false, false),
         (r#""long-press""#, false, true, false),
+        (
+            r#"(n == 1 ? "tap(taps=2)" : "long-press")"#,
+            false,
+            true,
+            false,
+        ),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state n = 0\n  action act:\n    n = 1\n  view:\n    box gesture={gesture}\n"

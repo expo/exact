@@ -599,7 +599,9 @@ export async function engine({
           } else if (ev.type === 'commit') {
             if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 78 && targetEl?.isConnected/*}else{*//*}pinch*/) {
               const v = ev.values;
-              if (ev.wireKind === 9) targetEl.$swipe?.();
+              /*knee{*/// A smaller knee can commit on release without another presentation.
+              if ((ev.wireKind === 9 || ev.wireKind === 10) && sample?.isTrusted && targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
+              /*}else{*//*}knee*/if (ev.wireKind === 9) targetEl.$swipe?.();
               else if (ev.wireKind === 10) targetEl.$swipeleft?.();
               else if (ev.wireKind === 11 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$detentrelease?.(v[0], v[1]);
               else if (ev.wireKind === 12 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$heightrelease?.(v[0], v[1]);

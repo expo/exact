@@ -1270,6 +1270,17 @@ fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
         hold(&mut rt, &mut eng, 100.0);
         assert!(release(&mut rt, &mut eng, 112.0));
         assert_eq!(settle(&mut eng), authored(origin + 110.0));
+        // Changing the knee while closing an open card still tracks the finger one for one.
+        assert_eq!(hold(&mut rt, &mut eng, -10.), authored(origin + 100.));
+        assert!(rt.retune(41, swipe, "swipe(both, knee=40, commit=110)"));
+        let step = PointerSample::new(1, PointerPhase::Move, -32., 0., eng.now() + 0.1);
+        rt.step(step, &mut eng).unwrap();
+        assert_eq!(
+            eng.value(41, Property::Translate),
+            Some(authored(origin + 90.))
+        );
+        assert!(release(&mut rt, &mut eng, -32.));
+        assert_eq!(settle(&mut eng), authored(origin + 110.));
         // Committing without a new offset closes a card left open by the old swipe.
         rt.unregister_node(41, &mut eng);
         rt.register_dsl(41, "swipe(both, knee=64)").unwrap();

@@ -38,7 +38,8 @@ const app = `component App:
       box testId="sheet" width=300 height=tall opacity=shade gesture="detents(height, 60, 80, 200)" heightrelease=settle
       box testId="eased" width=300 height=tall gesture="detents(height, 60, 80, 200)" heightrelease=settle transition="height 200ms linear"
       box testId="retune" width=200 height=60 swiperight=note("R") swipeleft=note("L"):
-        gesture=(mode == 0 ? "swipe(both, knee=64)" : mode == 1 ? "swipe(both, knee=40)" : mode == 2 ? "swipe(left, knee=40)" : "swipe(both, knee=20%)")
+        gesture=(mode == 0 ? "swipe(both, knee=64, cancel-press=knee)" : mode == 1 ? "swipe(both, knee=40, cancel-press=knee)" : mode == 2 ? "swipe(left, knee=40)" : "swipe(both, knee=20%)")
+        button "Inside" width=200 height=60 press=note("p")
       button "Shorter" testId="short" press=choose(1)
       button "Percentage" testId="percent" press=choose(3)
       button "Left only" testId="left" press=choose(2)
