@@ -538,3 +538,27 @@ fn a_grid_without_a_template_gets_the_tracks_that_its_items_need() {
     ];
     check(flexible, spanned, expected);
 }
+
+/// Boxes of both browsers. The one free cell before the wide item stays empty.
+#[test]
+fn an_item_in_a_given_row_follows_the_last_one_placed_there() {
+    let row = [GridLine::Line(1), GridLine::Auto];
+    let items = [
+        [GridLine::Line(2), GridLine::Auto],
+        [GridLine::Span(2), GridLine::Auto],
+        [GridLine::Auto; 2],
+    ];
+    let items = items.map(|columns| {
+        let mut s = item(columns, row);
+        s.size[1] = px(10.);
+        node(s, vec![])
+    });
+    let grid = node(columns(Display::Grid, &[20.; 5]), items.into());
+    let expected = [
+        [0., 0., 320., 10.],
+        [20., 0., 20., 10.],
+        [40., 0., 40., 10.],
+        [80., 0., 20., 10.],
+    ];
+    assert_boxes(grid, &expected);
+}
