@@ -154,8 +154,7 @@ impl super::Manifest {
     }
 }
 
-/// Whether XML 1.0 (section 2.2) excludes a character from a property list and from the
-/// resources of an APK.
+/// Whether XML 1.0 (section 2.2) excludes a character, which a property list then cannot hold.
 fn outside_xml(c: &char) -> bool {
     matches!(c, '\0'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}')
 }
@@ -198,17 +197,25 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             "Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.",
         );
     }
-    for at in ["/app/name", "/name", "/short_name"] {
-        let name = value.pointer(at).and_then(Value::as_str);
-        if let Some(c) = name.and_then(|name| name.chars().find(outside_xml)) {
-            issues.add(
-                "manifest-value",
-                at,
-                format!(
-                    "Remove U+{:04X}. The name of an app cannot contain this character.",
-                    u32::from(c)
-                ),
+    let shortcuts = value.pointer("/shortcuts").and_then(Value::as_array);
+    let shortcuts = (0..shortcuts.map_or(0, Vec::len)).flat_map(|i| {
+        ["name", "short_name", "description", "url"].map(|key| format!("/shortcuts/{i}/{key}"))
+    });
+    let texts = [
+        "/app/name",
+        "/name",
+        "/short_name",
+        "/start_url",
+        "/host/ios/localNetworking",
+    ];
+    for at in texts.map(String::from).into_iter().chain(shortcuts) {
+        let text = value.pointer(&at).and_then(Value::as_str);
+        if let Some(c) = text.and_then(|text| text.chars().find(outside_xml)) {
+            let message = format!(
+                "Remove U+{:04X}. The property list of an iOS or macOS app cannot contain this character.",
+                u32::from(c)
             );
+            issues.add("manifest-value", &at, message);
         }
     }
     let domains = "/host/ios/associatedDomains";

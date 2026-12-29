@@ -99,20 +99,28 @@ fn each_late_refusal_has_a_finding_at_its_line() {
 }
 
 #[test]
-fn a_name_that_a_property_list_cannot_hold_has_its_line_in_the_manifest() {
-    for (key, character) in [("name", "0001"), ("name", "FFFF"), ("short_name", "001F")] {
-        let field = format!("\"{key}\": \"One\\u{character}\"");
-        let app = match key {
-            "name" => format!("{{\n  \"app\": {{\n    \"id\": \"org.example.late\",\n    {field}\n  }}\n}}\n"),
-            _ => format!("{{\n  \"app\": {{\"id\": \"org.example.late\", \"name\": \"One\"}},\n\n  {field}\n}}\n"),
+fn a_character_that_a_property_list_cannot_hold_has_its_line_in_the_manifest() {
+    let cases = [
+        (r#""app": {"id": "org.example.late", "name":"#, "0001", "}"),
+        (r#""app": {"id": "org.example.late", "name":"#, "FFFF", "}"),
+        (r#""short_name":"#, "001F", ""),
+        (r#""start_url":"#, "FFFE", ""),
+        (r#""shortcuts": [{"url": "/", "name":"#, "0001", "}]"),
+        (r#""host": {"ios": {"localNetworking":"#, "0008", "}}"),
+    ];
+    for (key, character, close) in cases {
+        let app = match key.starts_with(r#""app""#) {
+            true => "",
+            false => r#""app": {"id": "org.example.late", "name": "Late"},"#,
         };
+        let app = format!("{{\n  {app}\n  {key} \"/\\u{character}\"{close}\n}}\n");
         for host in ["ios", "android", "web"] {
             let all = findings(host, &page("text \"One\""), &app);
-            let [(file, line, text)] = &all[..] else {
-                panic!("{host} {character}: {all:?}");
+            let named = |(file, line, text): &(String, Option<usize>, String)| {
+                (file.as_str(), *line) == ("app.json", Some(3))
+                    && text.contains(&format!("Remove U+{character}"))
             };
-            assert_eq!((file.as_str(), *line), ("app.json", Some(4)), "{host}");
-            assert!(text.contains(&format!("U+{character}")), "{text}");
+            assert!(all.iter().any(named), "{host} {app}: {all:?}");
         }
     }
 }
