@@ -263,15 +263,11 @@ pub(crate) fn link_navigation_record(plan: &mut Plan) -> Result<(), String> {
         !plan.facts.worlds.host_records,
         "Measuring visits requires a live standalone app-sources page with no canvas or account operations",
     )?;
-    // An authored pane is found by comparing its key with the root's.
+    // A pane is found by comparing its key with the root's. The compiler keys both for an outlet.
     let has_pane = crate::resource::outlet_key(plan).is_some()
         && plan
             .view_nodes()
-            .any(|(site, _)| crate::routes::split::pane(plan, site))
-        || plan
-            .component_uses
-            .iter()
-            .any(|site| crate::routes::split::visit_depth(plan, site).is_some());
+            .any(|(site, _)| crate::routes::split::pane(plan, site));
     reject_if(
         !has_pane,
         "This router has no visit pane to measure. Use an outlet, or a navigationKey pane in a root that has a navigationKey too.",

@@ -1449,7 +1449,9 @@ export async function upload() {
   });
 }, 30000);
 
-async function openReadingRoom(app, browser, fixture, measured, settings = {}) {
+const support = name => readFileSync(new URL('./support/' + name + '.contract', import.meta.url), 'utf8');
+
+async function openReadingRoom(app, browser, source, measured, settings = {}) {
   const manifest = {
     ...settings,
     app: {id: 'dev.example.placements', name: 'Reading desk'},
@@ -1463,7 +1465,7 @@ async function openReadingRoom(app, browser, fixture, measured, settings = {}) {
   mkdirSync(join(app, 'modules/web'), {recursive: true});
   writeFileSync(join(app, 'modules/web/index.mjs'), 'export function implementation() {' + provider + 'return {}}');
   writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
-  copyFileSync(new URL(fixture, import.meta.url), join(app, 'app.contract'));
+  writeFileSync(join(app, 'app.contract'), source);
   const page = await publishedPage(app, join(app, 'site'), browser);
   const check = (panes, supplied = 'front-desk:true:17') => until(() => page.evaluate(({panes, measured, supplied}) => {
     const get = id => document.querySelector('[data-testid="' + id + '"]');
@@ -1482,7 +1484,7 @@ for (const measured of [false, true]) {
   const title = measured ? 'the navigation record lists visible visits at their current widths' :
     'a host keeps its navigation record when browser measurements are off';
   test(title, () => withBrowserApp('placements', async (app, browser) => {
-    const {page, check, seat} = await openReadingRoom(app, browser, './support/route-allocations.contract', measured);
+    const {page, check, seat} = await openReadingRoom(app, browser, support('route-allocations'), measured);
     const resize = width => page.setViewportSize({width, height: 700});
     await resize(393);
     await check({home: true});
@@ -1539,7 +1541,7 @@ for (const measured of [false, true]) {
 
 test('a chapter keeps its visit ID and its settings dialog can take a click', () =>
   withBrowserApp('chapter-settings', async (app, browser) => {
-    const {page, check} = await openReadingRoom(app, browser, './support/chapter-settings.contract', true);
+    const {page, check} = await openReadingRoom(app, browser, support('chapter-settings'), true);
     await check({home: true});
     await page.getByRole('button', {name: 'Settings'}).click();
     await check({home: false, sheet: true});
@@ -1557,7 +1559,7 @@ test('a chapter keeps its visit ID and its settings dialog can take a click', ()
 
 test('a pane reports its visit whatever its key is, and a hidden or removed pane is left out', () =>
   withBrowserApp('pane-keys', async (app, browser) => {
-    const {page, check} = await openReadingRoom(app, browser, './support/pane-keys.contract', true,
+    const {page, check} = await openReadingRoom(app, browser, support('pane-keys'), true,
       {web_mounted_references: true});
     await check({home: true});
     await page.evaluate(() => {
@@ -1591,3 +1593,20 @@ test('a pane reports its visit whatever its key is, and a hidden or removed pane
     await check({detail: false, sheet: true});
     expect(await page.evaluate(() => globalThis.detachedPanes)).toBe(0);
   }), 30000);
+
+for (const split of [false, true]) {
+  test('pages in an outlet report their visits ' + (split ? 'beside each other in a split' : 'without a split'), () =>
+    withBrowserApp('outlet-panes', async (app, browser) => {
+      const source = support('outlet-panes');
+      const {page} = await openReadingRoom(app, browser,
+        split ? source : source.replace(/ split Home .*:/, ' Home:'), true);
+      const reports = panes => until(async () =>
+        await page.getByTestId('allocations').textContent() === panes, panes);
+      await page.setViewportSize({width: 1000, height: 700});
+      await reports(split ? '0:true:240' : '0:true:1000');
+      await page.getByTestId('open-detail').click();
+      await reports(split ? '0:true:240,1:true:760' : '1:true:1000');
+      await page.setViewportSize({width: 500, height: 700});
+      await reports('1:true:500');
+    }), 30000);
+}
