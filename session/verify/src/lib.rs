@@ -351,18 +351,20 @@ fn walked(
     }
     let journal = child::Journal::from_env()?;
     let call_scope = match &provider {
-        Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts.",
+        Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts. The walk also offers direct local sends to that model.",
         Provider::App(Some(_)) => "The walk uses supplied app answers. Authored examples cannot reuse them.",
         Provider::App(None) => "The walk reuses carrier replies for repeated calls with the same source, arguments and target.",
     };
     let walk_only = matches!(&provider, Provider::App(Some(_)));
     options.wanted()?;
     let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
+    let mut direct = None;
     let mut world = match (calls, provider) {
         (true, Provider::Native(open, sessions)) => {
             context.native = Some(sessions);
             let model = Arc::new(std::sync::Mutex::new(open()));
             let state = Arc::downgrade(&model);
+            direct = Some(state.clone());
             let worker = suite
                 .module_worker_with_native(app, native::bind(model))
                 .map_err(Refusal::NoApp)?
@@ -380,10 +382,20 @@ fn walked(
         },
     };
     if calls && !walk_only {
-        // The app carrier only answers app sources. Even a model bound to app.ts handles
-        // package calls from the script, not direct calls from Contract (LLP 1172.025 A8).
-        world.module_sources =
-            plan.modules.iter().map(|m| plan.str(plan.source(m.source).name).to_owned()).collect();
+        for m in &plan.modules {
+            let source = plan.str(plan.source(m.source).name);
+            let package = plan.str(m.package);
+            let op = plan.str(m.declared);
+            let send = direct
+                .as_ref()
+                .filter(|_| m.send && !m.live && package.starts_with("local/") && !op.contains('.'))
+                .map(|model| native::DirectSend {
+                    model: model.clone(),
+                    package: package.to_owned(),
+                    operation: op.to_owned(),
+                });
+            world.module_sources.insert(source.to_owned(), send);
+        }
     }
     if collection {
         world.accounts = test_driver::offline_account(plan).map_err(Refusal::NoApp)?;
@@ -509,7 +521,7 @@ fn walked(
         world.push("the app-call failure world withholds carrier replies from the selected release batch onward and delivers one protocol failure".into());
         world.push("the app-call ordering world holds selected calls for late, duplicate and newer-first delivery and tries one same-identity root pair across an engine restore".into());
         if left {
-            world.push("native calls from Contract get no carrier reply: the ordering world delivers a refusal, and every other world leaves them waiting unless it injects their failure".into());
+            world.push("unanswered native calls from Contract get no carrier reply: the ordering world delivers a refusal, and every other world leaves them waiting unless it injects their failure".into());
         }
     }
     if let Some(scope) = &walk.orbit_scope {

@@ -1398,3 +1398,79 @@ component App:
     let refused = verify(app, &opts, exact_session::built_carrier(), None);
     assert!(refused.is_err(), "{:?}", refused.map(|r| r.to_string()));
 }
+
+#[test]
+fn a_direct_send_can_share_the_walk_model_with_a_script_call() {
+    let (dir, builder) = desk_app();
+    let app = dir.path();
+    std::fs::write(
+        app.join("modules/desk/module.contract"),
+        "module:\n  async ask() -> string\n  present confirm(id: string) -> bool\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use confirm as prompt from "local/desk"
+component App:
+  mutation allowed as shape bool then resume
+  mutation reply as shape string
+  action resume:
+    send reply = quote()
+  action press:
+    send allowed = prompt(id="one")
+  view:
+    button "Ask" press=press
+"#,
+    )
+    .unwrap();
+    let opts = Options { depth: 1, build: Some(builder), ..Options::default() };
+    let waiting =
+        verify_with_native(app, &opts, exact_session::built_carrier(), || Desk(0)).unwrap();
+    assert!(waiting.to_string().contains("left the calls to confirm waiting"), "{waiting}");
+    use exact_engine_api::CallFailure;
+    use exact_plan::Value;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    struct Confirm {
+        desk: Desk,
+        seen: Arc<AtomicBool>,
+    }
+    impl NativeModel for Confirm {
+        fn direct_send(
+            &mut self,
+            package: &str,
+            operation: &str,
+            args: &[u8],
+        ) -> Option<Result<Vec<u8>, CallFailure>> {
+            assert_eq!((package, operation), ("local/desk", "confirm"));
+            assert_eq!(args, Value::list(vec![Value::record(vec![Value::str("one")])]).to_bytes());
+            self.desk.0 += 1;
+            Some(Ok(Value::Bool(true).to_bytes()))
+        }
+
+        fn call(
+            &mut self,
+            request: exact_session::test_driver::LocalRequest,
+        ) -> Result<Vec<u8>, CallFailure> {
+            if self.desk.0 == 1 {
+                self.seen.store(true, Ordering::Relaxed);
+            }
+            self.desk.call(request)
+        }
+        fn state_key(&self) -> Vec<u8> {
+            self.desk.state_key()
+        }
+    }
+    let answered = Arc::new(AtomicBool::new(false));
+    let seen = answered.clone();
+    let result = verify_with_native(app, &opts, exact_session::built_carrier(), move || Confirm {
+        desk: Desk(0),
+        seen: seen.clone(),
+    })
+    .unwrap();
+    assert!(answered.load(Ordering::Relaxed), "{result}");
+    assert!(!result.to_string().contains("native-calls: not proven"), "{result}");
+    assert!(result.to_string().contains("protocol-coverage: not proven"));
+}

@@ -8,10 +8,21 @@ use exact_session::{
 };
 use std::sync::{Arc, Mutex, Weak};
 
-/// A verifier-owned provider for package calls made by app.ts. Requests and replies use
+/// A verifier-owned provider for package calls. Requests and replies use
 /// encoded plan values. Providing answers alone does not establish protocol coverage.
 pub trait NativeModel: Send {
     fn call(&mut self, request: LocalRequest) -> Result<Vec<u8>, CallFailure>;
+    /// Answer a direct local send in the generated walk. The arguments are one encoded
+    /// list of plan values. Return None to leave the send pending. Authored tests
+    /// still supply their own direct replies with `answer call`.
+    fn direct_send(
+        &mut self,
+        _package: &str,
+        _operation: &str,
+        _args: &[u8],
+    ) -> Option<Result<Vec<u8>, CallFailure>> {
+        None
+    }
     /// Include everything that can affect a future reply.
     fn state_key(&self) -> Vec<u8>;
 }
@@ -35,6 +46,23 @@ pub fn verify_with_native<M: NativeModel + 'static>(
 
 type State = Mutex<Box<dyn NativeModel>>;
 type Model = Arc<State>;
+
+pub(crate) struct DirectSend {
+    pub model: Weak<State>,
+    pub package: String,
+    pub operation: String,
+}
+
+impl DirectSend {
+    pub fn answer(&self, args: &[u8]) -> Option<Reply> {
+        self.model
+            .upgrade()?
+            .lock()
+            .unwrap()
+            .direct_send(&self.package, &self.operation, args)
+            .map(Reply::Called)
+    }
+}
 
 /// A suite runs one replay at a time. Only the live session owns its model.
 #[derive(Clone, Default)]
