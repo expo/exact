@@ -1292,10 +1292,15 @@ pub fn is_launch(step: &Step) -> bool {
 /// Whether two launch lines set the same fact, including the selector for a fault
 /// or the feature name for a media preference.
 pub fn same_launch(a: &Step, b: &Step) -> bool {
-    fn fetch_selector(step: &Step) -> Option<(&str, Option<&str>)> {
+    fn fetch_selector(step: &Step) -> Option<(&str, Option<&str>, Option<&str>)> {
         match step {
-            Step::AnswerFetch { prefix, method, .. } => Some((prefix.as_str(), method.as_deref())),
-            Step::FailFetch { prefix, .. } => Some((prefix.as_str(), None)),
+            Step::AnswerFetch {
+                prefix,
+                method,
+                request,
+                ..
+            } => Some((prefix, method.as_deref(), request.as_deref())),
+            Step::FailFetch { prefix, .. } => Some((prefix, None, None)),
             _ => None,
         }
     }

@@ -37,6 +37,21 @@ impl Body {
         }
         Ok(value)
     }
+
+    /// Whether this has all of `part`. An object can have more fields than `part` names.
+    fn holds(&self, part: &Self) -> bool {
+        match (self, part) {
+            (Self::Object(all), Self::Object(part)) => (part.iter())
+                .all(|(name, part)| all.get(name).is_some_and(|value| value.holds(part))),
+            _ => self == part,
+        }
+    }
+}
+
+/// Whether the request body `sent` is JSON that has all of the JSON `part`.
+pub fn holds(sent: &[u8], part: &str) -> bool {
+    let sent = std::str::from_utf8(sent).map(Body::parse);
+    matches!((sent, Body::parse(part)), (Ok(Ok(sent)), Ok(part)) if sent.holds(&part))
 }
 
 struct Parser<'a> {
