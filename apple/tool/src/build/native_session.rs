@@ -188,6 +188,9 @@ impl Host {
         if exact_core_plan::snap_changes(plan) {
             return Err(Failure::check(sharing::SNAP_CHANGE_REFUSAL));
         }
+        if let Some(row) = exact_core_link::uikit_vertical_refusals(plan).next() {
+            return Err(Failure::check(format!("{}. {}", row.message, row.repair)));
+        }
         if let Some(row) = crate::admit::keyboard_context_refusal(plan) {
             return Err(Failure::check(row.message));
         }

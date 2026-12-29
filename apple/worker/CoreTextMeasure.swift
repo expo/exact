@@ -362,7 +362,7 @@ final class WorkerCoreTextMeasurer {
     }
     var combined = combine(fixedLH)
     if vertical {
-      let text = workerParagraph(self, combined, paragraph.whitespace) as NSAttributedString
+      let text = placeRooms(paragraphText(combined as NSAttributedString, paragraph.whitespace))
       return measureColumns(paragraph, text, resolveFont(paragraph.strut), authored, offer)
     }
     var sharedLH = fixedLH
@@ -550,6 +550,7 @@ func measureWorkerCoreText(
 @inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
 { nil }
 
+@inline(__always) private func paragraphText<T>(_ text: T, _: UInt32) -> T { text }
 @inline(__always) private func usesColumns<T>(_: T) -> Bool { false }
 @inline(__always) private func measureColumns<T>(
   _: T, _: NSAttributedString, _: CTFont, _: CGFloat?, _: Float

@@ -474,6 +474,7 @@ extension SessionView {
   }
   func resetRecycledTypography(_ view: UIView) {
     guard let label = view as? UILabel else { return }
+    setColumns(label, 0, nil)
     presentNumber(label, 0)
     applyTightening(label, 0)
     if let typo = label as? TypographyLabel {

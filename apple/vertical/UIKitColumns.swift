@@ -7,13 +7,20 @@ func usesColumns(_ paragraph: ExactSceneMeasureParagraph) -> Bool {
 
 private func columns(
   _ text: NSAttributedString, _ font: CTFont, _ height: CGFloat?, _ length: CGFloat,
-  wrap: UInt32 = 0
+  wrap: UInt32 = 0, ink: ((UIColor?) -> UIColor)? = nil
 ) -> VerticalText {
   // UILabel offsets a horizontal baseline within a fixed line box. Core Text
   // centers upright glyphs itself when it shapes a vertical line.
   let source = NSMutableAttributedString(attributedString: text)
-  source.removeAttribute(.baselineOffset, range: NSRange(location: 0, length: source.length))
-  return VerticalText(source, font, fixedLine(height), lineRoom(height), length, wrap: wrap)
+  let all = NSRange(location: 0, length: source.length)
+  source.removeAttribute(.baselineOffset, range: all)
+  if let ink {
+    text.enumerateAttribute(.foregroundColor, in: all) { color, range, _ in
+      source.addAttribute(.foregroundColor, value: ink(color as? UIColor), range: range)
+    }
+  }
+  let line = fixedLine(height) ?? normalLineHeight(font as UIFont)
+  return VerticalText(source, font, line, lineRoom(height), length, wrap: wrap)
 }
 
 func measureColumns(
@@ -52,7 +59,9 @@ func measureColumns(
   else { return false }
   let rect = label.textContentBounds
   let length = label.lineBreakMode == .byClipping ? CGFloat.infinity : rect.height
-  let layout = columns(text, label.font as CTFont, style.height, length)
+  let layout = columns(text, label.font as CTFont, style.height, length) {
+    ($0 ?? label.textColor).resolvedColor(with: label.traitCollection)
+  }
   let flush: CGFloat =
     label.textAlignment == .center ? 0.5 : (label.textAlignment == .right ? 1 : 0)
   ctx.saveGState()

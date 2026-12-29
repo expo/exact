@@ -18,7 +18,9 @@ pub use android_url::android_open_url;
 mod appkit;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use appkit::appkit_workspace_refusal;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
+pub use appkit::{
+    appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs, uikit_vertical_refusals,
+};
 mod atoms;
 // A host made for one app links this crate too, without the readers of features it lacks.
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]

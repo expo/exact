@@ -1473,8 +1473,24 @@ fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
 #[test]
 fn embedded_writing_mode_links_the_column_presenter() {
     let paragraph = plan(r#"text "今日" writing-mode="vertical-rl" height=130"#);
+    assert!(refusals(host_without("typography"), &paragraph)
+        .iter()
+        .any(|(method, _)| method == "typography"));
     let bindings = host_without("").emit(&paragraph).unwrap();
     for file in ["VerticalText.swift", "UIKitColumns.swift"] {
         assert!(bindings.required_sources.iter().any(|p| p.ends_with(file)));
+    }
+}
+
+#[test]
+fn embedded_writing_mode_refuses_unsupported_vertical_styles() {
+    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
+        let view = format!(r#"text "今日" writing-mode="vertical-rl" {name}="{value}""#);
+        let error = host_without("").emit(&plan(&view)).err().expect(&view);
+        let message = error.to_string();
+        assert!(
+            message.contains(name) && message.contains("Remove"),
+            "{message}"
+        );
     }
 }

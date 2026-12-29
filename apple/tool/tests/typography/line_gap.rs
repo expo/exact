@@ -83,10 +83,41 @@ fn vertical_japanese_preview() {
         .collect();
     let bin = tmp.path().join("columns");
     let files: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
-    compile_swift_with(&["TYPOGRAPHY", "FIELD"], &files, &bin);
     let sim = Simulator::fresh_named("w3-vertical-ios").unwrap();
-    let readings = simctl(&["spawn", &sim.id, bin.to_str().unwrap()]).unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD"], &files, &bin);
+        simctl(&["spawn", &sim.id, bin.to_str().unwrap()])
+    };
+    let readings = run().unwrap();
     assert!(readings.contains("VERTICAL_PASSED"), "{readings}");
+
+    for (at, find, replace, expected) in [
+        (
+            HOOK,
+            "layout.draw(ctx, in: rect, flush: flush)",
+            "",
+            "vertical column",
+        ),
+        (
+            WORKER,
+            "let vertical = usesColumns(paragraph)",
+            "let vertical = false",
+            "vertical size",
+        ),
+        (
+            LABELS,
+            "setColumns(label, 0, nil)",
+            "",
+            "recycled horizontal label",
+        ),
+    ] {
+        let seed = sources[at].replace(find, replace);
+        assert_ne!(seed, sources[at], "{find}");
+        fs::write(&paths[at], seed).unwrap();
+        let failure = run().expect_err(find).to_string();
+        assert!(failure.contains(&format!("FAIL: {expected}")), "{failure}");
+        fs::write(&paths[at], &sources[at]).unwrap();
+    }
 }
 
 #[test]

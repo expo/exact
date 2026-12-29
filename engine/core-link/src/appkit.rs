@@ -86,7 +86,7 @@ pub(crate) fn all_stops(
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
-pub(crate) fn uikit_vertical_refusals(plan: &Plan) -> impl Iterator<Item = PresenterRefusal> + '_ {
+pub fn uikit_vertical_refusals(plan: &Plan) -> impl Iterator<Item = PresenterRefusal> + '_ {
     [(StyleId::UserSelect, "user-select"), (StyleId::TextDecorationLine, "text-decoration")]
         .into_iter().filter_map(|(style, name)| {
             let sites = vertical_conflicts(plan, style, false);
