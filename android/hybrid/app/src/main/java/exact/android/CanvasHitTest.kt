@@ -323,10 +323,11 @@ private fun hitTestNode(
         return true
     }
     if (INLINE_CONTROLS && inside && !clipped && out.pressInline(scene, node, sx, sy, nx, ny, effH)) return true
-    val childX = if (node.isScrollable) nx + node.scrollX else nx
+    val scrollX = if (node.isScrollable) scene.shownScrollX(node) else 0f
+    val childX = nx + scrollX
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
     val childY = ny + scrollY
-    val childSx = if (node.isScrollable) sx - node.scrollX else sx
+    val childSx = sx - scrollX
     val childSy = sy - scrollY
     for (i in node.children.size - 1 downTo 0) {
         if (clipped && !onFieldPath || INLINE_CONTROLS && node.kind == KIND_TEXT) break
