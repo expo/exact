@@ -185,6 +185,25 @@ component App
     }
 }
 
+/// A tip's image takes symbols alone, in every arm of a `match`.
+#[test]
+fn a_tip_image_in_a_match_is_checked() {
+    for (arm, says) in [
+        ("symbol:gearr", "symbol `gearr` is not a role"),
+        ("photo.png", "given `photo.png`"),
+    ] {
+        let error = contract::compile(&format!(
+            r#"component App
+  state name = some("x")
+  view
+    button "Go" id="go" tip="Pick" tipImage=(match name {{ case some(_) => "symbol:add", case none => "{arm}" }})
+"#
+        ));
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains(says), "{error}");
+    }
+}
+
 /// A filled form and a tint are judged by every arm; one computed arm may be any source.
 #[test]
 fn a_match_of_symbols_is_warned_as_one_symbol_is() {
