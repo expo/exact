@@ -992,7 +992,7 @@ impl LayoutJob {
                         self.state.arena.with(id, |f| f.key.1) == self.tree.epoch(parent)
                     })))
             || above.run_serial != obs.parent_run
-            || isolating && (obs.missed != Missed::Nothing || above.mixed())
+            || isolating && (!obs.missed.nothing_but_height() || above.mixed())
         {
             return Err(false);
         }

@@ -1,4 +1,5 @@
 //! What a flex container records of each item it read, for a later edit to ask again.
+use super::grower::records_heights_inside;
 use super::support::{SimpleItem, SimpleLine};
 use crate::distribution::factor;
 use crate::geometry::*;
@@ -242,21 +243,30 @@ pub(super) fn record_flex_child_obs(
             max_content: it.clamp(0, it.nat_w + it.edges[0]),
         });
     }
-    let obs = ColdObs {
+    let mut obs = ColdObs {
         ineligible,
-        measure_unconstrained_block: content_height && !ineligible,
+        content_height: match content_height && !ineligible {
+            true => ContentHeight::Asked,
+            false => ContentHeight::Unread,
+        },
         intrinsic_sizes,
         max_content_only: !allows && (it.min_deferred() || widest),
         allows,
         ..layout
     };
-    let added = obs.ineligible || obs.measure_unconstrained_block || obs.intrinsic_sizes.is_some();
+    let asked = obs.content_height == ContentHeight::Asked;
+    let added = obs.ineligible || asked || obs.intrinsic_sizes.is_some();
     debug_assert!(
         !shown || !added && !allows && obs.max_content_only == it.min_deferred(),
         "its layout does not show all that the line read of {:?}",
         it.node
     );
-    if obs.measure_unconstrained_block && it.is_container() {
+    if asked && it.is_container() {
+        // Only one item of a settled line grows.
+        let settled = line.settled && ctx.tree.style(it.node).flex_grow > 0.;
+        if settled && records_heights_inside(ctx.tree, ctx.arena, child_id, cold) {
+            obs.content_height = ContentHeight::Shown;
+        }
         cold.note_content_height();
     }
     record(obs, cold);

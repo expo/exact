@@ -929,6 +929,11 @@ impl Routes {
         Self::current_stack(value)?.last()
     }
 
+    /// Name of the selected visit after routing and guards.
+    pub fn top_name<'a>(&self, value: &'a Value) -> Option<&'a str> {
+        fields(self.top_entry(value)?)?.get(1)?.as_str()
+    }
+
     /// Adjacent visits still on the same stack, including retained tabs.
     pub fn visit_pairs(&self, value: &Value) -> BTreeSet<(u64, u64)> {
         router_fields(value)
