@@ -645,6 +645,11 @@ impl ObservedNode {
         self.questions.len() > 1
             && (widths.next()).is_some_and(|first| widths.any(|other| other != first))
     }
+    /// Whether the parent has asked for a layout before the box had a width.
+    pub(super) fn asked_before_its_width(&self, arena: &FragmentArena) -> bool {
+        (self.questions.iter().filter_map(|q| q.space(arena)))
+            .any(|s| s.fixed[0].is_none() && s.available[0] == Available::MaxContent)
+    }
     /// Whether `run_serial` made `layout`.
     fn made(&self, layout: FragmentId) -> bool {
         self.accepted() == Some(layout) || !self.mixed() && self.layouts().any(|id| id == layout)
@@ -1350,6 +1355,9 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                         obs.questions.replace_at(idx, entry).release(arena);
                     } else {
                         obs.questions.push(entry);
+                        if earlier && !self.state.any_widths {
+                            self.state.any_widths = obs.asked_at_several_widths(arena);
+                        }
                     }
                 }
                 if stands && at >= usize::from(obs.standing) {

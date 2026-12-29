@@ -230,7 +230,7 @@ fn one_declaration_is_one_line_naming_its_hosts() {
         "the web's selects (a browser's select takes no accent-color)",
         "Linux and Windows selects (the neutral look, as the web's, draws a closed select without the accent)",
         "iOS disabled prominent buttons (iOS draws a disabled prominent glass button grey",
-        "the web's disabled prominent buttons (a browser draws every button style as its plain button; use a background-color instead of a buttonStyle)",
+        "the web's disabled prominent buttons (a browser draws every `buttonStyle`, `filled` too, as its plain grey button; for a filled one, write `background-color`, `color` and `padding` in place of `buttonStyle`)",
         "Linux and Windows disabled prominent buttons (the neutral look draws",
     ] {
         assert!(line.contains(part), "{part} in {line}");
@@ -582,10 +582,15 @@ component App:
         };
         positions(&plan)
     };
-    let mut expected = positions(&contract::compile(favorites).unwrap());
-    expected.push("absolute".into());
-    assert_eq!(ios(), expected);
-    *expected.last_mut().unwrap() = "relative".into();
+    let expected = |position: &str| {
+        let explicit = favorites.replace(
+            r#"toolbarPlacement="sidebar""#,
+            &format!(r#"position="{position}" toolbarPlacement="sidebar""#),
+        );
+        positions(&contract::compile(&explicit).unwrap())
+    };
+    assert_eq!(ios(), expected("absolute"));
+    let expected = expected("relative");
     for attrs in [
         r#"position="relative" toolbarPlacement="sidebar""#,
         r#"toolbarPlacement="sidebar" position="relative""#,

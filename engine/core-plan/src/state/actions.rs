@@ -138,6 +138,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(drop)
     }
 
+    #[cfg(feature = "app-modules")]
+    pub fn root_activation(
+        &mut self,
+        id: ActionsId,
+        args: &[Value],
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.sampled(now, ActionError::UnknownAction(id), |s| {
+            s.invoke_input(id, args, Context::default())
+        })
+    }
+
     pub fn action_at(
         &mut self,
         id: ActionsId,

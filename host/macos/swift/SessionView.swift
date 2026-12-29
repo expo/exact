@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@MainActor private func readyForClicks(_: some NSView) {}
+
 @inline(__always) private func refreshSelectionColours<T>(_: T) {}
 
 @inline(__always) func refreshNavigationInsets<T: NSView>(_: T, route: UInt32? = nil) {}
@@ -137,7 +139,7 @@ final class SessionView: SessionViewBase {
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
-  private let planData: Data
+  let planData: Data
   let startURL: String
 
   init(
@@ -392,6 +394,7 @@ final class SessionView: SessionViewBase {
     publishWindowPage(self)
     if isPrimaryWindow { startMacControlServerIfRequested(self) }
     take()
+    readyForClicks(self)
   }
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
@@ -407,6 +410,7 @@ final class SessionView: SessionViewBase {
     publishWindowPage(self)
     startMacControlServerIfRequested(self)
     take()
+    readyForClicks(self)
   }
 
   override func layout() {
@@ -626,6 +630,7 @@ final class SessionView: SessionViewBase {
 
   /// Apply host commands in action order after their scene is accepted (LLP 1258.001 D3).
   func applyMacHostCommands(_ commands: [(UInt32, UInt32)]) {
+    if restartWindow(self, commands) { return }
     var reveal = MacReveal()
     var url = MacURLCommand()
     var export = MacExportCommand()
@@ -1441,3 +1446,5 @@ final class SessionView: SessionViewBase {
 }
 
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }

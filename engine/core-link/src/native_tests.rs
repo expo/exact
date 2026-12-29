@@ -732,6 +732,16 @@ fn only_an_app_that_chooses_its_language_links_the_choice() {
 }
 
 #[test]
+fn an_app_that_takes_updates_can_start_to_ask_for_visible_pages() {
+    use exact_plan::code_links::VISIT_VISIBLE;
+    let plan = contract::compile("component App:\n  view:\n    text \"Plain\"\n").unwrap();
+    let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(!links.contains(VISIT_VISIBLE));
+    enable_plan_updates(&mut links);
+    assert_eq!(links.matches(VISIT_VISIBLE).count(), 1);
+}
+
+#[test]
 fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
     use exact_plan::code_links::{Archive, DATE_STYLES, FULL_DATES};
     for (style, names, full) in [
@@ -1443,4 +1453,34 @@ component App:
         "PaintOp::background({:?})",
         [0xffffffffu32, 0x1c1c1eff]
     )));
+}
+
+#[test]
+fn apple_windows_link_session_restart() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        for reach in [Reach::Plan, Reach::Development] {
+            let result = emit_apple_with_sites(
+                &plan,
+                false,
+                false,
+                host,
+                Some(false),
+                reach,
+                &mut ProductGaps::default(),
+            );
+            assert!(result.unwrap().0.contains("with_session_restart"));
+        }
+    }
 }

@@ -267,7 +267,7 @@ pub(super) struct ProductNames {
 }
 
 impl ProductNames {
-    /// Derive `PRODUCT_NAME`, NFC Unicode XID Swift module name, and optional
+    /// Derive `PRODUCT_NAME`, the Swift module name, and optional
     /// `CFBundleDisplayName` for a linked Apple app. App-independent shared hosts
     /// (resident, `dev-device`, module-host, and reference builds) keep `"Hello"` and
     /// `"ExactHello"`.
@@ -286,11 +286,10 @@ impl ProductNames {
         let (display_key, declared) = exact_apple_stamp::plist::manifest_display_entry(manifest);
         exact_apple_stamp::plist::validate_plist_xml_string(display_key, declared)
             .map_err(crate::Failure::check)?;
-        let module = exact_apple_stamp::plist::product_module_name(&product);
         let display_name = (declared != product).then(|| declared.to_owned());
         Ok(Self {
             product,
-            module,
+            module: exact_apple_stamp::plist::APP_MODULE.into(),
             display_name,
         })
     }

@@ -7,6 +7,11 @@ const THREADS: usize = 4;
 /// A picture as a host keeps it.
 pub trait Encoded: Send + Sync + 'static {
     fn decode(&self) -> Picture;
+
+    /// What a box shows of it.
+    fn raster(&self, key: &RasterKey) -> Bytes {
+        key.resample(&self.decode())
+    }
 }
 
 /// The pictures of a view, and the threads that resample them for its page.
@@ -36,7 +41,7 @@ impl<E: Encoded> Workers<E> {
                 loop {
                     let asked = asks.lock().unwrap().recv();
                     let Ok((key, picture)) = asked else { return };
-                    if give.send((key, key.resample(&picture.decode()))).is_err() {
+                    if give.send((key, picture.raster(&key))).is_err() {
                         return;
                     }
                 }
@@ -109,9 +114,13 @@ impl<E: Encoded> Workers<E> {
         Some(*number)
     }
 
-    /// Gives what is done since the last call.
-    pub fn give(&mut self, mut to: impl FnMut(RasterKey, Bytes)) {
-        for (key, pixels) in self.done.try_iter() {
+    /// Gives what is done since the last call. The next call gives what is left after `most` bytes.
+    pub fn give(&mut self, most: usize, mut to: impl FnMut(RasterKey, Bytes)) {
+        let mut given = 0;
+        while given < most
+            && let Ok((key, pixels)) = self.done.try_recv()
+        {
+            given += pixels.len();
             self.asked.remove(&key);
             if self.has(&key) {
                 self.made.insert(key.picture);
@@ -150,9 +159,11 @@ mod tests {
         workers.ask(keys.to_vec());
         let mut made = QuickSet::default();
         while !workers.asked.is_empty() {
-            workers.give(|key, _| {
+            let before = made.len();
+            workers.give(1, |key, _| {
                 made.insert(key);
             });
+            assert!(made.len() <= before + 1);
         }
         made
     }

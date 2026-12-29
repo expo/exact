@@ -364,7 +364,7 @@ fn seeded_template_names_keep_the_image_checks() {
         r#"{"app":{"name":"Badges","id":"dev.exact.badges"},"web_image_templates":{"stamp":"assets/badge.svg","assets/seal":"assets/badge.svg","assets/badge":"assets/badge.svg","assets/plain":"assets/badge.svg"}}"#,
     )
     .unwrap();
-    let mut write = |image: &str| {
+    let write = |image: &str| {
         let source = format!(
             r#"component App:
   state on = false
@@ -477,6 +477,19 @@ component Badge(source: string):
         }
         options.fragment = None;
     }
+
+    write("image \"stamp\"\n        image \"stamp\"");
+    let release = crate::Build {
+        out: dir.path().join("release"),
+        development: false,
+        ..options.clone()
+    };
+    let result = crate::build_unmeasured(&release);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = fs::read_to_string(release.out.join("index.html")).unwrap();
+    let page = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(page.matches(r"\u003cimage href=").count(), 1);
+    assert_eq!(page.matches("center/var(--exact-mask-size)").count(), 1);
 
     // An icon lets the page check a name from live data. A URL written in the choice is known now.
     fs::create_dir_all(app.join("assets/icons")).unwrap();
@@ -665,7 +678,7 @@ icons
 /// so an answer kept for one image must not reach another.
 #[test]
 fn images_keep_their_own_choices() {
-    use crate::projection::props::artwork::{template, templated};
+    use crate::projection::props::artwork::{dynamic, template, templated};
     let compiled = contract::compile(
         r#"component App:
   view:
@@ -678,6 +691,7 @@ fn images_keep_their_own_choices() {
     )
     .unwrap();
     let mut plan = Plan::new(&compiled);
+    plan.facts.data_symbols = true;
     let badge = template("assets/badge.svg", (8, 8));
     let names = ["stamp", "seal"].map(|name| (name.to_owned(), badge.clone()));
     plan.facts.templates = std::sync::Arc::new(names.into());
@@ -695,5 +709,7 @@ fn images_keep_their_own_choices() {
     for _ in 0..2 {
         assert!(templated(&plan, &images[0]));
         assert!(!templated(&plan, &images[1]));
+        assert!(dynamic(&plan, &images[1]));
     }
+    assert_eq!(plan.facts.publication_work.live_image_proofs.get(), 1);
 }

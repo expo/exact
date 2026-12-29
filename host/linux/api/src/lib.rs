@@ -48,16 +48,16 @@ use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 #[cfg(feature = "photos")]
-pub use images::copied_png;
+pub use images::{copied_png, copied_raster};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
     own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still, svg,
-    Images, Raster, Still, STILL_BYTES,
+    Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, request_headers,
-    socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
+    asks_by_post, invalid_socket_url, loopback_client, names_client, picture_headers, read_url,
+    request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
@@ -1092,6 +1092,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Direction
                         | TextWrapStyle
                         | PointerEvents
+                        | TouchCallout
                         | ScrollPaddingTop
                         | ScrollPaddingRight
                         | ScrollPaddingBottom

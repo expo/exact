@@ -959,6 +959,7 @@ pub(crate) fn try_answer_cold_grid(
     let mut scroll_content = s.is_scroll_container().then(ScrollContent::default);
     let mut baselines = Baselines::default();
     let mut proved = true;
+    let mut reads_height = None;
 
     for (idx, it) in items.iter_mut().enumerate() {
         let cinfo = tree.node_info(it.node);
@@ -1010,7 +1011,7 @@ pub(crate) fn try_answer_cold_grid(
                     &cinfo,
                     probe_fixed_x,
                     &fgeo.space,
-                    it.nat_size[1],
+                    (it.nat_size[1], it.nat_proof),
                 ) =>
                 {
                     let child = ChildSummary {
@@ -1024,6 +1025,18 @@ pub(crate) fn try_answer_cold_grid(
                         ..Default::default()
                     };
                     let id = guard.take(idx).unwrap();
+                    #[cfg(debug_assertions)]
+                    cold.assert_stands(tree, it.node, &fgeo.space, id);
+                    // A grid that is laid out again asks for it again. One that reads no height from
+                    // around it seldom is, and what its plain items cost then is less than to keep
+                    // each now.
+                    if fgeo.space.fixed[1].is_some()
+                        && (!row_basis_independent(cinfo.deps)
+                            || *reads_height
+                                .get_or_insert_with(|| own_reads_block_basis(s, false, calc)))
+                    {
+                        cold.keep_layout(it.node, cs.display.child_solver(), id);
+                    }
                     (id, it.obs_serial, it.obs_reused_prev, child)
                 }
                 _ => {

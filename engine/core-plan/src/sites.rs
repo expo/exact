@@ -16,7 +16,10 @@ mod tests;
 pub use buttons::*;
 pub use scroll::*;
 
-pub fn node_bindings<'a>(p: &'a Plan, node: &NodesRow) -> impl Iterator<Item = BindingsRow> + 'a {
+pub fn node_bindings<'a>(
+    p: &'a Plan,
+    node: &NodesRow,
+) -> impl DoubleEndedIterator<Item = BindingsRow> + 'a {
     node.bindings.iter().map(|id| p.binding(id))
 }
 
@@ -742,8 +745,7 @@ fn word_test<'a>(
 
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {
     node_bindings(p, node)
-        .filter(|b| b.is_prop(prop))
-        .last()
+        .rfind(|b| b.is_prop(prop))
         .and_then(|b| crate::direct(&p.code_at(b.expr), Opcode::Str))
         .map(StrId)
 }
@@ -1200,12 +1202,20 @@ pub fn pinches(p: &Plan) -> bool {
 /// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be
 /// any string of the plan.
 pub fn names_shortcut(p: &Plan, names: impl Fn(&str) -> bool) -> bool {
-    (p.bindings.iter())
+    for b in p
+        .bindings
+        .iter()
         .filter(|b| b.is_prop(PropId::AccessibilityKeyShortcuts))
-        .any(|b| match crate::native_tables::literal_string(p, b.expr) {
-            Some(keys) => names(keys),
-            None => p.strings.iter().any(&names),
-        })
+    {
+        let Some(keys) = crate::native_tables::literal_string(p, b.expr) else {
+            // The pool also contains every literal shortcut, so this search is final.
+            return p.strings.iter().any(names);
+        };
+        if names(keys) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The canvases and boxes that take keys: each has `tabindex` and hears one of these events.

@@ -1131,6 +1131,20 @@ fn a_canvas_needs_its_own_drawer() {
     let canvas = view(r#"canvas surface=meter() width=320 height=200 aria-label="Surface""#);
     assert_eq!(admit(&canvas, &app).unwrap(), Runner::Standard);
     assert!(refused(&canvas).contains("meter"));
+    let keyboard = |mode| {
+        let page = plan(&format!(
+            r#"component App:
+  state typing = false
+  view:
+    canvas surface=meter() inputmode=(typing ? "{mode}" : "none") aria-label="Meter"
+"#
+        ));
+        admit(&page, &app)
+    };
+    assert_eq!(keyboard("text").unwrap(), Runner::Standard);
+    let errors = keyboard("email").unwrap_err();
+    assert!(errors.iter().any(|r| r.message.contains("inputmode")));
+    assert!(refused(&view(r#"view inputmode="text""#)).contains("InputMode"));
     let canvas = plan(
         r#"component App:
   state failure = ""
@@ -1387,6 +1401,21 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
         refusals.contains("Sample rows cannot answer a stream"),
         "{refusals}"
     );
+}
+
+#[test]
+fn a_picture_source_sends_its_header() {
+    let photo = |shape: &str, value: &str| {
+        plan(&format!(
+            "source thumb(token: string) -> {shape}:\n  url \"https://photos.example/a\"\n  header \"Authorization\" \"{value}\"\ncomponent App:\n  resource picture = thumb(\"t\")\n  view:\n    text \"Photo\"\n"
+        ))
+    };
+    let (app, _) = hello();
+    let image = photo("Image", "Bearer {token}");
+    assert_eq!(admit(&image, &app).unwrap(), Runner::Standard);
+    assert!(refused(&photo("string", "Bearer {token}")).contains("Windows cannot send"));
+    let secret = photo("Image", "Bearer {secret:token}");
+    assert!(admit(&secret, &app).is_err());
 }
 
 #[test]
