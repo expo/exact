@@ -133,8 +133,11 @@ fn module_use(sources: &Sources, name: &str) -> Option<Location> {
 }
 
 pub(crate) fn module_uses<'p>(plan: &'p Plan, map: &SourceMap) -> BTreeMap<&'p str, Location> {
+    let events = plan.module_events.iter().map(|e| plan.str(e.declared));
     reached(plan)
-        .filter_map(|(_, name, _, _)| Some((name.source, module_use(map.parts().1, name.source)?)))
+        .map(|(_, name, _, _)| name.source)
+        .chain(events)
+        .filter_map(|name| Some((name, module_use(map.parts().1, name)?)))
         .collect()
 }
 

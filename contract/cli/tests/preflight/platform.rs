@@ -665,10 +665,52 @@ component App:
         assert!(errors[0].remedy.starts_with(&remedy), "{errors:?}");
         // The outermost node is in no branch, so no branch can keep the attribute.
         assert!(!errors[0].remedy.contains("page.platform"), "{errors:?}");
-        // A saved plan gets the same answer.
         let errors = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
         assert!(errors[0].message.starts_with(&remedy), "{host}: {errors:?}");
     }
     let errors = contract::preflight(&app.0, Some("windows")).unwrap_err();
     assert!(errors[0].remedy.contains("notificationshow"), "{errors:?}");
+}
+
+#[test]
+fn a_saved_web_plan_can_hear_that_a_reminder_appeared() {
+    let app = App::new();
+    let source = r#"use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action remind:
+    scheduleLocal(id="r", title="Read")
+  action arrived(e: NotificationEvent):
+    heard = e.id
+  view:
+    column notificationshow=arrived:
+      text heard
+      button "Remind" press=remind
+"#;
+    app.write("app.contract", source);
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    app.manifest(&manifest);
+    app.run(&[BUILD, &["--target", "web"]].concat(), 0);
+    let path = app.0.join("app.plan");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut plan = exact_plan::Plan::decode(&bytes).unwrap();
+    contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).unwrap();
+
+    // Another host names the import of the event.
+    let errors = contract::check_plan_target(&plan, "ios", None, &path).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].message.contains("`notificationshow`"),
+        "{errors:?}"
+    );
+    let file = errors[0].file.as_deref();
+    assert_eq!(file, Some(std::path::Path::new("app.contract")));
+    let span = &errors[0].span;
+    assert_eq!((span.line, span.col, span.end_col), (1, 20, 36));
+
+    // The event must be the one that the declaration declares.
+    plan.module_events[0].hold += 1;
+    let errors = contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]);
+    assert!(errors.is_err());
 }
