@@ -667,7 +667,7 @@ pub fn transition_properties() -> Vec<&'static str> {
     names.extend(
         Property::ALL
             .into_iter()
-            .chain([Property::D])
+            .chain([Property::D, Property::Visibility])
             .filter(|p| *p != Property::ShadowColor)
             .map(|p| p.name()),
     );

@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-plan --test census"
+check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-plan --test all census::"
 gate = false
 platform = "linux"
 package = "exact-core-plan"

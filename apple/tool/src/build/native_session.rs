@@ -46,6 +46,7 @@ pub struct Host {
     links: LinkSelection,
     command_drain: bool,
     title_sizing: bool,
+    host_visits: bool,
 }
 
 /// Generated source for the host's build.
@@ -104,6 +105,12 @@ macro_rules! capabilities {
 }
 
 impl Host {
+    /// Link ExactHostVisits for a navigation controller owned by the app.
+    pub fn host_visits(mut self) -> Self {
+        self.host_visits = true;
+        self
+    }
+
     /// Link ExactTitleSurface and its SwiftUI view for a single wrapping title.
     /// Publish the resolved UILabel after each applied scene, including Dynamic Type changes.
     pub fn title_sizing(mut self) -> Self {
@@ -482,6 +489,7 @@ impl Host {
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (selection::grouped_labels(plan), "exact_grouped_labels"),
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
@@ -543,6 +551,7 @@ impl Host {
                 (colours, "VECTOR_SYSTEM_COLOURS"),
             ]));
         }
+        files.swift(self.host_visits, "embedding/HostVisits");
         files.swift(self.title_sizing, "embedding/TitleSurface");
         files.swift(self.title_sizing, "embedding/TitleFit");
         files.swift(self.title_sizing, "swift/FittingWidth");
@@ -560,10 +569,14 @@ impl Host {
         hooks.link_popover_sources(files);
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(selection::grouped_labels(plan), "fonts/GroupedLabel");
         files.swift(selection::rounded_clips(plan), "clip/RoundedClip");
         files.swift(hooks.inset_clip, "clip/InsetClip");
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
-        files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+        files.swift(
+            hooks.text_size_limit || selection::grouped_labels(plan),
+            "text-size/TextSizeCategory",
+        );
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
         files.swift(hooks.text_line_ink, "fonts/TextLineInk");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");

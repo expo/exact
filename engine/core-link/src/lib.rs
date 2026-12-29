@@ -41,7 +41,7 @@ mod lengths;
 mod links;
 pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS};
 #[cfg(not(exact_core_product))]
-pub use links::{authored, lenient};
+pub use links::{authored, lenient, VISIBILITY_COLUMNS};
 use links::{
     column_links, parse_in, APPKIT_LITERAL_COLOURS, BOUND_ROWS, DYNAMIC_LITERAL_COLOURS,
     DYNAMIC_STYLES, METRIC_COLUMNS,
@@ -370,6 +370,26 @@ fn link_product<const EMIT: bool>(
     if any || exact_core_plan::uses_safe_alignment(p) {
         out.push_str(exact_plan::code_links::SAFE_ALIGNMENT);
     }
+    if any || exact_core_plan::LayoutReads::of(used).any {
+        out.push_str(exact_plan::code_links::LAYOUT_READS);
+    }
+    let dialogs = any || exact_core_plan::needs_dialogs(p);
+    if dialogs
+        || exact_core_plan::access_actions(p)
+        || exact_core_plan::access_details(p)
+        || has("prop.navigationDetent")
+        || has("prop.navigationGrabber")
+    {
+        out.push_str(exact_plan::code_links::DIALOG_ROWS);
+    }
+    if dialogs
+        || p.router.is_some()
+        || p.bindings
+            .iter()
+            .any(|b| exact_core_plan::out_of_flow_binding(&b))
+    {
+        out.push_str(exact_plan::code_links::OUT_OF_FLOW);
+    }
     if any || exact_core_plan::uses_fixed(p) {
         out.push_str(exact_plan::code_links::FIXED_BOXES);
     }
@@ -388,6 +408,17 @@ fn link_product<const EMIT: bool>(
     }
     if any || host == AdmissionHost::UIKit && has("style.max_text_size") {
         out.push_str(exact_plan::code_links::TEXT_SIZE_LIMIT);
+    }
+    if any
+        || !p.keyframes.is_empty()
+        || p.bindings.iter().any(|b| {
+            use exact_core_plan::BindingKey;
+            b.style_id()
+                .and_then(|id| paint::field(id.name()))
+                .is_some_and(|f| f.is_timeline())
+        })
+    {
+        out.push_str(exact_plan::code_links::KEYFRAME_WIRE);
     }
     if any
         || has("style.view_timeline_name")
@@ -563,6 +594,9 @@ fn link_product<const EMIT: bool>(
         Some("regions_with")
     };
     let mut options = String::new();
+    if any || has_components || exact_core_plan::refreshes_leaves(p) {
+        out.push_str(exact_plan::code_links::LEAF_REFRESH);
+    }
     if exact_core_plan::rows_beside(p) {
         options.push_str(".with_rows_beside()");
     }
