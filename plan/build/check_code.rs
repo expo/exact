@@ -33,9 +33,7 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
         // entry and must still go through the empty body check.
         let key = (u64::from(c.offset) << 32) | u64::from(c.len);
         let slot = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 55) as usize;
-        let large_slot = slot % scratch.large.len();
-        if key != 0 && (scratch.validated[slot] == key || scratch.large[large_slot] == key) {
-            scratch.validated[slot] = key;
+        if key != 0 && scratch.validated[slot] == key {
             return Ok(());
         }
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
@@ -45,7 +43,7 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
         let mut last = 0;
         #[cfg(exact_send_keys)]
         let mut keyed = None;
-        let JumpChecks { boundaries, jumps, bodies, validated, large } = scratch;
+        let JumpChecks { boundaries, jumps, bodies, validated } = scratch;
         jumps.clear();
         bodies.clear();
         boundaries.clear();
@@ -131,11 +129,6 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
                 if pc >= end { break; }
                 if target as usize > end { return Err(CodeError::BadJump { pc, target }); }
             }
-        }
-        // A long body can be expensive to recheck. Retain it separately
-        // so it cannot evict the most recent body from another slot.
-        if c.len > large[large_slot] as u32 {
-            large[large_slot] = key;
         }
         validated[slot] = key;
         Ok(())
