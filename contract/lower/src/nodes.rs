@@ -640,6 +640,8 @@ impl Lowerer<'_> {
             || !self.may_hold_absolute(children),
         )?;
         let expanded = relative.as_deref().unwrap_or(expanded);
+        let grip = crate::access_actions::grip_button(tag, expanded, children, *span);
+        let expanded = grip.as_deref().unwrap_or(expanded);
         let back = self.nav_place.unnamed(first, expanded, *span);
         let expanded = back.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;

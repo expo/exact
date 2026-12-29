@@ -104,6 +104,34 @@ fn reorderdrop_refuses_a_numeric_index_as_the_row_key() {
     );
 }
 
+/// A box has no role, so VoiceOver would not reach the moves of its row.
+#[test]
+fn a_named_grip_is_a_button() {
+    let role = |grip: &str, inside: &str| {
+        let list = vertical_list().replace("column reorderFor", &format!("{grip} reorderFor"));
+        let plan = contract::compile(&list.replace("text x", inside)).unwrap();
+        let r = Runner::boot(
+            plan,
+            Rows,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        );
+        let r = r.unwrap();
+        let key = r.kernel().find_by_test_id("grip-")[0];
+        let grip = r.kernel().node_by_key(key).unwrap();
+        grip.props.str(PropId::AccessibilityRole).map(str::to_owned)
+    };
+    for tag in ["box", "row", "column"] {
+        let named = format!("{tag} aria-label=`Move ${{x}}`");
+        assert_eq!(role(&named, "text x").as_deref(), Some("button"), "{tag}");
+        assert_eq!(role(tag, "text x"), None, "{tag}");
+        assert_eq!(role(&named, "input value=x aria-label=x"), None, "{tag}");
+    }
+    let own = role("box role=\"img\" aria-label=\"Move\"", "text x");
+    assert_eq!(own.as_deref(), Some("img"));
+}
+
 #[test]
 fn numeric_keys_remain_valid_for_collections_without_reorderdrop() {
     let base = vertical_list();

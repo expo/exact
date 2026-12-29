@@ -338,11 +338,11 @@ used	opcode.Record	371
 used	opcode.Refresh	29
 used	opcode.Rem	18
 used	opcode.RetryResource	2
-used	opcode.Return	38981
+used	opcode.Return	38984
 used	opcode.Send	85
 used	opcode.Some	128
 used	opcode.StoreSlot	2273
-used	opcode.Str	28368
+used	opcode.Str	28371
 used	opcode.Sub	436
 used	opcode.Unit	933
 used	opcode.Unwrap	939
@@ -361,7 +361,7 @@ used	prop.accessibilityKeyShortcuts	80
 used	prop.accessibilityLabel	399
 used	prop.accessibilityLive	1
 used	prop.accessibilityPressed	50
-used	prop.accessibilityRole	1413
+used	prop.accessibilityRole	1416
 used	prop.accessibilitySelected	15
 used	prop.alertPart	24
 used	prop.autocapitalize	2
@@ -678,7 +678,7 @@ used	table.actions	888
 used	table.activity_slots	16
 used	table.args	926
 used	table.arms	1872
-used	table.bindings	33476
+used	table.bindings	33479
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
