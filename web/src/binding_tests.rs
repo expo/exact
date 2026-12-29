@@ -1098,8 +1098,8 @@ component App:
         let active = picked == station.id
         let upcoming = station.id == next || station.id == another
         let later = next != station.id
-        text (later ? "Later" : "")
         text (upcoming ? "Next" : "")
+        text (later ? "Later" : "")
         button press=selectStation(station.id) aria-pressed=active:
           text (active ? "Playing" : "Listen")
         text `Picked ${picked}`
