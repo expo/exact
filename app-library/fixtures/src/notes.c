@@ -1,0 +1,510 @@
+/* The library of lib.rs, in C. */
+#include "exact_library.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define NOTES "https://notes.test/notes"
+#define TYPES "notes-1"
+
+/* Writing values. */
+
+typedef struct {
+    uint8_t *data;
+    size_t length, room;
+} out_t;
+
+static void put(out_t *out, const void *bytes, size_t length) {
+    if (out->length + length > out->room) {
+        out->room = (out->length + length) * 2;
+        out->data = realloc(out->data, out->room);
+        if (!out->data) abort();
+    }
+    if (length) memcpy(out->data + out->length, bytes, length);
+    out->length += length;
+}
+
+static void put_tag(out_t *out, uint8_t tag) { put(out, &tag, 1); }
+
+static void put_count(out_t *out, uint8_t tag, uint32_t count) {
+    put_tag(out, tag);
+    put(out, &count, 4);
+}
+
+static void put_number(out_t *out, double number) {
+    put_tag(out, EXACT_NUMBER);
+    put(out, &number, 8);
+}
+
+static void put_bool(out_t *out, uint8_t value) {
+    put_tag(out, EXACT_BOOL);
+    put(out, &value, 1);
+}
+
+static void put_text(out_t *out, const void *text, size_t length) {
+    put_count(out, EXACT_TEXT, (uint32_t)length);
+    put(out, text, length);
+}
+
+static void put_string(out_t *out, const char *text) { put_text(out, text, strlen(text)); }
+
+/* Reading values. A read of anything else than what it expects sets `wrong`. */
+
+typedef struct {
+    const uint8_t *at, *end;
+    bool wrong;
+} in_t;
+
+static void take(in_t *in, void *to, size_t length) {
+    if ((size_t)(in->end - in->at) < length) {
+        in->wrong = true;
+        memset(to, 0, length);
+        return;
+    }
+    memcpy(to, in->at, length);
+    in->at += length;
+}
+
+static void expect(in_t *in, uint8_t tag) {
+    uint8_t found;
+    take(in, &found, 1);
+    in->wrong |= found != tag;
+}
+
+static uint32_t take_count(in_t *in, uint8_t tag) {
+    uint32_t count;
+    expect(in, tag);
+    take(in, &count, 4);
+    return in->wrong ? 0 : count;
+}
+
+static double take_number(in_t *in) {
+    double number;
+    expect(in, EXACT_NUMBER);
+    take(in, &number, 8);
+    return number;
+}
+
+static bool take_bool(in_t *in) {
+    uint8_t value;
+    expect(in, EXACT_BOOL);
+    take(in, &value, 1);
+    return value != 0;
+}
+
+static exact_bytes take_text(in_t *in) {
+    exact_bytes text = {in->at, take_count(in, EXACT_TEXT)};
+    text.data = in->at;
+    if ((size_t)(in->end - in->at) < text.length) {
+        in->wrong = true;
+        text.length = 0;
+    }
+    in->at += text.length;
+    return text;
+}
+
+static bool is(exact_bytes text, const char *name) {
+    return text.length == strlen(name) && memcmp(text.data, name, text.length) == 0;
+}
+
+/* The app. */
+
+typedef struct {
+    double total;
+    uint32_t active, row;
+} best_t;
+
+typedef struct app app_t;
+
+/* A call that waits: for a reply, for a table to be kept, or for a thread. */
+typedef struct waiting {
+    struct waiting *next;
+    app_t *app;
+    double call;
+    double request;
+    uint64_t handle;
+    exact_bytes table;
+    uint32_t rounds;
+    bool crash, started, dropped;
+    pthread_t thread;
+    atomic_bool done;
+    double total;
+} waiting_t;
+
+struct app {
+    exact_host host;
+    waiting_t *waiting;
+    double requests;
+    uint32_t count;
+    bool after_failure;
+    atomic_bool closing;
+    out_t records, body;
+    uint32_t record_count;
+    exact_view view;
+};
+
+static uint32_t u32_at(const uint8_t *at) {
+    uint32_t value;
+    memcpy(&value, at, 4);
+    return value;
+}
+
+static double f64_at(const uint8_t *at) {
+    double value;
+    memcpy(&value, at, 8);
+    return value;
+}
+
+static best_t best_of(const uint8_t *table) {
+    uint32_t count = u32_at(table + 24), stride = u32_at(table + 28);
+    const uint8_t *row = table + u32_at(table + 40);
+    best_t best = {0, 0, 0};
+    double most = 0;
+    for (uint32_t i = 0; i < count; i++, row += stride) {
+        if (!u32_at(row + 16)) continue;
+        double value = f64_at(row) * f64_at(row + 8);
+        if (!best.active || value > most) {
+            most = value;
+            best.row = i;
+        }
+        best.total += value;
+        best.active++;
+    }
+    return best;
+}
+
+static int32_t best(const exact_view *table, best_t *out) {
+    *out = best_of(table->bytes.data);
+    return 0;
+}
+
+static out_t *work(app_t *app, uint8_t kind, uint32_t fields) {
+    app->record_count++;
+    put_count(&app->records, EXACT_LIST, fields + 1);
+    put_number(&app->records, kind);
+    return &app->records;
+}
+
+static out_t *answer(app_t *app, double call) {
+    out_t *out = work(app, EXACT_ANSWER, 2);
+    put_number(out, call);
+    return out;
+}
+
+static void fail(app_t *app, double call, const char *code, const char *message) {
+    out_t *out = work(app, EXACT_FAIL, 3);
+    put_number(out, call);
+    put_string(out, code);
+    put_string(out, message);
+}
+
+static waiting_t *wait_for(app_t *app, double call) {
+    waiting_t *waiting = calloc(1, sizeof *waiting);
+    if (!waiting) abort();
+    waiting->app = app;
+    waiting->call = call;
+    waiting->next = app->waiting;
+    app->waiting = waiting;
+    return waiting;
+}
+
+static void forget(app_t *app, waiting_t *waiting) {
+    waiting_t **at = &app->waiting;
+    while (*at != waiting) at = &(*at)->next;
+    *at = waiting->next;
+    free(waiting);
+}
+
+/* The body is copied after the turn, so one turn sends at most one. */
+static waiting_t *request(app_t *app, double call, const char *method, const exact_bytes *body) {
+    waiting_t *waiting = wait_for(app, call);
+    waiting->request = ++app->requests;
+    out_t *out = work(app, EXACT_SEND, 5);
+    put_number(out, call);
+    put_number(out, waiting->request);
+    put_string(out, method);
+    put_string(out, NOTES);
+    if (body) {
+        app->body.length = 0;
+        put(&app->body, body->data, body->length);
+        app->view.handle = 0;
+        app->view.bytes = (exact_bytes){app->body.data, app->body.length};
+        put_tag(out, EXACT_SOME);
+        put_number(out, 0);
+    } else {
+        put_tag(out, EXACT_NONE);
+    }
+    return waiting;
+}
+
+static void *sum(void *argument) {
+    waiting_t *waiting = argument;
+    app_t *app = waiting->app;
+    for (uint32_t round = 1;; round++) {
+        waiting->total = best_of(waiting->table.data).total;
+        if (round == waiting->rounds || atomic_load(&app->closing)) break;
+        app->host.wake(app->host.context, app->host.opening);
+    }
+    atomic_store(&waiting->done, true);
+    app->host.wake(app->host.context, app->host.opening);
+    return NULL;
+}
+
+static void misbehave(app_t *app, double call, uint32_t how) {
+    switch (how) {
+    case 0: /* an answer to a call that Exact never made */
+        put_tag(answer(app, 999999), EXACT_UNIT);
+        break;
+    case 1: /* two answers */
+        put_tag(answer(app, call), EXACT_UNIT);
+        put_tag(answer(app, call), EXACT_UNIT);
+        break;
+    case 2: /* a request with a number that was used */
+        app->requests = 0;
+        request(app, call, "GET", NULL);
+        app->requests = 0;
+        request(app, call, "GET", NULL);
+        break;
+    case 3: /* a handle that it was not given */
+        put_number(work(app, EXACT_KEEP, 1), 999999);
+        break;
+    case 4: /* a handle that it does not keep */
+        put_number(work(app, EXACT_RELEASE, 1), 999999);
+        break;
+    case 5: /* a record that Exact does not know */
+        work(app, 99, 0);
+        break;
+    case 6: /* a value without its end */
+        put_count(answer(app, call), EXACT_TEXT, 1000);
+        break;
+    case 7: /* a write beside a record that is wrong: neither happens */
+        request(app, call, "POST", NULL);
+        work(app, 99, 0);
+        break;
+    }
+}
+
+static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_count) {
+    double call = take_number(in);
+    exact_bytes source = take_text(in);
+    uint32_t count = take_count(in, EXACT_LIST);
+    exact_bytes text = {NULL, 0};
+    double number = 0;
+    if (count == 1 && !in->wrong && in->at < in->end) {
+        if (*in->at == EXACT_TEXT) text = take_text(in);
+        else number = take_number(in);
+    }
+    exact_view table = {0, {NULL, 0}};
+    if (take_count(in, EXACT_LIST) == 1) {
+        size_t place = (size_t)take_number(in);
+        if (place >= view_count) return false;
+        table = views[place];
+    }
+    if (in->wrong) return false;
+
+    if (is(source, "addNote") || is(source, "addThenCrash")) {
+        if (text.length == 0) fail(app, call, "E_EMPTY", "A title is required");
+        else request(app, call, "POST", &text)->crash = is(source, "addThenCrash");
+    } else if (is(source, "readNotes")) {
+        request(app, call, "GET", NULL);
+    } else if (is(source, "count")) {
+        out_t *out = answer(app, call);
+        put_count(out, EXACT_RECORD, 2);
+        put_number(out, ++app->count);
+        put_bool(out, app->after_failure);
+    } else if (is(source, "sum")) {
+        waiting_t *waiting = wait_for(app, call);
+        waiting->handle = table.handle;
+        waiting->table = table.bytes;
+        waiting->rounds = (uint32_t)number;
+        put_number(work(app, EXACT_KEEP, 1), (double)table.handle);
+    } else if (is(source, "crash")) {
+        return false;
+    } else if (is(source, "signOut")) {
+        put_tag(answer(app, call), EXACT_UNIT);
+        work(app, EXACT_REOPEN, 0);
+    } else if (is(source, "misbehave")) {
+        misbehave(app, call, (uint32_t)number);
+    } else {
+        fail(app, call, "E_ARGUMENTS", "no such source");
+    }
+    return true;
+}
+
+static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_count, bool ok) {
+    double number = take_number(in);
+    double status = ok ? take_number(in) : 0;
+    size_t place = ok ? (size_t)take_number(in) : 0;
+    exact_bytes reason = {NULL, 0};
+    if (!ok) reason = take_text(in);
+    if (in->wrong || (ok && place >= view_count)) return false;
+    waiting_t *waiting = app->waiting;
+    while (waiting && waiting->request != number) waiting = waiting->next;
+    if (!waiting) return true;
+    if (ok && waiting->crash) return false;
+    if (ok) {
+        out_t *out = answer(app, waiting->call);
+        put_count(out, EXACT_RECORD, 2);
+        put_number(out, status);
+        put_text(out, views[place].bytes.data, views[place].bytes.length);
+    } else {
+        out_t *out = work(app, EXACT_FAIL, 3);
+        put_number(out, waiting->call);
+        put_string(out, "E_NETWORK");
+        put_text(out, reason.data, reason.length);
+    }
+    forget(app, waiting);
+    return true;
+}
+
+static bool kept(app_t *app, in_t *in) {
+    uint64_t handle = (uint64_t)take_number(in);
+    bool ok = take_bool(in);
+    waiting_t *waiting = app->waiting;
+    while (waiting && waiting->handle != handle) waiting = waiting->next;
+    if (in->wrong || !waiting) return false;
+    if (!ok) {
+        if (!waiting->dropped) fail(app, waiting->call, "E_MEMORY", "Exact cannot keep another table");
+        forget(app, waiting);
+    } else {
+        waiting->started = true;
+        if (pthread_create(&waiting->thread, NULL, sum, waiting) != 0) return false;
+    }
+    return true;
+}
+
+static bool hear(app_t *app, in_t *in, const exact_batch *events) {
+    uint32_t fields = take_count(in, EXACT_LIST);
+    if (fields == 0) return false;
+    switch ((int)take_number(in)) {
+    case EXACT_OPENED:
+        app->after_failure = take_bool(in);
+        return !in->wrong;
+    case EXACT_CALL:
+        return called(app, in, events->views, events->view_count);
+    case EXACT_DROPPED: {
+        double call = take_number(in);
+        for (waiting_t *waiting = app->waiting; waiting; waiting = waiting->next) {
+            if (waiting->call != call) continue;
+            if (waiting->handle) waiting->dropped = true;
+            else forget(app, waiting);
+            break;
+        }
+        return !in->wrong;
+    }
+    case EXACT_REPLY:
+        return replied(app, in, events->views, events->view_count, true);
+    case EXACT_REPLY_FAILED:
+        return replied(app, in, events->views, events->view_count, false);
+    case EXACT_KEPT:
+        return kept(app, in);
+    default:
+        return false;
+    }
+}
+
+static void *app_open(const exact_host *host) {
+    app_t *app = calloc(1, sizeof *app);
+    if (app) app->host = *host;
+    return app;
+}
+
+static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out) {
+    app_t *app = open;
+    app->records.length = 0;
+    app->record_count = 0;
+    app->view.bytes.data = NULL;
+    put_count(&app->records, EXACT_LIST, 0);
+
+    in_t in = {events->records.data, events->records.data + events->records.length, false};
+    uint32_t count = take_count(&in, EXACT_LIST);
+    for (uint32_t i = 0; i < count; i++) {
+        if (!hear(app, &in, events)) return 3;
+    }
+    for (waiting_t *waiting = app->waiting, *next; waiting; waiting = next) {
+        next = waiting->next;
+        if (!waiting->started || !atomic_load(&waiting->done)) continue;
+        pthread_join(waiting->thread, NULL);
+        put_number(work(app, EXACT_RELEASE, 1), (double)waiting->handle);
+        if (!waiting->dropped) put_number(answer(app, waiting->call), waiting->total);
+        forget(app, waiting);
+    }
+
+    memcpy(app->records.data + 1, &app->record_count, 4);
+    out->records = (exact_bytes){app->records.data, app->records.length};
+    out->views = &app->view;
+    out->view_count = app->view.bytes.data ? 1 : 0;
+    return 0;
+}
+
+static void app_release(void *app) { (void)app; }
+
+static void app_close(void *open) {
+    app_t *app = open;
+    atomic_store(&app->closing, true);
+    while (app->waiting) {
+        if (app->waiting->started) pthread_join(app->waiting->thread, NULL);
+        forget(app, app->waiting);
+    }
+    free(app->records.data);
+    free(app->body.data);
+    free(app);
+}
+
+static uint8_t exports[512];
+static exact_library library = {EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports, 0}, NULL,
+                                app_open, app_turn, app_release, app_close};
+static const void *const functions[] = {(const void *)best};
+
+/* The build writes the exports as constant bytes. This fixture writes them at the first use. */
+static void write_exports(void) {
+    static const char *const names[] = {"addNote", "readNotes",    "count",   "sum",
+                                        "crash",   "addThenCrash", "signOut", "misbehave", "best"};
+    uint32_t count = sizeof names / sizeof *names;
+    out_t out = {NULL, 0, 0};
+    put_count(&out, EXACT_LIST, count);
+    for (uint32_t i = 0; i < count; i++) {
+        put_count(&out, EXACT_LIST, 3);
+        put_number(&out, i + 1 == count ? EXACT_EXPORT_FUNCTION : EXACT_EXPORT_SOURCE);
+        put_string(&out, names[i]);
+        put_string(&out, TYPES);
+    }
+    if (out.length > sizeof exports) abort();
+    memcpy(exports, out.data, out.length);
+    library.exports.length = out.length;
+    library.functions = functions;
+    free(out.data);
+}
+
+const exact_library *exact_library_notes_c(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, write_exports);
+    return &library;
+}
+
+size_t notes_layout(size_t *out) {
+    const size_t layout[] = {
+        sizeof(exact_bytes),
+        offsetof(exact_bytes, length),
+        sizeof(exact_view),
+        offsetof(exact_view, bytes),
+        sizeof(exact_batch),
+        offsetof(exact_batch, views),
+        offsetof(exact_batch, view_count),
+        sizeof(exact_host),
+        offsetof(exact_host, context),
+        offsetof(exact_host, wake),
+        sizeof(exact_library),
+        offsetof(exact_library, exports),
+        offsetof(exact_library, functions),
+        offsetof(exact_library, open),
+        offsetof(exact_library, turn),
+        offsetof(exact_library, release),
+        offsetof(exact_library, close),
+    };
+    memcpy(out, layout, sizeof layout);
+    return sizeof layout / sizeof *layout;
+}

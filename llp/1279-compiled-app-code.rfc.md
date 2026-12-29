@@ -69,8 +69,9 @@ typedef struct {
 } exact_batch;
 
 typedef struct {
-    uint64_t opening;               /* never used twice */
-    void (*wake)(uint64_t opening); /* any thread, at any time */
+    uint64_t opening; /* never used twice in a session */
+    void *context;    /* valid until the process ends */
+    void (*wake)(void *context, uint64_t opening); /* any thread, at any time */
 } exact_host;
 
 typedef struct {
@@ -90,7 +91,8 @@ typedef struct {
   each turn that returned 0, also when it refuses the work. A turn that returned anything else leaves nothing to release.
 - **One thread.** Exact makes all of these calls on one thread, which it keeps for this library in this session. It is not the main one, so slow app code never holds a frame.
 - **`close` stops the threads that the app's code started and waits for them** before it returns. Exact frees what the library kept only after that.
-- **`wake` takes a number and no pointer.** Exact ignores one that names a closed library, and drops a reply that was meant for it.
+- **`wake` takes the number of the opening,** and Exact ignores one that names a closed library. So a thread that a library left behind can call it at any time. The `context` leads to the session, so that Exact needs no table of
+  all sessions (P12). It is a few words that stay allocated until the process ends, once for each library in a session. Exact also drops a reply that was meant for a closed library.
 - **An app can link several libraries.** The build hides every symbol except the one function, as it does for Rust modules
   on Apple systems. Without this, two libraries that each contain a language's own runtime do not link. On Windows each library is a DLL. Each source belongs to one library (LLP 1172.026 §3.2), and the build refuses a name that two of them answer.
 - **`exports` lists what the library offers:** each source and function, with its kind, its name and the SHA-256 of its types, written out in full
@@ -104,7 +106,10 @@ Two threads can call it at once, so it keeps nothing between calls. A number oth
 The limit of 1 µs holds for a native library that is called without JNI or an interpreter. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
-*Settled by:* step 1, which times a function, a turn with one event and a turn with many. It then sets the limit for a turn.
+**Readings on a busy Mac,** with one library in Rust and one in C (`app-library/`, three runs of its example `cost`). A direct call from TypeScript cost at most 0.01 µs more than the function alone. A source answered in 7 to 8 µs, or
+14 µs at the 95th percentile, from the call to the answer on another thread. With 1,000 calls at once it was 0.3 to 0.5 µs for each.
+
+*Settled by:* step 1, which repeats this on phones and on the web. It then sets the limit for a turn.
 
 ### D2. Native, and a restart for an edit
 
@@ -248,8 +253,8 @@ copied and the objects made. Give the format up if the plan's encoding is as fas
   longest ago. It never removes a folder in use, and says so when those alone pass the limit.
 - **App code is compiled with line numbers and without other debug information.**
 
-An incremental edit to `caltrain` on a Mac compiled to a native library in 0.9 to 1.0 s, and to an optimized WebAssembly file in 0.75 to 0.85 s. The
-2 s of the property also contain the copy to the phone, the restart and the first frame, which step 1 measures.
+An incremental edit to `caltrain` on a Mac compiled to a native library in 0.9 to 1.0 s, and to an optimized WebAssembly file in 0.75 to 0.85 s. For a library of a few lines, a Mac took 0.27 s from the save to the first answer of a new process that loads it, and 0.43 s in the
+slowest of 15 edits. The 2 s of the property also contain the copy to the phone, the restart and the first frame, which step 1 measures.
 
 ### D6. Languages
 

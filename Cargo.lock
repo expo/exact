@@ -1677,6 +1677,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-app"
+version = "0.1.0"
+dependencies = [
+ "exact-library-abi",
+ "exact-plan",
+]
+
+[[package]]
 name = "exact-apple-account-origin"
 version = "0.1.0"
 dependencies = [
@@ -3223,6 +3231,33 @@ dependencies = [
  "scraper",
  "sha2 0.10.9",
  "ttf-parser",
+]
+
+[[package]]
+name = "exact-library-abi"
+version = "0.1.0"
+
+[[package]]
+name = "exact-library-carrier"
+version = "0.1.0"
+dependencies = [
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
+]
+
+[[package]]
+name = "exact-library-fixtures"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "exact-app",
 ]
 
 [[package]]
