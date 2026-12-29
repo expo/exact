@@ -43,8 +43,8 @@ pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Ad
             return a;
         }
         let mut init = Vec::new();
-        for slot in &plan.slots {
-            if crate::resource::sources::delayed(plan, slot) {
+        for (id, slot) in plan.slots.iter().enumerate() {
+            if plan.delayed_slot(id) {
                 init.push(slot.init);
                 a.locals |= slot.owner.is_some();
             }
@@ -83,7 +83,7 @@ pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Ad
             for &id in crate::resource::slots(plan) {
                 let slot = &plan.slots[id as usize];
                 if slot.owner.is_none()
-                    && !crate::resource::sources::delayed(plan, slot)
+                    && !plan.delayed_slot(id as usize)
                     && !crate::derive::dependencies(plan, slot.init).is_disjoint(&a.defaults)
                 {
                     a.defaults.insert(id);

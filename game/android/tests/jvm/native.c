@@ -111,3 +111,5 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     fflush(stdout);
     return result;
 }
+
+JNIEXPORT void JNICALL fixture_nativeShake(JNIEnv *env, jclass type, jlong handle) {}

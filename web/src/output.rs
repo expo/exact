@@ -211,11 +211,12 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
         "if(name==='inert'&&row.inert!==undefined)continue;",
     );
     let authored = pick(has_inert, "||row.attrs.inert===''");
-    // The split commit owns visible lists. Making one inert mid-patch can
-    // flush layout before the detail regains its width and clamp its scroll.
+    // The split commit owns visible lists. A push can turn the top pane into
+    // another list. Covering it mid-patch would end gestures and flush layout
+    // before the detail regains its width.
     let outside_list = pick(
         split && !plan.route_splits.is_empty(),
-        "&&!routeSplitPanes.includes(node)",
+        "&&!routeSplitPanes.includes(node)&&!(row.inert&&node===routeSplitCandidate)",
     );
     let patch = format!("if(row.inert!==undefined{outside_list}){{const inert=!!row.inert{authored};if(node.inert!==inert){{node.inert=inert;{tab}{snap}{end}}}}}");
     (guard, patch)

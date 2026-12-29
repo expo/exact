@@ -115,7 +115,12 @@ impl Collecting {
         }
     }
 
-    pub fn delivery_checked(&mut self, status: u8, seq: u64, staged: bool) -> Verdict {
+    pub fn delivery_checked(
+        &mut self,
+        status: exact_core_plan::host_facts::DeliveryStatus,
+        seq: u64,
+        staged: bool,
+    ) -> Verdict {
         self.dispatch(|engine| engine.delivery_checked(status, seq, staged))
     }
 

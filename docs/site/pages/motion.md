@@ -318,8 +318,10 @@ component App:
       box height=300
 ```
 
-- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. For `view()`, use `view(x)` or `view(inline)` to follow a horizontal scroller. The default is vertical (`view(y)` or `view(block)`). iOS ignores a range name such as `entry` and refuses `view-timeline`, `scroll()` and explicit lengths or percentages inside `view()`.
-- Android, macOS and Linux accept `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuse `scroll-timeline`, `scroll()` and `view()`. Windows refuses all of them.
+- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. For `view()`, use `view(x)` or `view(inline)` to follow a horizontal scroller. The default is vertical (`view(y)` or `view(block)`). iOS refuses `scroll()` and explicit lengths or percentages inside `view()`.
+- On iOS and the web, put `view-timeline="--card x"` on a card and `animation-timeline="--card"` on the card or a child. To animate a sibling, put `timeline-scope="--card"` on their parent. Add `view-timeline-inset="10% 20px"` to the card to move the visible start and end edges inward. The default inset, `auto`, is zero on iOS and follows the scroller’s `scroll-padding` on the web. Set both insets explicitly for the same effect on both hosts.
+- Use `animation-range="entry 0% entry 100%"` to play while the card enters, or `exit` as it leaves. The default `cover` spans the whole trip. The middle range, `contain`, lasts while the card is fully visible or fills the visible area.
+- Android, macOS and Linux accept `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuse `scroll-timeline`, `view-timeline`, `scroll()` and `view()`. Windows refuses all of them.
 - A name that nothing declares passes the check, and the animation never moves.
 - Keyframes on a timeline can change `opacity`, `translate`, `scale`, `rotate`, colours and `box-shadow`, but not a size (`lower-timeline-row`). That is why the bar slides into view rather than growing wider.
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).

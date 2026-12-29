@@ -575,7 +575,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }
             "flashScrollIndicators" => apple && n == 1,
-            "scrollBy" => Self::HOST_REVEALS && (n == 3 || !apple),
+            "scrollBy" => Self::HOST_REVEALS,
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(exact_canvas_capture)]

@@ -257,6 +257,7 @@ let macKeyFlags = SceneFlag.fieldKey
             for (name, enabled) in [
                 ("readsWindowContent", selected.window_content_insets),
                 ("readsScreen", selected.screen_insets),
+                ("readsOrientation", selected.archive_plan.screen_turn),
                 ("readsNativeChain", selected.native_chain),
                 ("readsFullscreen", selected.fullscreen),
                 ("readsAuxiliary", selected.auxiliary_areas),
@@ -294,6 +295,7 @@ let macKeyFlags = SceneFlag.fieldKey
                 swift_sources!(swift; !selected.route_inspectors => ["private func reportColumn(_ h: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ geometry: UnsafePointer<ExactSheetGeometry>, _ frames: UnsafePointer<ExactWindowFrames>) -> Int32 { -1 }\n"]);
             }
             swift.push_str(include_str!("../swift/WindowInsets.swift"));
+            swift_sources!(swift; selected.archive_plan.screen_turn => [include_str!("../swift/ScreenOrientation.swift")]);
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
             swift_sources!(swift; display != 0 => [include_str!("../swift/DisplayPreferences.swift")]);

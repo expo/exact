@@ -135,6 +135,10 @@ pub(super) fn select(
     reject_if!(limited && open_url => captured_only!("openURL"));
     reject_if!(limited && flash => captured_only!("flashScrollIndicators"));
     reject_if!(limited && show_picker => captured_only!("showPicker"));
+    reject_if!(limited && exact_core_link::plan_uses_page_scroll(plan) => (
+        "command.scrollBy.page",
+        "The iOS collection and Canvas hosts cannot deliver scrollBy(x, y). Use a standalone UIKit app without a collection or Canvas, or let the user scroll.",
+    ));
     reject_if!(limited && reveal_results => (
         "command.scrollIntoView.then",
         "scrollIntoView with then= requires the captured UIKit session",

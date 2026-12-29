@@ -33,7 +33,7 @@ fn the_player_takes_each_committed_operation_once_in_device_uptime() {
         .filter(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
         .map(|n| n.node)
         .collect();
-    let mut press = |s: &mut Session, button: usize| {
+    let press = |s: &mut Session, button: usize| {
         assert!(s.post(crate::Event::Press {
             node: buttons[button]
         }));

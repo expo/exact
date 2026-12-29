@@ -1263,7 +1263,7 @@ test "second"
     let build = crate::cli::AppBuilder {
         typescript: |input| build(input.app, input.declarations, input.sources),
         rust: |_, _| Ok(None),
-        web: |_| false,
+        web: |_, _, _| false,
     };
     let mode = CompileMode::Authored;
     let plan = crate::startup::suite_source(&dir.0, mode).unwrap();

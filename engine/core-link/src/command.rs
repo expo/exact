@@ -62,6 +62,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-focus-stops", features::has_focus_stops),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
+    ("--has-forget", |plan| {
+        features::calls_command(plan, exact_plan::FORGET)
+    }),
     ("--has-frame-counts", features::host_facts::reads_frames),
     ("--has-frame-tabs", link::reader::tabs),
     ("--has-frames", link::reader::selected),
@@ -119,9 +122,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-page-keyframes",
         features::page_motion::has_page_motion,
     ),
-    ("--has-page-scroll", |plan| {
-        exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
-    }),
+    ("--has-page-scroll", link::plan_uses_page_scroll),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),
