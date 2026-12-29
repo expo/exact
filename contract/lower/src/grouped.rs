@@ -264,7 +264,11 @@ pub(crate) fn list_rows(
     attrs: &[Attr],
     children: &[Node],
 ) -> Vec<Attr> {
-    let style = list.look.style;
+    let style = if list.look.sidebar {
+        "sidebar"
+    } else {
+        list.look.style
+    };
     let ground = if style == "plain" {
         "ground-plain"
     } else {

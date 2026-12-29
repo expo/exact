@@ -502,7 +502,7 @@ pub fn uses_tile_reorder(plan: &Plan) -> bool {
 pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     matches!(
         crate::sites::literal_text(plan, node, PropId::ListStyle),
-        Some("grouped" | "inset-grouped")
+        Some("grouped" | "inset-grouped" | "sidebar")
     )
 }
 
@@ -536,7 +536,7 @@ pub fn section_footer_margin(p: &Plan, node: &exact_plan::NodesRow) -> Option<Bi
 pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
     matches!(
         crate::sites::literal_text(p, &p.node(list), PropId::ListStyle),
-        Some("plain" | "grouped" | "inset-grouped")
+        Some("plain" | "grouped" | "inset-grouped" | "sidebar")
     )
 }
 

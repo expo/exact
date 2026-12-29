@@ -9,6 +9,7 @@ const STYLES: [&str; 3] = ["inset-grouped", "grouped", "plain"];
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Look {
     pub style: &'static str,
+    pub sidebar: bool,
     /// Less space between the sections, with the space beside a label as it is.
     pub compact: bool,
     /// Rows that keep to the readable width of their pane, where the platform has one.
@@ -19,6 +20,8 @@ pub(super) fn look(written: &str, span: Span) -> Result<Look, LowerError> {
     let refuse = |message: String| err("lower-grouped-list", message, span);
     let mut words = written.split_ascii_whitespace();
     let first = words.next().unwrap_or_default();
+    let sidebar = written.trim() == "sidebar";
+    let first = if sidebar { "inset-grouped" } else { first };
     let Some(style) = STYLES.into_iter().find(|style| *style == first) else {
         return refuse(format!(
             "`listStyle=\"{written}\"` is not a list style; styles: {}, or `none` for rows of your own drawing",
@@ -27,6 +30,7 @@ pub(super) fn look(written: &str, span: Span) -> Result<Look, LowerError> {
     };
     let mut look = Look {
         style,
+        sidebar,
         compact: false,
         readable: false,
     };

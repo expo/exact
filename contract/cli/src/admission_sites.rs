@@ -135,6 +135,24 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if b.is_prop(PropId::ListStyle) && b.direct_text(plan) == Some("sidebar") {
+                if target != "ios" {
+                    return Some((b, format!(r#"`listStyle="sidebar"` needs an iOS split. Use `listStyle="inset-grouped"` on {target}."#)));
+                }
+                use exact_core_plan::{enclosing_row, literal_text};
+                let mut parent = enclosing_row(plan, &node);
+                let scroll = loop {
+                    let Some(id) = parent else { break None };
+                    let page = plan.node(id);
+                    if node_bindings(plan, &page).any(|b| b.is_prop(PropId::NavigationKey)) {
+                        break literal_text(plan, &page, PropId::NavigationScroll);
+                    }
+                    parent = enclosing_row(plan, &page);
+                };
+                if scroll.is_none() || scroll != literal_text(plan, &node, PropId::Id) {
+                    return Some((b, r#"Give the `listStyle="sidebar"` list an `id` and set its split primary’s `navigationScroll` to that id."#.into()));
+                }
+            }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
             }

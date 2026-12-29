@@ -975,3 +975,85 @@ fn snap_changes_link_only_for_a_listener_on_a_snapping_plan() {
         }
     }
 }
+
+#[test]
+fn split_sidebar_links_without_an_inspector() {
+    let source = r#"routes nav:
+  library "/" split Library:
+    deck "/deck" Deck
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      outlet
+component Library:
+  view:
+    column navigationScroll="decks":
+      list id="decks" listStyle="sidebar":
+        section:
+          link "Study" href="/deck"
+component Deck:
+  view:
+    text "Study"
+"#;
+    for (style, expected) in [("sidebar", true), ("inset-grouped", false)] {
+        let plan = contract::compile(&source.replace("sidebar", style)).unwrap();
+        let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        let path = std::path::Path::new("app.contract");
+        contract::check_plan_target(&plan, "ios", None, path).unwrap();
+        for host in ["macos", "android", "web", "linux", "windows"] {
+            let result = contract::check_plan_target(&plan, host, None, path);
+            if expected {
+                let message = &result.unwrap_err()[0].message;
+                assert!(message.contains("sidebar") && message.contains("inset-grouped"));
+            } else {
+                result.unwrap();
+            }
+        }
+        use exact_core_plan::{presentation, AdmissionHost};
+        let policies = presentation::resolve_for(&plan, None, AdmissionHost::UIKit);
+        assert_eq!(
+            policies
+                .iter()
+                .any(|(_, row)| row.grouped_edges & (1 << 13) != 0),
+            expected
+        );
+        let mut hooks = SwiftHooks {
+            appearance: true,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, true, false, true, false, false);
+        let mut sources = vec![];
+        hooks.select_editors(false, false, &mut sources);
+        hooks.select_chrome_badges(
+            crate::selection::uikit_navigation_chrome(&plan),
+            &mut sources,
+        );
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert!(!hooks.owner.inspector);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("SidebarList.swift")),
+            expected
+        );
+        if expected {
+            assert!(sources.iter().any(|p| p.ends_with("Inspector.swift")));
+        }
+    }
+    for invalid in [
+        source.replace(" split Library", " Library"),
+        source.replace("navigationScroll=\"decks\"", ""),
+    ] {
+        match contract::compile(&invalid) {
+            Err(error) => assert_eq!(error.id, "lower-grouped-list"),
+            Ok(plan) => {
+                let errors = contract::check_plan_target(
+                    &plan,
+                    "ios",
+                    None,
+                    std::path::Path::new("app.contract"),
+                )
+                .unwrap_err();
+                assert!(errors[0].message.contains("navigationScroll"));
+            }
+        }
+    }
+}
