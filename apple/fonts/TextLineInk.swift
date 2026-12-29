@@ -27,7 +27,25 @@ struct TextLineInk: Hashable {
     if let through { attrs[.strikethroughColor] = colour(through.light, through.dark) }
   }
 
-  #if canImport(AppKit)
+  #if canImport(UIKit)
+    @MainActor fileprivate func markTitle(
+      _ host: SessionView, _ config: inout UIButton.Configuration
+    ) {
+      let under = underline.map { host.dynamicColor($0.light, $0.dark) }
+      let strike = through.map { host.dynamicColor($0.light, $0.dark) }
+      let prior = config.titleTextAttributesTransformer
+      config.titleTextAttributesTransformer = .init { incoming in
+        var out = prior?(incoming) ?? incoming
+        if let under { out.uiKit.underlineColor = under }
+        if let strike { out.uiKit.strikethroughColor = strike }
+        return out
+      }
+    }
+  #else
+    var changesWithAppearance: Bool {
+      underline?.light != underline?.dark || through?.light != through?.dark
+    }
+
     func mark(_ attrs: inout [NSAttributedString.Key: Any], dark: Bool) {
       mark(&attrs) { packedNSColor(dark ? $1 : $0) }
     }
@@ -46,6 +64,15 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
     _ attrs: inout [NSAttributedString.Key: Any], _ host: SessionView, _ id: UInt32
   ) {
     if let scene = host.snapshot { TextLineInk(scene, id).mark(&attrs, colour: host.dynamicColor) }
+  }
+
+  @MainActor func buttonLines(_ scene: Snapshot, _ id: UInt32, _ key: inout AnyHashable?)
+    -> (@MainActor (SessionView, inout UIButton.Configuration) -> Void)?
+  {
+    let ink = TextLineInk(scene, id)
+    guard ink != TextLineInk() else { return nil }
+    key = [key, ink]
+    return ink.markTitle
   }
 
   private let lineInkKey = NSAttributedString.Key("ExactTextLineInk")

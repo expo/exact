@@ -470,6 +470,7 @@ struct MacExportCommand {
     swift_sources!(swift; selected.archive_plan.text_line_ink => [
         include_str!("../../../apple/fonts/TextLineInk.swift")
     ] else r#"struct TextLineInk: Hashable {
+  var changesWithAppearance: Bool { false }
   init() {}
   init(_: Snapshot, _: UInt32) {}
   func mark(_: inout [NSAttributedString.Key: Any], dark: Bool) {}

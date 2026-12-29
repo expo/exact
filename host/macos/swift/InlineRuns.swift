@@ -63,6 +63,7 @@ struct MacInlineRuns: Hashable {
       let ink = own.map { ($0.light, $0.dark) } ?? (link == nil ? nil : snapshot.textInk(child))
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
+      let lineInk = symbol ? TextLineInk() : TextLineInk(snapshot, child)
       let room = standalone ? RunRoom() : readRoom(snapshot, child)
       let hover = standalone ? nil : hoveredElement(snapshot, child, in: id)
       var spans = markdown.makeIterator()
@@ -86,7 +87,7 @@ struct MacInlineRuns: Hashable {
               font: font, spacing: spacing,
               decoration: symbol ? 0 : span?.decoration ?? style?.decoration ?? 0,
               light: ink?.0, dark: ink?.1, link: link, pill: pill, room: room,
-              lineInk: TextLineInk(snapshot, child), language: textLanguage(snapshot, styled),
+              lineInk: lineInk, language: textLanguage(snapshot, styled),
               hover: hover, symbol: symbol ? child : nil))
         }
         remaining -= scalar.utf16.count
