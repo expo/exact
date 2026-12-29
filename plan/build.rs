@@ -1204,8 +1204,7 @@ fn main() {
     codec::write_encode_and_structure(&mut w, &schema);
     codec::write_decode_and_validate(&mut w, &schema);
 
-    let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
-    check_code::write_check_code(&mut w, &all_enums, &table_names);
+    check_code::write_check_code(&mut w, &schema.opcodes);
     let _ = writeln!(w, "}}");
     writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
     for (name, binding, linked) in [
