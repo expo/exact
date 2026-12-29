@@ -66,10 +66,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return None;
             }
             let (_, site) = self.site(core, row.id)?;
-            let update = Navigation::extract(node, row, site, &self.plan, None).ok()?;
+            let update = Navigation::extract(node, row, site, &self.plan).ok()?;
             if !nav.same_row(node, &update) {
                 let mut check = update.clone();
-                check.props.keep_disabled(&nav.nodes.get(&node)?.props);
+                check.props.keep_disabled(nav.nodes.get(&node)?);
                 if !nav.same_row(node, &check) {
                     return None;
                 }
@@ -103,7 +103,7 @@ impl Navigation {
         if self.last_pushed != *pushed
             || removed.iter().any(|&(_, node, _)| {
                 self.routes.contains_key(&node)
-                    || self.watches(self.nodes.get(&node).and_then(|n| n.props.name.as_deref()))
+                    || self.watches(self.nodes.get(&node).and_then(|n| n.name.as_deref()))
             })
             || !nav_updates
                 .iter()
@@ -130,7 +130,7 @@ impl Navigation {
             && !self.routes.contains_key(&node)
             && self.nodes.get(&node).map_or_else(
                 || !self.watches(update.props.name.as_deref()),
-                |old| old.props == update.props,
+                |old| *old == update.props,
             )
     }
 }
@@ -177,7 +177,7 @@ impl<'a> BarReads<'a> {
         let (mut cur, mut in_entry) = (node, false);
         loop {
             if self.nav.nodes.get(&cur).is_some_and(|n| {
-                n.props.bottom_toolbar || n.props.facts & exact_schema::bars::fact::HEADER != 0
+                n.bottom_toolbar || n.facts & exact_schema::bars::fact::HEADER != 0
             }) || self.sides.covered.contains_key(&u64::from(cur))
                 || self.sides.chrome_items.contains_key(&u64::from(cur))
             {

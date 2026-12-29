@@ -219,7 +219,7 @@ fn an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length() {
         // The next bar reads the properties that this edit left behind.
         let props = |h: &Host| {
             let nav = h.engine.view.last.as_ref().unwrap().nav.as_ref().unwrap();
-            let props = nav.nodes.values().map(|node| node.props.clone());
+            let props = nav.nodes.values().cloned();
             props.collect::<Vec<_>>()
         };
         assert!(props(&delta) == props(&whole));
