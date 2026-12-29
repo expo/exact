@@ -19,7 +19,7 @@
   private var chain: [UInt32] = []
   /// Whether the drag has reached the knee of a swipe with `cancel-press=knee`, or committed.
   private var took = false
-  fileprivate let holds = MacHoldClock()
+  let holds = MacHoldClock()
 
   func distance(_ id: UInt32, _ scene: Snapshot) -> CGPoint {
     guard let card = cards[id], scene.node(id)?.generation == card.generation else { return .zero }
@@ -128,13 +128,16 @@
       (c.button?.owner as? SceneControlView)?.setPressed(false)
     }
     guard phase == 2 else {
-      if macosHasHolds {
-        commit(host, c)
-        holds.update(self)
+      if macosHasHolds { commit(host, c) }
+      // A layout pan can win before the pointer leaves the hold's slop.
+      let takesDrag = took || (drag != nil && c.target.node != id)
+      if macosHasHolds && c.panning && !takesDrag && exact_gesture_next_deadline(raw) >= 0 {
+        cancelGestures(c)
+        return false
       }
+      if macosHasHolds { holds.update(self) }
       settle()
-      // A layout pan around the card leaves the drag to it.
-      return took || (drag != nil && c.target.node != id)
+      return takesDrag
     }
     holds.cancel()
     held = nil
@@ -164,8 +167,12 @@
 
   override func cancel() {
     let contact = held
-    holds.cancel()
     super.cancel()
+    cancelGestures(contact)
+  }
+
+  private func cancelGestures(_ contact: Contact?) {
+    holds.cancel()
     if !chain.isEmpty {
       chain = []
       // The next press can be older than this moment, and the runtime refuses to go back.
@@ -185,6 +192,7 @@
         scene.node(id)?.generation == card.generation
       else {
         forget(id)
+        if macosHasHolds { holds.update(self) }
         place(id, host, scene)
         continue
       }

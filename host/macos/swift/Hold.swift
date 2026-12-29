@@ -1,18 +1,19 @@
 /// A still mouse sends no samples. Wake once at the gesture arena's next deadline.
 @MainActor final class MacHoldClock {
   private var wake: Timer?
-  private var deadline: Double = -1
+  private(set) var deadline: Double = -1
   private var advanced = 0.0
 
-  private static let standard = NSPressGestureRecognizer().minimumPressDuration
+  // Read the system delay at session launch so all holds use the same default.
+  private let standard = NSPressGestureRecognizer().minimumPressDuration
 
   func prepare(_ spec: inout String) {
     guard spec.contains("long-press") else { return }
     spec = spec.replacing(#/long-press(?:\s*\(([^)]*)\))?/#) { match in
       let options = (match.1 ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      if options.contains("duration") { return String(match.0) }
+      if options.contains(#/(?:^|,)\s*duration\s*=/#) { return String(match.0) }
       let rest = options.isEmpty ? "" : ", " + options
-      return "long-press(duration=\(Self.standard)\(rest))"
+      return "long-press(duration=\(standard)\(rest))"
     }
   }
 

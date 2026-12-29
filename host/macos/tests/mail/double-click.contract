@@ -31,7 +31,8 @@ component App:
       text `Edits: ${edits}` testId="edits"
       button "Hold" gesture="long-press" longpress=mark("H") press=mark("q") testId="hold"
       box width=120 height=20 pan=moved:
-        box width=120 height=20 gesture="long-press" longpress=mark("H") testId="nested"
+        if !selected:
+          box width=120 height=20 gesture="long-press" longpress=mark("H") testId="nested"
       box width=120 height=20 gesture="swipe(left); long-press(scroll=block)" longpress=mark("H") testId="compound"
       button "Open" dblclick=mark("o") testId="only"
       view role="button" width=120 height=50 press=mark("c") dblclick=mark("C") testId="tile":

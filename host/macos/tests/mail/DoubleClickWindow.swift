@@ -22,7 +22,7 @@ extension ExactMacAppDelegate {
     func click(
       _ name: String, _ count: Int, to other: String? = nil, slip: Bool = false,
       cancel: Bool = false, hold: Bool = false, drift: CGFloat = 0,
-      adding marks: String
+      adding marks: String, whileDown: () -> Void = {}
     ) {
       let view = host.views[find(name)!]!
       let window = view.window!
@@ -50,14 +50,20 @@ extension ExactMacAppDelegate {
       // A text view reads the queue until the release.
       if hit is NSTextView { NSApp.postEvent(event(.leftMouseUp, up), atStart: false) }
       if !(content && host.routePointer(press, from: window)) { hit.mouseDown(with: press) }
+      whileDown()
       if name == "compound" {
         let delay = exact_gesture_next_deadline(host.pointerInput.raw) - press.timestamp
         precondition(abs(delay - NSPressGestureRecognizer().minimumPressDuration) < 0.0001)
       }
-      if hold { until("long press before release") { text("seen") == expected + marks } }
       if other != nil || drift != 0 {
         let drag = event(.leftMouseDragged, up)
         if !host.routePointer(drag, from: window) { hit.mouseDragged(with: drag) }
+      }
+      if hold {
+        let deadline = press.timestamp + NSPressGestureRecognizer().minimumPressDuration
+        until("hold deadline on \(name)") {
+          ProcessInfo.processInfo.systemUptime >= deadline && text("seen") == expected + marks
+        }
       }
       if cancel {
         window.resignKey()
@@ -75,6 +81,13 @@ extension ExactMacAppDelegate {
     click("hold", 1, drift: 5, adding: "q")
     click("under", 2, drift: 8, adding: "n")
     click("nested", 1, drift: 20, adding: "P")
+    click("nested", 1, hold: true, drift: 6, adding: "P")
+    click("nested", 1, adding: "p") {
+      precondition(host.pointerInput.holds.deadline >= 0)
+      precondition(host.performAccessiblePress(find("card")!))
+      until("held box removed") { find("nested") == nil }
+      precondition(host.pointerInput.holds.deadline < 0, "timer still armed after removal")
+    }
     click("compound", 1, hold: true, adding: "H")
     click("hold", 1, cancel: true, adding: "")
     click("hold", 1, hold: true, adding: "H")
