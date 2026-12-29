@@ -1722,7 +1722,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
 | `::color-swatch` | A colour `input` | `border-width`, `border-radius` | Web, iOS, macOS, Android |
-| `::view-transition-new`, `::view-transition-old` | The element with a route's `navigationKey` | `animation` | Web, Android; macOS, Linux and Windows change the page at once |
+| `::view-transition-new`, `::view-transition-old` | The element with a route's `navigationKey` | `animation` | Web, iOS and Android. macOS, Linux and Windows change the page at once |
 
 Only the web draws `::selection` and `::color-swatch`. The slider parts are drawn on the web and Android, where Android leaves out the `box-shadow` and `transition` of the thumb. The other hosts in the table accept these parts without drawing them.
 

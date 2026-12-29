@@ -1,5 +1,6 @@
 mod export;
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_route_motion)");
     println!("cargo:rustc-check-cfg=cfg(exact_shared_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_box_edges)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_clip)");
@@ -20,6 +21,7 @@ fn main() {
         "sliders",
         "keyboard_context",
         "list_rotors",
+        "route_motion",
         "motion_transaction",
         "suggestions",
         "text_sizes",

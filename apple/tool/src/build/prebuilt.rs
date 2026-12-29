@@ -205,6 +205,10 @@ impl Recipe {
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
             (
+                !canvas && (shared || app.route_motion),
+                "exact_route_motion",
+            ),
+            (
                 shared || app.accessibility_actions,
                 "exact_accessibility_actions",
             ),

@@ -380,3 +380,25 @@ fn header_select_and_bottom_toolbar_follow_the_pushed_route() -> Result<()> {
         include_str!("HeaderSelect.swift"),
     )
 }
+
+#[test]
+#[ignore = "samples a page transition and swipes back on an owned simulator"]
+fn route_motion() -> Result<()> {
+    let name = "d2-route-motion-rest";
+    let source = fixture(name, include_str!("route_motion.contract"));
+    let app = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    run_ui(
+        name,
+        app,
+        "testRouteMotion",
+        include_str!("RouteMotion.swift"),
+    )
+}

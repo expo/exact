@@ -1303,3 +1303,24 @@ fn only_a_restorable_window_with_a_lookup_links_the_interval() {
         }
     }
 }
+
+#[test]
+fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
+    let app = include_str!("../../tests/navigation/route_motion.contract");
+    let plain = app.replace(r#" class=(e.name == "plain" ? none : Fade)"#, "");
+    for (source, blocks) in [(plain.as_str(), false), (app, true)] {
+        let plan = contract::compile(source).unwrap();
+        for reload in [false, true] {
+            let mut hooks = super::super::SwiftHooks::default();
+            hooks.configure_window_hosts(&plan, true, false, false, false, reload);
+            let (mut header, mut swift) = (String::new(), String::new());
+            hooks.emit_field_strings(false, &mut header, &mut swift);
+            emit_owner_hooks(&mut swift, &hooks);
+            assert_eq!(swift.contains("class RouteAnimator"), blocks || reload);
+            assert_eq!(
+                header.contains("exact_snapshot_route_motion"),
+                blocks || reload
+            );
+        }
+    }
+}
