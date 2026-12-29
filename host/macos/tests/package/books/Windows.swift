@@ -45,18 +45,52 @@ extension ExactMacAppDelegate {
     let documents = OtherDocuments()
     precondition(NSDocumentController.shared === documents)
     let note = book("notes.txt")
+    let link = URL(string: "books-demo://library")!
+    let linked = "/read?source=books-demo%3A%2F%2Flibrary"
+    func launch(_ urls: [URL]) {
+      applicationWillFinishLaunching(
+        Notification(name: NSApplication.willFinishLaunchingNotification))
+      application(NSApp, open: urls)
+      precondition(
+        documents.opened == urls.filter { $0 == note }, "AppKit did not receive the text file")
+      applicationDidFinishLaunching(
+        Notification(name: NSApplication.didFinishLaunchingNotification))
+    }
+    func snapshots() -> Int {
+      (0..<getdtablesize()).filter { fd in
+        var info = stat()
+        return fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 0
+      }.count
+    }
+    switch CommandLine.arguments.last {
+    case "--link":
+      launch([book("one.epub"), link])
+      until("book and link on launch") { windows().count == 2 }
+      let library = windows().first { $0.sessionView?.startURL == linked }!
+      precondition(inspect(library) == "Library")
+      precondition(inspect(windows().first { $0 !== library }!) == "one.epub")
+      return
+    case "--note", "--missing":
+      let missing = CommandLine.arguments.last == "--missing"
+      launch([missing ? root.appendingPathComponent("missing.epub") : note])
+      until("library on launch") { started && !waitsForFinder(self) }
+      precondition(windows().map { $0.sessionView!.startURL } == ["/"])
+      precondition((windows()[0].attachedSheet != nil) == missing)
+      return
+    default: break
+    }
     let first = book("one.epub")
     let second = book("two.EPUB")
-    applicationWillFinishLaunching(
-      Notification(name: NSApplication.willFinishLaunchingNotification))
-    application(NSApp, open: [first, note, second])
-    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    launch([first, note, second])
     until("two books on launch") { windows().count == 2 }
-    precondition(documents.opened == [note], "AppKit did not receive the text file")
     let pair = windows()
     precondition(pair[0].frame.origin != pair[1].frame.origin, "Books overlap exactly")
+    precondition(Set(pair.map(\.title)) == ["one.epub", "two.EPUB"])
     let closed = inspect(pair[0])
+    until("page title") { pair[0].title == "Reading \(closed)" }
+    precondition(snapshots() == 2)
     pair[0].close()
+    until("released snapshot") { snapshots() == 1 }
     let survivor = inspect(pair[1])
     precondition(Set([closed, survivor]) == ["one.epub", "two.EPUB"])
     application(NSApp, open: [book("three.epub"), book("four.epub")])
@@ -64,12 +98,11 @@ extension ExactMacAppDelegate {
     let others = windows().filter { $0 !== pair[1] }
     precondition(Set(others.map(inspect)) == ["three.epub", "four.epub"])
     let readers = Set(windows())
-    let link = URL(string: "books-demo://library")!
     application(NSApp, open: [book("five.epub"), link])
     until("book and protocol link") { windows().count == readers.count + 2 }
     let new = windows().filter { !readers.contains($0) }
     let address = new.first {
-      $0.sessionView?.startURL == "/read?source=books-demo%3A%2F%2Flibrary"
+      $0.sessionView?.startURL == linked
     }
     precondition(address != nil && inspect(address!) == "Library")
     precondition(inspect(new.first { $0 !== address }!) == "five.epub")

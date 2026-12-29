@@ -860,13 +860,16 @@ fn restart_words() {
 #[ignore = "opens Finder selections in AppKit windows"]
 fn finder_book_windows() {
     let ws = workspace_root();
-    exercise_window(
+    let home = exercise_window(
         &ws.join("host/macos/tests/package/books"),
         &ws.join("target/macos-books"),
         "Books",
         include_str!("books/Windows.swift"),
         true,
     );
+    for selection in ["--link", "--note", "--missing"] {
+        run_window(&home, "Books", [selection]);
+    }
 }
 
 #[test]

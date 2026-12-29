@@ -19,5 +19,7 @@ component Reader:
     send book = readBook()
   view:
     column:
+      if (book ?? "") != "":
+        head title=`Reading ${book ?? ""}`
       button "Inspect" testId="inspect" press=inspect
       text (book ?? "Reader") testId="result"

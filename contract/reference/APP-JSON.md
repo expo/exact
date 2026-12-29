@@ -1272,7 +1272,8 @@ the app under Open With. To use a double-click, choose it as the default viewer.
 The route gets no file path. Without a Swift call that reads the file, the app
 opens the route after checking that the file is readable. A Swift provider can
 read a private snapshot for its window. Closing the window releases that
-snapshot and leaves the originals alone.
+snapshot and leaves the originals alone. The window title is the file name until
+the page sets one with `head title`.
 
 In a Swift module with `requires fs.read`, a call can use
 `try await self.context.readLaunchFile(context, offset: 0, count: 4096)`.
