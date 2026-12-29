@@ -84,7 +84,8 @@ func exact_snapshot_side_text(
   _ raw: UnsafeMutableRawPointer?, _ table: UInt32, _ key: UInt64, _ len: UnsafeMutablePointer<Int>
 ) -> UnsafePointer<UInt8>? {
   guard table == SceneTable.nativeviewdata.rawValue else { return nil }
-  let sample: StaticString = key == 62 ? "listtest.plain\0{}" : "listtest.menu\0{}"
+  let sample: StaticString =
+    key == 66 ? "unknown.menu\0{}" : key == 62 ? "listtest.plain\0{}" : "listtest.menu\0{}"
   len.pointee = sample.utf8CodeUnitCount
   return sample.utf8Start
 }
@@ -107,7 +108,9 @@ final class Snapshot {
   func children(_ id: UInt32) -> [UInt32] { childrenByNode[id] ?? [] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
   var parentOfSketch: Int64 = -1
-  func parent(_ id: UInt32) -> Int64 { id == 102 ? parentOfSketch : -1 }
+  func parent(_ id: UInt32) -> Int64 {
+    id == 102 ? parentOfSketch : (childrenByNode[60]?.contains(id) == true ? 60 : -1)
+  }
   func displayNone(_ id: UInt32) -> Bool { id == 30 }
   func name(_ id: UInt32) -> String { "" }
   func text(_ id: UInt32) -> String { "" }
@@ -127,13 +130,15 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
+  var entryByNode: [UInt32: ExactSceneEntry] = [:]
   var controllers: [UInt64: UIViewController] = [:]
   var navigation: [UInt32: UINavigationController] = [:]
   var modals = ModalState()
   var viewportOutlet: UInt32? = 1
   var modalGroups: [(group: UInt32, entries: [ExactSceneEntry])] = []
   func entryGroups() -> [UInt32: [ExactSceneEntry]] {
-    [1: [ExactSceneEntry(visit: 1, node: 10, outlet: 1)]]
+    if let entry = entryByNode[60] { return [6: [entry]] }
+    return [1: [ExactSceneEntry(visit: 1, node: 10, outlet: 1)]]
   }
   func modalEntryGroups() -> [(group: UInt32, entries: [ExactSceneEntry])] { modalGroups }
   func splitColumnNav(_ outlet: UInt32, _ column: UInt32) -> UINavigationController? { nil }
@@ -576,13 +581,15 @@ struct NativeRootScrollProbeMain {
       let stack = PushProbe(rootViewController: UIViewController())
       let entry = ExactSceneEntry(visit: 6, node: 60, outlet: 6)
       snap.chromes[60] = ExactSceneChrome(node: 60)
-      snap.childrenByNode[60] = [61, 62, 63, 64]
+      snap.childrenByNode[60] = [61, 62, 63, 64, 66, 30]
       snap.childrenByNode[64] = [65]
-      for id: UInt32 in [61, 62, 63, 65] {
+      for id: UInt32 in [61, 62, 63, 65, 66, 30] {
         snap.nodes[id] = ExactSceneNode(kind: SceneKind.nativeview.rawValue, node: id)
       }
       snap.nodes[63]?.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
       snap.nodes[64] = ExactSceneNode(node: 64)
+      host.entryByNode[60] = entry
+      snap.entries = [entry]
       host.controllers[6] = page
       host.navigation[6] = stack
       host.pushWithChrome(page, entry, on: stack)
@@ -595,7 +602,21 @@ struct NativeRootScrollProbeMain {
       check(
         box?.superview == nil && host.views[62] == nil && host.views[63] == nil
           && host.views[65] == nil, "unrelated native views mounted during push")
+      check(host.views[66] == nil, "unregistered menu mounted before push")
+      check(host.views[30] == nil, "hidden menu mounted before push")
       host.update(61)
+      let other = UIViewController()
+      host.notifyNavigationObservers(other)
+      check(other.navigationItem.leftBarButtonItem == nil, "menu crossed into another page")
+      page.navigationItem.leftBarButtonItems = nil
+      host.notifyNavigationObservers(page)
+      check(
+        page.navigationItem.leftBarButtonItem === menu?.item && menu != nil,
+        "mounted menu missed the next projection")
+      page.navigationItem.leftBarButtonItems = nil
+      snap.chromes[60]?.header = 64
+      host.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [60])
+      check(page.navigationItem.leftBarButtonItem === menu?.item, "bar write dropped mounted menu")
       check(menu != nil && box?.instance === menu, "ordinary update replaced the menu")
     }
 

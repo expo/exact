@@ -51,14 +51,15 @@ import QuartzCore
   /// Loaded modules can decorate any projected route in the session. A full projection,
   /// subtitle refresh or Dynamic Type refresh of a styled title can repeat the callback.
   /// Dismissing search can repeat the callback when it restores a styled page.
-  /// Changes to buttons or search text alone do not trigger it.
+  /// Changes to buttons or search text alone do not notify modules.
   /// Inactive tabs wait for projection. Observer order is unspecified.
   /// UIKit calls loaded modules before an animated push with a visible bar. A module
   /// loaded later does not receive earlier projections.
   ///
   /// A native instance can install a bar item before the push if its factory requests
   /// `firstFrame` and its node is a new zero-size direct child of the route. Its view
-  /// is still detached. Handle ordinary attachment and removal on every mount.
+  /// is still detached. Hidden and covered nodes are skipped. Mounted instances
+  /// receive projections for their own page, including button list rewrites.
   /// Filter controllers and apply changes idempotently. Do not retain a controller or replace its actions.
   @MainActor
   public protocol ExactNavigationItemObserver: AnyObject {

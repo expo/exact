@@ -357,6 +357,7 @@ final class ModalState {
 }
 final class PlatformBox: UIView {}
 final class PlatformLabel: UILabel {}
+@MainActor func nativeViewType(_: SessionView) -> UIView.Type? { UIView.self }
 final class PlatformControl: UIControl {}
 final class PlatformScroll: UIScrollView {}
 final class SceneProgressView: UIProgressView {}
@@ -468,7 +469,15 @@ final class SessionView: UIView {
   func finishPendingPops() {}
   func retireNavigationView(_ view: UIView) -> Bool { false }
   func presentedEntries(_ entries: [ExactSceneEntry]) -> [ExactSceneEntry] { entries }
-  func presentEntries(animatePush: Bool) throws {}
+  func presentEntries(animatePush: Bool) throws {
+    if snapshot?.node(UInt32(29)) != nil && views[29] == nil {
+      UIView.performWithoutAnimation { update(29) }
+    }
+  }
+  func needsColourScopes(_ revision: Revision) -> Bool { true }
+  func presentColourScopes(_ revision: Revision, mounted: [UInt32]) {
+    if mounted.contains(29) { views[29]?.overrideUserInterfaceStyle = .dark }
+  }
   func layoutEntries() {}
   func retainDepartingLayers(
     _ removed: Set<UInt64>, replacing: [ExactSceneEntry], with: Snapshot, animated: Bool
@@ -600,7 +609,17 @@ struct ReadoutApplierProbeMain {
     ]
     r1.nextSpec = [27: "0:0:7:Loading", 28: "4:Live0:0:", 23: "4:Done0:0:"]
     r1.nextText = [28: "Live"]
+    #if COLOUR_SCOPES
+      // The scene retained this node while its page had no mounted views.
+      snap.nodes[29] = ExactSceneNode(node: 29, kind: SceneKind.nativeview.rawValue)
+      r1.nodes.append(ExactSceneNode(node: 29, kind: SceneKind.nativeview.rawValue))
+      r1.nodeChildren[20]?.append(29)
+    #endif
     _ = try! host.apply(r1)
+    #if COLOUR_SCOPES
+      check(
+        host.views[29]?.overrideUserInterfaceStyle == .dark, "early view missed its colour scope")
+    #endif
     window.layoutIfNeeded()
     nav.view.layoutIfNeeded()
     nav.navigationBar.layoutIfNeeded()

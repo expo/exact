@@ -216,6 +216,17 @@ func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
 
 final class AppDelegate: UIResponder, UIApplicationDelegate {}
 
+private final class RecordingItem: UINavigationItem {
+  var writes = 0
+  override var leftBarButtonItems: [UIBarButtonItem]? { didSet { writes += 1 } }
+  override var rightBarButtonItems: [UIBarButtonItem]? { didSet { writes += 1 } }
+}
+
+private final class RecordingPage: UIViewController {
+  let bar = RecordingItem()
+  override var navigationItem: UINavigationItem { bar }
+}
+
 final class BarNavigation: UINavigationController {
   var swipe: BackTransition?
   override var transitionCoordinator: UIViewControllerTransitionCoordinator? { swipe }
@@ -349,6 +360,7 @@ struct ChromeBarItemsMain {
 
     #if BUTTON
       if #available(iOS 27, *) { print("CHROME_PRIORITY") }
+      checkBadgeLists()
       checkBarItems(session, snap)
     #else
       checkConfirmation(session, snap)
@@ -567,6 +579,40 @@ struct ChromeBarItemsMain {
     snap.chromeItems[22]?.flags = 1
     session.applyNavigationChrome(changed: true, coverage: [21])
     check(navigation.additionalOverflowItems === module, "lost module overflow commands")
+  }
+
+  static func checkBadgeLists() {
+    let session = SessionView()
+    let snap = Snapshot()
+    session.snapshot = snap
+    let page = RecordingPage()
+    let chrome = ExactSceneChrome(node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
+    snap.kids = [21: [22], 22: [25]]
+    snap.kinds[25] = .box
+    snap.paints[25] = ExactScenePaint()
+    snap.chromeItems[22] = ExactSceneChromeItem(
+      node: 22, route: 20, header: 21, ordinal: 0, flags: 0)
+    func project(_ label: String) -> UIBarButtonItem {
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 22] =
+        "0:0:\(label.utf8.count):\(label)"
+      session.applyChromeBarItems(page, routeNode: 20, chrome: chrome, in: snap)
+      return page.bar.leftBarButtonItem!
+    }
+    let first = project("Draft")
+    let writes = page.bar.writes
+    check(project("Menu") === first && page.bar.writes == writes, "relabel rewrote the bar lists")
+    snap.chromeItems[22]?.flags = 1 << 13
+    for label in ["Close Draft", "Close Menu", "", "Close File"] {
+      let close = project(label)
+      let word = label.isEmpty ? "Close" : label
+      check(close.accessibilityLabel == word, "role badge lost its name")
+      check(
+        (close.menuRepresentation as? UIAction)?.title == (label.isEmpty ? nil : word),
+        "stale overflow role label")
+    }
+    snap.paints[25] = nil
+    refreshChromeBadges(session, [22], [])
+    check(page.bar.leftBarButtonItem?.title == nil, "system role acquired a title")
   }
 
   static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {
