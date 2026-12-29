@@ -164,7 +164,7 @@ impl HybridGestureSession {
             .unwrap_or(0)
     }
 
-    /// Gives the swipes of `node` the cues of `to`, if it differs from `from` in nothing else.
+    /// Update a swipe if its recognizer and the held direction still apply.
     pub fn retune(&mut self, node: u64, from: &str, to: &str) -> bool {
         self.runtime.retune(node, from, to)
     }

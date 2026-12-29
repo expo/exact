@@ -688,6 +688,7 @@ selection_flags! {
             || exact_core_plan::native_tables::listeners(plan, Panrelease)
                 .any(|(_, node)| presentation::may_recognize_pan(plan, &node)),
         wheel: true from handles(plan, &[Wheel]),
+        changes_swipes: false => "changesSwipes" derived(base.swipes && presentation::changes_swipes(plan)),
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),

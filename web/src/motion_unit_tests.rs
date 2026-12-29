@@ -45,6 +45,7 @@ fn a_page_measures_its_elements_or_keeps_the_rules_of_a_swipe_only_when_it_says_
         let plan = contract::compile(&source).unwrap();
         let motion = Motion::admit(&Plan::new(&plan), &mut Default::default());
         assert!(motion.surface);
+        assert!(!motion.retune, "{gesture}");
         assert_eq!(motion.percent_knee, measures, "{gesture}");
         assert_eq!(motion.cancel_press, cancels, "{gesture}");
         assert_eq!(motion.swipe_haptic, cues, "{gesture}");

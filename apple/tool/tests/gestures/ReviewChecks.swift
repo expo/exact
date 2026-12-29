@@ -21,15 +21,42 @@ import UIKit
       _ = exact_gesture_step_pointer(raw, 1, phase, x, 0, time, .infinity, .infinity, &node, 1)
       session.display(at: time)
     }
+    func sync(_ dsl: String) {
+      ExactGestureBridge.sync(card, in: host, row: row, dsl: dsl)
+    }
+    func hold() {
+      sync("swipe(both, knee=64)")
+      step(0, 0)
+      step(1, 5)
+      step(1, 53)
+      precondition(card.transform.tx == 48)
+      sync("swipe(both, knee=40)")
+      precondition(bridge.view === card && card.transform.tx == 48)
+    }
+    hold()
+    step(2, 53)
+    precondition(session.gestureCommits().map { $0.1 } == [SceneNativeEvent.swiperight.rawValue])
+    time += 4
+    session.display(at: time)
+    hold()
+    step(1, 63)
+    precondition(abs(card.transform.tx - 50) < 0.01)
+    sync("swipe(left, knee=40)")
+    step(2, 63)
+    precondition(card.transform.tx > 0, "The card snapped to rest")
+    time += 4
+    session.display(at: time)
+    precondition(card.transform.tx == 0 && session.gestureCommits().isEmpty)
+    sync("swipe(both, knee=64, haptic=both)")
     step(0, 0)
     step(1, 5)
     step(1, 95)
     let held = card.transform.tx
+    let current = card.gestureRecognizers?.first { $0 is ExactGestureBridge }
     precondition(held > 64)
     for choice in ["none", "both"] {
-      ExactGestureBridge.sync(
-        card, in: host, row: row, dsl: "swipe(both, knee=64, haptic=\(choice))")
-      precondition(bridge.view === card && card.transform.tx == held, "Swipe detached")
+      sync("swipe(both, knee=64, haptic=\(choice))")
+      precondition(current?.view === card && card.transform.tx == held, "Swipe detached")
       step(1, 95)
       precondition(card.transform.tx == held, "Swipe moved")
     }

@@ -63,6 +63,8 @@ enum RegisteredProgram {
         active: Option<ActiveSingle>,
         /// The place that the last swipe measured from. Zero for every other program.
         origin: f64,
+        /// A percentage introduced mid-drag also measures from the width at contact.
+        width: f64,
     },
     TransformPair {
         id: ProgramId,
@@ -331,6 +333,7 @@ impl GestureRuntime {
                         program: p,
                         active: None,
                         origin: 0.0,
+                        width: 0.0,
                     },
                 );
             }
@@ -406,7 +409,13 @@ impl GestureRuntime {
                 self.by_gesture.remove(&gesture_id);
                 let _ = self.arena.unregister(gesture_id, now_s);
                 if let Some(a) = active {
-                    let _ = engine.end_hold(a.token, now_s, HoldEnd::Cancel);
+                    let fallback = if program.is_swipe() {
+                        program.spring
+                    } else {
+                        None
+                    };
+                    let _ =
+                        engine.end_hold_with_fallback(a.token, now_s, HoldEnd::Cancel, fallback);
                     out.push(cancelled_event(id, program.node, program.property));
                 }
             }

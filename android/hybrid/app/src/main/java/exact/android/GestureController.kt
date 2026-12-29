@@ -356,7 +356,7 @@ class GestureController(
             val (id, registered) = it.next()
             val wanted = next[id]
             if (wanted != registered) {
-                // A swipe that only plays other cues keeps the finger it follows.
+                // The runtime checks whether the swipe still accepts the held direction.
                 val replacing = wanted != null && wanted.copy(spec = registered.spec) == registered
                 if (replacing && Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec)) {
                     registered.spec = wanted.spec
@@ -788,8 +788,8 @@ class GestureController(
                     val id = hitGestureChain[it]
                     registrations[id]?.let { binding ->
                         binding.contactSequence++
-                        // A knee in percent follows the width that the element has now.
-                        if ('%' in binding.spec) {
+                        // The knee can become a percentage during this contact.
+                        if ("swipe" in binding.spec) {
                             Native.gestureMeasure(h, id.toLong(), (scene.nodes[id]?.width ?: 0f).toDouble())
                         }
                     }
