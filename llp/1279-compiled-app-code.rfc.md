@@ -5,7 +5,7 @@
 **Systems:** App sources, the TypeScript carrier, grants, host services, platform builders, delivery, the web publisher
 **Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000, LLP 1279.001
 **Scope:** The foundations for app code in languages other than TypeScript: how it is compiled and run, how it exchanges data with Exact and TypeScript, and what an edit costs in time and disk. LLP 1279.000 says what such code can do. Implementer: the app-code lane. First consumer: `apps/caltrain`. Games and per-frame drawing stay as they are.
-**Governs:** `app-library/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `web/src/app_data_code.rs`
+**Governs:** `app-library/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `web/src/app_data_code.rs`, `js/api/src/direct.rs`, `js/ts-build/src/direct.rs`, `js/ibex/src/capsec_direct.rs`, `engine/api/src/call_tables.rs`
 
 ## Properties
 
@@ -41,7 +41,7 @@ either would leave four questions open:
 - **Trust.** `app.ts` cannot open a socket without a grant. Rust linked into the app can.
 - **Iteration.** Seeing an edit to Rust on a phone takes a native build and an install.
 - **Data.** Ibex can share tables and bytes with native code without copying. Exact has the format of those tables, in
-  `js/value/src/slab.rs` and, for the web's collections, `store/collection-host/typed-slab.js`. No app code uses it.
+  `js/value/src/slab.rs` and, for the web's collections, `store/collection-host/typed-slab.js`. On macOS, `app.rs` reads those tables directly in direct calls and through `EXACT_CALL` views; iOS, Android, and the web do not expose direct functions yet.
 - **Languages.** Each language could get its own binding, and each binding its own faults.
 
 ## Design
@@ -112,6 +112,7 @@ typedef struct {
 **A function is called directly.** The build generates its C declaration and a typed import for `app.ts`. It takes records and
 views. It returns a value of fixed size, or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
 Two threads can call it at once, so it keeps nothing between calls. A number other than 0 as its result code becomes an exception in TypeScript.
+On macOS, record types are declared once in `app.contract`, `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` borrowed for the call so the Rust compiler refuses keeping a view, and `app.ts` imports them from `"exact:app"` alongside `"exact:table"`. Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while full table validation runs once where untrusted bytes become a table; panics are caught before C; and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens. iOS, Android, and the web refuse direct functions with one sentence.
 The limit of 1 µs holds for a native library that is called without JNI or an interpreter. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
