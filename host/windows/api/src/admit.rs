@@ -1248,6 +1248,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::geometry_tab_presentation(plan, &resource) {
+                message.push_str(" Only UIKit and AppKit report `tabBarPlacement` and `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.");
+            }
             if exact_core_plan::geometry_tab_accessory(plan, &resource) {
                 message.push_str(" Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.");
             }

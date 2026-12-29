@@ -813,6 +813,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.header_default = enabled;
         own.config.bar_axis = enabled;
         own.config.bar_priority = enabled;
+        own.config.bar_groups = enabled;
         own.config.bar_placement = enabled;
         own.config.back_display = enabled;
         own.config.uikit.leading_titles = !enabled;
@@ -826,6 +827,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_header_default"), enabled);
         assert_eq!(selected("exact_bar_axis"), enabled);
         assert_eq!(selected("exact_bar_priority"), enabled);
+        assert_eq!(selected("exact_bar_groups"), enabled);
         assert_eq!(selected("exact_bar_placement"), enabled);
         assert_eq!(selected("exact_back_display"), enabled);
         assert_eq!(selected("exact_bar_menus"), enabled);
