@@ -84,13 +84,6 @@ impl Services for Network {
     }
 }
 
-impl Drop for Network {
-    fn drop(&mut self) {
-        let stopped = std::mem::take(&mut self.0.state.lock().unwrap().wanted);
-        drop(stopped);
-    }
-}
-
 impl Shared {
     fn run(&self) {
         loop {

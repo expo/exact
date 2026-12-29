@@ -212,7 +212,7 @@ fn a_call_that_the_session_dropped_is_no_longer_waited_for() {
 mod network {
     //! The sender of these tests answers without connecting, so the relay is never used.
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
 
     type Event = unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool;
 
@@ -254,7 +254,22 @@ mod network {
         window.until("added", &exact_plan::Value::str("added"));
     }
 
-    static CANCELLED: AtomicUsize = AtomicUsize::new(0);
+    /// How many requests started, and how many were cancelled.
+    static SEEN: (Mutex<[usize; 2]>, Condvar) = (Mutex::new([0; 2]), Condvar::new());
+
+    fn see(event: usize) {
+        SEEN.0.lock().unwrap()[event] += 1;
+        SEEN.1.notify_all();
+    }
+
+    fn until_seen(event: usize, count: usize) {
+        let seen = SEEN.0.lock().unwrap();
+        let limit = Duration::from_secs(10);
+        let waited = SEEN
+            .1
+            .wait_timeout_while(seen, limit, |seen| seen[event] < count);
+        assert_eq!(waited.unwrap().0[event], count);
+    }
 
     unsafe extern "C" fn never(
         _: *const u8,
@@ -272,13 +287,10 @@ mod network {
         if !resume {
             let (out, event) = *Box::from_raw(task.cast::<(*const c_void, Event)>());
             event(out, 3, 0, std::ptr::null(), 0);
-            CANCELLED.fetch_add(1, Ordering::SeqCst);
-        } else {
-            CANCELLED.fetch_add(100, Ordering::SeqCst);
         }
+        see(usize::from(!resume));
     }
 
-    /// Each request either was cancelled or never started.
     #[test]
     fn a_dropped_call_and_a_closed_window_cancel_their_requests() {
         let grants = "net.fetch http://127.0.0.1:9";
@@ -288,19 +300,13 @@ mod network {
             assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
             window.pump();
         }
-        let started = |count| {
-            while CANCELLED.load(Ordering::SeqCst) / 100 < count {
-                std::thread::yield_now();
-            }
-        };
-        started(2);
+        until_seen(0, 2);
         let [mut hides, closes] = windows;
         crate::tests::pressed(&mut hides.session, "hide");
         hides.pump();
+        until_seen(1, 1);
         drop(closes);
-        while CANCELLED.load(Ordering::SeqCst) != 202 {
-            std::thread::yield_now();
-        }
+        until_seen(1, 2);
     }
 
     #[test]
