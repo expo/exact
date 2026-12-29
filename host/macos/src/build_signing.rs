@@ -70,7 +70,53 @@ impl MacSigner {
     }
 }
 
-pub(super) fn select_notary(
+pub(super) fn check_inputs(
+    options: &MacosBuildOptions,
+    release: &ReleaseOptions<'_>,
+) -> Result<(), BuildError> {
+    if let Some(credentials) = &release.notary {
+        credentials.check_inputs()?;
+        let id = package::identity(options.signing_identity.as_deref());
+        reject_if!(options.unsigned || matches!(id, None | Some("-")) =>
+            BuildError::Signing("Notarization requires a Developer ID identity.".into()));
+    }
+    if let Some(path) = &options.provisioning_profile {
+        reject_if!(!path.is_file() => BuildError::Signing("Supply a Mac provisioning profile file with --provisioning-profile.".into()));
+    }
+    Ok(())
+}
+
+pub(super) fn resolve_notary(
+    options: &mut MacosBuildOptions,
+    release: &mut ReleaseOptions<'_>,
+    defaults: Result<Option<Notary>, &'static str>,
+) -> Result<(), BuildError> {
+    let defaults = if options.release
+        && !options.unsigned
+        && options.signing_identity.is_some()
+        && matches!(
+            options.profile,
+            None | Some(exact_toolchain_api::DistributionProfile::Direct)
+        ) {
+        defaults
+    } else {
+        Ok(None)
+    };
+    if release.notary.is_some() || !matches!(defaults, Ok(None)) {
+        let id = options
+            .signing_identity
+            .as_deref()
+            .ok_or(BuildError::ExternalSigning)?;
+        let (selector, developer_id) =
+            exact_apple_tool::sign::mac_identity(id, options.provisioning_profile.as_deref())
+                .map_err(BuildError::Signing)?;
+        select_notary(&mut release.notary, defaults, developer_id)?;
+        options.signing_identity = Some(selector);
+    }
+    Ok(())
+}
+
+fn select_notary(
     selected: &mut Option<Notary>,
     defaults: Result<Option<Notary>, &'static str>,
     developer_id: bool,

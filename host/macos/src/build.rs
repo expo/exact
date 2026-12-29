@@ -538,26 +538,7 @@ pub fn build_with_notary_defaults(
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     reject_if!(!options.release && (release.dmg || release.notary.is_some()) =>
         "packaging requires a macOS release");
-    let defaults = if options.release
-        && !options.unsigned
-        && options.signing_identity.is_some()
-        && matches!(
-            options.profile,
-            None | Some(exact_toolchain_api::DistributionProfile::Direct)
-        ) {
-        defaults
-    } else {
-        Ok(None)
-    };
-    if let Some(credentials) = &release.notary {
-        credentials.check_inputs()?;
-        let id = package::identity(options.signing_identity.as_deref());
-        reject_if!(options.unsigned || matches!(id, None | Some("-")) =>
-            BuildError::Signing("Notarization requires a Developer ID identity.".into()));
-    }
-    if let Some(path) = &options.provisioning_profile {
-        reject_if!(!path.is_file() => BuildError::Signing("Supply a Mac provisioning profile file with --provisioning-profile.".into()));
-    }
+    signing::check_inputs(&options, release)?;
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
@@ -570,17 +551,7 @@ pub fn build_with_notary_defaults(
         compiled.packages.needs_profile(),
         compiled.account.is_some(),
     )?;
-    if release.notary.is_some() || !matches!(defaults, Ok(None)) {
-        let id = options
-            .signing_identity
-            .as_deref()
-            .ok_or(BuildError::ExternalSigning)?;
-        let (selector, developer_id) =
-            exact_apple_tool::sign::mac_identity(id, options.provisioning_profile.as_deref())
-                .map_err(BuildError::Signing)?;
-        signing::select_notary(&mut release.notary, defaults, developer_id)?;
-        options.signing_identity = Some(selector);
-    }
+    signing::resolve_notary(&mut options, release, defaults)?;
     build_compiled(
         &app_dir,
         config,
