@@ -82,6 +82,34 @@ pub(super) fn collect(
                 let schema = local::app_icon::desktop_provider(plan, id)?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 stage.app_icon(&schema, "exact_windows_app::modules")?;
+            } else if local::provider_interface(id) == local::login_item::PACKAGE_ID {
+                let mut schema = local::login_item::provider(plan, id)?;
+                // A press in a tray menu belongs to the person even with the main window hidden.
+                for op in &mut schema.operations {
+                    op.affinity = exact_module_schema::ExecutionAffinity::Pool;
+                    op.requires_foreground = false;
+                }
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                let mut bindings = schema.clone();
+                bindings.streams = local::login_item::schema().streams;
+                let api = codegen::generate_windows(&bindings)?;
+                let source =
+                    include_bytes!("../../../../modules/packages/login-item/src/windows.rs");
+                for (file, bytes) in [
+                    (
+                        "mod.rs",
+                        format!("{PACKAGE}const APP_ID: &str = {:?};\n", app.id).into_bytes(),
+                    ),
+                    ("api.rs", api.into_bytes()),
+                    ("implementation.rs", source.to_vec()),
+                    (
+                        "schema.json",
+                        serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
+                    ),
+                ] {
+                    stage.files.insert(format!("src/login_item/{file}"), bytes);
+                }
+                stage.packages.push("login_item".into());
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
@@ -328,6 +356,9 @@ fn program(
     }
     if uniform {
         feature.push_str(r#", "uniform""#);
+    }
+    if stage.files.contains_key("src/login_item/mod.rs") {
+        feature.push_str(r#", "login-item""#);
     }
     if stage.files.contains_key(IMAGE) {
         feature.push_str(r#", "clipboard-image""#);

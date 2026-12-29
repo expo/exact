@@ -19,7 +19,7 @@ impl Kept {
         (turns % 2 == 1, (turns / 2) as u16)
     }
 
-    fn turn(&self) {
+    pub(super) fn turn(&self) {
         self.0.fetch_add(1, Ordering::AcqRel);
     }
 }

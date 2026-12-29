@@ -397,9 +397,13 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let bar = app.program.bar.clone().filter(|_| app.framed());
     #[cfg(feature = "tray")]
     let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
+    #[cfg(feature = "login-item")]
+    let hidden = crate::launched_at_login() && app.program.tray.is_some();
+    #[cfg(not(feature = "login-item"))]
+    let hidden = false;
     #[cfg(feature = "shell")]
     if let Some(shell) = &app.shell {
-        shell.open(hwnd)?;
+        shell.open(hwnd, hidden)?;
     }
     #[cfg(feature = "shell")]
     let place = app.shell.as_ref().and_then(|s| s.kept());
@@ -545,7 +549,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(not(feature = "appearance"))]
     let dpi = GetDpiForWindow(hwnd);
     // A window restored to its maximized place is visible already.
-    if IsWindowVisible(hwnd) == 0 {
+    #[cfg(feature = "login-item")]
+    if hidden {
+        targets.look.kept.turn();
+    }
+    if !hidden && IsWindowVisible(hwnd) == 0 {
         ShowWindow(hwnd, SW_SHOWNORMAL);
     }
     let worker = thread::Builder::new()

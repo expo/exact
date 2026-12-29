@@ -122,7 +122,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
-| [`@exact/login-item`](#exactlogin-item) | Open a Mac app at login | Refused |
+| [`@exact/login-item`](#exactlogin-item) | Open a Mac or Windows app at login | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
@@ -152,7 +152,7 @@ the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
 `scan` and `notifications` streams from `@exact/bluetooth`, the iOS
 `callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
-the macOS `loginItem` stream from `@exact/login-item`, the iOS, macOS and
+the macOS and Windows `loginItem` stream from `@exact/login-item`, the iOS, macOS and
 Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
 and web `notificationshow` stream from `@exact/notifications` and, on Android
 and the web, the `pushEvents` stream from the same package.
@@ -1909,7 +1909,8 @@ each host reports `"hidden"`, and how to cover content in the iOS app switcher.
 Run `exact module install login-item` to add `"@exact/login-item"` to
 `packages` in `app.json`. On macOS 13 and later, `loginItem()` reports
 the app's registration at launch, after a change and whenever the app
-becomes active. Other hosts refuse the import.
+becomes active. On Windows it reports the current user's registration when
+the stream opens and after a change in the app. Other hosts refuse the import.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1920,11 +1921,11 @@ The [Mac example](../docs/site/pages/platforms/macos.md#add-commands-to-the-menu
 uses two actions that need a press. `setLoginItem(enabled=true)` registers
 the main app and `setLoginItem(enabled=false)` unregisters it. Both return
 a fresh `LoginItem`. A failed request sets the mutation's error.
-`openLoginItemSettings()` opens Login Items in System Settings.
+`openLoginItemSettings()` opens Login Items in System Settings or Startup apps on Windows.
 
 - `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
 - `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
-- `launchedAtLogin` tells whether macOS opened this app at login. Changing the setting leaves this value alone.
+- `launchedAtLogin` tells whether the system opened this app at login. Changing the setting leaves this value alone.
 
 ### `@exact/local-network`
 

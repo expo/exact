@@ -205,7 +205,7 @@ impl Shell {
     }
 
     /// Put the window where the person left it, if a monitor still shows that.
-    unsafe fn restore(&self, hwnd: HWND) -> Option<()> {
+    unsafe fn restore(&self, hwnd: HWND, hidden: bool) -> Option<()> {
         let text = std::fs::read_to_string(self.place.as_ref()?).ok()?;
         let (bounds, maximized) = placement(&text)?;
         if MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL).is_null() {
@@ -220,14 +220,14 @@ impl Shell {
             ..Default::default()
         };
         (SetWindowPlacement(hwnd, &place) != 0).then_some(())?;
-        if maximized {
+        if maximized && !hidden {
             ShowWindow(hwnd, SW_SHOWMAXIMIZED);
         }
         Some(())
     }
 
     /// Apply the name and size while the window is still hidden.
-    pub(super) unsafe fn open(&self, hwnd: HWND) -> Result<(), String> {
+    pub(super) unsafe fn open(&self, hwnd: HWND, hidden: bool) -> Result<(), String> {
         let title: Vec<u16> = self.title.encode_utf16().chain([0]).collect();
         if SetWindowTextW(hwnd, title.as_ptr()) == 0 {
             return Err(error("SetWindowTextW"));
@@ -235,7 +235,7 @@ impl Shell {
         let WindowKind::Framed { size, .. } = self.kind else {
             return overlay::open(hwnd);
         };
-        if self.restore(hwnd).is_some() {
+        if self.restore(hwnd, hidden).is_some() {
             return Ok(());
         }
         let size = outer(hwnd, size).ok_or_else(|| error("window frame size"))?;
@@ -504,6 +504,48 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "login-item")]
+    #[test]
+    fn restoring_a_maximized_window_at_login_keeps_it_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = dir.path().join("window");
+        std::fs::write(&place, "10 10 210 210 1").unwrap();
+        let shell = Shell {
+            title: String::new(),
+            kind: WindowKind::Framed {
+                size: (200., 200.),
+                minimum: (100., 100.),
+            },
+            place: Some(place),
+            keep: true,
+            #[cfg(feature = "hints")]
+            hints: [None; 2],
+            opened: None,
+        };
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW,
+                10,
+                10,
+                200,
+                200,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            let restored = shell.restore(hwnd, true);
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            DestroyWindow(hwnd);
+            assert!(restored.is_some());
+            assert_eq!(style & WS_VISIBLE, 0);
+        }
+    }
 
     #[test]
     fn seeded_a_move_after_a_press_stays_behind_it() {
