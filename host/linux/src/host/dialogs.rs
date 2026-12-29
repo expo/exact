@@ -35,7 +35,7 @@ impl<
             return;
         }
         let mut dialogs = self.dialogs.take().unwrap_or_default();
-        let row = top.and_then(|id| self.snapshot.item(dialog(&self.companion, id)?));
+        let row = top.and_then(|id| self.snapshot.item(self.companion.dialog(id)?));
         dialogs.actions = row.and_then(|item| {
             let last = self.snapshot.item(*item.children.last()?)?.node;
             let [_, part] = self.engine.dialog_facts(last.node, last.generation);
@@ -70,7 +70,10 @@ impl<
                 before: focus,
                 serial: dialogs.serial,
             });
-            focus = dialog(&self.companion, id).and_then(|dialog| self.first_stop(dialog));
+            focus = self
+                .companion
+                .dialog(id)
+                .and_then(|dialog| self.first_stop(dialog));
         }
         self.dialogs = Some(dialogs);
         if focus != self.focus {
@@ -99,7 +102,7 @@ impl<
             return false;
         }
         if let Some(id) = open.last() {
-            let dialog = dialog(&self.companion, id);
+            let dialog = self.companion.dialog(id);
             if dialog.is_none_or(|dialog| node != dialog && !self.inside(node, dialog)) {
                 // A dialog that has just opened returns the focus to `node`.
                 return self
@@ -137,7 +140,7 @@ impl<
 
     /// Resolve a dialog by its authored id, ignoring any matching testId.
     pub fn dialog_node(&self, id: &str) -> Option<u32> {
-        dialog(&self.companion, id)
+        self.companion.dialog(id)
     }
 
     /// A dialog can close and reopen without replacing its scene node.
@@ -194,7 +197,10 @@ impl<
     /// Whether `closedby` lets a person close the dialog by `way`, which is
     /// `any` for a press outside it and `closerequest` for Escape.
     pub(super) fn dismissible(&self, id: &str, way: &str) -> bool {
-        let row = dialog(&self.companion, id).and_then(|node| self.snapshot.item(node));
+        let row = self
+            .companion
+            .dialog(id)
+            .and_then(|node| self.snapshot.item(node));
         let rule = row.and_then(|item| {
             let node = item.node;
             let [rule, _] = self.engine.dialog_facts(node.node, node.generation);

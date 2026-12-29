@@ -308,7 +308,7 @@ A page listening for `keydown` hears only finished characters. The canvas has no
 
 ## Dialogs, menus and sheets
 
-A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id")` action, and closes with `command="close"` or the `close("id")` action. Its `close` event calls an action, and `closedby="any"` lets a click outside or Escape close it. An action can close a dialog and also leave the screen that holds it. Every host draws a dialog.
+A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id")` action, and closes with `command="close"` or the `close("id")` action. Escape closes it too. `closedby="any"` lets a click outside close it as well. With `closedby="none"`, for example during a save, only the app's own buttons and actions close it. Its `close` event calls an action. An action can close a dialog and also leave the screen that holds it. Every host draws a dialog.
 
 An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
 
