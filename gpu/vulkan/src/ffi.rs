@@ -61,6 +61,8 @@ pub(crate) use swapchain::Window;
 #[cfg(all(test, feature = "xlib-test", target_os = "linux"))]
 pub(crate) mod xlib;
 use crate::SurfacePlatform;
+#[cfg(target_os = "windows")]
+pub use swapchain::OwnedWindow;
 pub(super) use swapchain::{Chain, Configuration, NativeSurface};
 
 use crate::profile::{Path, Profile};
