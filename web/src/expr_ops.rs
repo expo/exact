@@ -317,8 +317,7 @@ pub(super) fn lower_ops(
                             result.carried = yes.carried && no.carried;
                             result.forwards = yes.forwards && no.forwards;
                             if pure {
-                                let fold = scope.finite_items || scope.string_choices;
-                                if let (true, Some(Value::Bool(taken))) = (fold, test.value) {
+                                if let Some(taken) = test.selected_arm(scope) {
                                     stack.push(if taken { yes } else { no });
                                 } else {
                                     let choice = match test.negates {
@@ -891,6 +890,11 @@ pub(super) fn lower_ops(
                     if !scalar {
                         Helper::Equal.require(plan);
                     }
+                    if scope.timer_gate && i.op == Opcode::Eq {
+                        if let (Some(a), Some(b)) = (a.literal_text(), b.literal_text()) {
+                            return Ok(known(Value::Bool(a == b)));
+                        }
+                    }
                     let args = [a, b];
                     Some(Entry {
                         scalar_text: true,
@@ -915,6 +919,11 @@ pub(super) fn lower_ops(
                 }
                 op if let Some(n) = primitive_arity(op) => {
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
+                    if scope.timer_gate && op == Opcode::Not {
+                        if let Some(value) = args[0].literal_bool() {
+                            return Ok(known(Value::Bool(!value)));
+                        }
+                    }
                     let mut value = if op == Opcode::Concat {
                         let folded = if scope.string_choices {
                             for arg in &mut args {

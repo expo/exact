@@ -38,94 +38,79 @@ fn seeded_clock_hooks_refuse_missing_and_duplicate_anchors() {
     }
 }
 
-#[test]
-fn constant_false_and_literal_eq_timer_gates_fold_inside_turn_preserving_live_timers() {
-    let source = concat!(
-        "component App:\n",
-        "  state armed = false\n",
-        "  state other = \"hello-world\"\n",
-        "  state ticks = 0\n",
-        "  action fire:\n",
-        "    ticks = ticks + 1\n",
-        "  task dead_gate when (false && (armed && other != \"\")):\n",
-        "    every(100, fire)\n",
-        "  task live_gate when ((\"web\" == \"web\") && armed):\n",
-        "    every(100, fire)\n",
-        "  view:\n",
-        "    text `${ticks}`\n",
+fn timing(tasks: &str) -> String {
+    let source = format!(
+        r#"component App:
+  state armed = false
+  state other = false
+  state ticks = 0
+  action fire:
+    ticks = ticks + 1
+{tasks}
+  view:
+    text `${{ticks}}`
+"#
     );
-    let compiled = contract::compile(source).unwrap();
-    let plan = crate::plan::Plan::new(&compiled);
-    let wired = wire(&plan, include_str!("mutation.js").into(), true, false, false).unwrap();
-    let timing = wired.split_once("const timing=").unwrap().1.split_once(";").unwrap().0;
-    eprintln!("TURN_TIMING_FOLDED timing={timing} bytes={}", timing.len());
-    assert!(!timing.contains("false?"), "dead false-guarded branch must fold inside turn(): {timing}");
-    assert!(!timing.contains("hello-world"), "dead RHS under false&& must not emit into turn(): {timing}");
-    assert!(!timing.contains("equal(\"web\",\"web\")"), "literal string equality must fold inside turn(): {timing}");
-    assert!(timing.contains("null"), "dead timer slot must stay index-aligned as null: {timing}");
-    assert!(timing.contains("s0"), "live reactive timer gate must remain intact: {timing}");
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    let runtime = include_str!("mutation.js");
+    let wired = wire(&plan, runtime.into(), true, false, false).unwrap();
+    let (_, turn) = wired.split_once("const timing=").unwrap();
+    turn.split_once(';').unwrap().0.to_owned()
 }
 
 #[test]
-fn signed_zero_and_nonfinite_equality_preserve_js_semantics_and_traps() {
-    // `-0 == 0` matches JS `===` / `equal` (`true`); `0 / 0` stays runtime-checked (non-finite trap preserved).
-    let source = concat!(
-        "component App:\n",
-        "  state armed = false\n",
-        "  state ticks = 0\n",
-        "  action fire:\n",
-        "    ticks = ticks + 1\n",
-        "  task z_gate when ((-0 == 0) && armed):\n",
-        "    every(100, fire)\n",
-        "  task nan_gate when (((0 / 0) == (0 / 0)) && armed):\n",
-        "    every(100, fire)\n",
-        "  task lhs_trap_gate when ((armed && (1 / ticks > 0)) && false):\n",
-        "    every(100, fire)\n",
-        "  view:\n",
-        "    text `${ticks}`\n",
+fn constant_gates_keep_timer_positions_and_live_keys() {
+    let keys = timing(
+        r#"  task dead when false && other key=(1 / ticks):
+    every(100, fire)
+  task always when true || other && armed key=ticks:
+    every(100, fire)
+  task live when ("web" == "web") && (false || armed):
+    every(100, fire)
+  task nested when !(false && other) && (!false ? armed : other):
+    every(100, fire)
+  task off when !true || "web" == "else":
+    every(100, fire)"#,
     );
-    let compiled = contract::compile(source).unwrap();
-    let plan = crate::plan::Plan::new(&compiled);
-    let wired = wire(&plan, include_str!("mutation.js").into(), true, false, false).unwrap();
-    let timing = wired.split_once("const timing=").unwrap().1.split_once(";").unwrap().0;
-    assert!(timing.contains("-0") || timing.contains("===0") || timing.contains("equal("), "numeric equality stays untouched by string-only timer folder: {timing}");
-    assert!(timing.contains("(0/0)"), "non-finite 0/0 equality must not be folded away: {timing}");
-    assert!(timing.contains("(1/s1)"), "trapping LHS before &&false must never be dropped: {timing}");
+    assert_eq!(keys, "[null,s2,(s0)||null,(s0)||null,null]");
 }
 
 #[test]
-fn fold_timer_gate_preserves_ternary_inside_logical_and_precedence() {
-    // Regression for v4b mobile product-detail bugs: `((a ? b : a) && c && d)` had its parens
-    // stripped around `a ? b : a` when folding `lhs` of `&&`, turning it into `a ? b : (a && c && d)`
-    // which evaluated to `true` whenever `a && b` held even when `c` or `d` was `false`.
-    let raw = r#"((((d3('')?(equal(d71(''),"product")):d3(''))&&d104(''))&&(equal(q,"bids"))))?(d0('')[0]):null"#;
-    let folded = fold_timer_gate(raw.to_owned());
-    let probe = format!(
+fn timer_gates_preserve_grouping_and_evaluate_the_left_operand() {
+    let keys = timing(
+        r#"  task choose when (armed ? other : armed) && ticks > 0 key=ticks:
+    every(100, fire)
+  task either when (armed ? other : false) || ticks > 0:
+    every(100, fire)
+  task mixed when false && other || armed:
+    every(100, fire)
+  task left_and when (armed && 1 / ticks > 0) && false:
+    every(100, fire)
+  task left_or when (other && 1 / ticks > 0) || true:
+    every(100, fire)
+  task zero when -0 == 0 && armed:
+    every(100, fire)
+  task nonfinite when (0 / 0) == (0 / 0) && armed:
+    every(100, fire)"#,
+    );
+    assert!(keys.contains("0/0"), "{keys}");
+    crate::tests::run_js(&format!(
         r#"
-        const equal = (a, b) => a === b;
-        const d3 = () => true;
-        const d71 = () => "product";
-        const d104 = () => true;
-        const d0 = () => ["visit-1"];
-        for (const [q, expected] of [["", null], ["bids", "visit-1"]]) {{
-            const got = ({folded});
-            if (got !== expected) throw new Error("q=" + q + " expected=" + expected + " got=" + got + " expr=" + {expr:?});
+        const keys = (s0,s1,s2) => {keys};
+        for (const a of [true, false]) for (const b of [true, false]) {{
+            for (const n of [0, 1]) {{
+                const got = keys(a, b, n);
+                const want = [a && b && n ? n : null, (a && b || n > 0) || null,
+                              a || null, null, true, a || null, null];
+                if (got.length !== want.length || want.some((v, i) => v !== got[i]))
+                    throw Error(JSON.stringify({{a, b, n, got, want}}));
+            }}
+            // Exactly one of the first two gates compares ticks. Each live division reads it again.
+            let reads = 0;
+            keys(a, b, {{valueOf() {{ reads++; return 1; }}}});
+            if (reads !== 1 + a + b) throw Error(JSON.stringify({{a, b, reads}}));
         }}
-        "#,
-        expr = folded,
-    );
-    crate::tests::run_js(&probe);
-
-    // Also verify `||` with a ternary LHS keeps precedence intact when `a=true, b=false, c=true`.
-    let raw_or = r#"((a?b:false)||c)?1:null"#;
-    let folded_or = fold_timer_gate(raw_or.to_owned());
-    let probe_or = format!(
-        r#"
-        const a = true, b = false, c = true;
-        const got = ({folded_or});
-        if (got !== 1) throw new Error("or precedence broken: got=" + got + " expr=" + {expr:?});
-        "#,
-        expr = folded_or,
-    );
-    crate::tests::run_js(&probe_or);
+    "#
+    ));
 }

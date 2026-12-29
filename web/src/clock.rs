@@ -112,244 +112,6 @@ pub(crate) fn handoff(plan: &Plan, indices: &[usize]) -> String {
     )
 }
 
-/// Pure, short-circuit-preserving constant folder scoped strictly to timer gate expressions.
-/// Never drops a potentially side-effecting/trapping left operand (e.g. `(x && false)` stays intact).
-fn fold_timer_gate(mut s: String) -> String {
-    fn strip_outer_parens(mut s: &str) -> &str {
-        loop {
-            let bytes = s.as_bytes();
-            if bytes.len() >= 2 && bytes[0] == b'(' && bytes[bytes.len() - 1] == b')' {
-                let mut depth = 0usize;
-                let mut wraps_all = true;
-                let mut i = 0;
-                while i < bytes.len() {
-                    let b = bytes[i];
-                    if b == b'"' || b == b'\'' {
-                        let q = b;
-                        i += 1;
-                        while i < bytes.len() {
-                            if bytes[i] == b'\\' { i += 2; continue; }
-                            if bytes[i] == q { i += 1; break; }
-                            i += 1;
-                        }
-                        continue;
-                    }
-                    if b == b'(' { depth += 1; }
-                    else if b == b')' {
-                        depth -= 1;
-                        if depth == 0 && i + 1 < bytes.len() { wraps_all = false; break; }
-                    }
-                    i += 1;
-                }
-                if wraps_all { s = &s[1..s.len() - 1]; continue; }
-            }
-            return s;
-        }
-    }
-
-    /// Parse a simple pure JS literal (quoted string or finite numeric literal) at `s`.
-    fn parse_simple_lit(s: &str) -> Option<&str> {
-        let s = strip_outer_parens(s);
-        let b = s.as_bytes();
-        if b.len() >= 2 && b[0] == b'"' && b[b.len() - 1] == b'"' {
-            let mut i = 1;
-            while i + 1 < b.len() {
-                if b[i] == b'\\' { i += 2; continue; }
-                if b[i] == b'"' { return None; }
-                i += 1;
-            }
-            return Some(s);
-        }
-        None
-    }
-
-    fn find_balanced(bytes: &[u8], mut i: usize, open: u8, close: u8) -> Option<usize> {
-        let mut depth = 0usize;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if b == b'"' || b == b'\'' {
-                let q = b;
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' { i += 2; continue; }
-                    if bytes[i] == q { i += 1; break; }
-                    i += 1;
-                }
-                continue;
-            }
-            if b == open { depth += 1; }
-            else if b == close {
-                if depth == 0 { return Some(i); }
-                depth -= 1;
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn split_ternary(s: &str) -> Option<(&str, &str, &str)> {
-        let bytes = s.as_bytes();
-        let mut depth = 0usize;
-        let mut qpos = None;
-        let mut ternary_depth = 0usize;
-        let mut i = 0;
-        while i < bytes.len() {
-            let b = bytes[i];
-            if b == b'"' || b == b'\'' {
-                let q = b;
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' { i += 2; continue; }
-                    if bytes[i] == q { i += 1; break; }
-                    i += 1;
-                }
-                continue;
-            }
-            match b {
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-                b'?' if depth == 0 => {
-                    // Skip `??` and `?.`
-                    if bytes.get(i + 1).is_some_and(|&n| n == b'?' || n == b'.') {
-                        i += 2;
-                        continue;
-                    }
-                    if qpos.is_none() { qpos = Some(i); } else { ternary_depth += 1; }
-                }
-                b':' if depth == 0 && qpos.is_some() => {
-                    if ternary_depth == 0 {
-                        let q = qpos.unwrap();
-                        return Some((&s[..q], &s[q + 1..i], &s[i + 1..]));
-                    }
-                    ternary_depth -= 1;
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn split_top_binop<'a>(s: &'a str, op: &[u8; 2]) -> Option<(&'a str, &'a str)> {
-        let bytes = s.as_bytes();
-        let mut depth = 0usize;
-        let mut i = 0;
-        while i + 1 < bytes.len() {
-            let b = bytes[i];
-            if b == b'"' || b == b'\'' {
-                let q = b;
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' { i += 2; continue; }
-                    if bytes[i] == q { i += 1; break; }
-                    i += 1;
-                }
-                continue;
-            }
-            match b {
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-                _ if depth == 0 && bytes[i] == op[0] && bytes[i + 1] == op[1] => {
-                    return Some((&s[..i], &s[i + 2..]));
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        None
-    }
-
-    // Fold literal `equal("a","b")` and `"a"==="b"` (exact string literals only, zero side effects).
-    fn fold_literal_eqs(s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        let bytes = s.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if s[i..].starts_with("equal(")
-                && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'_' | b'$' | b'.')))
-            {
-                if let Some(end) = find_balanced(bytes, i + 6, b'(', b')') {
-                    let inner = &s[i + 6..end];
-                    if let Some((a, b)) = inner.split_once(',') {
-                        if let (Some(la), Some(lb)) = (parse_simple_lit(a), parse_simple_lit(b)) {
-                            out.push_str(if la == lb { "true" } else { "false" });
-                            i = end + 1;
-                            continue;
-                        }
-                    }
-                }
-            }
-            out.push(s[i..].chars().next().unwrap());
-            i += s[i..].chars().next().unwrap().len_utf8();
-        }
-        out
-    }
-
-    s = fold_literal_eqs(&s);
-    for _ in 0..32 {
-        let trimmed = strip_outer_parens(&s);
-        let next = if let Some((cond, yes, no)) = split_ternary(trimmed) {
-            let c = fold_timer_gate(cond.to_owned());
-            match strip_outer_parens(&c) {
-                "true" => strip_outer_parens(yes).to_owned(),
-                "false" => strip_outer_parens(no).to_owned(),
-                _ => {
-                    if c.len() < cond.len() {
-                        format!("({c})?{yes}:{no}")
-                    } else {
-                        trimmed.to_owned()
-                    }
-                }
-            }
-        } else if let Some((lhs, rhs)) = split_top_binop(trimmed, b"&&") {
-            let l = fold_timer_gate(lhs.to_owned());
-            match strip_outer_parens(&l) {
-                "false" => "false".to_owned(),
-                "true" => strip_outer_parens(rhs).to_owned(),
-                _ => {
-                    if l.len() < lhs.len() {
-                        format!("({l})&&{rhs}")
-                    } else {
-                        trimmed.to_owned()
-                    }
-                }
-            }
-        } else if let Some((lhs, rhs)) = split_top_binop(trimmed, b"||") {
-            let l = fold_timer_gate(lhs.to_owned());
-            match strip_outer_parens(&l) {
-                "true" => "true".to_owned(),
-                "false" => strip_outer_parens(rhs).to_owned(),
-                _ => {
-                    if l.len() < lhs.len() {
-                        format!("({l})||{rhs}")
-                    } else {
-                        trimmed.to_owned()
-                    }
-                }
-            }
-        } else if let Some(inner) = trimmed.strip_prefix('!') {
-            let inner = strip_outer_parens(inner);
-            match inner {
-                "true" => "false".to_owned(),
-                "false" => "true".to_owned(),
-                _ => trimmed.to_owned(),
-            }
-        } else if let Some((a, b)) = trimmed.split_once("===") {
-            if let (Some(la), Some(lb)) = (parse_simple_lit(a), parse_simple_lit(b)) {
-                (if la == lb { "true" } else { "false" }).to_owned()
-            } else {
-                trimmed.to_owned()
-            }
-        } else {
-            trimmed.to_owned()
-        };
-        if next == s {
-            break;
-        }
-        s = next;
-    }
-    s
-}
 pub(crate) fn wire(
     plan: &Plan,
     runtime: String,
@@ -385,6 +147,8 @@ pub(crate) fn wire(
         .skip(root)
         .any(|t| reads(plan, plan.action(t.action).body));
     let frames = plan.timers.iter().any(|t| t.frame);
+    let mut gate_scope = Scope::default();
+    gate_scope.timer_gate = true;
     for t in plan.timers.iter().take(root) {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
@@ -410,15 +174,14 @@ pub(crate) fn wire(
             action_sample(plan, timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
         ));
-        let gate = fold_timer_gate(resource::expr(plan, t.gate)?);
-        if gate == "false" {
-            keys.push("null".into());
-        } else if t.keyed {
-            let key = resource::expr(plan, t.key)?;
-            keys.push(if gate == "true" { key } else { format!("({gate})?({key}):null") });
-        } else {
-            keys.push(if gate == "true" { "true".into() } else { format!("({gate})||null") });
-        }
+        let gate = crate::expr::lower(plan, t.gate, &gate_scope)?;
+        keys.push(match (gate.as_str(), t.keyed) {
+            ("false", _) => "null".into(),
+            ("true", true) => resource::expr(plan, t.key)?,
+            ("true", false) => gate,
+            (_, true) => format!("({gate})?({}):null", resource::expr(plan, t.key)?),
+            (_, false) => format!("({gate})||null"),
+        });
     }
     let runtime = if writes {
         runtime.replace(HOOKS[0], "c.now")
