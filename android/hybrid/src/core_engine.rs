@@ -483,7 +483,7 @@ pub(crate) fn open_ibc_carrier(
         Some(bytes) if bytes.is_empty() => Err("empty app.ibc bytecode is not allowed".into()),
         Some(bytes) => {
             let carrier = engine.open_ibex_carrier(bytes, exact_js_api::EngineConfig::default());
-            #[cfg(all(exact_app_http, exact_local_calls))]
+            #[cfg(exact_app_http)]
             let carrier = carrier.and_then(|carrier| {
                 carrier.with_http_transport(std::sync::Arc::new(crate::app_http::NoRequests))
             });
@@ -493,7 +493,7 @@ pub(crate) fn open_ibc_carrier(
                 .map(|carrier| Some(carrier.with_local_arrays()))
                 .map_err(|e| format!("open_ibex_carrier: {e}"))
         }
-        None if needs_ibc && !cfg!(exact_app_library) => {
+        None if needs_ibc => {
             Err("plan declares app sources but app.ibc bytecode was not provided".into())
         }
         None => Ok(None),
@@ -506,7 +506,6 @@ pub(crate) fn refuse_unlinked_ibc(
     ibc: Option<Vec<u8>>,
     #[cfg(exact_rust_sources)] rust_sources: &[&str],
 ) -> Result<(), String> {
-    let _ = engine;
     if ibc.is_some() {
         return Err("app.ibc requires exact-android built with --features ibex-carrier".into());
     }
@@ -514,7 +513,7 @@ pub(crate) fn refuse_unlinked_ibc(
     if !exact_core_plan::app_source_names(engine.plan()).eq(rust_sources.iter().copied()) {
         return Err("plan and linked Rust app sources differ. Register the plan's app sources in order with register_rust_sources!".into());
     }
-    #[cfg(not(any(exact_rust_sources, exact_app_library)))]
+    #[cfg(not(exact_rust_sources))]
     if exact_core_plan::has_app_sources(engine.plan()) {
         return Err(
             "plan declares app sources and requires exact-android built with --features ibex-carrier"
@@ -524,11 +523,7 @@ pub(crate) fn refuse_unlinked_ibc(
     Ok(())
 }
 
-#[cfg(all(
-    feature = "ibex-carrier",
-    not(exact_local_calls),
-    not(exact_app_library)
-))]
+#[cfg(all(feature = "ibex-carrier", not(exact_local_calls)))]
 pub(crate) fn pump_loader_with_ibex<T: exact_loader::Transport>(
     engine: &mut CoreEngine,
     loader: &mut exact_loader::Loader<<CoreEngine as exact_engine_api::Engine>::Capability>,

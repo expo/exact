@@ -10135,10 +10135,6 @@ component A:
 `…` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `…` here is keyframes another file's `…` renamed; quote the name (`'…'`) or name the keyframes otherwise
 ```
 
-### `contract-app-code`
-
-Read the full message for this ID in the compiler output for your program.
-
 ### `contract-build-entry`
 
 ```text

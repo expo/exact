@@ -3,8 +3,6 @@
 mod activities;
 #[path = "app_http.rs"]
 mod app_http;
-#[path = "app_library.rs"]
-mod app_library;
 #[path = "apps.rs"]
 mod apps;
 #[path = "atoms.rs"]

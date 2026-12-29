@@ -166,14 +166,10 @@ impl Session {
     pub(crate) fn pump_with_local_calls(&mut self, now_ms: u64) {
         for _ in 0..16 {
             self.engine.sync_auth_fence();
-            #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
+            #[cfg(exact_app_http)]
             let mut progressed = self.drain_app_http();
-            #[cfg(not(all(exact_app_http, feature = "ibex-carrier")))]
+            #[cfg(not(exact_app_http))]
             let mut progressed = false;
-            #[cfg(exact_app_library)]
-            {
-                progressed |= self.drain_app_libraries();
-            }
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
                 &mut self.transport,
@@ -254,17 +250,38 @@ impl Session {
                         continue;
                     }
                 }
-                #[cfg(exact_app_library)]
-                let Some(call) = self.route_app_library(call, activated) else {
+                #[cfg(exact_app_http)]
+                let Some(call) = self.send_app_http(call, activated) else {
                     continue;
+                };
+                #[cfg(feature = "ibex-carrier")]
+                let reply = if let Some(carrier) = self.ibex.as_mut() {
+                    if self.engine.plan().modules.is_empty() {
+                        carrier.answer(&call, call.capability.info().kind())
+                    } else {
+                        let script =
+                            carrier.start_local_answer(&call, call.capability.info().kind());
+                        let id = self.local_calls.next();
+                        let Some(reply) =
+                            self.local_calls
+                                .advance(id, &call.capability, script, activated)
+                        else {
+                            continue;
+                        };
+                        reply
+                    }
+                } else {
+                    unavailable()
                 };
                 #[cfg(exact_rust_sources)]
                 if exact_core_plan::app_source_names(plan).any(|name| name == call.source) {
                     self.source_calls.pending.push(call);
                     continue;
                 }
-                if !self.answer_by_script(call, activated) {
-                    continue;
+                #[cfg(not(feature = "ibex-carrier"))]
+                let reply = unavailable();
+                if !self.engine.sync_auth_fence() {
+                    let _ = self.engine.deliver(&call.capability, reply);
                 }
                 progressed = true;
             }
@@ -272,45 +289,6 @@ impl Session {
                 break;
             }
         }
-    }
-
-    /// Whether the call has its answer now. Otherwise a worker or a module gives one later.
-    pub(crate) fn answer_by_script(
-        &mut self,
-        call: exact_engine_api::Call<Capability>,
-        activated: u64,
-    ) -> bool {
-        #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
-        let Some(call) = self.send_app_http(call, activated) else {
-            return false;
-        };
-        #[cfg(feature = "ibex-carrier")]
-        let reply = if let Some(carrier) = self.ibex.as_mut() {
-            if self.engine.plan().modules.is_empty() {
-                carrier.answer(&call, call.capability.info().kind())
-            } else {
-                let script = carrier.start_local_answer(&call, call.capability.info().kind());
-                let id = self.local_calls.next();
-                let Some(reply) = self
-                    .local_calls
-                    .advance(id, &call.capability, script, activated)
-                else {
-                    return false;
-                };
-                reply
-            }
-        } else {
-            unavailable()
-        };
-        #[cfg(not(feature = "ibex-carrier"))]
-        let reply = {
-            let _ = activated;
-            unavailable()
-        };
-        if !self.engine.sync_auth_fence() {
-            let _ = self.engine.deliver(&call.capability, reply);
-        }
-        true
     }
 
     /// In an app with `restore` states the answer to `exactAccount` starts with the subject as a
@@ -457,7 +435,7 @@ impl Session {
         #[cfg(any(exact_restoration_state, not(exact_core_product)))]
         let bytes = self.name_window_account(id, bytes);
         let result = bytes.map_err(failed);
-        #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
+        #[cfg(exact_app_http)]
         if self.complete_app_http(id, &result) {
             return true;
         }

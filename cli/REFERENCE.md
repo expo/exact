@@ -1200,7 +1200,7 @@ For show, inspect, requests, press and type, name ios or macos (required
 when both are shared). Press a to toggle input for the last Apple app
 opened. iOS also supports scroll, back, style, lookup and wait.
 
-Hosts: web, ios, macos, android, linux, windows; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
   --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
@@ -1231,7 +1231,6 @@ Its result, when it passes:
         "web",
         "ios",
         "macos",
-        "android",
         "linux",
         "windows",
         null
