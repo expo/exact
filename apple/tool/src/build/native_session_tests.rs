@@ -1371,3 +1371,17 @@ fn embedded_drawings_link_motion_without_window_colour_scopes() {
         .iter()
         .any(|p| p.ends_with("WindowAccent.swift")));
 }
+
+#[test]
+fn only_section_disclosures_link_the_list_accessory() {
+    let button = r#"button "Favorites" aria-expanded=open press=go"#;
+    let section = format!("list listStyle=\"inset-grouped\":\n      section:\n        header:\n          {button}\n        if open:\n          text \"Birds\"");
+    for (view, linked) in [(button, false), (section.as_str(), true)] {
+        let bindings = host_without("").emit(&plan(view)).unwrap();
+        if linked {
+            assert!(crate::selection::uikit_native_hints(&plan(view), false));
+        }
+        let path = crate::root().join("apple/panes/SectionDisclosure.swift");
+        assert_eq!(bindings.required_sources.contains(&path), linked, "{view}");
+    }
+}

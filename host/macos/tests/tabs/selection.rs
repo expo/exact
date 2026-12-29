@@ -184,3 +184,19 @@ component App:
         assert_eq!(links.contains("class MacTabSidebar"), linked, "{placement}");
     }
 }
+
+#[test]
+fn only_section_disclosures_link_the_indicator() {
+    let cfg = MacosAppConfig::defaults_for("disclosure");
+    let button = r#"button "More" press=flip aria-expanded=more"#;
+    let list = format!("list listStyle=\"inset-grouped\":\n      section:\n        header:\n          {button}\n        if more:\n          text \"Body\"");
+    for (view, section) in [(button, false), (list.as_str(), true)] {
+        let source = format!("component App:\n  state more = true\n  action flip:\n    more = !more\n  view:\n    {view}");
+        let plan = contract::compile(&source).unwrap();
+        let mut selected = select_for_plan(&plan, &cfg, true);
+        let indicator = "class SectionIndicator:";
+        assert_eq!(emit_links(&selected).1.contains(indicator), section);
+        selected.disclosures = false;
+        assert!(!emit_links(&selected).1.contains(indicator));
+    }
+}
