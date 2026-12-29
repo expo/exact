@@ -125,13 +125,24 @@ grows. Chromium then breaks the column's line at its content height, and the col
   column 136px wide, a 200px text is 150px wide there, and 136px here and in Firefox. Vertical text in a
   wrapping row does the same with its height: beside a box 80px high in a row 50px high, `abcd ab` with letters
   10px long is 70px high there, and 50px here and in Firefox.
-- The lines of a wrapping column are broken at its items' hypothetical main sizes, also when the column is
-  measured for its width (CSS Flexbox 1 §9.3, step 5, and §9.9.2). Chromium then takes an image's `height`
-  instead of its `flex-basis`. Take a column 120px high with `row-gap: 10px` that holds a box with
-  `flex-basis: 60px`, an image of 100 by 30px with `flex-basis: 30px; height: 60px`, and a box of 44 by 30px.
-  The last box is in a second line here and in both browsers. The column is 244px wide here and 200px in
-  Chromium, which has 244px too with a box of 200 by 60px in place of the image. Firefox has 200px with
-  either, since it measures a wrapping column as if it had one line.
+- A wrapping column is measured for its width in the lines that its items make (CSS Flexbox 1 §9.3, step 5, and
+  §9.9.2), and an image's content is as high as the image is by nature. While Chromium measures such a column,
+  it takes the `height` of an image that has a ratio and no width for the height of its content. That changes
+  the image's automatic minimum, and its flex base where a percentage `flex-basis` has nothing to refer to yet.
+  Chromium then lays the image out by its natural height, as here. Firefox measures the column as if it had one
+  line. The width of the column in three examples:
+
+  | Column | Items | Here | Chromium | Firefox |
+  |---|---|---|---|---|
+  | `height: 120px; row-gap: 10px` | a box with `flex-basis: 60px`, an image of 100 by 30px with `flex-basis: 30px; height: 60px`, a box of 44 by 30px | 244px | 200px | 200px |
+  | `max-height: 40px` | an image with `width: 20px` that has no natural size, an image of 40 by 60px with `flex-basis: 50%; height: 40px` | 46.7px | 26.7px | 26.7px |
+  | `max-height: 40px` | a box of 20 by 5px, an image of 40 by 20px with `flex-basis: 50%; height: 40px` | 80px | 100px | 80px |
+
+  In the first two both browsers are narrower, each for its own reason: with a box of 200 by 60px in place of the
+  image of the first, Chromium has 244px too. In the third the items end in one line, and Chromium's column is
+  wider than that line. Of 3,000 random pages with a wrapping column around images, boxes and texts, 83 differ in
+  this way. Firefox agrees with Exact on 60 of them and with Chromium on 2. Of 6,000 pages that also have ratios
+  and padding, 129 differ, and Firefox agrees with Exact on 67 and with Chromium on 10.
 - A scroll bar takes no room, as on iOS, Android and a Mac with a trackpad, where it is drawn over
   the content. Chromium on Linux and Windows takes 15px from a box with `overflow: scroll`, and from one
   with `overflow: auto` whose content is larger. Whether hosts with such bars should take the room is
