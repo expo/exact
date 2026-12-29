@@ -340,7 +340,7 @@ fn link_product<const EMIT: bool>(
         );
     }
     native::require_presenters(p, native_target)?;
-    let any = reach != Reach::Plan;
+    let any = matches!(reach, Reach::Expressions | Reach::Development);
     let session =
         reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
@@ -808,7 +808,7 @@ fn link_product<const EMIT: bool>(
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
     let mut decoder = native::decoder_link(p, property_mask, reach);
-    if reach == Reach::Expressions {
+    if matches!(reach, Reach::Expressions | Reach::Updates) {
         let own = exact_core_plan::kinds(p, used).join(" ");
         write!(decoder, "{}{own:?})", exact_plan::code_links::KINDS).unwrap();
     }

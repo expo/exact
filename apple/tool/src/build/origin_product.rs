@@ -239,6 +239,7 @@ pub(super) fn account_archive<'a>(
         apple_backdrop: hooks.apple_backdrop,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
+        popover_rect: hooks.popover_rect,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -322,6 +323,7 @@ pub(super) fn command(
             "-popover-anchor",
             "exact_popover_anchor",
         ),
+        (hooks.popover_rect, "-popover-rect", "exact_popover_rect"),
         (
             hooks.background_layers,
             "-background-layers",

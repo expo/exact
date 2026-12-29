@@ -4,6 +4,7 @@ import LocalAuthentication
 import UIKit
 
 func installIbexHTTP(_ raw: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { raw }
+func installIbexSockets(_ raw: UnsafeMutableRawPointer) {}
 
 final class SessionView: UIView {
   func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }

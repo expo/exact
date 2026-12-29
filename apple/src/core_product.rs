@@ -308,6 +308,50 @@ pub(super) fn decode<const TABLES: u128>(
     Ok(input)
 }
 
+/// A worker constructs its engine asynchronously. Canvas construction also starts a drawer.
+/// Inspect the staged plan with the engine's links before either can start.
+///
+/// # Safety
+/// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
+#[cfg(exact_delivery_check)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_check_update(
+    bytes: *const u8,
+    len: usize,
+    kinds: *const u8,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+) -> usize {
+    let inspect = || -> Result<(), String> {
+        if len == 0 {
+            return Err("empty update plan".into());
+        }
+        let bytes = core::slice::from_raw_parts(bytes, len);
+        let input = decode::<INSPECTION_TABLES>(bytes, false)?;
+        let admitted = Admission::new(input, LINKS.in_column(COLUMN))?;
+        // A canvas uses the same archive for every plan. Its Swift host selects the views.
+        if count != 0 {
+            let own = core::slice::from_raw_parts(kinds, count);
+            for kind in exact_core_plan::kinds(admitted.plan(), admitted.used()) {
+                if !own
+                    .split(|&b| b == b' ')
+                    .any(|name| name == kind.as_bytes())
+                {
+                    return Err(alloc::format!(
+                        "missing {kind}. Rebuild the app with this control."
+                    ));
+                }
+            }
+        }
+        Ok(())
+    };
+    let Err(reason) = inspect() else { return 0 };
+    let len = reason.len().min(capacity);
+    core::ptr::copy_nonoverlapping(reason.as_ptr(), output, len);
+    len
+}
+
 /// Check the reader installed with this binary before accepting a staged plan.
 /// The workspace test ID and column IDs cannot contain NUL.
 ///

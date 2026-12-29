@@ -5497,6 +5497,59 @@ On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
 Siri also needs your entity type in the app's App Intents metadata, which Exact
 does not extract from a module yet.
 
+### Embed a child controller on iOS
+
+To put the system dictionary inside a Contract sheet, create a local
+`lookup` module with this `module.contract`.
+
+```text
+module:
+  view word-lookup:
+    prop term: string
+```
+
+Add `"local/lookup"` to `packages` in `app.json`. Import
+`use word-lookup from "local/lookup"` and put
+`word-lookup term=word width="100%" flex=1` in the sheet's column.
+In `modules/lookup/ios/Lookup.swift`, return the controller that supplies
+the view.
+
+```swift
+import ExactAppModules
+import UIKit
+
+final class LookupModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Lookup.tag: Lookup.factory { _, events in Lookup(events: events) }]
+  }
+}
+
+private final class Lookup: LocalLookup_WordLookup {
+  private var dictionary: UIReferenceLibraryViewController?
+  override var viewController: UIViewController? { dictionary }
+
+  override func update(_ props: Props) {
+    if dictionary == nil {
+      dictionary = UIReferenceLibraryViewController(term: props.term)
+    }
+  }
+}
+```
+
+Supply the controller by the end of the first `update(_:)` and keep it
+for the life of the mount. If you supply neither `viewController` nor
+`view`, Exact refuses the mount. If the first update throws, `destroy()`
+still runs, so allow for a controller that was never created.
+
+Exact waits until the widget has a size in the window and its owner is
+on screen or being presented. It then adds the child and sizes its view.
+UIKit forwards appearance callbacks. Closing the route removes the child
+before `destroy()`.
+
+This example looks up one word per sheet visit. If the word arrives
+later, put the widget inside an `if` that waits for a nonempty word.
+Reopening the sheet creates a fresh controller for the new word.
+
 ### Show a hosted page on iOS
 
 For a hosted checkout, use an app-owned widget in place of `iframe`.
