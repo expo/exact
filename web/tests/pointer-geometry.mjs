@@ -37,6 +37,39 @@ test('element geometry tracks border boxes, transformed frames and natural heigh
   });
 });
 
+test('a resize action that mounts observed boxes raises no loop error', async () => {
+  const html = publish('geometry-mounts', `component App:
+  state shown = false
+  state log = ""
+  action outer(w: number, h: number):
+    shown = true
+    log = \`\${log}outer \${h}, \`
+  action inner(w: number, h: number):
+    log = \`\${log}inner \${h}, \`
+  action beside(w: number, h: number):
+    log = \`\${log}beside \${h}, \`
+  view:
+    column:
+      column resize=outer flex-shrink=0:
+        column height=10 flex-shrink=0
+        if shown:
+          column resize=inner height=20 flex-shrink=0
+      if shown:
+        column resize=beside height=30 flex-shrink=0
+      text log testId="log"
+`, false);
+  await visit(html, async (page, url) => {
+    // Every browser sends the loop error to the window, but only WebKit's driver reports it.
+    await page.addInitScript(() => {
+      window.failures = [];
+      addEventListener('error', event => failures.push(event.message));
+    });
+    await page.goto(url.href);
+    await settled(page, 'log', 'outer 10, inner 20, outer 30, beside 30, ');
+    expect(await page.evaluate(() => failures)).toEqual([]);
+  });
+});
+
 registerReveals(publish, visit, settled);
 registerTruncation(publish, visit, settled, build);
 

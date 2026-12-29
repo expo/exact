@@ -565,7 +565,13 @@ impl<
                 Aimed::ScrollBy(delta) => {
                     let [_x, y] = delta.map(f32::from_bits);
                     #[cfg(feature = "pointing")]
-                    self.pan_to(node, self.offset_across(node) + _x);
+                    for (axis, by) in [
+                        (crate::bars::Axis::Across, _x),
+                        (crate::bars::Axis::Down, y),
+                    ] {
+                        self.travel(node, axis, by);
+                    }
+                    #[cfg(not(feature = "pointing"))]
                     self.scroll_node(node, y);
                 }
                 #[cfg(feature = "commands")]

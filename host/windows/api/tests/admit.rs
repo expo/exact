@@ -816,7 +816,14 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         let page = format!("component App:\n  action go:\n    {call}\n  view:\n    button press=go id=\"a\":\n      text \"Go\"\n");
         admit(&plan(&page), &App::default()).unwrap()
     };
-    assert_eq!(runner("focus(\"a\")"), Runner::Plain);
+    for call in [
+        "focus(\"a\")",
+        "scrollBy(0, 40)",
+        "scrollBy(\"a\", 0, 40)",
+        "let m = scrollMetrics(\"a\")",
+    ] {
+        assert_eq!(runner(call), Runner::Plain, "{call}");
+    }
     for call in [
         "blur()",
         "focus()",
