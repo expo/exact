@@ -841,11 +841,12 @@ fn a_restore_state_belongs_to_the_account_that_chose_it() {
     let source = TABS.replacen(
         "  view:\n    column:\n",
         r#"  resource account = exactAccount() as shape Account
-  action reread:
-    refresh account
+  mutation attempt as shape Attempt
+  action sign_out:
+    send attempt = exactSignOut()
   view:
     column:
-      button "Reread" press=reread testId="reread"
+      button "Sign out" press=sign_out testId="sign-out"
 "#,
         1,
     );
@@ -857,7 +858,9 @@ fn a_restore_state_belongs_to_the_account_that_chose_it() {
     };
     let (signed_in, signed_out) = (answer("signed-in", "ann"), answer("signed-out", ""));
     let other = answer("signed-in", "bob");
-    let source = source
+    let source = "type Attempt = { ok: bool, code: string, message: string, retryable: bool }\n"
+        .to_owned()
+        + &source
         + &format!(
             r#"
 test "the same account":
@@ -883,7 +886,7 @@ test "signed out before the reload":
   expect state tab == "A"
 test "signed out in the open window":
 {signed_in}  tap "pick"
-{signed_out}  tap "reread"
+{signed_out}  tap "sign-out"
   expect state tab == ""
 {signed_in}  reload
   expect state tab == ""

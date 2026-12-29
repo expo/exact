@@ -651,7 +651,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::Open(url) => {
                 let opened = self.engine.open(&url).map_err(Into::into);
-                self.open_window()?;
+                if let Err(refused) = self.open_window() {
+                    self.absorb(None);
+                    return Err(refused);
+                }
                 Answer::Opened(opened)
             }
             Op::Url => Answer::Url(self.engine.url()),
