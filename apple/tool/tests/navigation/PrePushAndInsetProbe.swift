@@ -197,7 +197,8 @@ final class Snapshot {
 func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewController) {
   guard let menu = host.menu, controller === host.controllers[2] else { return }
   let item = controller.navigationItem
-  item.leftBarButtonItems = [menu] + (item.leftBarButtonItems ?? []).filter { $0 !== menu }
+  let prior = host.replacesLeadingItems ? [] : item.leftBarButtonItems ?? []
+  item.leftBarButtonItems = [menu] + prior.filter { $0 !== menu }
 }
 
 @MainActor func usesOwnerViewport(_ host: SessionView) -> Bool { host.ownerViewport }
@@ -213,6 +214,7 @@ final class SessionView: UIView {
   var ownerViewport = false
   var viewport = CGSize.zero
   var placedViewport = CGSize.zero
+  var replacesLeadingItems = false
   var menu: UIBarButtonItem?
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
@@ -326,6 +328,7 @@ private final class SpyNav: UINavigationController {
   }
 
   var largeAtPush = false
+  var leadingAtPush: [UIBarButtonItem] = []
   var itemsAtPush: Int = -1
   var trailingItemAtPush: UIBarButtonItem?
   var hidesBackAtPush = false
@@ -333,6 +336,7 @@ private final class SpyNav: UINavigationController {
   override func pushViewController(_ viewController: UIViewController, animated: Bool) {
     let item = viewController.navigationItem
     largeAtPush = navigationBar.prefersLargeTitles && item.largeTitleDisplayMode == .always
+    leadingAtPush = item.leftBarButtonItems ?? []
     itemsAtPush = item.rightBarButtonItems?.count ?? 0
     trailingItemAtPush = item.rightBarButtonItems?.first
     hidesBackAtPush = item.hidesBackButton
@@ -516,9 +520,16 @@ struct PrePushAndInsetProbeMain {
     host.navigation[100] = spyNav
     spyNav.view.layoutIfNeeded()
 
+    let options = UIBarButtonItem(title: "Options", menu: UIMenu(children: []))
+    host.menu = options
+    host.replacesLeadingItems = true
     snap.header.revision = 2
     snap.entries = [home, detail]
     try! host.presentEntries(animatePush: true)
+    check(
+      spyNav.leadingAtPush.first?.isEnabled == false
+        && spyNav.leadingAtPush.dropFirst().first === options,
+      "the first push must keep Back ahead of the module menu")
     check(
       spyNav.itemsAtPush == 1,
       "pushAnimated must install destination bar items before pushViewController (got \(spyNav.itemsAtPush))"

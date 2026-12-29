@@ -1361,3 +1361,78 @@ fn customizable_tabs_require_stable_keys_and_ipad() {
         assert!(check("ios").is_err());
     }
 }
+
+#[test]
+fn compact_tabs_need_visible_sibling_ids_on_ios() {
+    let source = include_str!("../../../../apps/duo-lab/compact.contract");
+    let path = app("compact-tabs", "", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("ios").unwrap();
+    let refused = |host| {
+        let errors = check(host).err().expect("invalid compact tab");
+        assert!(
+            errors.iter().any(|e| e.message.contains("compact-in")),
+            "{errors:?}"
+        );
+    };
+    for host in ["macos", "web", "linux", "windows", "android"] {
+        refused(host);
+    }
+    let dynamic = source.replace("component App:", "type Page = { platform: string }\n\ncomponent App:\n  resource page = exactPage() as shape Page").replace(
+        r#""compact-in(library)""#,
+        r#"(page.platform == "ios" ? "compact-in(library)" : "")"#,
+    );
+    std::fs::write(&path, dynamic).unwrap();
+    for host in ["ios", "macos", "web", "linux", "windows", "android", "tvos"] {
+        let errors = check(host).err().unwrap_or_default();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("compact-in") && e.message.contains("literal")),
+            "{host}: {errors:?}"
+        );
+    }
+    let (prefix, history) = source.split_at(
+        source
+            .find("        button role=\"tab\" id=\"history\"")
+            .unwrap(),
+    );
+    for region in [
+        r#"if nav.tab == "history""#,
+        r#"for t in ["history"] key=t"#,
+    ] {
+        let indented = history
+            .lines()
+            .map(|line| format!("  {line}\n"))
+            .collect::<String>();
+        std::fs::write(&path, format!("{prefix}        {region}:\n{indented}")).unwrap();
+        check("ios").unwrap();
+    }
+    for broken in [
+        source.replace(
+            r#"role="tablist""#,
+            r#"role="tablist" aria-orientation="vertical""#,
+        ),
+        source.replace(r#"role="tablist""#, r#"role="tablist" appearance="none""#),
+        source.replace(
+            r#"role="tablist""#,
+            r#"role="tablist" navigationKey="nested""#,
+        ),
+        source.replace("compact-in(library)", "compact-in(missing)"),
+        source.replace("compact-in(library)", "compact-in(history)"),
+        source.replace("id=\"stats\"", "id=\"library\""),
+        source.replace("id=\"history\"", ""),
+        source.replace(
+            "id=\"library\"",
+            r#"id="library" toolbarPlacement="compact-in(review)""#,
+        ),
+        source.replace(
+            "id=\"library\"",
+            r#"id="library" toolbarPlacement="compact-in(history)""#,
+        ),
+        source.replace("compact-in(library)", "fixed compact-in(library)"),
+    ] {
+        std::fs::write(&path, broken).unwrap();
+        refused("ios");
+    }
+}

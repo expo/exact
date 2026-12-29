@@ -47,6 +47,19 @@ pub fn customizable_tabs(plan: &Plan) -> bool {
     })
 }
 
+/// A compact destination names a sibling by its authored id.
+pub fn compact_parent(placement: &str) -> Option<&str> {
+    let id = placement.strip_prefix("compact-in(")?.strip_suffix(')')?;
+    (!id.is_empty() && !id.contains(['(', ')']) && !id.contains(char::is_whitespace)).then_some(id)
+}
+
+pub fn compact_tabs(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::ToolbarPlacement)
+            && b.direct_text(plan).and_then(compact_parent).is_some()
+    })
+}
+
 /// The region link with the tab panels: the plan's program wrapped with its panels, its
 /// render and its kept rows. A plan with no panel keeps its program, and renders and keeps
 /// rows as [`crate::KEYED_REGIONS`] does.

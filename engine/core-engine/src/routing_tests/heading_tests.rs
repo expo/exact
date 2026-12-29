@@ -812,3 +812,55 @@ fn editable_tabs_publish_the_same_keys_after_translation_and_insertion() {
         }
     }
 }
+
+#[test]
+fn compact_tabs_keep_the_history_visit() {
+    use exact_scene::TabBarItem;
+    let plan =
+        contract::compile(include_str!("../../../../apps/duo-lab/compact.contract")).unwrap();
+    for initial in [1000., 390.] {
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Resize(initial));
+        h.apply(&Op::Open("/history/42"));
+        let mut visits = None;
+        for width in [initial, 390., 1000.] {
+            h.apply(&Op::Resize(width));
+            h.apply(&Op::Present);
+            assert_eq!(h.engine.url(), "/history/42");
+            let id = h.node("tab-history");
+            let history = h.scene.row::<TabBarItem>(id).unwrap().0;
+            assert_eq!(history.flags & 1, 1);
+            assert_eq!(history.flags >> 16, 1);
+            let stack: Vec<_> = h
+                .scene
+                .entries()
+                .into_iter()
+                .filter(|(e, _)| e.presented_stack != 0)
+                .map(|(e, _)| e.visit)
+                .collect();
+            assert_eq!(stack.len(), 2);
+            assert_eq!(visits.get_or_insert_with(|| stack.clone()), &stack);
+        }
+        h.apply(&Op::Back);
+        assert_eq!(h.engine.url(), "/history");
+        h.apply(&Op::Press("tab-library"));
+        assert_eq!(h.engine.url(), "/");
+    }
+}
+
+#[test]
+fn compact_tabs_expose_history_while_library_is_hidden() {
+    let source = include_str!("../../../../apps/duo-lab/compact.contract").replace(
+        r#"id="library""#,
+        r#"id="library" display=(nav.tab == "history" ? "none" : "flex")"#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut h = Host::new(&plan);
+    for (url, parent) in [("/history/42", 0), ("/", 1)] {
+        h.apply(&Op::Open(url));
+        h.apply(&Op::Present);
+        let id = h.node("tab-history");
+        let row = h.scene.row::<exact_scene::TabBarItem>(id).unwrap().0;
+        assert_eq!(row.flags >> 16, parent);
+    }
+}

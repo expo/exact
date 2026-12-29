@@ -39,6 +39,19 @@ import UIKit
   _: some NSObject, _ page: UIViewController?
 ) -> UIViewController? { page }
 
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func showTabPage(_: some NSObject, _: UITab, _: Int) {}
+
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func observeCompactTabs(
+  _: some NSObject, _: UITabBarController
+) {}
+
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func compactDestination(
+  _: some NSObject, _: UITabBarController, _ root: UITab
+) -> UITab { root }
+
 @MainActor @inline(__always) private func keepsTabs(_: some Any) -> Bool { false }
 
 @available(iOS 18.0, *)
@@ -306,29 +319,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       syncTabs(
         tbc: tbc, items: items, structureChanged: structureChanged, keeps: false, on: session)
       if #available(iOS 18.0, *) { placeTabs(tbc, bar) }
-      selectTab(tbc: tbc, index: selectedTabIndex)
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
+      selectTab(tbc: tbc, index: selectedTabIndex)
+      if #available(iOS 18.0, *) { observeCompactTabs(self, tbc) }
     }
     bindTabMenus(self)
-    // A description can change while every field of the tab item stays the same.
-    withTabHints(session, snapshot) { hint in
-      let visible = authoredItems(in: tbc)
-      for (index, spec) in items.enumerated() {
-        let next = hint(spec.node)
-        let item: UITabBarItem
-        if #available(iOS 18.0, *) {
-          guard tbc.tabs.indices.contains(index) else { continue }
-          let tab = tbc.tabs[index]
-          if tab.accessibilityHint != next { tab.accessibilityHint = next }
-          guard let visible, index < visible.count else { continue }
-          item = visible[index]
-        } else {
-          item = slotControllers[index].tabBarItem
-        }
-        if item.accessibilityHint != next { item.accessibilityHint = next }
-      }
-    }
     #if os(iOS)
       // Apply only authored changes so native overrides survive unrelated updates.
       if #available(iOS 26.0, *), appliedMinimize != bar.minimize {
@@ -352,6 +348,24 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let entered = adoptOutletNav(
       outlet: bar.outlet, into: destination, on: session)
     selectTab(tbc: tbc, index: selectedTabIndex, animate: !entered && !hidden && bar.hidden == 0)
+    // A description can change while every field of the tab item stays the same.
+    withTabHints(session, snapshot) { hint in
+      let visible = authoredItems(in: tbc)
+      for (index, spec) in items.enumerated() {
+        let next = hint(spec.node)
+        let item: UITabBarItem
+        if #available(iOS 18.0, *) {
+          guard tbc.tabs.indices.contains(index) else { continue }
+          let tab = tbc.tabs[index]
+          if tab.accessibilityHint != next { tab.accessibilityHint = next }
+          guard let visible, index < visible.count, let button = visible[index] else { continue }
+          item = button
+        } else {
+          item = slotControllers[index].tabBarItem
+        }
+        if item.accessibilityHint != next { item.accessibilityHint = next }
+      }
+    }
     // The selected slot can still be offscreen when UIKit starts the crossfade.
     // Keep the last rendered frame on the outgoing slot until UIKit retires it.
     if let previous, previous !== destination, !entered,
@@ -515,7 +529,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       }
     }
     if let items = authoredItems(in: tbc), idx < items.count {
-      items[idx].accessibilityIdentifier = next
+      items[idx]?.accessibilityIdentifier = next
     }
   }
 
@@ -649,6 +663,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       idx < currentItems.count
     else { return false }
     guard dispatchTabPress(at: idx, in: tabBarController) else { return false }
+    // A projected page stays mounted until the router accepts the parent press.
+    if tabBarController.compactTabIdentifiers != nil, tabBarController.selectedTab === tab,
+      idx != selectedTabIndex
+    {
+      return false
+    }
     restoreSidebarSlot(self, tab, slotControllers[idx])
     return true
   }
@@ -926,13 +946,18 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   }
 
   // The last visible item can be UIKit’s More control.
-  func authoredItems(in tbc: UITabBarController) -> ArraySlice<UITabBarItem>? {
+  func authoredItems(in tbc: UITabBarController) -> [UITabBarItem?]? {
     // Edited buttons need not be in declaration order. UIKit copies the properties of each UITab.
     #if CUSTOMIZABLE_TABS
       if #available(iOS 18.0, *), tbc.customizationIdentifier != nil { return nil }
     #endif
     guard let items = tbc.tabBar.items else { return nil }
-    return items.count < slotControllers.count ? items.dropLast() : items[...]
+    if #available(iOS 18.0, *), let visible = tbc.compactTabIdentifiers {
+      let buttons = items.count < visible.count ? items.dropLast() : items[...]
+      let byID = Dictionary(uniqueKeysWithValues: zip(visible, buttons))
+      return tbc.tabs.prefix(slotControllers.count).map { byID[$0.identifier] }
+    }
+    return Array(items.count < slotControllers.count ? items.dropLast() : items[...])
   }
 
   private func syncTabs(
@@ -1035,8 +1060,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         if let scene = session.snapshot { separateSearchTab(tbc, scene, items) }
         if let barItems = authoredItems(in: tbc) {
           for (idx, spec) in items.enumerated() where idx < barItems.count {
-            barItems[idx].accessibilityIdentifier = spec.identifier
-            barItems[idx].accessibilityLabel = spec.label
+            barItems[idx]?.accessibilityIdentifier = spec.identifier
+            barItems[idx]?.accessibilityLabel = spec.label
           }
         }
       }
@@ -1055,7 +1080,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         if prev.label != spec.label {
           tab.accessibilityLabel = spec.label
           if let barItems = authoredItems(in: tbc), idx < barItems.count {
-            barItems[idx].accessibilityLabel = spec.label
+            barItems[idx]?.accessibilityLabel = spec.label
           }
         }
         if prev.badge != spec.badge {
@@ -1067,14 +1092,14 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         if prev.identifier != spec.identifier {
           tab.accessibilityIdentifier = spec.identifier
           if let barItems = authoredItems(in: tbc), idx < barItems.count {
-            barItems[idx].accessibilityIdentifier = spec.identifier
+            barItems[idx]?.accessibilityIdentifier = spec.identifier
           }
         }
       }
       if #unavailable(iOS 18.4), let barItems = authoredItems(in: tbc) {
         for (idx, spec) in items.enumerated() where idx < barItems.count {
-          if barItems[idx].isEnabled != !spec.disabled {
-            barItems[idx].isEnabled = !spec.disabled
+          if barItems[idx]?.isEnabled != !spec.disabled {
+            barItems[idx]?.isEnabled = !spec.disabled
           }
         }
       }
@@ -1123,7 +1148,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let select: () -> Void
     if #available(iOS 18.0, *) {
       guard tbc.tabs.indices.contains(index) else { return }
-      let tab = sidebarDestination(self, tbc, tbc.tabs[index])
+      let root = compactDestination(self, tbc, tbc.tabs[index])
+      let tab = sidebarDestination(self, tbc, root)
+      showTabPage(self, tab, index)
       guard tbc.selectedTab !== tab else { return }
       select = { tbc.selectedTab = tab }
     } else {

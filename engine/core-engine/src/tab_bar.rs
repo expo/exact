@@ -365,7 +365,9 @@ fn publish(
             sidebar_sections(tablist_node, parent, reader, numbers, &item_index, tables);
         }
     }
-    for (ordinal, tab) in tabs.into_iter().enumerate() {
+    #[cfg(any(not(exact_core_product), exact_compact_tabs))]
+    let properties = |node| Some(reader.get(numbers.resolve(reader, node)?)?.properties);
+    for (ordinal, tab) in tabs.iter().enumerate() {
         #[cfg(exact_tab_images)]
         if let Some(id) = tab.image {
             side(&mut tables.sides, Covered::new(id, 1));
@@ -377,6 +379,24 @@ fn publish(
             | (u32::from(tab.inert) << 4);
         #[cfg(any(not(exact_core_product), exact_tab_placement))]
         let flags = flags | (u32::from(tab.separate) << 5);
+        #[cfg(any(not(exact_core_product), exact_compact_tabs))]
+        let flags = {
+            // Zero means visible. A one-based ordinal follows the published order even
+            // when an earlier sibling is hidden.
+            let parent = properties(tab.node)
+                .and_then(|p| crate::carried::owned_text(&p, PropId::ToolbarPlacement))
+                .and_then(|placement| {
+                    let id = exact_core_plan::compact_parent(&placement)?;
+                    tabs.iter().position(|other| {
+                        properties(other.node)
+                            .and_then(|p| p.string(StringProperty::Id))
+                            .is_some_and(|name| name == id)
+                    })
+                })
+                .and_then(|i| u16::try_from(i + 1).ok())
+                .unwrap_or(0);
+            flags | (u32::from(parent) << 16)
+        };
         let spec = encode_tab_spec(&tab.title, &tab.symbol, &tab.badge);
         #[cfg(any(not(exact_core_product), exact_tab_customization))]
         let spec = if adaptive == 2 {

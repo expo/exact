@@ -1151,25 +1151,19 @@ component App:
             linked("tabs/TabBarLayout.swift"),
             linked("tabs/TabBarHost.swift")
         );
+        let enabled = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+        let sections = dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#);
+        let compact = dynamic_core || source.contains("compact-in(");
+        let separate = dynamic_core || source.contains("tabPlacement");
+        assert_eq!(linked("tabs/SidebarSections.swift"), sections);
+        assert_eq!(linked("tabs/TabPages.swift"), sections || compact);
+        assert_eq!(linked("tabs/CompactTabs.swift"), compact);
+        assert_eq!(enabled("exact_compact_tabs"), compact);
+        assert_eq!(linked("tabs/SeparateTab.swift"), separate);
+        assert_eq!(enabled("exact_tab_placement"), separate);
         let custom = dynamic_core || source.contains("sidebar-adaptable customizable");
         assert_eq!(linked("tabs/CustomizableTabs.swift"), custom);
-        assert_eq!(
-            args.iter()
-                .any(|arg| arg.contains("exact_tab_customization")),
-            custom
-        );
-        assert_eq!(
-            linked("tabs/SidebarSections.swift"),
-            dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#)
-        );
-        assert_eq!(
-            linked("tabs/SeparateTab.swift"),
-            dynamic_core || source.contains("tabPlacement")
-        );
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_tab_placement")),
-            linked("tabs/SeparateTab.swift")
-        );
+        assert_eq!(enabled("exact_tab_customization"), custom);
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),
@@ -1183,6 +1177,8 @@ component App:
     };
     let editable = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
     assert!(selects(editable, false).0);
+    let compact = include_str!("../../../../apps/duo-lab/compact.contract");
+    assert!(selects(compact, false).0);
     let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
     assert!(selects(favorites, false).0);
     assert_eq!(selects(&page(""), false), (true, false, false));
