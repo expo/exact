@@ -482,10 +482,9 @@ impl Site<'_> {
         }
         // A folded choice is still a static declaration. Only live alternatives
         // take their strings from the view.
-        let css = if css.starts_with('\0') {
-            css.trim_matches('\0').to_owned()
-        } else {
-            css
+        let css = match css.strip_prefix('\0').and_then(|s| s.strip_suffix('\0')) {
+            Some(folded) if !folded.contains('\0') => folded.to_owned(),
+            _ => css,
         };
         let literal = serde_json::from_str::<String>(&css).is_ok();
         if let Some(edit) = &mut census.shadow_edit {
