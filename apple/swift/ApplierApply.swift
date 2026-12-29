@@ -70,6 +70,7 @@ extension SessionView {
       reports.applying = true
       defer { reports.applying = wasApplying }
     #endif
+    beginMotionResults(self)
     let endMotionUpdate = beginMotionUpdate(self, revision)
     defer { endMotionUpdate() }
     applyingRevision = true
@@ -552,11 +553,18 @@ extension SessionView {
         geometry.append(id)
         geometry += snapshot.children(id)
       }
+      #if COLOUR_SCOPES
+        // A native menu prepared during presentation is still waiting for its first placement.
+        if appliesScopes, let view = views[id],
+          view !== prev
+            || (nativeViewType(self) != nil && view.superview == nil
+              && snapshot.node(id)?.kind == SceneKind.nativeview.rawValue)
+        {
+          created.append(id)
+        }
+      #endif
       guard trackViews, views[id] !== prev else { continue }
       finishFieldSwap(self, prev, id, &gates, &geometry, &replaced)
-      #if COLOUR_SCOPES
-        if appliesScopes && views[id] != nil { created.append(id) }
-      #endif
       if trackReadouts, let route = chromeReadoutRoute(self, id, snapshot) {
         readoutRoutes.insert(route)
         gates.insert(id)
@@ -1051,3 +1059,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
   nil
 }
 @inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}
+
+@inline(__always) private func beginMotionResults(_: some UIView) {}

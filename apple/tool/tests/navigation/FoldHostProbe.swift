@@ -85,6 +85,7 @@ extension ProbeSheets {
 }
 
 struct ProbeEntry {
+  var presentation: UInt32 = 0
   var column: UInt32 = 0
   var modal_group: UInt32 = 0
   var route: UInt32 = 1
@@ -144,6 +145,7 @@ final class SessionView: UIView {
   var modals = ProbeSheets()
   var installing = false
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
+  weak var pushing: UIViewController?
   weak var pendingPushOwner: UIViewController?
   var observed: CGRect?
   var scrollInsets = ViewportScrollInsets()
@@ -1103,6 +1105,7 @@ struct FoldHostProbeMain {
     endlessTitle()
     foldLayoutAnimation()
     backToOtherBar()
+    replacementPages()
     FoldHost.detach(from: view)
     print("S1_FOLD_HOST_SIM_PASSED")
     exit(0)

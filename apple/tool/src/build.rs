@@ -396,7 +396,9 @@ fn build_at(
         own.config.share_preview = commands.share_preview;
         own.config.show_picker = commands.show_picker;
         own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
-        own.config.reveal_results = commands.reveal_results || commands.selection_results;
+        own.config.motion_results = commands.motion_results;
+        own.config.reveal_results =
+            commands.reveal_results || commands.selection_results || commands.motion_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
@@ -456,6 +458,10 @@ fn build_at(
         // A development host for a canvas links the key route only for an app that hears keys.
         let key_surface = hooks.field_keys && (key_canvas || enabled(selection::key_box));
         sources.disclosure(disclosures, hooks.field || key_surface);
+        sources.swift(
+            disclosures && enabled(exact_core_plan::presentation::has_section_disclosures),
+            "panes/SectionDisclosure",
+        );
         let keys = hooks.field_keys || separator_keys;
         let media = hooks.video || own.config.playback.audio;
         sources.swift(
@@ -1245,6 +1251,10 @@ fn build_at(
         );
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
+        }
+        if own.config.motion_results && hooks.gestures {
+            header += "bool exact_gesture_style_active(void *, uint64_t, uint32_t);\n";
+            sources.swift(true, "motion/GestureResults");
         }
         if own.config.motion_transaction
             && (hooks.transform || hooks.gestures || hooks.vector_motion)
