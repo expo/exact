@@ -141,9 +141,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
             let value = match i.op {
                 Opcode::LoadIndex if rows => scope.index(plan, depth()).ok_or("derive index")?,
                 Opcode::LoadItem | Opcode::LoadBound if rows => {
-                    let value = scope
-                        .item(depth(), scope.uses_route_frames(plan))
-                        .ok_or("derive item")?;
+                    let value = scope.item(plan, depth()).ok_or("derive item")?;
                     // A failure record can reorder fields when projected.
                     if scope.failure_frame(depth()) {
                         inputs.insert(value);
@@ -374,13 +372,9 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     let args = if !local {
         String::new()
     } else if crate::routes::joined(plan) {
-        let offset = owner.route_depth(0);
+        let offset = owner.frame_offset(plan, 0);
         let slice = optional(offset != 0, || format!(".slice({offset})"));
-        if crate::expr::indexed(plan) {
-            format!("items{slice},indices{slice}")
-        } else {
-            format!("items{slice}")
-        }
+        format!("items{slice}")
     } else {
         owner.values(plan).join(",")
     };

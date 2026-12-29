@@ -171,7 +171,7 @@ test('routed item resources reconcile their arguments once before requests',asyn
    await fixtureReady({evaluate},'routed item refresh',`${nodeText('answers')}==='B2'`);
    expect(requests).toEqual(['/info','/read/a','/read/b','/read/b']);
 
-   const bound='items[1][0]';expect(document.split(bound).length-1).toBe(1);
+   const bound='items[2][0]';expect(document.split(bound).length-1).toBe(1);
    await load(mode+' wrong-binding',document.replace(bound,'items[0][0]'),development);
    if(development)expect(await evaluate(open)).toEqual({Ok:'/'});
    await reply(3);

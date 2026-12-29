@@ -727,9 +727,7 @@ fn visit_inputs(
     let Some((visit, depth)) = members::visit(plan, &plan.node(node), scope) else {
         return version_inputs(plan, all, scope, Version::Full, false);
     };
-    let item = scope
-        .item(depth, scope.uses_route_frames(plan))
-        .ok_or("Missing visit scope")?;
+    let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
     let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
     let mut deps = version_inputs(plan, all, scope, Version::Full, false)?;
     if resources.is_empty() {

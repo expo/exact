@@ -355,6 +355,43 @@ fn only_local_reads_and_forwarded_mouse_records_project_the_point() {
 }
 
 #[test]
+fn routed_handlers_share_code_without_sharing_state() {
+    let padding = "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES);
+    let page = document(
+        &app(&format!(
+            r#"routes nav:
+  home "/":
+    detail "/studio/:id"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        First()
+        Second()
+{counters}"#,
+            counters = ["First", "Second"]
+                .map(|name| format!(
+                    r#"component {name}:
+  state label = "Ready"
+  state count = 0
+  action mark:
+    count = count + 1
+    label = label == "Ready" ? "routeWrite(42,k,{padding}" : "Ready"
+  view:
+    button label press=mark
+"#
+                ))
+                .concat()
+        )),
+        false,
+    );
+    assert_eq!(page.matches("routeWrite(42,k,").count(), 1);
+    assert!(page.contains(r#"(k,1,"count#1",0);"#) && page.contains(r#"(k,3,"count#2",2);"#));
+}
+
+#[test]
 fn buttons_on_a_page_without_regions_share_the_action_but_keep_their_arguments() {
     let source = r#"type Saved = { name: string }
 source save(name: string) -> Saved:
