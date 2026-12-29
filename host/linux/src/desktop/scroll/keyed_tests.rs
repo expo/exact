@@ -26,6 +26,9 @@ const PAGE: &str = r#"component App
   action enter
     scrollIntoView("entries", "entry-33", block="center")
     focus("field-33")
+  action past
+    scrollIntoView("entries", "entry-30", block="start")
+    scrollBy("entries", 0, 25)
   action open
     shown = true
     scrollIntoView("late", "late-40", block="start")
@@ -41,6 +44,7 @@ const PAGE: &str = r#"component App
       row
         button "Last" press=last
         button "Enter" press=enter
+        button "Past" press=past
         button "Open" press=open
         text `Heard ${heard}`
       list id="entries" virtualized=true listStyle="none" height=240 estimated-item-height=30 HEARS
@@ -123,6 +127,9 @@ async fn scroll_to_keys(hears: bool) {
     press("Enter");
     rests(&hand, &list, "Entry 33", (240 - 70) / 2).await;
     hand.focused("Field").await;
+    // A later command of the same action moves on from the row.
+    press("Past");
+    rests(&hand, &list, "Entry 30", -25).await;
     // The turn that shows a list can also place it, and focus a field in the row.
     press("Open");
     hand.shows("Late 40").await;
@@ -159,6 +166,7 @@ fn seeded_a_window_opens_at_a_row_with_the_focus() {
     change(start)
   action start
     scrollIntoView("entries", "entry-30", block="start")
+    scrollBy("entries", 0, -25)
     focus("field")
   view
     column width=300
@@ -179,7 +187,7 @@ fn seeded_a_window_opens_at_a_row_with_the_focus() {
             let row = labelled(hand.0.upcast_ref(), "Entry 30").unwrap();
             let port = row.ancestor(ScrolledWindow::static_type()).unwrap();
             let port = port.downcast::<ScrolledWindow>().unwrap();
-            rests(&hand, &port, "Entry 30", 0).await;
+            rests(&hand, &port, "Entry 30", 25).await;
             hand.focused("Field").await;
             hand.0.close();
         },

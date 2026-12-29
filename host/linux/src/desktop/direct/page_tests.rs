@@ -892,15 +892,26 @@ fn a_keyed_reveal_moves_the_list_to_its_row() {
     scrollIntoView("rows", 30, block="start", offset=7)
   action near
     scrollIntoView("rows", 10, block="nearest")
+  action enter
+    scrollIntoView("rows", 20, block="start", offset=7)
+    focus("row-20")
+  action past
+    scrollIntoView("rows", 40, block="start")
+    scrollBy("rows", 0, 5)
   view
     column width="100%" height="100%"
       button appearance="none" press=start width="100%" height=40 background-color="#0000aa"
         text "Start"
       button appearance="none" press=near width="100%" height=40 background-color="#0000aa"
         text "Near"
+      button appearance="none" press=enter width="100%" height=40 background-color="#0000aa"
+        text "Enter"
+      button appearance="none" press=past width="100%" height=40 background-color="#0000aa"
+        text "Past"
       list id="rows" virtualized=true listStyle="none" width="100%" height=60 estimated-item-height=30
         for n in range(60) key=n
-          text `Row ${n}` height=30
+          button appearance="none" id=`row-${n}` press=start width="100%" height=30
+            text `Row ${n}`
 "##;
     let mut window = Window::open(source, 1);
     let top = |window: &Window| {
@@ -913,4 +924,11 @@ fn a_keyed_reveal_moves_the_list_to_its_row() {
     assert_eq!(top(&window), 30 * 30 + 7);
     window.click(10., 60.);
     assert_eq!(top(&window), 10 * 30);
+    // The asked place wins over the smaller move that shows the focused button whole.
+    window.click(10., 100.);
+    assert_eq!(top(&window), 20 * 30 + 7);
+    assert!(window.host.focused.is_some());
+    // A later command of the same action moves on from the row.
+    window.click(10., 140.);
+    assert_eq!(top(&window), 40 * 30 + 5);
 }

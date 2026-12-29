@@ -564,7 +564,16 @@ impl<
                 continue;
             };
             if let Some(requests) = &mut self.native_aim {
-                requests.push((node, name));
+                // A field that takes the focus scrolls itself into view, in GTK by the place that
+                // it had before its list moved. So the list moves to its row after that.
+                #[cfg(feature = "list-seek")]
+                let placed = |(_, aim): &_| matches!(aim, Aimed::ScrollWithin(_));
+                #[cfg(not(feature = "list-seek"))]
+                let placed = |_: &_| false;
+                let row = requests.iter().position(placed);
+                let at = row.filter(|_| matches!(name, Aimed::Focus));
+                let at = at.unwrap_or(requests.len());
+                requests.insert(at, (node, name));
                 self.stale = true;
                 continue;
             }

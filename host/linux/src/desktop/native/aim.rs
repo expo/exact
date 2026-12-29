@@ -94,10 +94,9 @@ pub(in crate::desktop) fn mount(
         .collect()
 }
 
-pub(in crate::desktop) fn run(mut batch: Vec<Request>) {
-    // A field that takes the focus scrolls itself into view, by the place that it had before
-    // its list moved. The place that the action asked for comes last.
-    batch.sort_by_key(|request| matches!(request, Request::ScrollWithin(..)));
+pub(in crate::desktop) fn run(batch: Vec<Request>) {
+    #[cfg(feature = "commands")]
+    let mut batch = batch;
     // Test the whole batch against its input watermark before the first
     // replacement advances the serial for the next one. A `format` works
     // on the text and the selection that the field has when it runs.
