@@ -427,13 +427,27 @@ pub fn status_item(plan: &Plan) -> bool {
 }
 
 /// A status item takes no room in the window, and can bring back a window that the app hides.
+/// The presenter of an `iframe` runs `openURL`.
 pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = desktop_links();
+    #[cfg(feature = "reader")]
+    let links = match iframe(plan) {
+        true => exact_core_plan::Links {
+            native: Some(const { &WINDOW.with_web_links() }),
+            ..links
+        },
+        false => links,
+    };
     #[cfg(feature = "tray")]
     if status_item(plan) {
         const KEPT: &NativeTables = &WINDOW.with_kept_window();
+        #[cfg(feature = "reader")]
+        const OPENS: &NativeTables = &KEPT.with_web_links();
         return exact_core_plan::Links {
             columns: Some(const { &exact_core_link::VISIBILITY_COLUMNS.with_status_items() }),
+            #[cfg(feature = "reader")]
+            native: Some(if iframe(plan) { OPENS } else { KEPT }),
+            #[cfg(not(feature = "reader"))]
             native: Some(KEPT),
             ..links
         };

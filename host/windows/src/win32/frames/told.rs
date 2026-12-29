@@ -75,6 +75,13 @@ impl Open {
     }
 
     unsafe fn here(&self, view: &ICoreWebView2) -> Result<Place> {
+        if !self.web.get() {
+            // The history of the web view has the documents before this one.
+            return Ok(Place {
+                url: "about:blank".into(),
+                ..Place::default()
+            });
+        }
         if self.fresh.get() {
             // The page that is there belongs to the last source.
             return Ok(Place::default());
@@ -147,6 +154,14 @@ impl Open {
         let here = self.view().map(|(_, view)| self.here(&view));
         if here.is_some_and(|here| here.is_ok_and(|here| here != *self.tale.last.borrow())) {
             self.tell(Currententrychange, String::new(), Default::default());
+        }
+    }
+
+    /// The person has pressed a link of a document, which stays.
+    pub(super) unsafe fn presses(&self, link: String) {
+        let web = link.starts_with("https://") || link.starts_with("http://");
+        if web && !self.web.get() {
+            self.tell(Navigate, link, Default::default());
         }
     }
 

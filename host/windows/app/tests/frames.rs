@@ -12,7 +12,7 @@ use exact_windows::{
 };
 use exact_windows_api::describe;
 use exact_windows_app::Standard;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc, time::Duration};
 use support::*;
 
 fn page() -> Display<Standard> {
@@ -455,6 +455,52 @@ fn seeded_the_app_hears_what_a_web_page_does() {
     // An address that no web page has goes to the window, which says so in its turn.
     click(&mut app, "refuse");
     assert_eq!(app.asks(), [(next.document, Ask::Refused)]);
+}
+
+#[test]
+fn seeded_the_app_takes_the_links_of_a_document() {
+    let mut app = open("mail");
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let browser = opened.clone();
+    (app.host).on_browse(move |url| browser.borrow_mut().push(url.to_owned()));
+    let mail = shown(&mut app, "mail");
+    assert!(mail.listens && !shown(&mut app, "quiet").listens);
+    let told = |destination: &str| Told {
+        event: Navigate,
+        url: "about:blank".into(),
+        title: String::new(),
+        back: false,
+        forward: false,
+        loading: false,
+        destination: destination.into(),
+        error: "",
+        message: String::new(),
+    };
+    let tell = |app: &mut Display<Standard>, link| {
+        let message = app.targets().told(mail.document, told(link)).unwrap();
+        app.deliver(message, |frame, _| Ok(frame)).unwrap();
+    };
+    tell(&mut app, "https://pages.test/two");
+    assert!(says(
+        &mut app,
+        "Link 1 https://pages.test/two from about:blank"
+    ));
+    // The document stays where it is, and the action chooses which links to open. No link of the
+    // document has this one, so the test of the real window opens no browser.
+    assert_eq!(shown(&mut app, "mail"), mail);
+    assert!(opened.take().is_empty());
+    tell(&mut app, "https://pages.test/open");
+    assert_eq!(opened.take(), ["https://pages.test/open"]);
+
+    // A link of a document that the page has replaced says nothing.
+    click(&mut app, "next");
+    let next = shown(&mut app, "mail");
+    assert!(next.listens && next.document != mail.document);
+    tell(&mut app, "https://pages.test/late");
+    assert!(says(
+        &mut app,
+        "Link 2 https://pages.test/open from about:blank"
+    ));
 }
 
 #[test]

@@ -104,7 +104,7 @@ struct Place {
 }
 
 /// Whether `to` is a place in the page at `from`, so that going there starts no page.
-fn within(from: &str, to: &str) -> bool {
+pub(super) fn within(from: &str, to: &str) -> bool {
     to.contains('#') && from.split('#').next() == to.split('#').next()
 }
 
@@ -262,8 +262,13 @@ impl Load {
         }
         let webkit = self.app.webkit().ok()?;
         let (back, forward) = webkit.ways(&view);
+        let address = match self.web() {
+            true => webkit.address(&view),
+            // Also after a step to a place in it.
+            false => Some("about:blank".into()),
+        };
         Some(Place {
-            url: webkit.address(&view).unwrap_or_default(),
+            url: address.unwrap_or_default(),
             title: webkit.title(&view).unwrap_or_default(),
             back,
             forward,
@@ -319,6 +324,11 @@ impl Load {
             }
             _ => {}
         }
+    }
+
+    /// The person has pressed a link of a document, which stays.
+    pub(super) fn presses(&self, link: String) {
+        self.tells(Navigate, link, Default::default());
     }
 
     /// The page that is on its way, or that still loads, has failed. The one before it stays.
@@ -377,7 +387,11 @@ impl Load {
     }
 
     fn tells(&self, event: EventKind, destination: String, why: (&'static str, String)) {
-        if !matches!(self.page, Some(Page::Web { listens: true, .. })) {
+        let listens = matches!(
+            self.page,
+            Some(Page::Web { listens: true, .. } | Page::Document { links: true, .. })
+        );
+        if !listens {
             return;
         }
         let moves = &self.moves;

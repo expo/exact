@@ -60,7 +60,7 @@ pub struct Shown {
     pub document: u64,
     pub content: Content,
     pub scripts: bool,
-    /// The app listens to what this page of the web does.
+    /// The app listens to what this page of the web does, or takes the links of this document.
     pub listens: bool,
     /// How the keyboard came to it, while it has the focus of the page.
     pub entry: Option<Entry>,
@@ -217,7 +217,7 @@ impl Frames {
                 document: open.document,
                 content: open.content.clone(),
                 scripts: open.scripts(),
-                listens: open.page.listens && matches!(open.content, Content::Web(_)),
+                listens: open.page.listens && open.content != Content::Nothing,
                 entry: host.page_entry(*node),
                 area: Rect::default(),
                 clip: Rect::default(),
