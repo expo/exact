@@ -446,6 +446,7 @@ pub(crate) fn emit_use_call(
     if census.emitted_component_defs.insert(idx) {
         let carrier_region = plan.arm(def.arm).region.0;
         let mut def_scope = Scope::default();
+        def_scope.shares_fns = scope.shares_fns;
         def_scope.turns = scope.turns;
         def_scope.flat = scope.flat;
         def_scope.instances = scope.instances || df.is_some_and(|f| f.slots.len > 0);

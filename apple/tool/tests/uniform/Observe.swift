@@ -36,24 +36,39 @@ final class UniformTests: XCTestCase {
     XCTFail("beside \(label) \(when) is \(seen), not \(wanted)")
   }
 
-  /// A pressed button has its colour for that under what it holds.
-  func holds() throws {
-    try expect("Hold", "ffa500", "at rest")
-    let label = app.staticTexts["Hold"].frame
+  /// The screen while a button is pressed.
+  func screen(pressing label: String) throws -> UIImage {
     let taken = expectation(description: "a picture of the press")
     nonisolated(unsafe) var pressed: UIImage?
     DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
       pressed = XCUIScreen.main.screenshot().image
       taken.fulfill()
     }
-    app.staticTexts["Hold"].press(forDuration: 3)
+    app.staticTexts[label].press(forDuration: 3)
     wait(for: [taken], timeout: 10)
-    let screen = try XCTUnwrap(pressed)
+    return try XCTUnwrap(pressed)
+  }
+
+  /// A pressed button has its colour for that under what it holds, and its size for that.
+  func holds() throws {
+    try expect("Hold", "ffa500", "at rest")
+    let label = app.staticTexts["Hold"].frame
+    let screen = try screen(pressing: "Hold")
     XCTAssertEqual(
       try colour(at: CGPoint(x: label.maxX + 12, y: label.midY), of: screen), "008080")
     XCTAssertEqual(
       try colour(at: CGPoint(x: label.minX - 10, y: label.midY), of: screen), "ff00ff")
     try expect("Hold", "ffa500", "after the press")
+
+    let button = app.buttons["shrink"].frame
+    let edge = CGPoint(x: button.midX, y: button.minY + 5)
+    XCTAssertEqual(try colour(at: edge, of: XCUIScreen.main.screenshot().image), "a52a2a")
+    let small = try self.screen(pressing: "Shrink")
+    XCTAssertEqual(try colour(at: edge, of: small), "ffffff")
+    let inside = CGPoint(x: button.midX - 40, y: button.midY)
+    XCTAssertEqual(try colour(at: inside, of: small), "a52a2a")
+    Thread.sleep(forTimeInterval: 2)
+    XCTAssertEqual(try colour(at: edge, of: XCUIScreen.main.screenshot().image), "a52a2a")
   }
 
   func testDrawing() throws {

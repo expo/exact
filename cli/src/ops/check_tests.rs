@@ -333,6 +333,20 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
         let named = findings.iter().any(|f| f.message.contains(said));
         assert!(named, "{cmd}: {findings:?}");
     }
+    let file = app.path().join("app.json");
+    let original = std::fs::read_to_string(&file).unwrap();
+    write(
+        "app.json",
+        &original.replace(
+            r#""component": "Workout""#,
+            r#""component": "Workout", "bundleIdSuffix": "watch""#,
+        ),
+    );
+    let refusal = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    assert!(refusal.findings.iter().any(|f| f
+        .message
+        .contains("`org.example.gym.watch` needs its own provisioning profile")));
+    write("app.json", &original);
     write(
         "watch.contract",
         "type Set = { reps: number }\ncomponent Workout\n  resource set = currentSet() as shape Set\n  view\n    text `${set.reps}`\n",
@@ -1242,6 +1256,100 @@ component Notice(shown: bool):
         text "Shown"
 "#;
     check(&source, &[encode; 4]);
+}
+
+#[test]
+fn android_app_rs_refuses_unsupported_combinations_and_admits_standalone() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    let app_json = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.fetch http://127.0.0.1:4799"]}"#;
+    let contract =
+        "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n";
+    write("app.json", app_json);
+    write("app.contract", contract);
+    write("app.rs", "exact_app::export!(Notes: greeting);\n");
+
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+        crate::run(&args, app.path())
+    };
+
+    // Standalone app.rs passes both development and release checks.
+    for args in [
+        &["check", "android"][..],
+        &["check", "android", "--release"][..],
+    ] {
+        let out = run(args);
+        assert_eq!(out.result["ok"], true, "{args:?}: {:?}", out.findings);
+    }
+
+    // Signed updates (`delivery.json`) are refused in check and build.
+    write("delivery.json", r#"{"target":"android-arm64"}"#);
+    let delivery = run(&["check", "android"]);
+    assert_eq!(delivery.result["ok"], false);
+    assert!(
+        delivery
+            .findings
+            .iter()
+            .any(|f| f.message.contains("delivery.json")),
+        "{:?}",
+        delivery.findings
+    );
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
+
+    // Host pack is refused in check and build.
+    let pack = run(&["check", "android", "--host-pack", "/tmp/pack"]);
+    assert_eq!(pack.result["ok"], false);
+    assert!(
+        pack.findings
+            .iter()
+            .any(|f| f.message.contains("host pack")),
+        "{:?}",
+        pack.findings
+    );
+    let build_pack = run(&["build", "android", "--host-pack", "/tmp/pack"]);
+    assert_eq!(build_pack.verdict, exact_op::Verdict::Findings);
+    assert!(
+        build_pack
+            .findings
+            .iter()
+            .any(|f| f.message.contains("host pack")),
+        "{:?}",
+        build_pack.findings
+    );
+
+    // Collections with app.rs are refused.
+    write(
+        "app.contract",
+        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id asc)\n\ncomponent App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+    );
+    let collection = run(&["check", "android"]);
+    assert_eq!(collection.result["ok"], false);
+    assert!(
+        collection
+            .findings
+            .iter()
+            .any(|f| f.message.contains("collection")),
+        "{:?}",
+        collection.findings
+    );
+
+    // Legacy `rust.module.package` alongside `app.rs` is refused.
+    write("app.contract", contract);
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"notes-logic"}}}"#,
+    );
+    let legacy = run(&["check", "android"]);
+    assert_eq!(legacy.result["ok"], false);
+    assert!(
+        legacy
+            .findings
+            .iter()
+            .any(|f| f.message.contains("rust.module.package")),
+        "{:?}",
+        legacy.findings
+    );
 }
 
 #[test]

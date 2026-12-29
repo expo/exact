@@ -52,9 +52,10 @@ session_jni!(Java_exact_android_Native_gestureRetune(
     node_id: JLong,
     from: JString,
     to: JString,
+    contact_width: JDouble,
 ) -> JBoolean, fallback(0) {
     let (from, to) = (read_jstring(env, from), read_jstring(env, to));
-    u8::from(session.retune(node_id as u64, &from, &to))
+    u8::from(session.retune(node_id as u64, &from, &to, contact_width))
 });
 
 #[no_mangle]

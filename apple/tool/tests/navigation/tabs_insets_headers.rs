@@ -254,6 +254,8 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         animation,
         r.join("apple/swift/BackStack.swift"),
         r.join("apple/swift/HistoryPop.swift"),
+        r.join("apple/native-views/WidgetBack.swift"),
+        r.join("modules/apple-runtime/ExactAppModules.swift"),
         r.join("apple/tool/tests/navigation/BarStandIns.swift"),
         r.join("apple/title/NoBackTitle.swift"),
     ];
