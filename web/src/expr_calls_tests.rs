@@ -82,6 +82,50 @@ fn runner_refusals_are_ordered_standard_calls() {
 }
 
 #[test]
+fn literal_search_still_spends_steps_through_the_first_match() {
+    let source = r#"component App:
+  state rows: number[] = []
+  state found = false
+  action check:
+    rows = rows.concat([1])
+    found = ["a", "金", "金"].includes("金")
+  view:
+    button press=check:
+      text (found ? "Found" : "Check")
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope {
+        turns: true,
+        ..Scope::default()
+    };
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert!(!body.contains("金"), "{body}");
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&plan, false, false)
+        .unwrap();
+    let limit = exact_plan::bytecode::MAX_LIST_STEPS;
+    let script = format!(
+        r#"{helpers}
+function check(n) {{
+  const s0 = Array(n);
+  let found;
+  function write(i, value) {{ if (i === 1) found = value }}
+  {body}
+  return found
+}}
+const assert = require('node:assert/strict');
+assert.equal(check({limit} - 3), true);
+assert.throws(() => check({limit} - 2), /IterationLimit/);
+"#
+    );
+    crate::tests::run_js(&script);
+}
+
+#[test]
 fn seeded_bounded_path_segment_elides_runtime_string_and_segment_checks() {
     let source = include_str!("../tests/workloads/routes.contract");
     let page = crate::expr_tests::build(source).unwrap();
