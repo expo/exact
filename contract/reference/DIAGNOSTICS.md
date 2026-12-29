@@ -5924,6 +5924,9 @@ component D:
 ### `route-split-empty`
 
 ```text
+`default=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
+`default=` on split route `…` must name a component
+`default=` on split route `…` names unknown component `…`
 `empty=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
 `empty=` on split route `…` must name a component
 `empty=` on split route `…` names unknown component `…`
@@ -10134,6 +10137,10 @@ component A:
 ```text
 `…` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `…` here is keyframes another file's `…` renamed; quote the name (`'…'`) or name the keyframes otherwise
 ```
+
+### `contract-app-code`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-build-entry`
 

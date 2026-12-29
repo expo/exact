@@ -13,6 +13,13 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/url/ShowFile.kt"
     fi
     case "$base" in
+        AppCodeStub.kt)
+            if [ "$has_app_code" = 1 ]; then
+                set -- "$@" "$host_dir/appcode/AppCodeNative.kt"
+                f="$host_dir/appcode/AppCode.kt"
+                [ "$app_code_dev" = 0 ] || f="$host_dir/appcode/AppCodeDev.kt"
+            fi
+            ;;
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt"

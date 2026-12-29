@@ -145,6 +145,7 @@ pub(super) fn entry_name(name: &str, arm32: bool) -> Result<Option<&str>> {
                 delivery::LIB,
                 sounds::LIB,
                 widgets::LIB,
+                crate::app_code::LIB,
             ]
             .into_iter()
             .find(|path| path.strip_prefix(native::DIR) == Some(file))

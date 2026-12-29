@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 const CONTRACT: &str = include_str!("declared-split.contract");
+const STATIC_SPLIT: &str = include_str!("split-static.contract");
 const READER: &str = include_str!("split-reader.contract");
 fn app_at(dir: &Path, source: &str) {
     super::generate::write_app(dir, include_str!("history-app.json"), source);
@@ -155,6 +156,11 @@ fn declared_split_regression_publication() {
     let with_viewport = |source: String| {
         source.replacen("component App:\n", "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n", 1)
     };
+    let split_viewport = || {
+        with_viewport(STATIC_SPLIT.replace(" navigationSplit=280", ""))
+            .replace("home \"/\"", "home \"/\" split width=320 minWidth=600")
+            .replace("text \"Open\"", "text `Open ${viewport.width}`")
+    };
     let source = match name.as_str() {
         "panel-scroll" => CONTRACT.replacen(
             "            scroll height=170 overflow=\"auto\" testId=\"detail-scroll\":\n              text \"Detail extent\" height=900 min-height=900",
@@ -189,6 +195,11 @@ fn declared_split_regression_publication() {
             .replace("split Two width=240 minWidth=600 minPane=200 maxPane=400", "split Two width=220 minWidth=480")
             .replace("width=640", "width=(nav.tab == \"one\" ? 640 : 492)"),
         "empty-tabs" => EMPTY_TABS.to_owned(),
+        "split-default" => SPLIT_DEFAULT.to_owned(),
+        "split-link" => split_viewport(),
+        "split-button" => split_viewport()
+            .replace("  view:", "  action open:\n    nav = push(nav, \"/detail\")\n  view:")
+            .replace("link href=\"/detail\"", "button press=open"),
         "split-reader" => READER.to_owned(),
         "split-empty-reader" => READER
             .replace("empty=Books", "empty=Nothing")
@@ -378,6 +389,37 @@ fn fixture(directory: &Path, name: &str, source: &str) {
         publish(&app, development);
     }
 }
+
+const SPLIT_DEFAULT: &str = r#"routes nav:
+  library "/" split Library width=240 minWidth=600 default=all render=build:
+    all "/all" Decks render=build
+    deck "/deck" Deck render=build
+  notfound Missing
+component App:
+  view:
+    main height=480 position="relative":
+      outlet
+component Library:
+  derive selected = top(nav).name == "all" || (top(nav).name == "library" && !splitCollapsed(nav, "library"))
+  view:
+    column position="absolute" inset=0:
+      link "All Decks" href="/all" aria-current=(selected ? "page" : "false")
+component Decks:
+  view:
+    column:
+      header:
+        text "All Decks" role="heading" aria-level=1
+        link "Open deck" href="/deck"
+component Deck:
+  view:
+    column position="absolute" inset=0:
+      text "One deck"
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
 
 const REVISIT: &str = r#"routes nav:
   home "/" split Home width=320 minWidth=600 minPane=200 maxPane=600 empty=Nothing render=build:
@@ -657,25 +699,7 @@ fn assert_width_refused(source: &str) {
 fn a_static_split_publishes_its_cold_list() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    let source = r#"routes nav
-  home "/" render=build
-    detail "/detail" render=build
-  notfound render=build
-component App
-  view
-    main navigationKey=`${top(nav).id}` position="relative" min-height=300
-      for visit in stack(nav) key=visit.id
-        if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list"
-            link href="/detail"
-              text "Detail"
-        if visit.name == "detail"
-          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail"
-            text "Detail"
-        if visit.name == "notfound"
-          text "Missing"
-"#;
-    app_at(app, source);
+    app_at(app, STATIC_SPLIT);
     for development in [false, true] {
         let html = fs::read_to_string(publish(app, development).join("detail/index.html")).unwrap();
         assert!(pane(&html, "list").contains("data-route-list=\"280\""));

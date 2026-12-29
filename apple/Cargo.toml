@@ -84,22 +84,22 @@ exact-js-value = { path = "../js/value" }
 [target.'cfg(any(exact_app_http, exact_wall_clock, target_os = "macos", all(exact_host_appkit, exact_root_settings)))'.dependencies]
 libc = { version = "0.2", default-features = false }
 
+# The checks of a request need no engine, so an app without `app.ts` compiles none.
 [target.'cfg(exact_app_http)'.dependencies]
+exact-js-ibex = { path = "../js/ibex", default-features = false }
 socket2 = "0.6"
 
 [target.'cfg(exact_app_download)'.dependencies]
-exact-js-ibex = { path = "../js/ibex", features = ["reply-files"] }
+exact-js-ibex = { path = "../js/ibex", default-features = false, features = ["reply-files"] }
 
 [target.'cfg(any(exact_app_secrets, exact_update_script))'.dependencies]
 exact-js-ibex = { path = "../js/ibex" }
 
-[target.'cfg(exact_app_library)'.dependencies]
-exact-library-carrier = { path = "../app-library/carrier" }
+[target.'cfg(all(exact_app_library, not(exact_app_http)))'.dependencies]
+exact-library-session = { path = "../app-library/session" }
 
-# The libraries of an app use the request checks of the script carrier (LLP 1279.000 D4).
 [target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
-exact-grants = { path = "../grants" }
-exact-js-ibex = { path = "../js/ibex" }
+exact-library-session = { path = "../app-library/session", features = ["http"] }
 
 # Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
 [target.'cfg(exact_app_secrets)'.dependencies]

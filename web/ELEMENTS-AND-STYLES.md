@@ -243,7 +243,8 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
 | `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
 | `-exact-layout-transition` | Plays when an ordinary element takes another place or size. A dialog or popover changes immediately |
-| `-exact-allows-tightening`, `-exact-content-transition`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-max-text-size`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-symbol-variant`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
+| `-exact-allows-tightening`, `-exact-content-transition`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-max-text-size`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-scale`, `-exact-symbol-value`, `-exact-symbol-variant` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
+| `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |
 | `shape-outside` | Refused by the CSS projector (a structured value needing a dedicated CSS printer and browser cases) |
 | `wrap-flow` | Refused by the CSS projector (absolute exclusions need layout integration; Chrome does not implement wrap-flow) |

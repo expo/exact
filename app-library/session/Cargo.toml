@@ -1,0 +1,20 @@
+[package]
+name = "exact-library-session"
+description = "Per-session carrier table and HTTP request runner for compiled app libraries (LLP 1279)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+doctest = false
+bench = false
+
+[features]
+http = ["dep:exact-grants", "dep:exact-js-ibex"]
+
+[dependencies]
+exact-engine-api = { path = "../../engine/api" }
+exact-library-carrier = { path = "../carrier" }
+exact-grants = { path = "../../grants", optional = true }
+exact-js-ibex = { path = "../../js/ibex", default-features = false, optional = true }

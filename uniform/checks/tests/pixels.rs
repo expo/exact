@@ -825,8 +825,12 @@ fn tiles_in_the_colours_of_a_display_look_the_same_on_it() {
 
 /// A page drawn wrongly must fail the check that the right one passes.
 fn refused(name: &str, wrong: impl Fn(&mut Read), fault: impl Fn(&mut Page)) {
+    refused_at(&[1, 2], name, wrong, fault);
+}
+
+fn refused_at(scales: &[u32], name: &str, wrong: impl Fn(&mut Read), fault: impl Fn(&mut Page)) {
     let mut screen = Screen::open();
-    for scale in [1, 2] {
+    for &scale in scales {
         let size = size(name, scale);
         let mut list = list(name);
         let right = page(&list, scale);
@@ -937,6 +941,24 @@ fn seeded_picture_with_square_corners_is_refused() {
         }
     };
     refused("picture", |_| (), square);
+}
+
+/// The page's largest picture is enlarged only at twice the size.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_picture_that_is_not_enlarged_is_refused() {
+    let same = |page: &mut Page| {
+        let enlarged = |item: &&mut Item| matches!(item, Item::Image(it) if it.enlarged.is_some());
+        let mut found = 0;
+        for item in page.items.iter_mut().filter(enlarged) {
+            if let Item::Image(image) = item {
+                image.enlarged = None;
+                found += 1;
+            }
+        }
+        assert_eq!(found, 1);
+    };
+    refused_at(&[2], "picture", |_| (), same);
 }
 
 fn every_glyph(change: impl Fn(&mut Glyph)) -> impl Fn(&mut Page) {

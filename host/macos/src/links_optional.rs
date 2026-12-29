@@ -157,6 +157,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_value => [
         include_str!("../../../apple/image-pipeline/SymbolValue.swift")
     ]);
+    swift_sources!(swift; selected.archive_plan.images && selected.symbol_scale => [
+        include_str!("../../../apple/image-pipeline/SymbolScale.swift")
+    ]);
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_replace => [
         include_str!("../swift/SymbolReplace.swift")
     ]);
@@ -504,6 +507,11 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
     }
     swift_sources!(swift; selected.tab_sidebar => [
         include_str!("../swift/TabSidebar.swift"),
+        if selected.archive_plan.mac_sidebar_sections {
+            include_str!("../swift/SidebarSections.swift")
+        } else {
+            "typealias WindowSidebar = MacTabSidebar\n"
+        },
         optional(!selected.archive_plan.bar_placement, r#"
 @MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
   updateMacSidebar(host, snapshot, revision)

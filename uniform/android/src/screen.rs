@@ -1,9 +1,10 @@
 //! The window beneath the host's view, which shows whole frames: buffers as large as it, given to the
 //! window system in turn (<https://developer.android.com/ndk/reference/group/native-activity>).
+use crate::pace::{Due, Pace};
 use exact_gpu_vulkan::LayerMemory;
 use std::{
     collections::VecDeque,
-    ffi::{CStr, c_char, c_int, c_void},
+    ffi::{CStr, c_char, c_int, c_long, c_void},
     ptr::NonNull,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -14,6 +15,7 @@ const NAME: &CStr = c"uniform page";
 const OPAQUE: i8 = 2;
 const SHOWS: i8 = 1;
 const POLLIN: i16 = 1;
+const CLOCK_MONOTONIC: c_int = 1;
 /// The longest wait for the window system, which can stop to answer for a window that is gone.
 const LONGEST: Duration = Duration::from_millis(100);
 
@@ -52,6 +54,16 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn poll(files: *mut Poll, count: usize, wait: c_int) -> c_int;
     fn close(file: c_int) -> c_int;
+    fn clock_gettime(clock: c_int, time: *mut [c_long; 2]) -> c_int;
+}
+
+/// Nanoseconds of the clock that the window system's times are on.
+fn now() -> i64 {
+    let mut time = [0; 2];
+    // SAFETY: A `timespec` is two of C's long numbers, the seconds and the nanoseconds.
+    unsafe { clock_gettime(CLOCK_MONOTONIC, &mut time) };
+    let [seconds, nanoseconds] = time.map(|part| part as i64);
+    seconds * 1_000_000_000 + nanoseconds
 }
 
 #[repr(C)]
@@ -79,6 +91,7 @@ pub struct Screen {
     layer: Option<NonNull<c_void>>,
     shown: Shown,
     given: u64,
+    pace: Pace,
 }
 
 // SAFETY: The window and the layer count their references across threads, and one thread has both.
@@ -171,6 +184,7 @@ impl Screen {
             layer: None,
             shown: Shown::default(),
             given: 0,
+            pace: Pace::default(),
         })
     }
 
@@ -184,9 +198,9 @@ impl Screen {
         self.shown.wait(frame + 1);
     }
 
-    /// Shows a frame that the GPU has done from the first refresh of the screen that is not before `due`, in
-    /// nanoseconds of the system's monotonic clock.
-    pub fn show(&mut self, memory: &LayerMemory, due: i64) {
+    /// Shows a frame that the GPU has done, in the refresh that it is due in or in the one after the last
+    /// frame's.
+    pub fn show(&mut self, memory: &LayerMemory, due: Due) {
         if self.layer.is_none() {
             // SAFETY: The window is live.
             let control =
@@ -195,13 +209,14 @@ impl Screen {
         }
         let Some(layer) = self.layer else { return };
         self.given += 1;
+        let from = self.pace.show(due, now());
         let context = Box::new(Given(self.shown(), layer.as_ptr()));
         // SAFETY: The buffer is live, the transaction holds it from here on, and `complete` takes the box.
         change(layer, |change, layer| unsafe {
             ASurfaceTransaction_setVisibility(change, layer, SHOWS);
             ASurfaceTransaction_setBufferTransparency(change, layer, OPAQUE);
             ASurfaceTransaction_setBuffer(change, layer, memory.as_ptr(), -1);
-            ASurfaceTransaction_setDesiredPresentTime(change, due);
+            ASurfaceTransaction_setDesiredPresentTime(change, from);
             ASurfaceTransaction_setOnComplete(change, Box::into_raw(context).cast(), complete);
         });
     }

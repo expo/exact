@@ -196,7 +196,7 @@ pub fn documents(
         if node.node_type != NodeType::WebView as u8 {
             continue;
         }
-        if host != "macOS" {
+        if !matches!(host, "macOS" | "iOS") {
             refuse_cover(plan, &node, &refuse)?;
         }
         let page = web.filter(|_| web_page(plan, &node));
