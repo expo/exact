@@ -304,7 +304,12 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       }
       frame?.isPaused = false
     } else if c == nil {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.step() }
+      guard !pinch.timerPending else { return }
+      pinch.timerPending = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+        self?.pinch.timerPending = false
+        self?.step()
+      }
     } else {
       DispatchQueue.main.async { [weak self] in self?.step() }
     }

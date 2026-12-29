@@ -129,27 +129,24 @@ final class GestureSessionHost {
 
   func unregister(_ bridge: ExactGestureBridge, replacing: Bool) {
     if bridges[bridge.nodeId] === bridge { bridges.removeValue(forKey: bridge.nodeId) }
-    if bridge.measuresPinch {
-      pinches.remove(bridge.nodeId)
-      // Removing a declaration cancels its contacts during scene application.
-      // Post the release after this revision, provided the same node survives.
-      let id = UInt32(bridge.nodeId)
-      let generation = sessionView?.snapshot?.node(id)?.generation
-      for (node, wire, value) in gestureCommits() {
-        DispatchQueue.main.async { [weak self] in
-          guard let self, let generation,
-            sessionView?.snapshot?.node(id)?.generation == generation
-          else { return }
-          onCommit?(node, wire, value)
-        }
-      }
-    }
     gestureEnded(self, bridge.nodeId)
     if let raw {
       if replacing {
         exact_gesture_unregister_node(raw, bridge.nodeId)
       } else {
         exact_gesture_detach_node(raw, bridge.nodeId)
+      }
+    }
+    if bridge.measuresPinch {
+      pinches.remove(bridge.nodeId)
+      // Detach can itself cancel a pinch. Post after the scene revision has finished.
+      for (node, wire, value) in gestureCommits() {
+        let id = UInt32(node)
+        guard let generation = sessionView?.snapshot?.node(id)?.generation else { continue }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, sessionView?.snapshot?.node(id)?.generation == generation else { return }
+          deliver(node, wire, value)
+        }
       }
     }
     if bridges.isEmpty && reorder.isEmpty { setDisplayLink(false) }
@@ -290,21 +287,23 @@ final class GestureSessionHost {
   }
 
   func drainCommits() {
-    guard raw != nil, let onCommit else { return }
-    for (node, wire, payload) in gestureCommits() {
-      if let event = SceneNativeEvent(rawValue: wire),
-        event == .longpress || event == .swipeleft || event == .swiperight,
-        let target = bridges[node]
-      {
-        cancelPresses(target)
-        // A swipe commits after its contact is gone.
-        target.cancelPress()
-      }
-      if pinches.update(node, wire, payload) {
-        setDisplayLink(true)
-      } else {
-        onCommit(node, wire, payload)
-      }
+    guard raw != nil, onCommit != nil else { return }
+    for (node, wire, payload) in gestureCommits() { deliver(node, wire, payload) }
+  }
+
+  private func deliver(_ node: UInt64, _ wire: UInt32, _ payload: String) {
+    if let event = SceneNativeEvent(rawValue: wire),
+      event == .longpress || event == .swipeleft || event == .swiperight,
+      let target = bridges[node]
+    {
+      cancelPresses(target)
+      // A swipe commits after its contact is gone.
+      target.cancelPress()
+    }
+    if pinches.update(node, wire, payload, bridges[node]?.view) {
+      setDisplayLink(true)
+    } else {
+      onCommit?(node, wire, payload)
     }
   }
 
@@ -770,9 +769,6 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       {
         target.state = .failed
       }
-      if measuresPinch && state == .possible && nextState & 7 == 1 {
-        stopPinchScroll(touch.view)
-      }
       applyState(nextState & 7, phase: phase)
     }
     guard let latestTime else { return }
@@ -877,7 +873,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     guard let raw = hostSession.raw, let scroll = other.view as? UIScrollView,
       scroll.panGestureRecognizer === other
     else { return 0 }
-    if measuresPinch { return 1 }
+    if measuresPinch && registration.primary == 0 { return 1 }
     let axes = gestureScrollAxes(scroll)
     return axes == 0 ? 0 : exact_gesture_scroll_arbitration(raw, registration.primary, axes)
   }

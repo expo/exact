@@ -3,6 +3,7 @@ private func hasHoverLook<T>(_: T, _: ExactSceneNode) -> Bool { false }
 func macSwipes(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   macosHasSwipes
     && exact_snapshot_row(snapshot.raw, SceneTable.gesture.rawValue, UInt64(id)) != nil
+    && macMouseGesture(snapshot, id)
 }
 
 /// A glyph text takes its clicks itself, to select words, and passes the releases on. One that

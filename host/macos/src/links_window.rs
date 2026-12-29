@@ -570,6 +570,7 @@ extension ExactWindow {
 
     if selected.archive_plan.pinch {
         header.push_str("double exact_mac_pinch_threshold(const uint8_t *, size_t);\n");
+        header.push_str("bool exact_mac_mouse_gesture(const uint8_t *, size_t);\n");
         swift.push_str(include_str!("../swift/Magnify.swift"));
         swift.push_str(if selected.scroll {
             "@MainActor func pinchScroll(_ view: NSView) -> UInt32? { (view as? SceneScrollView)?.nodeId }\n"
@@ -579,12 +580,14 @@ extension ExactWindow {
     } else if selected.pointer || selected.hover {
         swift.push_str(
             r#"struct MacPinch {
+  var timerPending: Bool { get { false } nonmutating set {} }
   func route(_: MacPointerInput, _: SessionView, _: NSEvent, _: NSWindow?) -> Bool { false }
   func flush(_: MacPointerInput) {}
   func cancel(_: MacPointerInput) {}
   func revalidate(_: MacPointerInput, _: SessionView) {}
 }
 func macPinches(_: Snapshot, _: UInt32) -> Bool { false }
+func macMouseGesture(_: Snapshot, _: UInt32) -> Bool { true }
 "#,
         );
     }

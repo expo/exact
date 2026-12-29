@@ -179,6 +179,8 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     device.delete()?;
     let samples = result?;
     eprintln!("{samples}");
+    assert_eq!(samples["ends"], "a150a100b100");
+    assert_eq!(samples["blocks"], true);
     let destinations = &samples["destinations"];
     for name in [
         "pan",

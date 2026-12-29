@@ -1,3 +1,8 @@
+func macMouseGesture(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  var spec = scene.sideText(id, .gesture)
+  return spec.withUTF8 { exact_mac_mouse_gesture($0.baseAddress, $0.count) }
+}
+
 func macPinches(_ scene: Snapshot, _ id: UInt32) -> Bool {
   guard exact_snapshot_row(scene.raw, SceneTable.gesture.rawValue, UInt64(id)) != nil else {
     return false
@@ -26,13 +31,15 @@ private func pinchThreshold(_ text: String) -> Double {
   }
 
   private var contact: Contact?
+  var timerPending = false
 
   private func begin(_ host: SessionView, _ at: NSPoint) -> Contact? {
     guard let scene = host.snapshot else { return nil }
     var hit = host.contentHit(at: at)
     while let view = hit, view !== host.pointerRoot {
       hit = view.superview
-      guard let id = (view as? SceneBoxView)?.nodeId ?? pinchScroll(view),
+      let box = view as? SceneBoxView
+      guard box?.pointerEventsNone != true, let id = box?.nodeId ?? pinchScroll(view),
         macMounts(host, id, view), let node = scene.node(id),
         node.flags & SceneFlag.disabled == 0, !scene.inert(id),
         exact_snapshot_row(scene.raw, SceneTable.gesture.rawValue, UInt64(id)) != nil
@@ -65,6 +72,7 @@ private func pinchThreshold(_ text: String) -> Double {
       cancel(input)
       return true
     }
+    let lastChange = phase == .ended && c.pending ? c.value(false) : nil
     c.point = host.pointerRoot.convert(at, from: nil)
     c.scale *= 1 + Double(delta)
     guard c.scale.isFinite && c.scale > 0 else {
@@ -74,11 +82,13 @@ private func pinchThreshold(_ text: String) -> Double {
     c.active = c.active || abs(c.scale - 1) >= c.minimum
     if phase == .ended {
       contact = nil
+      if let lastChange { input.send(host, c.target, .pinch, lastChange) }
       if c.active { input.send(host, c.target, .pinchrelease, c.value(false)) }
     } else {
+      let schedule = c.active && !c.pending
       c.pending = c.active
       contact = c
-      if c.active { input.schedule(host) }
+      if schedule { input.schedule(host) }
     }
     return true
   }
