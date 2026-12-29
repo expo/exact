@@ -53,6 +53,7 @@ struct MeasurementFont: Hashable {
         weight = .regular
       }
     #endif
+    if let face = sectionFont(family, points) { return face }
     if family >= 8,
       let custom = resolveCustomMeasureFontHook(
         StyledTextMeasurer.shared, family, points, self.weight, slant)
@@ -477,3 +478,4 @@ private struct MeasurementCache: ~Copyable {
 @inline(__always) private func resolveCustomMeasureFontHook<T: AnyObject>(
   _: T, _: UInt32, _: CGFloat, _: UInt32, _: UInt32
 ) -> UIFont? { nil }
+@inline(__always) private func sectionFont<T>(_: T, _: CGFloat) -> UIFont? { nil }

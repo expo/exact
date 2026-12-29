@@ -98,18 +98,24 @@ Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures an
 
 `exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust, signed updates or motion is refused too. `exact check windows` refuses a canvas and a box with `scale` in an app with this setting, besides [what the Windows host refuses in every app](../../docs/site/pages/platforms/windows.md#check-an-app-for-windows).
 
-Leave the key out, or write `"platform"`, for such an app. Do the same for an app that needs something that the renderer leaves out:
+In an app with this setting, `exact check ios`, `exact check macos` and the Android build refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads) (`exact check android` does not report that build refusal). Both attributes work on iOS, macOS and Android with the default renderer.
 
-- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, more than one gradient, a dashed or dotted border, or a border whose sides differ in color. Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too. So is an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke.
+Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
+
+- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, more than one gradient, a dashed or dotted border, or a border whose sides differ in color (and on iOS and macOS, a conic or repeating linear gradient). Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too. So is an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke.
 - **On iOS and Android:** anything with a `filter` blur. Android accepts one only on an `image`, and macOS refuses `filter`.
 - **On macOS and Android:** a symbol, and an `image` with `-exact-tint-color`.
-- **On Android:** text in a font that the app brings.
+- **On Android 10 and 11:** text in a font that the app brings.
+- **On Linux and Windows:** a box with a border whose sides differ in color, and an `image` with `-exact-tint-color`, unless it shows a symbol. An `svg` is left out too if it repeats shapes with `for`, or sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke. On Linux, so are a box with a `backgroundMaterial` and Markdown text with links that `data-markdown-links="true"` turns on.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
-- **On every platform:** a color that `:hover` or `:active` sets.
+- **On Android:** what `:hover` sets.
+- **On iOS, macOS and Linux:** a `scale` that `:hover`, `:focus-visible` or `:active` sets. What else they set changes at once, also with a `transition`.
 - **On iOS and Android:** the shadow of a `text-shadow`, and on iOS that of a `drop-shadow()`. The text or the box itself is drawn.
 - **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
+- **On Linux:** an `image`'s `placeholder` stand-in.
+- **On Windows:** text in a font that the app brings, which is drawn in Segoe UI instead.
 
 ## System integration
 
@@ -787,7 +793,7 @@ Check [which standard package calls run on each host](../../modules/PACKAGES.md#
 
 Standalone iOS, macOS and Android apps without collections can also use the following calls. On iOS, omit Canvas drawers in `data/` too. For iOS and macOS, build an app with `surfaces` or `worlds` [from an Exact checkout](../../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 
-- Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) on a press, and copy HTML with `writeHtml`. iOS and macOS also support `writeUrl` and `clipboardKinds`, and Android `writeImage`.
+- Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) on a press. Copy HTML with `writeHtml` or a picture with `writeImage`. iOS and macOS also support `writeUrl` and `clipboardKinds`.
 - Record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. You can also record video with sound on [iOS](../../modules/PACKAGES.md#exactmedia) and [Android](../../modules/PACKAGES.md#record-video-on-android).
 - [Ask for biometry or the device passcode](../../modules/PACKAGES.md#exactlocal-auth) with `@exact/local-auth`.
 - Schedule a reminder with `scheduleLocal` and dismiss it by id with `cancelLocal` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). iOS and Android also support [`subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android).
@@ -820,13 +826,16 @@ Contract accepts these standard package streams.
 
 - [`audioLevel`](../../modules/PACKAGES.md#show-a-live-recording-level) and [`playbackLevel`](../../modules/PACKAGES.md#show-the-level-of-a-playing-sound) from `@exact/media`. Use `audioLevel` on the web or in standalone iOS, macOS and Android apps without collections (and on iOS without Canvas drawers in `data/`). Use `playbackLevel` on the web or in standalone iOS, macOS and Android apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`.
 - [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device` on the web and in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
+- [`exitReasons`](../../modules/PACKAGES.md#read-how-the-app-ended-before) from `@exact/device` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS and Linux. On iOS and macOS the app must omit collections, and on iOS also Canvas drawers in `data/`.
+- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS apps without collections.
 - [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network` in standalone iOS, macOS, Android and Linux apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`promptStreaming`](../../modules/PACKAGES.md#exactlanguage-model) from `@exact/language-model` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`hingeChanges`](../../modules/PACKAGES.md#exactsensors) from `@exact/sensors` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`state`, `scan` and `notifications`](../../modules/PACKAGES.md#exactbluetooth) from `@exact/bluetooth` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`callEvents`](../../modules/PACKAGES.md#exactcalls) from `@exact/calls` in standalone iOS apps without collections or Canvas drawers in `data/`.
 - [`pushEvents`](../../modules/PACKAGES.md#push-on-android) from `@exact/notifications` in standalone Android apps without collections and on the [web](../../modules/PACKAGES.md#web-push).
+- [`notificationshow`](../../modules/PACKAGES.md#hear-that-a-reminder-appeared) from `@exact/notifications` on the web and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node. On iOS and macOS, the app must also call `scheduleLocal`. On iOS, also omit Canvas drawers in `data/`.
 
 Contract refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
@@ -849,7 +858,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
-| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web) and the `actions` stream (unavailable in Contract) |
+| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS and macOS) and the `actions` stream (unavailable in Contract) |
 | `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush`, the `pushEvents` stream (Android and the web) and the `silentPush` stream. Android requires `google-services.json` for both calls and for `pushEvents`. The web requires `config["@exact/notifications"]["web.vapidPublicKey"]` for both calls. |
 | `passkeys` | `@exact/passkeys` | `create`, `get`, `isSupported` and `getClientCapabilities` (iOS and macOS also need `config["@exact/passkeys"]["passkeys.rpId"]`) |
 | `photos.library` | `@exact/photos` | `queryLibrary` and `openPhoto`; picking photos (`pickMedia`) needs no grant |
@@ -1123,7 +1132,9 @@ To share files from Contract or TypeScript, add `"grants": ["group:group.org.exa
 
 On macOS, set `host.macos.appGroups`. The app requests `com.apple.security.application-groups` for the listed identifiers. Choose the [Mac identifier](https://developer.apple.com/documentation/xcode/accessing-app-group-containers) before installing the module.
 
-- To use the same identifier as on iOS, keep `group.org.example.shared`. Each Mac app needs its own profile authorizing that group, even outside the Mac App Store. Run `exact build macos --release --unsigned`. Embed the profile in `Contents/embedded.provisionprofile` and sign the app with the emitted entitlement plist. For direct distribution use a Developer ID provisioning profile and a Developer ID Application identity.
+- To use the same identifier as on iOS, keep `group.org.example.shared`. Each Mac app needs its own profile authorizing that group, even outside the Mac App Store. Run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile <path>`. Exact checks that the profile allows the group and includes the signing certificate, embeds the profile and signs the app. For direct distribution use a Developer ID provisioning profile and a Developer ID Application identity.
+  - To sign an app that uses a `group.` identifier externally, run `exact build macos --release --unsigned`. Embed the profile in `Contents/embedded.provisionprofile` and sign the app with the emitted entitlement plist.
+  - An app that uses a `group.` identifier and sets `host.macos.widgetBundle` needs external signing, because the widget needs its own profile. See [Your own WidgetKit extension](#your-own-widgetkit-extension) for the signing order.
 - For Mac apps on one team without a profile, replace `ABC1234567` below with your Team ID. Outside the store, run `exact build macos --release --sign-identity "$IDENTITY"` with that team's Developer ID Application identity. The Mac verifies the prefix against the signature. An ad hoc signature has no team.
 
 ```json

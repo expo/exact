@@ -291,10 +291,7 @@ impl Selected {
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        use exact_module_schema::local::{clipboard, sanitizes_clipboard};
-        self.config.clipboard_html = [clipboard::WRITE_HTML, clipboard::WRITE_PNG]
-            .into_iter()
-            .any(|call| sanitizes_clipboard(plan, call));
+        self.config.clipboard_html = native_views::local::needs_clipboard_sanitizer(plan);
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks =
             self.activity_presses || tasks.is_some_and(|entries| !entries.is_empty());
@@ -305,6 +302,14 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_wakelock(plan) {
             reject_if!(!standalone => message.into());
             self.config.wakelock = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_scene_capture(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.scene_capture = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_brightness(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.brightness = true;
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
             reject_if!(!per_app => message.into());
@@ -339,7 +344,7 @@ impl Selected {
         self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
-        let screen = self.config.wakelock || self.config.uikit.orientationlock;
+        let screen = self.config.screen_requests();
         if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
@@ -357,6 +362,7 @@ impl Selected {
                     || self.config.list_pins
                     || self.config.uikit.list_strip))
             && !screen
+            && !self.config.uikit.scene_capture
             && !self.background_tasks
             && !self.config.sounds
             && !self.config.reader
@@ -495,9 +501,14 @@ impl Selected {
         development_app: Option<&Path>,
     ) -> (bool, Option<SessionArchive>) {
         let dedicated = self.is_some() || dedicated_base;
-        let archive = plan
-            .filter(|_| !dedicated)
-            .and_then(|plan| SessionArchive::for_plan(plan, ibex_carrier, development_app));
+        let archive = plan.filter(|_| !dedicated).and_then(|plan| {
+            SessionArchive::for_plan_with_code(
+                plan,
+                ibex_carrier,
+                self.config.app_code,
+                development_app,
+            )
+        });
         (dedicated, archive)
     }
 
@@ -691,6 +702,7 @@ impl Selected {
         self.config.snap_changes = exact_core_plan::snap_changes(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.uikit.grouped_labels = crate::selection::grouped_labels(plan);
         self.config.uikit.tile_reorder = exact_core_plan::lists::uses_tile_reorder(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);

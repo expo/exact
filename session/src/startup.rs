@@ -72,7 +72,8 @@ pub fn start_app_for(
 /// The host that runs the app in its own engine. The preview refuses styles that only such a
 /// host draws, so its session starts without the preview.
 pub(super) fn own_engine(host: Option<&str>) -> Option<&str> {
-    let host = host.filter(|host| crate::is_web(host) || crate::is_ios(host))?;
+    let host =
+        host.filter(|host| crate::is_web(host) || crate::is_ios(host) || *host == "macos")?;
     host.split('#').next()
 }
 

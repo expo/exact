@@ -10,8 +10,8 @@ internal fun ExactActivity.syncSceneImages(images: ImageStore, window: WindowSam
         vpW = if (window.width > 0f) window.width else display.widthPixels / display.density,
         vpH = if (window.height > 0f) window.height else display.heightPixels / display.density,
         // Only the canvas that draws a box knows when its keyframes end.
-        showsClear = { (dialogs?.sheetCanvasFor(it) ?: canvasView).gestures.showsClear(it) },
-        isDialogOpen = { dialogs?.isDialogOpen(it) == true },
+        showsClear = { (scene.ownCanvasOf(it, dialogs) ?: canvasView).gestures.showsClear(it) },
+        isDialogOpen = { dialogs?.isDialogOpen(it) == true || NATIVE_SLOTS && scene.isSlotted(it) },
     )
 }
 

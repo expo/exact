@@ -67,16 +67,18 @@ func mixedLineFaults() -> [String] {
     }
   }
 
-  // One worker measures the same text as a label, an input and a text area. The lines of an editor
-  // have the height of its own font.
+  // The cache must distinguish a wrapped text area from a label of the same width.
   let worker = WorkerCoreTextMeasurer()
-  for text in ["H 🧩", "H\n🧩\nH"] {
+  for text in ["H 🧩", "H\n🧩\nH", "H🧩 HH HH"] {
+    let wrapped = text.hasSuffix("HH")
+    let width: Float = wrapped ? 70 : 200
     let bytes = Array(text.utf8)
     var run = ExactSceneMeasureRun()
     (run.style.size, run.style.family, run.text_count) = (32, 8, UInt32(bytes.count))
-    let lines = text.split(separator: "\n")
-    for field: UInt32 in [0, 1, 2, 0] {
-      let boxes = lines.map { box(field == 0 && $0.contains("🧩") ? [small, face] : [small]) }
+    let lines = text.split(separator: wrapped ? " " : "\n")
+    for field: UInt32 in [0, 1, 2, 3, 0] {
+      let fallback = field != 1 && !(wrapped && field >= 2)
+      let boxes = lines.map { box(fallback && $0.contains("🧩") ? [small, face] : [small]) }
       let height = Float(boxes.reduce(0) { $0 + $1.above + $1.below })
       var p = ExactSceneMeasureParagraph()
       (p.strut, p.field) = (run.style, field)
@@ -84,8 +86,8 @@ func mixedLineFaults() -> [String] {
       var main = ExactSceneMetrics()
       let off = withUnsafePointer(to: run) { runs in
         bytes.withUnsafeBufferPointer { bytes in
-          measureStyledTextMac(runs, 1, &p, bytes.baseAddress, bytes.count, 200, &main)
-          return worker.measure(UnsafeBufferPointer(start: runs, count: 1), p, bytes, 200)
+          measureStyledTextMac(runs, 1, &p, bytes.baseAddress, bytes.count, width, &main)
+          return worker.measure(UnsafeBufferPointer(start: runs, count: 1), p, bytes, width)
         }
       }
       for (where_, m) in [("main thread", main), ("off-main", off)]

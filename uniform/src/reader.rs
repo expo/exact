@@ -1,12 +1,12 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
-    Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Scheme, Vectors, lower_rest,
-    mark_links,
+    Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, Scheme, Texts,
+    Vectors, lower_rest, mark_links,
 };
 use exact_painted::{APART, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
-use std::{collections::HashSet, ops::Range};
+use std::{collections::HashSet, ops::Range, sync::Arc};
 
 /// What a letter of one of the system's fonts draws. Positions are in CSS pixels, right and down from the
 /// pen on the baseline.
@@ -47,12 +47,15 @@ pub struct Known<'a> {
     pub links: &'a [(u32, Vec<Range<usize>>, bool)],
     /// The translucent nodes in order, each with its opacity, where the scene does not say.
     pub faded: &'a [(u32, f32)],
+    /// What states change, in the order of the nodes.
+    pub looks: &'a [Look],
 }
 
 pub struct Reader<P> {
     pictures: Pictures,
     vectors: Vectors,
     letter: fn(LetterKey) -> Option<Drawn>,
+    texts: Texts,
     /// The numbers and the data of the pictures since the last sheet.
     new: Vec<(u32, Kept<P>)>,
     gone: Vec<u32>,
@@ -66,6 +69,7 @@ impl<P> Reader<P> {
             pictures: Pictures::default(),
             vectors,
             letter,
+            texts: Texts::default(),
             new: vec![],
             gone: vec![],
             said: HashSet::new(),
@@ -103,26 +107,39 @@ impl<P> Reader<P> {
     ) -> Option<Sheet<P>> {
         let others = known.layers.iter().copied();
         let apart = &others.filter(|node| Some(*node) != top).collect::<Vec<_>>();
-        let faded = known.faded;
-        let read = exact_painted::read_part(scene, Part { top, apart, faded });
+        let mut varied: Vec<_> = known.looks.iter().filter_map(Look::fades).collect();
+        varied.dedup();
+        let part = Part {
+            top,
+            apart,
+            faded: known.faded,
+            varied: &varied,
+            ..Part::default()
+        };
+        let read = self.texts.read(scene, part);
         let mut read = read.map_err(|why| self.say(why)).ok()?;
         read.display.retain(|drawing| drawing.unread != Some(APART));
         for (node, links, dark) in known.links {
             let mut texts = read.display.iter_mut().filter(|text| text.node == *node);
             if let Some(text) = texts.next().and_then(|text| text.glyphs.as_mut()) {
-                mark_links(text, links, *dark);
+                mark_links(Arc::make_mut(text), links, *dark);
             }
         }
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {
             self.letters(text);
         }
+        let manner = Manner {
+            scheme,
+            scale,
+            by: [0.; 2],
+            looks: known.looks,
+        };
         let (page, refused) = lower_rest(
-            read.display,
+            &read.display,
             &read.clippers,
             &self.pictures,
             &self.vectors,
-            scheme,
-            scale,
+            manner,
         );
         refused.into_iter().for_each(|why| self.say(why));
         Some(Sheet {

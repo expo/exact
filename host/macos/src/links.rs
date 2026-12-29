@@ -234,7 +234,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
                 "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
                  bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n",
             );
-            swift_sources!(header; selected.surfaces => ["const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"]);
+            swift_sources!(header; selected.surfaces => [&exact_apple_tool::build::surface_args_header("exact_session_")]);
         }
     }
     if selected.archive_plan.tier2 {
@@ -429,6 +429,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
+    swift_sources!(swift; selected.growing_textarea && selected.custom_fonts => [include_str!("../../../apple/fonts/EditorLines.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
     if selected.source_pictures {
@@ -1309,6 +1310,10 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
         @MainActor "scrollMacUniform(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
             "UniformPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "turnMacUniform(_ host: SessionView, over node: UInt32, _ on: Bool)" =>
+            "UniformPages.of(host)?.state(.over, node, on)";
+        @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool)" =>
+            "UniformPages.of(host)?.state(.held, node, on)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";
         @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
             ["{ uniformStill(host, view) }"], "[]";
@@ -1372,13 +1377,22 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
         "queryAppSessionURL(_ session: UnsafeMutableRawPointer) -> String" =>
             "stringBytes { exact_session_url(session, $0) }", r#""/""#;
     }
+    if selected.archive_plan.development {
+        hooks! { swift, !selected.origin && !selected.worker_engine;
+            "readMacSession(_ session: UnsafeMutableRawPointer, _ query: [UInt8]) -> String" =>
+                "query.withUnsafeBufferPointer { bytes in stringBytes { exact_session_drive(session, bytes.baseAddress, bytes.count, $0) } }", r#""{}""#;
+            "installMacSites(_ session: UnsafeMutableRawPointer, _ sites: Data) -> Bool" =>
+                "sites.withUnsafeBytes { exact_session_development_sites(session, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }", "false";
+        }
+    }
     hooks! { swift, selected.archive_plan.development;
         "startMacControlServerIfRequested(_ host: SessionView)" => [r#"{
   let args = ProcessInfo.processInfo.arguments
-  guard let idx = args.firstIndex(of: "--exact-control-socket"), idx + 1 < args.count else {
+  let session = args.firstIndex(of: "--host-socket")
+  guard let idx = session ?? args.firstIndex(of: "--exact-control-socket"), idx + 1 < args.count else {
     return
   }
-  let server = MacControlServer(socketPath: args[idx + 1], host: host)
+  let server = MacControlServer(socketPath: args[idx + 1], host: host, attached: session != nil)
   server.start()
   host.controlServerStorage = server
 }"#];
