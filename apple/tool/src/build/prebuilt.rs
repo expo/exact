@@ -261,6 +261,7 @@ impl Recipe {
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
             (!canvas, "exact_search_tokens"),
+            (!canvas, "exact_show_file"),
             (!canvas, "exact_show_picker"),
             (!canvas, "exact_url_results"),
             (!canvas, "exact_live_options"),
