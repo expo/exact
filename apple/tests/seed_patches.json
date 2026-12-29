@@ -1669,8 +1669,8 @@
         "field-accessory-without-submit"
       ],
       "infrastructure": false,
-      "find": "    guard field.inputView == nil, field.textContentType != .oneTimeCode,\n      sign != nil || (field.traitCollection.userInterfaceIdiom == .phone && pad && submits)\n    else {\n",
-      "replace": "    guard field.inputView == nil, field.textContentType != .oneTimeCode,\n      sign != nil || (field.traitCollection.userInterfaceIdiom == .phone && (pad || seeded(\"field-accessory-on-text\")) && (submits || seeded(\"field-accessory-without-submit\")))\n    else {\n"
+      "find": "    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && pad && submits\n",
+      "replace": "    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && (pad || seeded(\"field-accessory-on-text\")) && (submits || seeded(\"field-accessory-without-submit\"))\n"
     },
     {
       "file": "FieldSubmit.swift",

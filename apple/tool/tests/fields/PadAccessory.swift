@@ -2,25 +2,29 @@ import UIKit
 
 enum SceneFlag { static let fieldSubmit: UInt32 = 1 }
 @MainActor final class SessionView {
-  func numberSign(_ id: UInt32) -> Selector? { nil }
+  func numberSign(_ field: UITextField) -> Selector? {
+    field.tag == 1 ? #selector(UITextField.insertMinus) : nil
+  }
   var snapshot: SessionView? { self }
   func node(_ id: UInt32) -> SessionView? { self }
   var flags = SceneFlag.fieldSubmit
 }
 
 extension UITextField {
+  @objc func insertMinus() {}
   @objc func submitFromAccessory() {}
 }
 
-private final class PhoneField: UITextField {
-  override var traitCollection: UITraitCollection { UITraitCollection(userInterfaceIdiom: .phone) }
+private final class PadField: UITextField {
+  var idiom = UIUserInterfaceIdiom.phone
+  override var traitCollection: UITraitCollection { UITraitCollection(userInterfaceIdiom: idiom) }
   override var isFirstResponder: Bool { true }
 }
 
 @main struct PadAccessory {
   @MainActor static func main() {
     let host = SessionView()
-    let field = PhoneField()
+    let field = PadField()
     let shortcuts = field.inputAssistantItem.trailingBarButtonGroups
     let next = CommandLine.arguments.last!
     let done = UIBarButtonItem(barButtonSystemItem: .done, target: nil, action: nil)
@@ -66,6 +70,22 @@ private final class PhoneField: UITextField {
         field.inputAssistantItem.trailingBarButtonGroups == shortcuts
       else {
         print("unexpected OTP toolbar")
+        return
+      }
+    }
+    field.textContentType = nil
+    field.keyboardType = .decimalPad
+    field.tag = 1
+    for idiom in [UIUserInterfaceIdiom.phone, .pad] {
+      field.idiom = idiom
+      guard host.updateFieldAccessory(field, refreshing: true),
+        let items = (field.inputAccessoryView as? UIToolbar)?.items,
+        items.first?.action == #selector(UITextField.insertMinus),
+        items.first?.accessibilityLabel?.isEmpty == false,
+        (items.last?.action == #selector(UITextField.submitFromAccessory)) == (idiom == .phone),
+        !host.updateFieldAccessory(field, refreshing: true)
+      else {
+        print("wrong number toolbar for \(idiom.rawValue)")
         return
       }
     }

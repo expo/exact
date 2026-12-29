@@ -1,9 +1,10 @@
 import UIKit
 
 extension SessionView {
-  func numberSign(_ id: UInt32) -> Selector? {
+  func numberSign(_ field: UITextField) -> Selector? {
+    let id = UInt32(clamping: field.tag)
     guard let row: ExactSceneFieldHints = snapshot?.row(id, .fieldhints),
-      row.editor_events & 64 != 0
+      row.editor_events & 64 != 0, textInputPermitsEdit(field)
     else { return nil }
     return #selector(UITextField.insertMinus)
   }
@@ -12,7 +13,8 @@ extension SessionView {
 extension UITextField {
   @objc fileprivate func insertMinus() {
     guard isFirstResponder, isEnabled, markedTextRange == nil,
-      textInputHost?.numberSign(UInt32(clamping: tag)) != nil
+      let host = textInputHost, host.numberSign(self) != nil,
+      let range = textInputSelection, host.acceptFieldLength(self, (range, "-"))
     else { return }
     insertText("-")
   }

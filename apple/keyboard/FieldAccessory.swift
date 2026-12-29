@@ -7,7 +7,7 @@ extension UITextField {
   }
 }
 extension SessionView {
-  @inline(__always) private func numberSign<T>(_ id: T) -> Selector? { nil }
+  @inline(__always) private func numberSign<T>(_ field: T) -> Selector? { nil }
   @objc func textFieldShouldBeginEditing(_ field: UITextField) -> Bool {
     _ = updateFieldAccessory(field, refreshing: false)
     return true
@@ -18,10 +18,10 @@ extension SessionView {
     }
     let id = UInt32(clamping: field.tag)
     let submits = (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit != 0
-    let sign = field.keyboardType == .decimalPad ? numberSign(id) : nil
+    let sign = field.keyboardType == .decimalPad ? numberSign(field) : nil
     let pad = [.numberPad, .decimalPad, .phonePad].contains(field.keyboardType)
-    guard field.inputView == nil, field.textContentType != .oneTimeCode,
-      sign != nil || (field.traitCollection.userInterfaceIdiom == .phone && pad && submits)
+    let padSubmit = field.traitCollection.userInterfaceIdiom == .phone && pad && submits
+    guard field.inputView == nil, field.textContentType != .oneTimeCode, sign != nil || padSubmit
     else {
       guard field.inputAccessoryView != nil else { return false }
       field.inputAccessoryView = nil
@@ -40,7 +40,7 @@ extension SessionView {
     // The keyboard window does not inherit the field's accent color.
     if let accessory = field.inputAccessoryView as? UIToolbar,
       accessory.items?.first?.action == sign,
-      (accessory.items?.last?.action == action) == submits
+      (accessory.items?.last?.action == action) == padSubmit
     {
       if accessory.tintColor != field.tintColor { accessory.tintColor = field.tintColor }
       if nextFieldTitle != nil, var items = accessory.items,
@@ -55,9 +55,11 @@ extension SessionView {
     toolbar.tintColor = field.tintColor
     var items = [UIBarButtonItem]()
     if let sign {
-      items.append(UIBarButtonItem(title: "−", style: .plain, target: field, action: sign))
+      let button = UIBarButtonItem(title: "−", style: .plain, target: field, action: sign)
+      button.accessibilityLabel = NSLocalizedString("Minus", comment: "Insert a minus sign")
+      items.append(button)
     }
-    if submits {
+    if padSubmit {
       items.append(.init(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
       items.append(submitButton())
     }
