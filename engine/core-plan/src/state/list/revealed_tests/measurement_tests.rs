@@ -1028,3 +1028,58 @@ fn hidden_percentage_rows_leave_no_gap() {
     settle(&mut s, id, 0.);
     assert_eq!(s.window_extent(id), Some(0.));
 }
+
+#[test]
+fn a_jump_counts_the_heights_of_the_first_page() {
+    // The first page holds rows 0 to 3, and row 3 is 80 points below the estimate.
+    let source = r#"component App:
+  view:
+    column width="100%" direction="ltr":
+      list virtualized=true listStyle="none" height=100 width="100%" initial-item-count=4 estimated-item-height=100 id="cards" testId="window":
+        for i in range(40) key=i:
+          view height=(i == 3 ? 20 : 100)
+"#;
+    for direction in ["ltr", "rtl"] {
+        for first in [0., 50., 920.] {
+            let mut s = boot(&source.replace("ltr", direction));
+            let id = s.target("window").unwrap();
+            let shown = s.report_window(id, first).unwrap();
+            assert_eq!(shown.offset, first, "{direction}: the first report moved");
+            drain(&mut s);
+            settle(&mut s, id, first);
+            settle(&mut s, id, 1920.);
+            let row = s.window_row("cards", &Value::Number(20.), None).unwrap();
+            assert_eq!((row.1, row.2), (1920., 100.), "{direction} from {first}");
+        }
+    }
+}
+
+#[test]
+fn the_first_page_is_measured_at_the_width_of_the_first_report() {
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height=100 width="100%" initial-item-count=4 estimated-item-height=100 testId="window":
+      for i in range(40) key=i:
+        view width="100%" aspect-ratio=2
+"#;
+    let mut s = boot(source);
+    let id = s.target("window").unwrap();
+    let height = |s: &Session, row| s.list(id).unwrap().index.borrow().height(row);
+    let mut resize = |s: &mut Session, width: i32, offset| {
+        s.resize_roots(&[id], Constraints::new(width * 64, 250 * 64))
+            .unwrap();
+        s.report_window(id, offset).unwrap();
+        drain(s);
+    };
+    resize(&mut s, 80, 0.);
+    assert_eq!(height(&s, 3), Some(40.));
+    // After a later change of width, a row out of the window has no height until it returns.
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1200.);
+    let measured = |s: &Session| s.list(id).unwrap().index.borrow().range_measured(3..4);
+    assert!(measured(&s));
+    resize(&mut s, 160, 1200.);
+    assert!(!measured(&s));
+    settle(&mut s, id, 0.);
+    assert_eq!(height(&s, 3), Some(80.));
+}

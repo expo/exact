@@ -715,3 +715,172 @@ component Clock:
     let rows = "\n      for id in [1, 2] key=id:\n        column:\n          Clock()";
     assert!(!timed("", rows));
 }
+
+/// A shared body prints each length with its own unit, and refuses a unit the style refuses.
+#[test]
+fn a_reused_component_checks_each_arm_of_a_changing_length() {
+    let build = |style: &str| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  state points = 12
+  action enlarge:
+    points = 20
+  view:
+    column:
+      button "Enlarge" press=enlarge
+      Sample(points=points)
+      Sample(points=16)
+
+component Sample(points: number):
+  state wide = "2rem"
+  derive edge = `${{points}}px`
+  view:
+    text "Sample" {style}
+
+fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
+"#
+        ))
+    };
+    let cases = [
+        (
+            r#"padding-left=(points >= 16 ? "1rem" : `${points}%`)"#,
+            ["padding-left:12%;", "padding-left:1rem;"],
+        ),
+        (
+            r#"padding-left=(points >= 16 ? `${points}%` : `${points}px`)"#,
+            ["padding-left:12px;", "padding-left:20%;"],
+        ),
+        (
+            "padding-left=pick(points)",
+            ["padding-left:12%;", "padding-left:1rem;"],
+        ),
+        (
+            r#"padding-left=(points >= 16 ? wide.slice(0, 4) : "4px")"#,
+            ["padding-left:4px;", "padding-left:2rem;"],
+        ),
+        (
+            r#"margin-left=(points >= 16 ? "1rem" : points)"#,
+            ["margin-left:12px;", "margin-left:1rem;"],
+        ),
+        (
+            r#"font-size=(points >= 16 ? `${points}rem` : "4px")"#,
+            ["font-size:4px;", "font-size:20rem;"],
+        ),
+        (
+            r#"z-index=(points >= 16 ? "auto" : points)"#,
+            ["z-index:12;", "z-index:auto;"],
+        ),
+        (
+            r#"font-stretch=(points >= 16 ? "condensed" : `${points}%`)"#,
+            ["font-stretch:12%;", "font-stretch:75%;"],
+        ),
+        (
+            "padding-left=`${points}px`",
+            ["padding-left:12px;", "padding-left:20px;"],
+        ),
+        (
+            "padding-left=`${points}ch`",
+            ["padding-left:96px;", "padding-left:160px;"],
+        ),
+        (
+            "padding-left=`${points}lh`",
+            ["padding-left:12lh;", "padding-left:20lh;"],
+        ),
+        (
+            "row-gap=`${points}lh`",
+            ["row-gap:192px;", "row-gap:320px;"],
+        ),
+        (
+            "padding-left=edge",
+            ["padding-left:12px;", "padding-left:20px;"],
+        ),
+        (
+            "border-top-width=edge",
+            ["border-top-width:12px;", "border-top-width:20px;"],
+        ),
+        (
+            "letter-spacing=`-${points}px`",
+            ["letter-spacing:-12px;", "letter-spacing:-20px;"],
+        ),
+        (
+            "text-indent=`${points}ch`",
+            ["text-indent:96px;", "text-indent:160px;"],
+        ),
+        (
+            "letter-spacing=`${points - 40}px`",
+            ["letter-spacing:-28px;", "letter-spacing:-20px;"],
+        ),
+        (
+            "letter-spacing=`-${points}ch`",
+            ["letter-spacing:-96px;", "letter-spacing:-160px;"],
+        ),
+        (
+            "scroll-padding-top=`calc(1px * ${points})`",
+            [
+                "scroll-padding-top:calc(1px * 12);",
+                "scroll-padding-top:calc(1px * 20);",
+            ],
+        ),
+        (
+            "scroll-padding-top=`calc(${points}px + 1.5ch - 1lh)`",
+            [
+                "scroll-padding-top:calc(12px + 12px - 16px);",
+                "scroll-padding-top:calc(20px + 12px - 16px);",
+            ],
+        ),
+        (
+            "padding-left=`max(${points}px, 2ch, 1lh)`",
+            [
+                "padding-left:max(12px, 16px, 1lh);",
+                "padding-left:max(20px, 16px, 1lh);",
+            ],
+        ),
+        (
+            "perspective=`${points - 12}px`",
+            ["perspective:none;", "perspective:8px;"],
+        ),
+    ];
+    // The style of a shared body, computed from `$p`.
+    let printed = |style: &str| {
+        let js = extract_scripts(&build(style).unwrap());
+        assert!(js.contains("function _c0("), "{style} must be shared");
+        assert!(!js.contains("$slice"), "{style} folds its slice");
+        let before_text = js.split_once(r#"},text:"Sample""#).unwrap().0;
+        let value = before_text.rsplit_once("attrs:{style:").unwrap().1;
+        value.to_owned()
+    };
+    for (style, expected) in cases {
+        let value = printed(style);
+        let output = crate::tests::run_js(&format!(
+            "console.log(JSON.stringify([12, 20].map(points => (($p) => {value})([points]))))"
+        ));
+        let actual: [String; 2] = serde_json::from_slice(&output).unwrap();
+        assert_eq!(actual, expected, "{style}");
+    }
+    // The page keeps its last valid style at a number that the style cannot take.
+    for (style, number) in [
+        ("border-top-width=`${points}px`", "-1"),
+        ("outline-width=`${points}px`", "NaN"),
+        ("letter-spacing=`${points}px`", "Infinity"),
+        ("letter-spacing=`-${points}px`", "-1"),
+        ("font-stretch=`${points}%`", "-1"),
+        ("scroll-padding-top=`calc(100% / ${points})`", "0"),
+    ] {
+        let value = printed(style);
+        let output = crate::tests::run_js(&format!(
+            "try {{ console.log((($p) => {value})([{number}])) }} catch (e) {{ console.log(e.message) }}"
+        ));
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.starts_with("Invalid "), "{style}: {output}");
+    }
+    for (style, refusal) in [
+        (
+            r#"font-size=(points >= 16 ? "1rem" : `${points}%`)"#,
+            "FontSize",
+        ),
+        ("letter-spacing=`${points}cqw`", "LetterSpacing"),
+    ] {
+        let error = build(style).expect_err(style);
+        assert!(error.contains(refusal), "{style}: {error}");
+    }
+}
