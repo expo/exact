@@ -5766,6 +5766,7 @@
       "box_shadow",
       "clip_path",
       "cursor",
+      "touch_callout",
       "content_visibility",
       "contain_intrinsic_height",
       "direction",

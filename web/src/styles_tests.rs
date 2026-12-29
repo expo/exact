@@ -533,7 +533,7 @@ fn four_edge_shorthands_keep_css_wide_keywords_separate_from_lengths() {
 }
 
 #[test]
-fn a_selection_choice_reaches_safari_before_27_3() {
+fn safari_selection_and_callout_choices_reach_the_page() {
     let page = |style: &str| {
         let source = format!(
             "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column{style}\n      text \"Hold\"\n      button \"Flip\" press=flip\n"
@@ -552,7 +552,13 @@ fn a_selection_choice_reaches_safari_before_27_3() {
             "{choice}: {bound}"
         );
     }
-    assert!(!page("").contains("user-select"));
+    let callout = page(r#" -webkit-touch-callout=(on ? "none" : "default")"#);
+    for choice in ["none", "default"] {
+        assert!(callout.contains(&format!("-webkit-touch-callout:{choice}")));
+    }
+    let plain = page("");
+    assert!(!plain.contains("user-select"));
+    assert!(!plain.contains("touch-callout"));
 }
 
 #[test]
