@@ -404,7 +404,11 @@ impl LayoutJob {
                     let parent = obs.parent()?;
                     let refused = walked == Some(true)
                         || obs.missed != Missed::Nothing
-                        || obs.questions.is_empty()
+                        || obs.questions.as_slice().first().is_none_or(|old| {
+                            // The texts no longer answer a question of an earlier environment.
+                            let env = old.env(&self.state.arena);
+                            roots.iter().any(|(_, now, _)| now.env != env)
+                        })
                         || !self.tree.contains(parent)
                         || self.tree.style(node).display == Display::None
                         || self.state.txn.scratch_queued.contains(&parent)

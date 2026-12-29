@@ -195,6 +195,7 @@ impl Stage {
 fn text_and_environment_edits_roll_back_together() {
     let mut stage = Stage::new();
     let text = stage.texts[0];
+    stage.driver.expect_env_revision(1);
     stage.driver.set_env_revision(1);
     let before = (stage.trees(), stage.driver.state_text());
     stage.driver.begin();

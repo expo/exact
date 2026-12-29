@@ -68,6 +68,8 @@ fn reclaimed(job: &mut LayoutSession) {
 
 pub fn committed(job: &mut LayoutSession, units: u32) {
     while !job.commit_txn(&mut Budget::new(units)) {}
+    // The environment of every space here: a layout of another would not settle.
+    job.set_environment(EnvRevision(1));
     job.settle();
     reclaimed(job);
 }

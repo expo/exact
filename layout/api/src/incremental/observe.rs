@@ -272,6 +272,14 @@ impl ObservedEntry {
         }
     }
 
+    /// The environment that the question was asked in.
+    pub(super) fn env(&self, arena: &FragmentArena) -> EnvRevision {
+        match self {
+            Self::Box(_, _, asked, answer) => arena.space(asked.space(arena, *answer)).env,
+            Self::Intrinsic(_, of) | Self::Allows(_, of) => of.input().env,
+        }
+    }
+
     /// The layout whose run asked the children, if the answer was one.
     #[inline]
     pub(crate) fn layout(&self) -> Option<FragmentId> {
