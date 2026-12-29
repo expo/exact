@@ -24,6 +24,9 @@ test('keyed rows reconcile without rescanning or retaining old orders',()=>{
   expect(new Set(resources[0].members).size).toBe(new Set(ids).size);
   expect(reads).toBeLessThanOrEqual(2*ids.length);
   expect(resources.slice(1).some(row=>row.members)).toBe(false);
+  ids.pop();
+  run();
+  expect(resources.filter(row=>row.free===0)).toHaveLength(1);
 });
 
 test('item requests match the runner over native fetch, including retired replies',async()=>{
