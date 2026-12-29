@@ -198,15 +198,26 @@ private struct Backdrop {
 
   /// A border or shadow needs the whole subtree rendered together. Its descendants can still
   /// move between commits, and a scroll must invalidate the picture in the same commit.
-  private mutating func canRenderTogether(_ layer: CALayer, animated: inout Bool) -> Bool {
+  private func canRenderTogether(
+    _ layer: CALayer, in visible: CGRect, animated: inout Bool, scrolls: inout [UIScrollView]
+  ) -> Bool {
     for child in layer.sublayers ?? [] {
       if child.isHidden { continue }
       let changes = child.animationKeys() != nil
-      if child.opacity <= 0, !changes || (child.presentation()?.opacity ?? 0) <= 0 { continue }
+      let face = changes ? child.presentation() ?? child : child
+      if child.opacity <= 0, face.opacity <= 0 { continue }
       if child.delegate is UIVisualEffectView { return false }
-      if let scroll = child.delegate as? UIScrollView { scrolls.insert(scroll) }
-      animated = animated || changes
-      if !canRenderTogether(child, animated: &animated) { return false }
+      let scroll = child.delegate as? UIScrollView
+      if !changes, scroll == nil, child.sublayers == nil { continue }
+      let clip = face.clipped(visible.applying(face.place.inverted()))
+      let intersects = face.bounds.intersects(clip)
+      if intersects, let scroll { scrolls.append(scroll) }
+      // A box moving into the picture can still be outside it on the first frame.
+      if changes, intersects || child.frame.intersects(visible) { animated = true }
+      if !clip.isEmpty, !canRenderTogether(child, in: clip, animated: &animated, scrolls: &scrolls)
+      {
+        return false
+      }
     }
     return true
   }
@@ -214,7 +225,11 @@ private struct Backdrop {
   /// Draws `layer` in its own coordinates. `above` is its index in `path`, or nil off the path.
   /// True once the walk reached the target, after which nothing else is behind it.
   private mutating func draw(_ model: CALayer, _ layer: CALayer, above: Int?) -> Bool {
-    if let scroll = model.delegate as? UIScrollView { scrolls.insert(scroll) }
+    if let scroll = model.delegate as? UIScrollView,
+      layer.bounds.intersects(layer.clipped(context.boundingBoxOfClipPath))
+    {
+      scrolls.insert(scroll)
+    }
     if above == nil {
       let visible = context.boundingBoxOfClipPath
       let effect = model.delegate as? UIVisualEffectView
@@ -223,8 +238,12 @@ private struct Backdrop {
         guard layer.bounds.insetBy(dx: -spread, dy: -spread).intersects(visible) else {
           return false
         }
+        // If we meet glass, the separate drawing passes below collect their own observations.
+        var nested: [UIScrollView] = []
         var animated = false
-        if canRenderTogether(model, animated: &animated) {
+        let clip = layer.clipped(visible)
+        if canRenderTogether(model, in: clip, animated: &animated, scrolls: &nested) {
+          scrolls.formUnion(nested)
           moving = moving || animated
           let picture = animated ? model.presentation() ?? layer : layer
           picture.render(in: context)
@@ -316,6 +335,12 @@ extension CALayer {
       y: -bounds.minY - anchorPoint.y * bounds.height
     ).concatenating(affineTransform())
       .concatenating(CGAffineTransform(translationX: position.x, y: position.y))
+  }
+
+  fileprivate func clipped(_ rect: CGRect) -> CGRect {
+    let area = masksToBounds ? rect.intersection(bounds) : rect
+    guard let mask = mask as? CAShapeLayer, let path = mask.path else { return area }
+    return area.intersection(path.boundingBoxOfPath.applying(mask.place))
   }
 
   fileprivate var outline: CGPath {

@@ -151,19 +151,53 @@ struct ProgressiveBlurProbe {
     host.insertSubview(border, belowSubview: header)
     let hidden = SceneScroll(frame: border.bounds)
     border.addSubview(hidden)
-    let motion = CountingLayer()
-    motion.shown = CountingLayer()
-    hidden.layer.addSublayer(motion)
     let effect = header.subviews[0] as! UIVisualEffectView
-    for kind in ["hidden", "transparent", "outside"] {
-      hidden.isHidden = kind == "hidden"
-      hidden.alpha = kind == "transparent" ? 0 : 1
-      border.frame.origin.x = kind == "outside" ? 400 : 0
+    func checkUnobserved(_ kind: String) {
       host.layoutIfNeeded()
       ProgressiveBlur.layout(effect)
       hidden.contentOffset.y += 1
       check(!effect.layer.needsLayout(), "observed a scroll in \(kind) content")
     }
+    hidden.isHidden = true
+    checkUnobserved("hidden")
+    hidden.isHidden = false
+    hidden.alpha = 0
+    checkUnobserved("transparent")
+    hidden.alpha = 1
+    border.frame.origin.x = 400
+    checkUnobserved("outside")
+    border.frame.origin.x = 0
+    hidden.frame.origin.y = 400
+    checkUnobserved("nested")
+    host.insertSubview(hidden, belowSubview: header)
+    checkUnobserved("bare")
+    hidden.clipsToBounds = false
+    checkUnobserved("unclipped")
+    hidden.clipsToBounds = true
+
+    // Discovering glass after the scroll switches to drawing each layer with the mask applied.
+    border.addSubview(hidden)
+    hidden.frame.origin.y = 50
+    let mask = CAShapeLayer()
+    mask.frame = border.bounds
+    mask.path = CGPath(rect: CGRect(x: 0, y: 0, width: 100, height: 30), transform: nil)
+    border.layer.mask = mask
+    checkUnobserved("clipped")
+    let glassSibling = UIVisualEffectView()
+    border.addSubview(glassSibling)
+    checkUnobserved("masked")
+    glassSibling.removeFromSuperview()
+    border.layer.mask = nil
+    hidden.frame.origin.y = 400
+
+    let motion = CountingLayer()
+    motion.frame = CGRect(x: 0, y: 200, width: 20, height: 20)
+    host.layer.insertSublayer(motion, below: header.layer)
+    ProgressiveBlur.layout(effect)
+    check(motion.drawn == 0, "rendered an offscreen layer")
+    motion.shown = CountingLayer()
+    motion.shown!.frame = motion.frame
+    border.layer.addSublayer(motion)
     // Two boxes must not keep each other awake. Each may take its three looks once.
     let second = blur(3, CGRect(x: 24, y: 0, width: 20, height: 12))
     CFRunLoopRunInMode(.defaultMode, 0.2, false)

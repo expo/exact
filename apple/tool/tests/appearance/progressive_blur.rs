@@ -113,7 +113,27 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
         (
             "guard layer.bounds.insetBy",
             "guard true || layer.bounds.insetBy",
-            "observed a scroll in outside content",
+            "rendered an offscreen layer",
+        ),
+        (
+            "if intersects, let scroll",
+            "if let scroll",
+            "observed a scroll in nested content",
+        ),
+        (
+            "layer.bounds.intersects(layer.clipped(context.boundingBoxOfClipPath))",
+            "true",
+            "observed a scroll in bare content",
+        ),
+        (
+            "area.intersection(path.boundingBoxOfPath.applying(mask.place))",
+            "area",
+            "observed a scroll in clipped content",
+        ),
+        (
+            "if changes, intersects || child.frame.intersects(visible)",
+            "if changes",
+            "looks at rest",
         ),
         (
             "var children = model.sublayers ?? []",
@@ -140,11 +160,7 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "layer",
             "wrong middle row",
         ),
-        (
-            "if let scroll = child.delegate as? UIScrollView { scrolls.insert(scroll) }",
-            "",
-            "missed nested scroll",
-        ),
+        ("scrolls.formUnion(nested)", "", "missed nested scroll"),
         (
             "context.setFillColor(effect.standIn",
             "context.setFillColor(UIColor.clear",
