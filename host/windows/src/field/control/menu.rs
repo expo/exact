@@ -206,6 +206,9 @@ impl Control {
                 x: param.0 as i16 as i32,
                 y: (param.0 >> 16) as i16 as i32,
             };
+            if !self.has_room()? {
+                return Ok(point);
+            }
             let motion = Motion::ScreenPoint(point);
             let selected = match store.selected_at(point) {
                 Err(e) if e.code() == TS_E_NOLAYOUT => {

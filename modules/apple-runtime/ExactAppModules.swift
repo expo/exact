@@ -41,6 +41,33 @@ import QuartzCore
   import UIKit
   public typealias ExactNativeView = UIView
 
+  /// Give a pushed route's Back button and leading edge to this widget while it has history.
+  /// Supply the same view for the lifetime of the mount. Leave its own edge gesture off.
+  @MainActor
+  public protocol ExactNavigationHistory: AnyObject {
+    var navigationBack: ExactNavigationBack { get }
+  }
+
+  /// Bind Back to a key-value observable flag that changes on the main thread.
+  @MainActor
+  public struct ExactNavigationBack {
+    public let view: UIView
+    public let canGoBack: () -> Bool
+    public let goBack: () -> Void
+    public let observe: (@escaping @MainActor () -> Void) -> NSKeyValueObservation
+
+    public init<View: UIView>(
+      _ view: View, canGoBack key: KeyPath<View, Bool>, goBack: @escaping (View) -> Void
+    ) {
+      self.view = view
+      self.canGoBack = { view[keyPath: key] }
+      self.goBack = { goBack(view) }
+      self.observe = { changed in
+        view.observe(key) { _, _ in MainActor.assumeIsolated { changed() } }
+      }
+    }
+  }
+
   /// Claim a touch at its start to keep ancestor layout pans out of recognition.
   /// UIKit keeps the decision when the contact crosses the view's edge.
   @MainActor
@@ -110,6 +137,17 @@ public final class ExactModuleContext {
   weak var services: AnyObject?
   #if os(macOS)
     public weak var displayView: NSView?
+
+    /// The folder selected by `exact dev macos --data-dir`. Providers opt in before opening files.
+    public var developmentDataDirectory: URL? {
+      #if EXACT_MAC_DEVELOPMENT
+        ProcessInfo.processInfo.environment["EXACT_MAC_DEVELOPMENT_DATA"].map {
+          URL(fileURLWithPath: $0, isDirectory: true)
+        }
+      #else
+        nil
+      #endif
+    }
 
     /// Mount one rooted route in an empty provider view. Passing nil releases it.
     public func setRoute(_ path: String?, in container: ExactNativeView) throws {

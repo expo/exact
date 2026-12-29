@@ -1,6 +1,7 @@
 //! Where a route may stand on the page, and which of its elements scrolls.
 
 use super::*;
+use std::rc::Rc;
 
 /// Where an element sits relative to a navigation root (LLP 1038 D6, LLP
 /// 1075.003 §3.7). Every host finds a root's routes among its own children
@@ -14,17 +15,17 @@ pub(crate) enum NavPlace {
     /// A manual stack can name a Back control without putting a key on its root.
     ManualStack,
     /// A root's child: the tags from the root down and any possible tab links.
-    RootChild(Vec<String>, Vec<Expr>),
+    RootChild(Vec<String>, Rc<[Expr]>),
     /// A child of a root that holds tabs, whose routes are its tabpanels'
     /// children only (LLP 1075.003 §3.7).
-    TabbedRootChild(Vec<String>, Vec<Expr>),
+    TabbedRootChild(Vec<String>, Rc<[Expr]>),
     /// A linked tabpanel's child, with the root's tab links.
-    PanelChild(Vec<String>, Vec<Expr>),
+    PanelChild(Vec<String>, Rc<[Expr]>),
     /// Deeper inside a root, behind a wrapper, outside any route.
-    InRoot(Vec<String>, Vec<Expr>),
+    InRoot(Vec<String>, Rc<[Expr]>),
     /// Inside a route, with its literal primary scroller when known.
     InRoute {
-        scroll: Option<std::rc::Rc<str>>,
+        scroll: Option<Rc<str>>,
         bar_child: bool,
         in_toolbar: bool,
         cover_sides: bool,
@@ -498,7 +499,7 @@ fn covers_sides(attr: &Attr) -> bool {
 
 /// Possible links from the first linked tablist, as hosts discover it. Computed roles allow
 /// panel routes without ruling out root-child routes.
-fn linked_tabs(children: &[Node]) -> (Vec<Expr>, bool) {
+fn linked_tabs(children: &[Node]) -> (Rc<[Expr]>, bool) {
     struct Name<'a> {
         value: &'a Expr,
         literal_role: bool,
@@ -621,7 +622,7 @@ fn linked_tabs(children: &[Node]) -> (Vec<Expr>, bool) {
             break;
         }
     }
-    (controls, tabbed)
+    (controls.into(), tabbed)
 }
 
 fn may_name(control: &Expr, panel: &Expr) -> bool {
@@ -650,7 +651,7 @@ fn check_scroll<'a>(
     tag: &'a str,
     attrs: &[Attr],
     children: &'a [Node],
-) -> Result<Option<std::rc::Rc<str>>, LowerError> {
+) -> Result<Option<Rc<str>>, LowerError> {
     let Some(named) = attrs.iter().rev().find(|a| a.name == "navigationScroll") else {
         return Ok(None);
     };
@@ -681,7 +682,7 @@ fn check_scroll<'a>(
             _ => false,
         })
     {
-        return Ok(Some(std::rc::Rc::from(name.as_str())));
+        return Ok(Some(Rc::from(name.as_str())));
     }
     match still {
         None => err(

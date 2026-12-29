@@ -21,7 +21,8 @@ pub(super) struct Motion {
     translate: Value,
     calculation: Calculation,
     scale: Value,
-    rotate: Value,
+    degrees: f64,
+    visible: bool,
     /// `None` where neither the box nor its keyframes have a `transform`.
     list: Option<TransformList>,
     /// From the center: pixels across and down, then percentages of the box.
@@ -163,7 +164,8 @@ impl Motion {
             translate: Value::four(x, y, across, down),
             calculation: style.calculation,
             scale: Value::new(wide, high),
-            rotate: Value::scalar(style.degrees.into()),
+            degrees: style.degrees.into(),
+            visible: style.visible != Some(false),
             transitions: transitions
                 .transpose()
                 .map_err(|e| e.to_string())?
@@ -180,6 +182,8 @@ impl Motion {
 pub(super) trait Play {
     /// Take the box's new values, and draw it where it is on the way there.
     fn place(&self, c: &Control, widget: &Widget);
+    /// Whether the widget shows this box and its `visibility` hides it now.
+    fn hides(&self, target: Target, widget: &Widget) -> bool;
     /// Take the dialog's new opacity, and draw its card on the way there.
     fn fade(&self, dialog: &worker::Modal, card: &Widget);
     /// These elements are gone, and every exit inside them with them.
@@ -218,6 +222,10 @@ pub(super) struct Moved {
     /// the pointer.
     styled: [Option<Value>; 2],
     cover: native::Background,
+    /// The `can-focus` that the widget gets back when its `visibility` no longer hides it.
+    hidden: Option<bool>,
+    /// The app keeps it from a screen reader, also while it is visible.
+    unread: bool,
     /// GTK last placed the widget away from its layout.
     posed: Cell<bool>,
     kept: bool,
@@ -243,6 +251,7 @@ struct Look {
     ink: Option<Value>,
     styled: [Option<Value>; 2],
     dark: bool,
+    unread: bool,
 }
 
 impl Look {
@@ -259,13 +268,14 @@ fn numbered(generation: u32, node: u32) -> u64 {
     u64::from(generation) << 32 | u64::from(node)
 }
 
-const SLOTS: [Slot; 6] = [
+const SLOTS: [Slot; 7] = [
     Slot::Opacity,
     Slot::Translate,
     Slot::Scale,
     Slot::Rotate,
     Slot::BackgroundColor,
     Slot::Color,
+    Slot::Visibility,
 ];
 
 fn colour(rgba: u32) -> Value {
@@ -292,6 +302,10 @@ impl Moved {
     }
 
     fn show(&mut self, slot: Slot, value: Value) {
+        if slot == Slot::Visibility {
+            self.hide(value == Value::ZERO);
+            return;
+        }
         self.shown[SLOTS.iter().position(|s| *s == slot).unwrap()] = value;
         match slot {
             Slot::Opacity => {
@@ -312,10 +326,37 @@ impl Moved {
         }
     }
 
+    /// GTK can focus and read out a widget that it does not draw.
+    fn hide(&mut self, hidden: bool) {
+        if self.hidden.is_some() == hidden {
+            return;
+        }
+        let can = self.hidden.take().unwrap_or_else(|| {
+            self.hidden = Some(self.widget.can_focus());
+            false
+        });
+        self.reveal();
+        if self.leaving.is_none() {
+            self.take_focus(can);
+            let state = gtk4::accessible::State::Hidden(hidden || self.unread);
+            native::spoken(&self.widget).update_state(&[state]);
+        }
+    }
+
+    /// A label sets its own `can-focus`, and Tab passes over one that is not drawn.
+    fn take_focus(&self, can: bool) {
+        if !self.widget.is::<gtk4::Label>() {
+            self.widget.set_can_focus(can);
+        }
+    }
+
     /// GTK still picks a box that its transform leaves no area.
     fn reveal(&self) {
         let scale = self.scale();
-        let seen = scale.x != 0. && scale.y != 0. && invert(self.matrix).is_some();
+        let seen = self.hidden.is_none()
+            && scale.x != 0.
+            && scale.y != 0.
+            && invert(self.matrix).is_some();
         self.widget.set_child_visible(seen);
     }
 
@@ -801,6 +842,7 @@ impl Player {
             ink,
             styled,
             dark,
+            unread,
         } = look;
         let key = key(target);
         let mut state = self.state.borrow_mut();
@@ -825,6 +867,8 @@ impl Player {
                 paint,
                 styled,
                 ink,
+                hidden: before.as_ref().and_then(|m| m.hidden),
+                unread,
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
                 list: track,
                 matrix: IDENTITY,
@@ -850,9 +894,10 @@ impl Player {
             opacity,
             motion.translate,
             motion.scale,
-            motion.rotate,
+            Value::scalar(motion.degrees),
             colour(paint.background_light),
             ink.unwrap_or(Value::ZERO),
+            Value::scalar(f64::from(motion.visible)),
         ]) {
             let _ = state.engine.observe(Change {
                 node: key,
@@ -908,8 +953,15 @@ impl Play for Rc<Player> {
                 ]
             }),
             dark: c.palette.dark,
+            unread: c.hidden,
         };
         self.take(c.target, motion, widget, look);
+    }
+
+    fn hides(&self, target: Target, widget: &Widget) -> bool {
+        let state = self.state.borrow();
+        let moved = state.boxes.get(&key(target));
+        moved.is_some_and(|m| m.hidden.is_some() && m.widget == *widget)
     }
 
     fn fade(&self, dialog: &worker::Modal, card: &Widget) {
@@ -921,6 +973,7 @@ impl Play for Rc<Player> {
             ink: None,
             styled: [None; 2],
             dark: dialog.dark,
+            unread: false,
         };
         self.take(dialog.target, motion, card, look);
     }
@@ -998,6 +1051,10 @@ impl Play for Rc<Player> {
                     ends.cut(*key);
                 }
                 moved.cover.cover(&moved.widget, String::new());
+                // The frame has set what a screen reader reads.
+                if let Some(can) = moved.hidden {
+                    moved.take_focus(can);
+                }
                 moved.widget.set_child_visible(true);
                 if let Some(parent) = moved.widget.parent().filter(|_| moved.posed.get()) {
                     parent.queue_allocate();

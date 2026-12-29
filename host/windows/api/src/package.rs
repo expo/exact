@@ -105,6 +105,9 @@ pub struct App {
     /// Sample rows that the installed copy can edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<exact_linux_api::Binding>,
+    #[cfg(feature = "picture-cache")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_cache: Option<Box<exact_linux_api::PictureCache>>,
     /// The streams that `event_streams` declares, as `contract::Manifest::native_streams` gives
     /// them (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -112,6 +115,9 @@ pub struct App {
     /// How long the pointer and the focus rest on a button before its hint opens.
     #[serde(default, skip_serializing_if = "unset")]
     pub hints: exact_linux_api::hints::Delays,
+    /// The uniform renderer draws the page (LLP 1172.023.007 D19).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uniform: bool,
     /// The app has functions in app.ts.
     #[serde(default)]
     pub script: bool,
@@ -140,6 +146,34 @@ struct Header {
 }
 
 impl App {
+    #[cfg(feature = "picture-cache")]
+    pub(crate) fn check_picture_cache(
+        &self,
+        plan: &Plan,
+        calls: bool,
+        frames: bool,
+    ) -> Result<(), String> {
+        let Some(cache) = &self.picture_cache else {
+            return Ok(());
+        };
+        if !valid_id(&self.id) {
+            return Err("Set a unique dotted app.id in app.json for pictureCache.".into());
+        }
+        cache.check(plan)?;
+        if calls
+            || frames
+            || !self.streams.is_empty()
+            || self.local.is_some()
+            || crate::writes(plan)
+            || self.uniform
+            || !plan.modules.is_empty()
+            || !plan.surfaces.is_empty()
+        {
+            return Err("host.windows.pictureCache needs the standard window with declared GET sources. Remove pictureCache for this app.".into());
+        }
+        Ok(())
+    }
+
     /// Use the same read grants for admission and when the worker opens the file.
     #[cfg(feature = "preview")]
     pub fn preview_reads(&self) -> impl Iterator<Item = &str> {
@@ -234,6 +268,8 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
     let grants = json["grants"].as_array().into_iter().flatten();
     let grants = grants.filter_map(|g| g.as_str().map(str::to_owned));
     Ok(App {
+        #[cfg(feature = "picture-cache")]
+        picture_cache: exact_linux_api::PictureCache::read(&json["host"]["windows"])?,
         local,
         grants: grants.collect(),
         id: id.into(),
@@ -243,6 +279,7 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         window,
         hints: exact_linux_api::hints::declared(&json)?,
         dev,
+        uniform: json["renderer"] == "uniform",
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
         streams: String::new(),
@@ -295,6 +332,10 @@ fn downloads(module: &[u8]) -> bool {
 /// Whether the app needs a folder. Its processes then share one at a time. An overlay and a
 /// window that a person closed have no taskbar button, so a second start has to find them.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
+    #[cfg(feature = "picture-cache")]
+    if app.picture_cache.is_some() {
+        return true;
+    }
     #[cfg(feature = "script")]
     if !app.module.is_empty() && downloads(&app.module) {
         return true;

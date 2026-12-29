@@ -800,7 +800,7 @@ impl<
     /// Snapped height in rows of the topmost open modal dialog (for downward anchoring).
     pub fn layer_rows(&self) -> Option<usize> {
         let top_id = self.companion.open_modals.last()?;
-        let nid = self.find_by_id(top_id)?;
+        let nid = self.companion.dialog(top_id)?;
         let (_, _, _, h) = self.snapshot.window_frame(nid)?;
         Some((h / ROW).round().max(1.0) as usize)
     }
@@ -900,13 +900,8 @@ impl<
 
     /// Active focusable nodes in reading order within the current modal scope.
     pub fn focusable_order(&self) -> Vec<u32> {
-        let modal_root = self.companion.open_modals.last().and_then(|modal_id| {
-            self.companion
-                .nodes
-                .iter()
-                .find(|(_, m)| m.id.as_deref() == Some(modal_id.as_str()))
-                .map(|(&nid, _)| nid)
-        });
+        let top = self.companion.open_modals.last();
+        let modal_root = top.and_then(|id| self.companion.dialog(id));
         let roots = match &modal_root {
             Some(m) => std::slice::from_ref(m),
             None => self.snapshot.roots(),
@@ -1127,13 +1122,31 @@ impl<
         Ok(())
     }
 
+    /// Escape, or a click outside, asks the top dialog to close. Its `closedby` decides: without
+    /// one, only Escape closes it.
+    pub(crate) fn request_close(&mut self, outside: bool) -> Result<(), String> {
+        let Some(id) = self.companion.open_modals.last().cloned() else {
+            return Ok(());
+        };
+        let Some(dialog) = self.companion.dialog(&id).filter(|&d| self.is_armed(d)) else {
+            return Ok(());
+        };
+        let generation = self.snapshot.item(dialog).map_or(0, |i| i.node.generation);
+        let [rule, _] = self.engine.dialog_facts(dialog, generation);
+        let closes = match rule.as_deref() {
+            Some("none") => false,
+            Some("any") => true,
+            _ => !outside,
+        };
+        if closes {
+            self.dismiss(&id, Some(dialog), true)?;
+            self.settle()?;
+        }
+        Ok(())
+    }
+
     /// Close an open dialog for a person.
-    pub(crate) fn dismiss(
-        &mut self,
-        id: &str,
-        dialog: Option<u32>,
-        cancelable: bool,
-    ) -> Result<(), String> {
+    fn dismiss(&mut self, id: &str, dialog: Option<u32>, cancelable: bool) -> Result<(), String> {
         if self.engine.dismiss_terminal_modal(id, dialog, cancelable)? {
             // The `close` action can have opened the dialog again. As for `close(id)`, the
             // focus returns before that opening takes it.

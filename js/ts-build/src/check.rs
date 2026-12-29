@@ -12,13 +12,19 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 const HARNESS: &str = r#"import type { TypeScriptSources } from "./app.contract";
+declare module "./app.contract" { interface __ActorReads {} }
+type Source<K extends keyof TypeScriptSources, F = TypeScriptSources[K]> =
+  K extends keyof import("./app.contract").__ActorReads
+    ? F extends (...args: infer A) => infer R ? (...args: A) => R | AsyncIterator<Awaited<R>> : never
+    : F;
+type ResultValue<R> = R extends AsyncIterator<infer V> ? V : Awaited<R>;
 type Exact<A, E> = A extends null ? E
   : E extends readonly (infer EE)[] ? (A extends readonly (infer AE)[] ? Exact<AE, EE>[] : E)
   : E extends object ? A extends object
     ? { [K in keyof E]: K extends keyof A ? Exact<A[K], E[K]> : E[K] } & { [K in Exclude<keyof A, keyof E>]: never }
     : E : E;
 type Shape<F, E extends (...args: any[]) => any> = F extends (...args: any[]) => infer R
-  ? Awaited<R> extends infer A ? A extends Exact<A, Awaited<ReturnType<E>>> ? true : Exact<A, Awaited<ReturnType<E>>> : never : never;
+  ? ResultValue<R> extends infer A ? A extends Exact<A, Awaited<ReturnType<E>>> ? true : Exact<A, Awaited<ReturnType<E>>> : never : never;
 "#;
 
 pub(crate) fn types(
@@ -41,7 +47,7 @@ pub(crate) fn types(
     let first = harness.lines().count() + 1;
     for (i, name) in req.expected_sources.iter().enumerate() {
         let key = serde_json::json!(name);
-        writeln!(harness, "const check{i}: TypeScriptSources[{key}] = app[{key}]; const shape{i}: true = null as unknown as Shape<typeof app[{key}], TypeScriptSources[{key}]>;").unwrap();
+        writeln!(harness, "const check{i}: Source<{key}> = app[{key}]; const shape{i}: true = null as unknown as Shape<typeof app[{key}], TypeScriptSources[{key}]>;").unwrap();
     }
     let mut config = serde_json::json!({
         "compilerOptions": {
@@ -242,6 +248,15 @@ fn diagnostic<'a>(
             let name = (line as usize)
                 .checked_sub(first)
                 .and_then(|i| req.expected_sources.get(i));
+            if let Some(name) = name.filter(|_| {
+                message.contains("AsyncIterator<")
+                    || message.contains("AsyncIterableIterator<")
+                    || message.contains("AsyncGenerator<")
+            }) {
+                messages.push(format!(
+                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages or `each` can return an async iterator. Yield its declared shape or return one result."
+                ));
+            }
             let (line, col) = export_position(source, name.map(String::as_str));
             Location {
                 file: req.app_dir.join(req.entry_file),

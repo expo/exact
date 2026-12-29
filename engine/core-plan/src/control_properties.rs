@@ -77,6 +77,40 @@ pub fn computed_accept(plan: &Plan) -> bool {
     })
 }
 
+/// Only a wildcard returned by a computed list selects the optional system photo picker.
+/// A string used to test a condition says nothing about the files offered.
+pub fn photo_input(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use crate::vocab::PropId;
+    use exact_plan::{bytecode, Opcode, StrId};
+    let mut photo = false;
+    for binding in node_bindings(plan, node) {
+        if binding.is_prop(PropId::Webkitdirectory)
+            && plan.code_at(binding.expr) == [Opcode::Bool as u8, 1, Opcode::Return as u8]
+        {
+            return false;
+        }
+        if binding.is_prop(PropId::Accept) && binding.direct_text(plan).is_none() {
+            let code = plan.code_at(binding.expr);
+            let mut ops = bytecode::instructions(&code).flatten().peekable();
+            while let Some(op) = ops.next() {
+                if op.op == Opcode::Str {
+                    let token = plan.str(StrId(op.args[0] as u32)).trim();
+                    photo |= (token.eq_ignore_ascii_case("image/*")
+                        || token.eq_ignore_ascii_case("video/*"))
+                        && ops.peek().is_some_and(|next| {
+                            bytecode::returns_value(&code, next.pc) == Some(true)
+                        });
+                }
+            }
+        }
+    }
+    photo
+}
+
+pub fn photo_inputs(plan: &Plan) -> bool {
+    file_inputs(plan).any(|id| photo_input(plan, &plan.node(id)))
+}
+
 /// Whether a date picker limits selection to the listed days.
 pub fn list_only(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ListOnly)

@@ -318,6 +318,7 @@ fn side(t: &Value, native: bool) -> String {
     let text_validation = match t["text_codec"].as_str() {
         Some("exka") => format!(
             "fn validate_text(&self, text: &str) -> Result<(), String> {{ \
+             if !crate::motion::KEYFRAME_WIRE {{ return Err(\"{name} needs keyframes or a timeline in the product links\".into()); }} \
              let crate::motion::WireMotion {{ enter, exit, .. }} = crate::motion::decode_base64_wire(text)\
              .map_err(|e| format!(\"{name}.wire invalid: {{e}}; publish a valid EXKA payload\"))?; \
              let has_enter = self.flags & crate::motion::anim_flag::HAS_ENTER != 0; \
@@ -606,6 +607,8 @@ mod native_build;
 mod product;
 mod vector_build;
 fn main() {
+    product::marked("exact_keyframe_wire", product::code_links::KEYFRAME_WIRE);
+    println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     println!("cargo:rustc-check-cfg=cfg(exact_apple_canvas)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_images)");
@@ -709,7 +712,10 @@ fn main() {
     fs::write(out.join("ShadowWire.swift"), shadow_swift).unwrap();
     fs::write(out.join("ShadowWire.kt"), shadow_kotlin).unwrap();
     let motion_table = read_table("tables/motion.json");
-    let (motion_rust, motion_swift, view_swift) = codegen_motion::generate(&motion_table);
+    let (motion_rust, motion_swift, view_swift) = codegen_motion::generate(&motion_table, false);
+    let (_, lists, views) = codegen_motion::generate(&motion_table, true);
+    fs::write(out.join("ListMotionWire.swift"), lists).unwrap();
+    fs::write(out.join("ViewListMotionWire.swift"), views).unwrap();
     fs::write(out.join("motion.rs"), motion_rust).unwrap();
     fs::write(out.join("ViewMotionWire.swift"), view_swift).unwrap();
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();

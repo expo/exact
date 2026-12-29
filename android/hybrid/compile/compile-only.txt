@@ -1,4 +1,5 @@
 AccessSetsStubKt.class
+AppCodeStubKt.class
 AppDownloadStubKt.class
 AppHttpStubKt.class
 AppSchemeStubKt.class
@@ -75,6 +76,7 @@ LayoutPanStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
+ListStripStubKt.class
 LiveUpdateStubKt.class
 MarkdownFieldStubKt.class
 MaterialBackdropStubKt.class
@@ -82,6 +84,7 @@ MediaSeekStubKt.class
 MotionPreferenceStubKt.class
 MotionResultsStubKt.class
 MotionTransactionStubKt.class
+NativeSlotsStubKt.class
 NodeViewsStubKt.class
 OffsetWakeStubKt.class
 OpenUrlStubKt.class
@@ -126,6 +129,7 @@ ShortcutsStubKt.class
 ShowFileStubKt.class
 ShowPickerStubKt.class
 SliderStubKt.class
+SlottedChildStub.class
 SnapChangesStubKt.class
 SocketStreamStubKt.class
 SoundsStubKt.class

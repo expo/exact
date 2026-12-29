@@ -13,6 +13,20 @@ pub fn declaration(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == VISIBILITY_ID
 }
 
+impl crate::Links {
+    /// Whether each node carries the `visibility` that it declares.
+    pub fn carries_visibility(&self) -> bool {
+        self.columns.is_some_and(crate::ColumnLink::visibility)
+    }
+}
+
+/// What a declared word sets. Any other word leaves the element that of the one around it.
+pub fn word(text: &str) -> Option<bool> {
+    let is = |word: &&str| text.trim().eq_ignore_ascii_case(word);
+    let hidden = ["hidden", "collapse"].iter().any(is);
+    (hidden || ["visible", "initial"].iter().any(is)).then_some(!hidden)
+}
+
 /// Whether any binding of the plan sets it.
 pub fn declared(p: &Plan) -> bool {
     p.bindings.iter().any(|b| declaration(&b))
@@ -25,6 +39,43 @@ pub fn at(p: &Plan, id: NodesId) -> bool {
     declared(&node)
         || node.node_type == NodeType::Text as u8
             && node.parent.is_some_and(|parent| declared(&p.node(parent)))
+}
+
+/// Whether an element that can be `visible` is inside one that can be hidden. CSS shows it there,
+/// and a host that hides a whole subtree cannot.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub fn shows_inside_hidden(p: &Plan) -> bool {
+    let steps = |v: exact_plan::Value, visible: bool| {
+        let list = crate::named_animations(p, v.as_str()?)?;
+        let mut values = (list.0.iter()).flat_map(|a| a.keyframes.0.iter().flat_map(|f| &f.values));
+        let named = exact_motion::Property::Visibility;
+        Some(values.any(|(property, value)| *property == named && (value.x > 0.) == visible))
+    };
+    let keyframes = |b: &BindingsRow, visible: bool| {
+        let other = |v| (steps(v, visible) != Some(true)).then_some(());
+        (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+            && crate::binding_closed_values(p, b, other).is_none()
+    };
+    let can = |n: &NodesRow, visible: bool| {
+        node_bindings(p, n).any(|b| {
+            let other = |v: exact_plan::Value| (word(v.as_str()?) != Some(visible)).then_some(());
+            declaration(&b) && crate::binding_closed_values(p, &b, other).is_none()
+                || keyframes(&b, visible)
+        })
+    };
+    let mut index = Default::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut index);
+    p.nodes.iter().any(|n| {
+        if !can(&n, true) {
+            return false;
+        }
+        let mut inside = false;
+        mounts.ancestors_until(n.parent, n.arm, None, |id, _, _| {
+            inside |= can(&p.node(id), false);
+            inside
+        });
+        inside
+    })
 }
 
 /// This checks the declaration. Callers check for children and admission

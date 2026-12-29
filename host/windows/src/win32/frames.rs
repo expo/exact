@@ -918,8 +918,18 @@ impl Open {
                 uri.starts_with("about:blank#") || whole && open.upgrade().is_some_and(sent)
             };
             args.SetCancel(!stays)?;
-            let open = open.upgrade().filter(|_| web && stays);
-            open.map_or(Ok(()), |open| open.starts(&args, uri))
+            let Some(open) = open.upgrade() else {
+                return Ok(());
+            };
+            if web && stays {
+                return open.starts(&args, uri);
+            }
+            let mut pressed = Default::default();
+            args.IsUserInitiated(&mut pressed)?;
+            if !stays && pressed.as_bool() {
+                open.presses(uri);
+            }
+            Ok(())
         }));
         view.add_NavigationStarting(&leaves, &mut token)?;
         let open = Rc::downgrade(self);
@@ -946,8 +956,18 @@ impl Open {
             Ok(())
         }));
         view.add_ContentLoading(&comes, &mut token)?;
-        let opens = NewWindowRequestedEventHandler::create(Box::new(|_, args| {
-            args.map_or(Ok(()), |a| a.SetHandled(true))
+        let open = Rc::downgrade(self);
+        let opens = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            args.SetHandled(true)?;
+            let (mut uri, mut pressed) = (PWSTR::null(), Default::default());
+            args.Uri(&mut uri)?;
+            let uri = take_pwstr(uri);
+            args.IsUserInitiated(&mut pressed)?;
+            if let Some(open) = open.upgrade().filter(|_| pressed.as_bool()) {
+                open.presses(uri);
+            }
+            Ok(())
         }));
         view.add_NewWindowRequested(&opens, &mut token)?;
         let asks = PermissionRequestedEventHandler::create(Box::new(|_, args| {

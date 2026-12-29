@@ -14,6 +14,7 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
     ];
     for (attrs, transform, hover) in [
         ("", false, false),
+        (" transform=\"skewX(2deg)\"", true, false),
         (" scale=0.5", true, false),
         (" hover=point", false, true),
         (
@@ -36,6 +37,10 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
             "{attrs}"
         );
         assert_eq!(links.contains("typealias MacHoverPath"), hover, "{attrs}");
+        assert_eq!(
+            links.contains("CATransform3DMakeAffineTransform"),
+            attrs.contains("skewX")
+        );
         let reads = |name: &str| links.contains(name) || common.iter().any(|s| s.contains(name));
         assert_eq!(
             (reads("transforms"), reads("SceneNativeEvent")),

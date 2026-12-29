@@ -285,6 +285,7 @@ fn video_poster_waits_for_a_frame() -> Result<()> {
         false,
         &[
             file.to_str().unwrap(),
+            "apple/video/VideoResolution.swift",
             "apple/video/PlaybackControls.swift",
             "apple/video/VideoPoster.swift",
             "apple/video/VideoPart.swift",

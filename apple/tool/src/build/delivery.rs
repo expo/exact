@@ -342,6 +342,8 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(screen)
         .chain(controls)
+        .chain(selection::share_files_required(plan, "ios").then(|| SHARE_FILES.to_owned()))
+        .chain(exact_core_plan::host_facts::reads_frames(plan).then(|| FRAME_COUNTS.into()))
         .chain(exact_core_plan::show_file_required(plan).then(|| SHOW_FILE.to_owned()))
         .chain(
             exact_core_plan::host_facts::reads_delivery_refusal(plan)
@@ -394,6 +396,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const SHARE_FILES: &str = "host.ios.v1.share_files";
 const SHOW_FILE: &str = "host.ios.v1.show_file";
 const SHARE_READS: &str = "file:ExactShareReads.json#";
 const DRAG_READS: &str = "file:ExactDragReads.json#";
@@ -420,6 +423,7 @@ const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
 const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
 const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
+const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
 pub(super) fn record_ios_needs(
@@ -482,6 +486,14 @@ pub fn check_ios_update(
                 .is_some_and(|file| file.starts_with(prefix))
         })
     };
+    if needs.contains(SHARE_FILES) {
+        if !listed.contains(SHARE_FILES) {
+            return Err(format!("The update uses `share(files=...)` without listing file sharing. Ship a binary with file sharing. {COPY}"));
+        }
+        if !has_table(SHARE_READS) && sharing::shares_files(plan, "ios", false) {
+            return Err(format!("The update uses `share(files=...)` but lists no digest for ExactShareReads.json. Grant read access in the binary or guard the share with `canShareFiles`. {COPY}"));
+        }
+    }
     if needs.contains(SHOW_FILE) {
         if !listed.contains(SHOW_FILE) {
             return Err(format!("The update uses `showFile` without listing Quick Look. Ship a binary with `showFile`. {COPY}"));
@@ -549,6 +561,9 @@ pub fn check_ios_update(
         )),
         Some(name) if name == SWIPE_TOGGLES => Err(format!(
             "The update needs handlers.swipe-toggle to report row gestures. Ship a binary with swipe reporting. {COPY}"
+        )),
+        Some(name) if name == FRAME_COUNTS => Err(format!(
+            "The update reads exactFrames(). Ship a binary that links the window counter. {COPY}"
         )),
         Some(name) if name.starts_with(PLACED_KIND) => Err(format!(
             "The update reads a widget without listing {name}. {COPY}"
@@ -778,6 +793,7 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub update_script: bool,
     pub button_hints: bool,
+    pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
     pub route_motion: bool,
@@ -795,6 +811,7 @@ pub(super) struct AccountArchive<'a> {
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub live_options: bool,
     pub search_tokens: bool,
@@ -846,6 +863,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
+        (account.is_some_and(|a| a.pointer_titles), "-titles"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
@@ -867,6 +885,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.popover_anchor), "-popover-anchor"),
         (account.is_some_and(|a| a.popover_rect), "-popover-rect"),
         (account.is_some_and(|a| a.search_tokens), "-tokens"),
+        (account.is_some_and(|a| a.box_transforms), "-box-transforms"),
         (
             account.is_some_and(|a| a.background_layers),
             "-background-layers",
@@ -877,6 +896,10 @@ fn archive_variant(
         ),
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
         (account.is_some_and(|a| a.archive.page), "-page"),
+        (
+            account.is_some_and(|a| a.archive.frame_counts),
+            "-frame-counts",
+        ),
         (
             account.is_some_and(|a| a.origin.account_secrets),
             "-secrets",
@@ -902,8 +925,13 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.shared_labels),
             "-shared-labels",
         ),
+        (
+            account.is_some_and(|a| a.archive.text_line_ink),
+            "-line-ink",
+        ),
         (account.is_some_and(|a| a.archive.inset_clip), "-inset-clip"),
         (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
+        (account.is_some_and(|a| a.archive.image_fade), "-image-fade"),
         (
             account.is_some_and(|a| a.archive.scroll_clip),
             "-scroll-clip",
@@ -971,7 +999,11 @@ fn archive_variant(
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
-            (account.button_hints, "exact_advisory"),
+            (
+                account.button_hints || account.pointer_titles,
+                "exact_advisory",
+            ),
+            (account.pointer_titles, "exact_pointer_titles"),
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
             (account.route_motion, "exact_route_motion"),
@@ -990,23 +1022,30 @@ fn archive_variant(
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),
             (account.popover_rect, "exact_popover_rect"),
+            (account.box_transforms, "exact_box_transforms"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
             (account.archive.wall_clock, "exact_wall_clock"),
-            (account.archive.page, "exact_page"),
+            (
+                account.archive.page || account.archive.frame_counts,
+                "exact_page",
+            ),
+            (account.archive.frame_counts, "exact_frame_counts"),
             (account.update_script, "exact_update_script"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.box_edges, "exact_box_edges"),
+            (account.archive.image_fade, "exact_image_fade"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.hover_look, "exact_hover_look"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.button_subtitles, "exact_button_subtitles"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
+            (account.archive.text_line_ink, "exact_text_line_ink"),
             (
                 account.archive.conditional_pan || development,
                 "exact_layout_pan",

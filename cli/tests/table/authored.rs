@@ -85,12 +85,14 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         ("webkitdirectory=true", "cannot choose a folder"),
         ("accept=kinds", "cannot read a computed `accept`"),
     ] {
-        let out = check("linux", attribute);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-        for host in ["ios", "macos", "android", "windows"] {
+        for host in ["linux", "ios", "macos"] {
+            let out = check(host, attribute);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
+        for host in ["android", "windows"] {
             let out = check(host, attribute);
             // Windows has no file input to fall back to.
-            let message = format!("{message} in a file input. On Android, iOS and macOS, ");
+            let message = format!("{message} in a file input. On Android");
             assert!(
                 out.findings.iter().any(|f| f.message.contains(&message)),
                 "{host}: {:?}",
@@ -827,6 +829,31 @@ component App:
     for command in ["exact check ios", "exact check macos"] {
         let (out, _) = run(command, &live_files(builtin, LIVE_APP));
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn live_rust_queries_allow_local_module_sends_on_apple() {
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    let source = br#"use read from "local/meter"
+component App:
+  resource count = articles(1) as shape number
+  mutation reading as shape string
+  action measure:
+    send reading = read()
+  view:
+    button count.toString() press=measure
+"#;
+    let mut files = live_files(source, manifest);
+    files.push((
+        "modules/meter/module.contract",
+        b"module:\n  async read() -> string\n",
+    ));
+    files.push(("modules/meter/ios/Meter.swift", b""));
+    files.push(("modules/meter/macos/Meter.swift", b""));
+    for host in ["ios", "macos"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 

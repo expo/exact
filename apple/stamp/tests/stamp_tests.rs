@@ -751,6 +751,11 @@ component Deck:
                 r#"poster="assets/cover.jpg""#,
                 Some("video_poster_unlinked"),
             ),
+            (
+                "paused = true",
+                r#"-exact-video-start="best""#,
+                Some("video_start_unlinked"),
+            ),
             ("paused = true", "startTime=2", Some("video_part_unlinked")),
             ("paused = true", "endTime=2", Some("video_part_unlinked")),
             (

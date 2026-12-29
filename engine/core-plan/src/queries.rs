@@ -90,6 +90,25 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
     EventKind::Navigateerror,
 ];
 
+/// A posted action can stop a link only when the host knows its answer in advance.
+pub fn frame_veto(plan: &Plan, node: exact_plan::NodesRow) -> Option<bool> {
+    node.handlers
+        .iter()
+        .map(|id| plan.handler(id))
+        .find(|h| h.event == EventKind::Navigate)
+        .map_or(Some(false), |h| crate::wheel_consumption(plan, h.action))
+}
+
+/// The name of a partition that outlives the app. AndroidX WebKit writes every profile to storage.
+pub fn frame_partition(partition: &str) -> Option<&str> {
+    partition.strip_prefix("persist:").filter(|name| {
+        matches!(name.len(), 1..=64)
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    })
+}
+
 /// Whether the name and argument count are those of a command to the page of an `iframe`.
 pub fn frame_command(name: &str, arity: usize) -> bool {
     matches!(
@@ -370,8 +389,9 @@ pub fn shares_streams(plan: &Plan) -> bool {
 
 /// Whether an app declares or commands short sounds (LLP 1096).
 pub fn sounds_required(plan: &Plan) -> bool {
+    let sound = |name: &str| exact_plan::SOUND_COMMANDS.contains(&name);
     !plan.sounds.is_empty()
-        || any_command(plan, |name, _| exact_plan::SOUND_COMMANDS.contains(&name))
+        || possible_name(plan, sound) && any_command(plan, |name, _| sound(name))
 }
 
 /// Select the native feedback carrier only when a native host can run a `haptic(kind)` call.

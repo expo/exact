@@ -77,6 +77,9 @@ pub fn check_ios_product(
     }
     let has_world = build::draws_with_gpu(&manifest, plan);
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
+    if let Err(message) = build::app_code::check_ios(app_dir, &manifest, is_origin, canvas) {
+        refusals.push(app_error(Some("app.rs".into()), message, None));
+    }
     let standalone = !is_origin && !canvas && !has_world;
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {
         refusals.push(app_error(Some("controls".into()), message, None));
@@ -151,10 +154,17 @@ pub fn check_ios_product(
         check(classify::tier2_atom_faces(plan));
     }
     if !standalone {
+        match classify::local_push_registration(app_dir, &manifest, plan) {
+            Ok(true) => check(Some(("grants", "A module with `requires notifications.push` needs a standalone iOS app. Remove the requirement or build without collections, Canvas or a world."))),
+            Err(message) => check(Some(("packages", &message))),
+            Ok(false) => {}
+        }
         if manifest.maps_spotlight() {
             check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
         }
         check(classify::unlinked_wakelock(plan));
+        check(classify::unlinked_brightness(plan));
+        check(classify::unlinked_scene_capture(plan));
         check(classify::unlinked_sounds(plan));
         check(classify::unlinked_field_decorations(plan));
         check(classify::unlinked_atom_faces(plan));
@@ -168,9 +178,17 @@ pub fn check_ios_product(
             exact_module_schema::local::standalone_ios_refusals(plan)
                 .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
         );
-    } else if canvas {
-        refusals.extend(beside_data_drawers(plan, &manifest));
     }
+    let session = match (is_origin, account) {
+        (true, true) => Some(Unlinked::AccountCollection),
+        (true, false) => Some(Unlinked::Collection),
+        _ => canvas.then_some(Unlinked::Drawers),
+    };
+    refusals.extend(
+        session
+            .into_iter()
+            .flat_map(|session| unlinked_providers(plan, &manifest, session)),
+    );
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
             .node(node)
@@ -345,8 +363,13 @@ pub fn check_ios_product(
                 || local::has_calls(plan)
                 || local::has_views(plan)))
     {
-        match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
-        {
+        match local::check_with_requests(
+            plan,
+            app_dir,
+            exact_module_schema::Target::Ios,
+            requests,
+            None,
+        ) {
             Ok(mut packages) => {
                 if let Err(message) = build::widgets::check_shortcuts(
                     &build::activities::for_plan(&manifest, plan, is_origin),

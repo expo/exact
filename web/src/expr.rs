@@ -25,8 +25,7 @@ pub(crate) use finite_eval::{StyleFacts, Swatch};
 #[path = "expr_lower.rs"]
 mod lowered;
 pub(crate) use lowered::{
-    collect, collect_with_sites, expr, finite, lower, lower_with_literal_length_arms,
-    CollectedError,
+    collect, collect_with_sites, expr, finite, has_text, lower, CollectedError,
 };
 #[path = "expr_print.rs"]
 mod printer;
@@ -144,6 +143,7 @@ pub(crate) struct Scope {
     /// Whether the active compiled-once component def receives `$a` (action props) or `$s` (slot).
     pub(crate) component_def_has_actions: bool,
     pub(crate) component_def_has_slot: bool,
+    pub(crate) enclosing_list: Option<std::rc::Rc<str>>,
     pub(crate) enclosing_kept: Option<std::rc::Rc<str>>,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.

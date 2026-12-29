@@ -1,4 +1,4 @@
-check = "cargo test -p exact-cli --test build_ios dev::dev_ios_once_builds_hello_and_refuses_a_repeated_override -- --exact --ignored --nocapture"
+check = "cargo test -p exact-cli --test all build_ios::dev::dev_ios_once_builds_hello_and_refuses_a_repeated_override -- --exact --ignored --nocapture"
 
 builds = "The command builds the development app in a Cargo directory of its own."
 

@@ -454,7 +454,13 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    emit_activity_hooks(out, activity, scenes, hooks.restoration_lookup);
+    emit_activity_hooks(
+        out,
+        activity,
+        scenes,
+        hooks.restoration_lookup,
+        hooks.state_only_scene,
+    );
     let split = hooks.presents_splits();
     let widths = || {
         let entries = hooks
@@ -503,7 +509,13 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     }
 }
 
-pub fn emit_activity_hooks(out: &mut String, activity: bool, scenes: bool, lookup: bool) {
+pub fn emit_activity_hooks(
+    out: &mut String,
+    activity: bool,
+    scenes: bool,
+    lookup: bool,
+    state_only: bool,
+) {
     if activity {
         let host = swift(lookup, "RestoringWindowHost", "WindowHost");
         let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
@@ -514,10 +526,10 @@ pub fn emit_activity_hooks(out: &mut String, activity: bool, scenes: bool, looku
         activity || scenes, "drainWindowIntents()" =>
             if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
         activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
-        activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
-            "ensureWindowHost().exportRestorationActivity(self)", "nil";
-        activity, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
-            "ensureWindowHost().restoreActivity(self, activity)", "false";
+        activity || state_only, "exportWindowRestorationActivity() -> NSUserActivity?" =>
+            if state_only { "SceneRecord.export(self)" } else { "SceneRecord.export(self, target: ensureWindowHost().committedTargetId)" }, "nil";
+        activity || state_only, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
+            if state_only { "SceneRecord.restore(self, activity)" } else { "ensureWindowHost().restoreActivity(self, activity)" }, "false";
         activity, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
     }
 }
@@ -1279,9 +1291,11 @@ pub(crate) fn attach_effect_hosts(
     sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
     sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
     sources.swift(hooks.transform, "transform/TransformHost");
+    let shared = hooks.transform && enabled(selection::shared_labels);
+    sources.swift(shared, "transform/SharedLabels");
     sources.swift(
-        hooks.transform && enabled(selection::shared_labels),
-        "transform/SharedLabels",
+        shared && enabled(|p| selection::native(p, "Image")),
+        "transform/SharedPictures",
     );
     let timing = hooks.transform || hooks.vector_motion;
     sources.swift(timing, "transform/TransitionTiming");

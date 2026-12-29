@@ -5,8 +5,8 @@ use crate::fs_confined::sorted_entries;
 use crate::host_manifest::{sha256_hex, HostPackManifest, HostPartPin, HostTemplate};
 use crate::manifest_impact::{self, ManifestImpact};
 use crate::plist::{
-    derive_plan_grants, options_from_manifest, render_privacy_manifest, strings, BundleOverrides,
-    Entitlements, PlistOptions, APPLE_SIGN_IN,
+    derive_plan_grants, options_from_manifest, render_host_privacy_manifest, strings,
+    BundleOverrides, Entitlements, PlistOptions, APPLE_SIGN_IN,
 };
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
@@ -378,11 +378,6 @@ fn classify_compiled(
     };
 
     let grants: Vec<String> = derive_plan_grants(&plan).into_iter().collect();
-    let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
-    let privacy_manifest = render_privacy_manifest(
-        &grant_refs,
-        template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
-    );
     let development = flavor == Flavor::Development;
     let mut plist = options_from_manifest(
         &manifest,
@@ -424,6 +419,21 @@ fn classify_compiled(
             }
         }
     }
+    for id in packages.values().filter(|id| local::app_owned(id)) {
+        let schema = local::interface(req.app_dir, id)
+            .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        let files = |g: &GrantSpec| matches!(g, GrantSpec::Capability { name } if name == "fs.read" || name == "fs.write");
+        if schema.slices.iter().flat_map(|s| &s.grants).any(files) {
+            let detail = format!("{id} reads or writes files, which the module SDK does not link.");
+            push(
+                &mut reasons,
+                "module_files_unlinked",
+                detail,
+                Some("modules"),
+                None,
+            );
+        }
+    }
     if local::check_apple_client(&plan, &manifest.json, &plist.bundle_id)
         .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
         && local::approves(&manifest.json, APPLE_SIGN_IN)
@@ -435,7 +445,10 @@ fn classify_compiled(
     if remote_notification {
         plist.add_background_modes([local::REMOTE_NOTIFICATION.into()]);
     }
+    let local_push = local_push_registration(req.app_dir, &manifest, &plan)
+        .map_err(|e| StampError::new("stamp.compile-failed", e))?;
     if remote_notification
+        || local_push
         || packages
             .values()
             .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
@@ -479,6 +492,7 @@ fn classify_compiled(
             && reasons
                 .iter()
                 .any(|r| matches!(r.kind.as_str(), "ibex_runtime_unlinked" | "app_data_source"));
+    let mut image_reader = false;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let part = if needs_link { "module SDK" } else { "template" };
@@ -500,6 +514,12 @@ fn classify_compiled(
         }
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
+        }
+        if local_push {
+            standalone(
+                "push_unsupported",
+                "support for `requires notifications.push`",
+            );
         }
         if local::push_messages(&plan) {
             standalone("push_unsupported", "support for `pushmessage`");
@@ -585,7 +605,8 @@ fn classify_compiled(
         if lacks(host.has_materials()) && exact_core_link::plan_uses_material(full) {
             unsupported("material_unsupported", "UIKit glass and blur");
         }
-        if lacks(host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+        image_reader = !lacks(host.has_image_reader());
+        if !image_reader && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
         if lacks(host.has_font_reader())
@@ -595,6 +616,12 @@ fn classify_compiled(
             unsupported("custom_fonts_unsupported", "custom font");
         }
     }
+    let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
+    let privacy_manifest = render_host_privacy_manifest(
+        &grant_refs,
+        template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
+        image_reader,
+    );
     let stampable = development && reasons.is_empty();
     let build_mode =
         plan_ios_build_mode(req.host_target, !development, stampable, req.host_env).ok();
@@ -628,6 +655,29 @@ fn classify_compiled(
         plan_bytes,
         map,
     })
+}
+
+/// An app grant alone selects neither the registration delegate nor its entitlement.
+pub fn local_push_registration(
+    app: &Path,
+    manifest: &contract::Manifest,
+    plan: &Plan,
+) -> Result<bool, String> {
+    if local::approves(&manifest.json, local::PUSH_REGISTRATION) {
+        let grant = GrantSpec::Capability {
+            name: local::PUSH_REGISTRATION.into(),
+        };
+        for id in local::provider_ids(plan).filter(|id| local::app_owned(id)) {
+            if local::interface(app, id)?
+                .slices
+                .iter()
+                .any(|s| s.grants.contains(&grant))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Return whether any navigation schemes need registration after reserving authentication callbacks.
@@ -898,6 +948,12 @@ fn scan_dir(
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
             }
         } else if meta.is_file() {
+            if s == "app.rs" {
+                refuse(
+                    "rust_app_code_unsupported",
+                    "An app with app.rs needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release.".into(),
+                );
+            }
             if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(
                     "ibex_runtime_unlinked",
@@ -985,7 +1041,7 @@ fn contract_reason(out: &mut Vec<NativeReason>, kind: &str, detail: impl Into<St
     push(out, kind, detail, Some("app.contract"), None);
 }
 
-pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action` value. "auto" leaves scrolling to UIKit, "none" blocks it, "pan-x" allows left and right, and "pan-y" allows up and down."#;
+pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action`. "auto" leaves scrolling to UIKit and "none" blocks it. Choose "pan-x", "pan-left" or "pan-right" for horizontal scrolling and "pan-y", "pan-up" or "pan-down" for vertical scrolling. You can combine one from each axis."#;
 
 pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph. In a button, that is a `text` inside it.";
 
@@ -993,6 +1049,14 @@ pub fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<BindingsId> {
     let style = StyleId::from_name(name)?;
     let ids = plan.node(NodesId(site)).bindings;
     ids.iter().find(|&id| plan.binding(id).is_style(style))
+}
+
+fn uikit_carries(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
+    if binding.is_style(StyleId::TouchAction) && binding.direct_text(plan) == Some("manipulation") {
+        // A zoomable scroll uses this value to turn off double-tap zoom.
+        return node_bindings(plan, node).any(|b| b.is_prop(exact_schema::PropId::MaxZoom));
+    }
+    exact_core_plan::presentation::carries(plan, binding)
 }
 
 /// Keep the binding so a host refusal can replace the engine's generic computed-style error.
@@ -1005,11 +1069,10 @@ pub fn touch_action_refusal(
     if style != action.name() {
         return None;
     }
-    let id = plan.node(NodesId(node)).bindings.iter().find(|&id| {
+    let node = plan.node(NodesId(node));
+    let id = node.bindings.iter().find(|&id| {
         let b = plan.binding(id);
-        b.kind == BindingKind::Style
-            && b.id == action as u16
-            && !exact_core_plan::presentation::carries(plan, &b)
+        b.kind == BindingKind::Style && b.id == action as u16 && !uikit_carries(plan, &node, &b)
     })?;
     let b = plan.binding(id);
     if let Some(value) = exact_core_plan::literal_value(plan, &b) {
@@ -1044,6 +1107,13 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if exact_core_plan::host_facts::reads_frames(plan) {
+        contract_reason(
+            reasons,
+            "frame_counts_unlinked",
+            "Build from source to link the window counter for `exactFrames()`.",
+        );
+    }
     if !template.scroll_phase_and_flash
         && (exact_core_plan::geometry_scroll_phase(plan)
             || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"))
@@ -1092,6 +1162,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_start_unlinked", unlinked_video_start(plan)),
         ("video_poster_unlinked", unlinked_video_poster(plan)),
         ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
@@ -1109,6 +1180,8 @@ fn classify_plan(
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
+        ("brightness_unlinked", unlinked_brightness(plan)),
+        ("scene_capture_unlinked", unlinked_scene_capture(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
         ("reader_unlinked", unlinked_reader(plan)),
     ] {
@@ -1173,6 +1246,13 @@ fn classify_plan(
             ),
             Some("modules/apple"),
             None,
+        );
+    }
+    if exact_core_plan::needs_popup(plan) || exact_core_plan::needs_checkbox(plan) {
+        contract_reason(
+            reasons,
+            "form_metrics_required",
+            "Build from source to measure a select or checkbox before layout.",
         );
     }
     if crate::kinds::date_button(plan) {

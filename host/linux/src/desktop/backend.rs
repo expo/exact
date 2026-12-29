@@ -91,6 +91,11 @@ pub(super) trait Backend {
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
         Vec::new()
     }
+    /// The web addresses that actions asked to open. Only an app with an `iframe` can ask.
+    #[cfg(feature = "reader")]
+    fn take_links(&mut self) -> Vec<String> {
+        Vec::new()
+    }
     /// The texts of `postMessage`, oldest first.
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
@@ -243,9 +248,13 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
         self.take_asks()
     }
+    #[cfg(feature = "reader")]
+    fn take_links(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.links)
+    }
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
-        self.engine.take_surface_messages()
+        std::mem::take(&mut self.messages)
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
@@ -347,8 +356,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             Action::Measured(value) => self.size_document(*value),
             #[cfg(feature = "reader")]
             Action::Message(value) => {
+                let press = value.pressed();
                 value.apply(&mut self.engine)?;
-                self.settle()
+                self.settle_from(press)
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => {
@@ -490,7 +500,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {
                 self.engine.choose(t.node, &choice)?;
-                self.settle()
+                self.settle_from(cfg!(feature = "web-links"))
             }
             #[cfg(feature = "commands")]
             Action::Selected(ticket, outcome) => {

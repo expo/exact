@@ -56,7 +56,14 @@ fn boot_contract(rel: &str) -> CoreEngine {
 fn boot_plan(plan: Plan) -> CoreEngine {
     let missing = exact_core_link::admit(&plan).unwrap().missing;
     assert!(missing.is_empty(), "admit: {missing:?}");
-    let host = HostInputs {
+    let mut engine = CoreEngine::new(plan, 1, inputs()).unwrap();
+    engine.open("/").unwrap();
+    present(&mut engine);
+    engine
+}
+
+fn inputs() -> HostInputs {
+    HostInputs {
         viewport: Viewport {
             width: 1280.0,
             height: 800.0,
@@ -64,11 +71,7 @@ fn boot_plan(plan: Plan) -> CoreEngine {
         },
         platform: Box::new(FixedMeasure),
         column: StyleColumn::Web,
-    };
-    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
-    engine.open("/").unwrap();
-    present(&mut engine);
-    engine
+    }
 }
 
 fn tap(engine: &mut CoreEngine, test_id: &str) {
@@ -315,7 +318,38 @@ fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
         let node = node(&mut engine, test_id);
         let generation = engine.node_generation(node).unwrap();
         assert_eq!(engine.surface_pans(node, generation), pans, "{test_id}");
+        let directions = match test_id {
+            "auto" | "tap" => Some(15),
+            "across" => Some(3),
+            "down" => Some(12),
+            "right" => Some(13),
+            "up" => Some(4),
+            _ => None,
+        };
+        assert_eq!(
+            engine.surface_pan_directions(node, generation),
+            directions,
+            "{test_id}"
+        );
     }
+}
+
+#[test]
+fn a_canvas_action_answers_its_surface() {
+    let source = r#"component App:
+  action hear(text: string):
+    postMessage(`heard ${text}`, "meter")
+  view:
+    canvas surface=meter() width=20 height=20 message=hear testId="meter"
+"#;
+    let mut engine = boot_plan(contract::compile(source).unwrap());
+    let meter = node(&mut engine, "meter");
+    let generation = engine.node_generation(meter).unwrap();
+    engine
+        .surface_event(meter, generation, false, "tick")
+        .unwrap();
+    let messages = engine.take_surface_messages();
+    check_fifo_order(&messages, &[("meter", "heard tick")]).unwrap();
 }
 
 #[test]
@@ -473,6 +507,87 @@ fn scroll_keeps_unlabelled_canvases_in_document_order() {
         shown.iter().map(|s| s.2.as_str()).collect::<Vec<_>>(),
         ["first", "second"]
     );
+}
+
+#[test]
+fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
+    let source = r##"component App:
+  view:
+    column:
+      view background-color="surface.board" width=20 height=20 testId="sample"
+      canvas surface=board(bg=color("surface.board"), dot=color("AccentColor")) width=20 height=20 testId="board"
+      canvas surface=meter(level=1) width=20 height=20 testId="meter"
+"##;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, source).unwrap();
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma board\n\ntheme\n  surface.board = light-dark(#123456, #abcdef80)\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&app).unwrap();
+    let links = exact_core_plan::Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::apple_development(false, true)
+    };
+    let mut engine = CoreEngine::product(plan, 1, inputs(), links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = engine.take_revision().unwrap().unwrap();
+    let h = &revision.header;
+    scene.apply(&revision).unwrap();
+    assert_eq!(
+        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        Verdict::Accepted
+    );
+    let sample = scene
+        .row::<exact_scene::Paint>(node(&mut engine, "sample"))
+        .unwrap()
+        .0;
+    let pair = [sample.background_light, sample.background_dark];
+    assert_eq!(pair, [0x123456ff, 0xabcdef80]);
+    let board = node(&mut engine, "board");
+    let meter = node(&mut engine, "meter");
+    let generation = engine.node_generation(meter).unwrap();
+    assert_eq!(
+        engine.apple_surface_args(meter, generation, |_| panic!(
+            "plain argument read a colour"
+        )),
+        engine.surface_args(meter, generation)
+    );
+    let generation = engine.node_generation(board).unwrap();
+    for (dark, background) in [false, true].into_iter().zip(pair) {
+        for (accent, dot) in [(u64::MAX, 0x010203ffu32), (0x445566ff, 0x445566ff)] {
+            let actual = engine
+                .apple_surface_args(board, generation, |role| match role {
+                    0 => dark.into(),
+                    u32::MAX => accent,
+                    id => {
+                        assert_eq!(
+                            exact_schema::COLOR_ROLES[id as usize - 1].name,
+                            "AccentColor"
+                        );
+                        0x010203ff
+                    }
+                })
+                .unwrap();
+            let expected = engine.shown_surfaces_with(|_, name| {
+                Some(
+                    if name == "AccentColor" {
+                        dot
+                    } else {
+                        background
+                    }
+                    .to_be_bytes(),
+                )
+            });
+            assert_eq!(
+                actual,
+                expected.iter().find(|row| row.0 == board).unwrap().3
+            );
+        }
+    }
 }
 
 #[test]

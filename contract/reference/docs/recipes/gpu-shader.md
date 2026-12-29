@@ -2,11 +2,10 @@
 
 # Recipe: a fragment shader in WGSL
 
-Draw fog behind your controls from one WGSL file. Change the resolution without
-moving the controls. On the web and Android you can also animate the fog and
-change its speed without a jump.
+Animate fog behind your controls from one WGSL file, and change its resolution
+without moving them.
 
-**Targets** Web, Android, iOS, macOS. On iOS and macOS the picture is still.
+**Targets** Web, Android, iOS, macOS
 
 ```contract
 use shader, ShaderState from "@exact/shader"
@@ -83,7 +82,7 @@ it changes.
 `resolution` and `devicePixelRatio` describe the smaller picture, so
 `pixel.xy / u.resolution` works at every scale.
 
-To animate the fog on the web or Android, add `time: f32,` to `Uniforms` and
+To animate the fog, add `time: f32,` to `Uniforms` and
 use `sin(uv.x * 6.0 + u.time) * sin(uv.y * 4.0 - u.time * 0.7)` for `drift`.
 Add `maxFps=30, playbackRate=rate` beside `renderScale` and declare
 `state rate = 1`. Set `rate = 3` in an action to triple the speed. Multiplying
@@ -121,7 +120,7 @@ game from `worlds`, or in an app with signed updates. A build on Windows refuses
 every shader canvas.
 
 Standalone iOS and macOS apps without signed updates can draw up to four
-still shaders. The build compiles the WGSL to Metal and refuses a `time`
-uniform. You can change `renderScale` and `brightness` while the app runs.
+shader canvases. The build compiles the WGSL to Metal. The clock pauses when
+the app becomes inactive or the user turns on Reduce Motion.
 
 Linux and Windows apps refuse `@exact/shader` when you check the app.
