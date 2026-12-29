@@ -4054,7 +4054,7 @@ has drawn, and `error` says why it cannot.
 ### `@exact/sign-in`
 
 Sign in with Apple on iOS, macOS or the web. Sign in with Google on
-Android or the web. `exact check` refuses each operation on the other
+iOS, macOS, Android or the web. `exact check` refuses each operation on the other
 hosts. Both return an identity token for your server.
 
 | Operation | Options | Result | Grants |
@@ -4091,9 +4091,21 @@ module. Apple can supply `fullName` and `email` only on first consent.
 Save them then if your app needs them. `getAppleCredentialState` asks the system for
 the current state of the returned `userId`.
 
-A dismissed sheet reports `Cancelled`. Check the account on the device for
-`AccountUnavailable` and the signing profile for `MissingEntitlement`.
+A dismissed sheet reports `Cancelled`. On iOS and macOS, Apple sign-in
+reports `invalidArgument` for a nonce outside the 16 to 256 byte range.
+Check the account on the device for `AccountUnavailable` and the signing
+profile for `MissingEntitlement`.
 When the system gives no specific reason, the call reports `SignInFailed`.
+
+On iOS and macOS, use a standalone app without collections. Keep
+`google.serverClientId` and add `google.iosClientId` for an **iOS** OAuth
+client registered to the signed app's bundle ID in the same Google Cloud
+project. The system opens Google sign-in and the app exchanges the code using
+[PKCE](https://developers.google.com/identity/protocols/oauth2/native-app)
+and returns the ID token. Your server needs no browser callback. Verify
+the iOS client ID as the token audience for this flow. Changing either
+Google client ID requires a new build. A sandboxed Mac App Store build
+includes outgoing network access for the token exchange.
 
 On Android, `signInWithGoogle` shows the accounts on the device in the
 system's [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
@@ -4114,10 +4126,10 @@ these:
 | Code | Reason |
 |---|---|
 | `Cancelled` | The person closed the sheet, or the screen went away |
-| `AccountUnavailable` | Android found no account that can sign in to the app |
-| `Unavailable` | The device runs Android 13 or earlier, or has no Credential Manager. Offer another way to sign in |
+| `AccountUnavailable` | Android found no eligible account or Google requires an account selection |
+| `Unavailable` | The system could not start sign-in, or Android lacks Credential Manager. Offer another way to sign in |
 | `NonceMismatch`, `InvalidCredential` | The token does not answer this call |
-| `InvalidNonce` | The nonce is shorter than 16 or longer than 256 bytes |
+| `InvalidNonce` | The nonce is shorter than 16 or longer than 256 bytes. On iOS and macOS, the argument check reports `invalidArgument` above 256 bytes |
 | `SignInFailed` | Anything else. Check both OAuth clients if every attempt fails |
 
 This app takes a nonce from its server and exchanges the token for the
@@ -4251,10 +4263,14 @@ document opens, including when iOS reclaims its process and the reader opens
 it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
 and leaves the chapter in place.
 
-In a standalone iOS app, put a button immediately after the passive reader
-to add an action to the text selection menu. Name the frame with
-`aria-controls`. The button appears only in the menu. Several buttons appear
-in declaration order and can use `disabled`.
+In a standalone macOS or iOS app, put a button immediately after the reader
+and name the frame with `aria-controls`. The button appears only in the text
+selection menu. On macOS, select text and Control-click it. The actions
+follow Look Up when WebKit offers it. They also appear on selected link text
+and in a reader inside a sheet. Several buttons appear in declaration
+order and can use `disabled`. On macOS, `aria-checked=true` adds a checkmark.
+This placement requires `sandbox=""`. Android, Linux, Windows and the web
+do not support it.
 
 ```contract
 component App:

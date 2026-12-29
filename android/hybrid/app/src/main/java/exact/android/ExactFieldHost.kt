@@ -3,6 +3,7 @@ package exact.android
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -115,6 +116,7 @@ internal class ExactFieldHost(
         }
         var backPreview = false
         val drawInPort: Boolean get() = port != 0 && !backPreview
+        val drawnBounds = RectF()
         var viewportClip: Rect? = null
         var binding: FieldBinding? = null
 
@@ -369,6 +371,8 @@ internal class ExactFieldHost(
         var radiusPx: Float = -1f
         var borderPx: Int = -1
         var borderColor: Int = 0
+        /** Whether the border in the editor's background is opaque and the whole border of the field. */
+        var borderCovers: Boolean = false
         var fontSize: Float = -1f
         var typefaceKey: Long = typefaceKey(0, 400, false)
         var textColor: Int = 0
@@ -478,10 +482,11 @@ internal class ExactFieldHost(
             syncGeometry(binding, node, density)
             if (KEYFRAMES && node.hasKeyframes && binding.bgColorSet && binding.bgColor != node.bgColor) {
                 binding.bgColor = node.bgColor
-                (binding.view.background as GradientDrawable).setColor(node.bgColor)
+                (binding.view.background as GradientDrawable).setColor(editorFill(node.bgColor))
             }
         }
         if (LAYOUT_MOTION && ExactPredictiveBack.ENABLED && predictiveBackFrame != null) refreshPredictiveBackTransforms()
+        showBoxes()
     }
 
     private fun syncEditableIds(
@@ -577,6 +582,7 @@ internal class ExactFieldHost(
         if (ExactPredictiveBack.ENABLED && !promptOnly && predictiveBackFrame != null) {
             refreshPredictiveBackTransforms()
         }
+        showBoxes()
         if (!promptOnly && !existingLiveFocused && !suppressFocusRestore()) {
             restoreSavedFocusIfEligible(live)
         }
@@ -633,6 +639,7 @@ internal class ExactFieldHost(
         if (frame == null && !hadActive) return
         if (wasOver || frame?.over == true) syncTransforms()
         refreshPredictiveBackTransforms()
+        showBoxes()
     }
 
     /**

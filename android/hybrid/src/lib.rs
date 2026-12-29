@@ -1289,10 +1289,15 @@ fn last_layout_error(engine: &ActiveEngine, index: u64) -> Option<String> {
     last.then(|| engine.layout_error()).flatten()
 }
 
-/// Why the engine refused the action of a turn. One that it runs again later is not refused.
+/// Why the engine refused the action of a turn. One that it runs again later is not refused, and
+/// an event that nothing listens to has no action, such as the press of a switch after its `change`.
 #[cfg(any(test, exact_android_diagnostics))]
 fn turn_refusal(engine: &ActiveEngine, index: u64) -> Option<String> {
+    use exact_core_plan::{ActionError, EventError::MissingHandler};
     let refused = engine.action_refusal(index).filter(|r| !r.retry)?;
+    if matches!(refused.error, ActionError::Event(MissingHandler(_))) {
+        return None;
+    }
     last_layout_error(engine, index).or_else(|| Some(refused.message(engine.plan())))
 }
 

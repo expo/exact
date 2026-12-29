@@ -26,6 +26,8 @@ pub(crate) struct Deferred {
     /// later one asked was recorded at once, and stays.
     pub(crate) known: Option<u64>,
     pub(crate) edits: Edits,
+    /// The environment that the leaves answer in, if a driver tells it.
+    env: Option<EnvRevision>,
     /// The root that settles: its pass takes nothing from the layout it replaces.
     pub(crate) settling: Option<NodeKey>,
     /// The boxes that the fast path declined in the first layout of a root that has not settled,
@@ -711,6 +713,12 @@ impl LayoutJob {
         }
     }
 
+    /// The leaves answer in this environment from now on. A first layout of an earlier one does not
+    /// settle, as it would come out as no host shows it. The next turn lays its root out whole.
+    pub fn set_environment(&mut self, env: EnvRevision) {
+        self.state.deferred.env = Some(env);
+    }
+
     /// Lays out again, recording, each root whose accepted layout recorded nothing
     /// below it, and accepts the result without a receipt: the geometry is the same.
     /// A host calls it between turns, as when idle after a first frame; a turn that
@@ -747,7 +755,12 @@ impl LayoutJob {
                 continue;
             }
             self.drop_answers_below(node);
-            let kind = QuestionKind::Layout(self.state.arena.space(space_id));
+            let space = self.state.arena.space(space_id);
+            if self.state.deferred.env.is_some_and(|now| now != space.env) {
+                self.state.deferred.roots.push(node);
+                continue;
+            }
+            let kind = QuestionKind::Layout(space);
             let slices = LayoutCheckpoints::default();
             let mut counts = RevalidationResult::default();
             self.state.deferred.settling = Some(node);

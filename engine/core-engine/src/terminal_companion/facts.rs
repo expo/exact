@@ -543,6 +543,8 @@ pub struct TerminalCompanion {
     /// Each Markdown text. Its `Text` row holds the words it shows without their looks.
     #[cfg(feature = "markdown-pieces")]
     pub markdown: BTreeMap<u32, MarkdownText>,
+    /// The top, right, bottom and left distances from a box to its text. A field that has none
+    /// gets the host's own margins.
     pub insets: BTreeMap<u32, [f32; 4]>,
     pub scopes: Option<Box<BTreeMap<u32, exact_core_plan::paint::ColourScope>>>,
 }

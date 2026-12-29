@@ -224,7 +224,7 @@ pub struct Issued {
     pub call: Call,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum SampleKind {
     #[default]
     None,
@@ -233,7 +233,9 @@ enum SampleKind {
     HostFact,
     Poll(usize),
     Account,
-    Stream(core::cell::Cell<u64>),
+    Stream(u64),
+    /// A call that returned an iterator. Its next invocation can answer once.
+    Actor(u64),
     /// The number of the WebSocket connection that opened last.
     #[cfg(any(not(exact_core_product), exact_socket_streams))]
     Socket(u64),
@@ -255,7 +257,7 @@ struct Resource {
     // A keyed family or a sequential page chain, never both.
     family: Option<Box<dyn core::any::Any>>,
     pub binding: usize,
-    sample: SampleKind,
+    sample: core::cell::Cell<SampleKind>,
     fetch: Option<(FetchesRow, FetchLink)>,
 }
 struct Baked {
@@ -282,11 +284,19 @@ struct Asked {
 }
 
 impl Resource {
-    fn stream<const CALLS: bool>(&self) -> Option<&core::cell::Cell<u64>> {
-        match &self.sample {
-            SampleKind::Stream(sequence) if CALLS => Some(sequence),
+    fn stream<const CALLS: bool>(&self) -> Option<u64> {
+        match self.sample.get() {
+            SampleKind::Stream(n) | SampleKind::Actor(n) if CALLS => Some(n),
             _ => None,
         }
+    }
+
+    fn reset_stream(&self) {
+        self.sample.set(match self.sample.get() {
+            SampleKind::Actor(_) => SampleKind::None,
+            SampleKind::Stream(_) => SampleKind::Stream(0),
+            _ => return,
+        });
     }
 
     fn family(&self) -> Option<&members::Family> {
@@ -984,8 +994,8 @@ impl<
             {
                 row.held.reread = false;
             }
-            if let Some(sequence) = row.stream::<CALLS>() {
-                sequence.set(0);
+            if row.stream::<CALLS>().is_some() {
+                row.reset_stream();
                 row.held.answered = None;
             }
             row.held.active = q.cap;
