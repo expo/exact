@@ -837,7 +837,7 @@ export async function engine({
       for (const [pid, rule] of rules.get(id)) {
         const value = updated.next().value;
         /*knee{*/if (el.$live?.translate?.[0] === pid) el.$began = !value.takesPress;
-        /*}else{*//*}knee*//*haptic{*/if (rule.knee !== value.knee || String(rule.sides) !== String(value.sides)) {
+        /*}else{*//*}knee*//*haptic{*/if (rule.knee !== value.knee || rule.haptic !== value.haptic || String(rule.sides) !== String(value.sides)) {
           rule.zones = null;
           if (rule.position != null) crossings(value, rule.position);
         }

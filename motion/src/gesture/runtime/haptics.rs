@@ -181,13 +181,21 @@ impl GestureRuntime {
             updates.push((id, program, active, next));
         }
         for (id, program, active, next) in updates {
-            if let Some(hold) = active.as_mut().filter(|_| next.bounds != program.bounds) {
-                // Count the next delta from the pointer and the distance already on screen.
+            if let Some(hold) = active {
                 let x = hold.last_presented_scalar;
-                hold.began_input = self.arena.pan_translation(id);
-                hold.caught_scalar = x;
-                (hold.origin_scalar, hold.dyn_clamp_min, hold.dyn_clamp_max) = next.hold_origin(x);
-                hold.haptics = SchmittTracker::new(&next.haptics, x);
+                if next.bounds != program.bounds {
+                    let caught = self
+                        .swiped
+                        .get(&node)
+                        .map_or(0., |[_, origin]| hold.caught_value.x - origin);
+                    hold.began_input = self.arena.pan_translation(id);
+                    hold.caught_scalar = x;
+                    (hold.origin_scalar, hold.dyn_clamp_min, hold.dyn_clamp_max) =
+                        next.hold_origin(x, caught);
+                }
+                if next.haptics != program.haptics {
+                    hold.haptics = SchmittTracker::new(&next.haptics, x);
+                }
             }
             *program = next;
         }

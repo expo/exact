@@ -1264,6 +1264,20 @@ fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
         assert!(!release(&mut rt, &mut eng, 52.0));
         assert_eq!(settle(&mut eng), moved);
 
+        // Lowering the knee under a drag from rest keeps the rubber band on both sides.
+        let returned = [("both", 48., 48.), ("right", -200., -40.)].map(|(side, by, shown)| {
+            let swipe = |knee| format!("swipe({side}, knee={knee}, commit=110)");
+            let (mut rt, mut eng) = session(&swipe(64));
+            assert_eq!(hold(&mut rt, &mut eng, by), authored(origin + shown));
+            assert!(rt.retune(41, &swipe(64), &swipe(40)));
+            // Move five pixels back from the last pointer sample.
+            let x = by + by.signum() * (12. - 5.);
+            let step = PointerSample::new(1, PointerPhase::Move, x, 0., eng.now() + 0.1);
+            rt.step(step, &mut eng).unwrap();
+            eng.value(41, Property::Translate).unwrap().x - origin
+        });
+        assert_eq!(returned, [47., -39.]);
+
         // `commit=` leaves the element that far from the authored place, which it keeps.
         let swipe = "swipe(both, knee=64, commit=110)";
         let (mut rt, mut eng) = session(swipe);

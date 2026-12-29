@@ -727,8 +727,8 @@ impl SwipePlace<'_> {
 }
 
 impl SingleProgram {
-    // A card caught at an open offset tracks the finger all the way back to the knee.
-    fn hold_origin(&self, x: f64) -> (f64, f64, f64) {
+    // Only the offset where the drag caught an open card extends its free travel.
+    fn hold_origin(&self, x: f64, caught: f64) -> (f64, f64, f64) {
         match self.bounds {
             TransferBounds::Clamp { min, max } => (x, min.min(x), max.max(x)),
             TransferBounds::RubberBand {
@@ -739,11 +739,11 @@ impl SingleProgram {
             } => {
                 let open = matches!(
                     self.release,
-                    ReleaseRule::CommitThreshold { committed_target: Some(_), threshold, .. }
-                        if x.abs() >= threshold
+                    ReleaseRule::CommitThreshold { committed_target: Some(_), direction, threshold, .. }
+                        if direction.commits(caught, threshold)
                 );
                 let (min, max) = if open {
-                    (min.min(x), max.max(x))
+                    (min.min(caught), max.max(caught))
                 } else {
                     (min, max)
                 };
@@ -794,7 +794,8 @@ fn apply_single_event(
             *place.origin = place.authored(program, engine);
             let caught_scalar =
                 read_bound_scalar(program.property, program.channel, start.value) - *place.origin;
-            let (origin_scalar, dyn_clamp_min, dyn_clamp_max) = program.hold_origin(caught_scalar);
+            let (origin_scalar, dyn_clamp_min, dyn_clamp_max) =
+                program.hold_origin(caught_scalar, caught_scalar);
             let haptics = SchmittTracker::new(&program.haptics, caught_scalar);
             *active = Some(ActiveSingle {
                 token: start.token,
