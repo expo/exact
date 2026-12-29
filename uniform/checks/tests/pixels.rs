@@ -1,5 +1,10 @@
 //! Pages drawn on this machine's GPU. `uniform/README.md` says how to run it.
-#![cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+#![cfg(any(
+    target_os = "android",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+))]
 #[path = "support/area.rs"]
 mod area;
 #[path = "support/device.rs"]
@@ -529,7 +534,15 @@ fn a_frame_of_several_pages_is_the_page() {
         let vectors = vectors(&plan).unwrap();
         with_scene(plan, |scene| {
             let of = |top, apart: &[u32]| {
-                let read = read_part(scene, Part { top, apart }).unwrap();
+                let read = read_part(
+                    scene,
+                    Part {
+                        top,
+                        apart,
+                        ..Part::default()
+                    },
+                )
+                .unwrap();
                 page(&(read, vectors.clone()), 2)
             };
             let all = of(None, &[]);
@@ -735,10 +748,19 @@ fn a_pulled_scroller_is_stretched_as_android_does() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn layers_of_tiles_show_the_page() {
     let mut screen = Screen::open();
-    for (own, scale) in OWN.iter().flat_map(|own| [(own, 1), (own, 2)]) {
+    let each = |own| {
+        [
+            (own, 1, false),
+            (own, 2, false),
+            (own, 1, true),
+            (own, 2, true),
+        ]
+    };
+    for (own, scale, lends) in OWN.iter().flat_map(each) {
         let page = page(&list(own.name), scale);
         let size = own.size.map(|side| side * scale);
         let mut layers = layers::Layers::open(size, scale);
+        layers.lends = lends;
         layers.show(&page);
         let there = scrolled(own.name, &page, scale);
         let still: &dyn Fn(u32) -> [i32; 2] = &still;

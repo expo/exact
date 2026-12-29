@@ -91,11 +91,15 @@ pub(super) fn build(
     types: &str,
     secret_headers: std::collections::BTreeSet<String>,
 ) -> Result<BuiltTs, CompileError> {
+    let manifest = map.admitted_manifest().map(|(manifest, _)| manifest);
+    if let Some(manifest) = manifest {
+        manifest
+            .admit_data_actor(true, options.dev || options.target == Some("web"))
+            .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
+    }
     let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
-    let actor = map
-        .admitted_manifest()
-        .is_some_and(|(m, _)| !m.data_actor().is_empty());
+    let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
     let actor_native =
         actor && matches!(options.target, Some("ios" | "macos")) && options.map.is_none();
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))

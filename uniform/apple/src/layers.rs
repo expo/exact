@@ -1,5 +1,8 @@
 //! Shows tiles in Core Animation's layers.
-use crate::display::{self, Display};
+use crate::{
+    display::{self, Display},
+    encoded::Lease,
+};
 use exact_gpu_device::*;
 use exact_gpu_metal::{LayerMemory, MetalDevice};
 use exact_uniform::{Layer, LayerKey, Memory, Plan, Shape, Shows, Tile, Tiles};
@@ -186,6 +189,10 @@ pub struct Host {
     textures: Textures,
     /// The plans whose frames the GPU has not done, the oldest first.
     flying: VecDeque<u64>,
+    /// The memory of pictures, by the texture that is in it, and that of textures that ended, with
+    /// the last plan whose frame can read each.
+    lent: HashMap<u32, Lease>,
+    returning: Vec<(u64, Lease)>,
     waits: bool,
     /// Whether it has submitted anything since the last call of [`Self::tidy`].
     drew: bool,
@@ -235,6 +242,8 @@ impl Host {
                 leaving: vec![],
             },
             flying: VecDeque::new(),
+            lent: HashMap::new(),
+            returning: vec![],
             waits: false,
             drew: false,
         }
@@ -287,6 +296,13 @@ impl Host {
         self.drew = true;
     }
 
+    /// Gives the memory of a picture to the texture that the next frame makes with this handle.
+    pub fn lend(&mut self, texture: u32, lease: Lease) {
+        self.device
+            .draw_into(Handle::new(texture, 1), lease.memory());
+        self.lent.insert(texture, lease);
+    }
+
     pub fn root(&self) -> Retained<CALayer> {
         self.root.clone()
     }
@@ -327,6 +343,8 @@ impl Host {
         while self.flying.len() > self.device.commands_in_flight() {
             tiles.done(self.flying.pop_front().unwrap());
         }
+        let first = self.flying.front().copied().unwrap_or(u64::MAX);
+        self.returning.retain(|(last, _)| *last >= first);
         while let Some(frame) = tiles.feed() {
             self.draw(&frame);
             tiles.reuse(frame);
@@ -356,6 +374,11 @@ impl Host {
                 self.flying.push_back(number);
             }
             tiles.reuse(frame);
+        }
+        let last = self.flying.back().copied().unwrap_or(0);
+        for texture in tiles.returned() {
+            let lease = self.lent.remove(&texture);
+            self.returning.extend(lease.map(|lease| (last, lease)));
         }
         self.show(&plan.layers, ground, carrier, parts);
         for view in &plan.free {

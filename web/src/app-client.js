@@ -3,6 +3,32 @@
 // do nothing after its end.
 const $clientSources=/*sources*/,$clientSockets=/*sockets*/;
 let $client=null/*reset{*/,$clientReset=false,$clientNext=0/*}else{*//*}reset*/;
+// The actor can end between a call and the first read of its result.
+class $clientReader{
+  constructor(iterator,signal){
+    this.iterator=iterator;
+    this.signal=signal;
+  }
+  getReader(i,seq){
+    this.abort=()=>{
+      $readers.delete(i);
+      this.cancel().catch(()=>{});
+      // Let the reset finish. A changed or disabled resource already has a new sequence.
+      queueMicrotask(()=>{
+        if(!hidden&&resources[i]?.seq===seq)turn(()=>forced.add(i));
+      });
+    };
+    this.signal.addEventListener('abort',this.abort);
+    return this;
+  }
+  read(){return this.iterator.next();}
+  releaseLock(){if(this.abort)this.signal.removeEventListener('abort',this.abort);}
+  async cancel(){
+    this.releaseLock();
+    // Unsubscribe before a pending next() can finish, even on a quiet socket.
+    await this.iterator.return?.();
+  }
+}
 function $clientOpen(){
   const end=new AbortController(),{signal}=end,calls=new Set(),timers=new Map(),sockets=new Map(),limit=1<<20;
   let last=0,run;
@@ -68,9 +94,18 @@ function $clientOpen(){
   addEventListener('pageshow',show,{signal});
   const ready=$clientCode().then(app=>{still();return app.create({signal,host});});
   const client={
-    call:(name,args)=>new Promise((resolve,reject)=>{
+    call:(name,args,reading)=>new Promise((resolve,reject)=>{
       calls.add(reject);
-      ready.then(app=>{still();return app[name](...args);}).then(resolve,reject).finally(()=>calls.delete(reject));
+      ready.then(app=>{
+        still();
+        const result=app[name](...args);
+        if(reading===true&&typeof result?.next==='function'){
+          // Hand off the iterator before a reset can reject this call.
+          resolve(new $clientReader(result,signal));
+          return;
+        }
+        return result;
+      }).then(resolve,reject).finally(()=>calls.delete(reject));
     }),
     end(){
       end.abort(Error('[js:retired]'));
@@ -98,6 +133,6 @@ const $clientCode=()=>$appModP??=/*load*/.catch(e=>{$appModP=null;throw e;});
 /*trusted{*/let $page;
 function $pageSources(){return $page??=$clientCode().then(app=>app.create({signal:new AbortController().signal})).catch(e=>{$page=null;throw e;});}
 /*}else{*/const $pageSources=()=>$clientCode().then(app=>app.create({}));
-/*}trusted*/async function /*loader*/(name){
-  return $clientSources.includes(name)?{[name]:(...args)=>($client??=$clientOpen()).call(name,args)}:$pageSources();
+/*}trusted*/async function /*loader*/(name,reading){
+  return $clientSources.includes(name)?{[name]:(...args)=>($client??=$clientOpen()).call(name,args,reading)}:$pageSources();
 }

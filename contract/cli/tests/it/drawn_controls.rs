@@ -139,10 +139,10 @@ fn an_alerts_buttons_stay_the_platforms() {
 fn a_host_that_cannot_draw_it_refuses_the_app() {
     let app = App::new("host", "uniform", &button(""));
     let compiled = |host| contract::compile_path_ported_for_target(&app.page(), host);
-    for host in ["android", "ios", "linux", "macos"] {
+    for host in ["android", "ios", "linux", "macos", "windows"] {
         assert!(compiled(host).is_ok(), "{host}");
     }
-    let refused = compiled("windows").err().unwrap();
+    let refused = compiled("web").err().unwrap();
     assert!(refused[0].message.contains("`renderer`"), "{refused:?}");
 }
 
@@ -153,22 +153,23 @@ fn renderer_checks_follow_the_selected_host() {
     let source = std::fs::read_to_string(&path).unwrap();
     let mut session = contract::CompileSession::new();
     let mut check = |host| session.check_path_source_for_target(&path, &source, host);
-    for host in [Some("android"), Some("macos"), Some("ios"), None] {
+    for host in [
+        Some("android"),
+        Some("macos"),
+        Some("ios"),
+        Some("windows"),
+        None,
+    ] {
         let report = check(host);
         assert!(report.ok, "{host:?}: {:?}", report.diagnostics);
     }
-    for host in ["web", "windows"] {
-        let report = check(Some(host));
-        assert!(
-            !report.ok
-                && report
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.error.message.contains("`renderer`")),
-            "{host}: {:?}",
-            report.diagnostics
-        );
-    }
+    let report = check(Some("web"));
+    let mut found = report.diagnostics.iter();
+    assert!(
+        !report.ok && found.any(|d| d.error.message.contains("`renderer`")),
+        "{:?}",
+        report.diagnostics
+    );
 }
 
 #[test]

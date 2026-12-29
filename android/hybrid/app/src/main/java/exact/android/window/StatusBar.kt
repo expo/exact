@@ -134,7 +134,7 @@ internal class StatusProjection : Canvas() {
                 shape.set(paint.roundPath(n, w, h))
             } else {
                 if (n.isScrollable) {
-                    shape.offset(-(n.scrollX * d).roundToInt().toFloat(), -(scene.shownScrollY(n) * d).roundToInt().toFloat())
+                    shape.offset(-(scene.shownScrollX(n) * d).roundToInt().toFloat(), -(scene.shownScrollY(n) * d).roundToInt().toFloat())
                     if (!clipRect(0f, 0f, w, h)) return false
                 }
                 val rounded = n.radiusTL > 0f || n.radiusTR > 0f || n.radiusBL > 0f || n.radiusBR > 0f

@@ -6202,7 +6202,7 @@
       "fields": [
         ["start", "u32", "Inclusive UTF-16 offset."],
         ["end", "u32", "Exclusive UTF-16 offset."],
-        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3."],
+        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3. Bits 8 and 9 encode normal (1) or italic (2). Bits 10 and above hold the CSS font weight. Zero inherits the corresponding font property."],
         ["light", "u32"],
         ["dark", "u32"],
         ["background_light", "u32"],

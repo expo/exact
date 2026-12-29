@@ -82,14 +82,19 @@ those out of view:
 
 ## H6. The hosts
 
-The web, the test runner and standalone UIKit apps window a horizontal list.
-UIKit uses the axis of the published scroll extent for placement, including
-the leading and trailing insets. Only list placement restores that axis after
-an edit. A status bar tap leaves a strip alone. An `x` snap port with aligned cards
-describes even unmounted targets as runs of equal strides. The stride includes
-the gap, which the snap area excludes.
+The web, the test runner, and standalone UIKit and Android apps window a
+horizontal list. UIKit and Android use the axis of the published scroll extent
+for placement, and UIKit includes the leading and trailing insets. Only list
+placement restores that axis after an edit. On iOS a status bar tap leaves a
+strip alone. An `x` snap port with aligned cards describes even unmounted
+targets as runs of equal strides. The stride includes the gap, which the snap
+area excludes.
 
-macOS, Android and Linux refuse the strip in `exact check` as
+An Android build compiles the horizontal axis into its scroll code
+(`placement/ListStrip.kt`) only for a plan with a horizontal window. Other
+builds get `ListStripStub.kt`, whose constant removes it.
+
+macOS and Linux refuse the strip in `exact check` as
 `list.window-axis`. Windows refuses the property `estimated-item-width`.
 
 ## H7. Snapping strips and pagers on the web
