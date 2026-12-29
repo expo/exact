@@ -349,6 +349,16 @@ impl Plan {
         })
     }
 
+    /// The second argument of hover selects either the element box or the pointer.
+    pub fn hover_pointer(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Hover
+            && self.takes_record(core::iter::once(handler), 1, |action| {
+                self.action(action).params.iter().last().is_some_and(|id| {
+                    self.str(self.type_(self.param(id).ty).name) == "PointerEvent"
+                })
+            })
+    }
+
     /// Follow action props through component uses, counting the event's scalar arguments.
     /// Only the shortest bound prefix for each action can expose a trailing parameter.
     pub fn takes_event_record(&self, event: super::EventKind, scalars: u32) -> bool {

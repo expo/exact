@@ -18,12 +18,39 @@ fn app(manifest: &str) -> [(&'static str, &[u8]); 3] {
 }
 
 #[test]
-fn google_sign_in_answers_on_android_and_the_web() {
+fn google_sign_in_checks_the_native_client_only_on_apple_hosts() {
     for op in ["exact check android", "exact check web", "exact test"] {
         let (out, _) = run(op, &app(MANIFEST));
         assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
     }
-    for host in ["ios", "macos", "linux", "windows"] {
+    for host in ["ios", "macos"] {
+        let op = format!("exact check {host} --strict");
+        for client in [
+            "1234-ios.apps.googleusercontent.com",
+            "",
+            "bad/id.apps.googleusercontent.com",
+            "1234-server.apps.googleusercontent.com",
+        ] {
+            let manifest = MANIFEST.replace(
+                r#""google.serverClientId""#,
+                &format!(r#""google.iosClientId": "{client}", "google.serverClientId""#),
+            );
+            let (out, _) = run(&op, &app(&manifest));
+            if client.starts_with("1234-ios") {
+                assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+            } else {
+                assert_ne!(out.exit_code, 0);
+                assert!(
+                    out.findings
+                        .iter()
+                        .any(|f| f.message.contains("google.iosClientId")),
+                    "{:?}",
+                    out.findings
+                );
+            }
+        }
+    }
+    for host in ["linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &app(MANIFEST));
         assert_ne!(out.exit_code, 0, "{host} admits a call without a provider");
     }

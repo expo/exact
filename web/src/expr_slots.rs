@@ -21,6 +21,13 @@ impl std::ops::Deref for Slots {
 }
 
 impl Slots {
+    pub(super) fn new(values: Vec<Entry>) -> Self {
+        Self {
+            values,
+            ..Default::default()
+        }
+    }
+
     pub(super) fn branch(&mut self) {
         self.branches.push((self.values.len(), Vec::new()));
     }

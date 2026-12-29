@@ -286,34 +286,40 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
 
     let dex_world = minimal_dex("Ldev/exact/shell/ExactWorldSurface;");
     let bundle = valid_shader_bundle();
-    let world_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex_world, 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
-            ("assets/world.name", b"plant-life", 0),
-            ("assets/plant-life.shaders", &bundle, 0),
-            ("assets/plant-life.assets", PLANT_ASSETS, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-            ("lib/arm64-v8a/libexact_surface.so", &so, 0),
-        ],
-        true,
-    );
+    let arm = arm_elf32();
+    let package = |surface: &[u8]| {
+        build_zip(
+            &[
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex_world, 0),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
+                ("assets/world.name", b"plant-life", 0),
+                ("assets/plant-life.shaders", &bundle, 0),
+                ("assets/plant-life.assets", PLANT_ASSETS, 0),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+                ("lib/arm64-v8a/libexact_surface.so", &so, 0),
+                ("lib/armeabi-v7a/libexact_android.so", &arm, 0),
+                ("lib/armeabi-v7a/libexact_surface.so", surface, 0),
+            ],
+            true,
+        )
+    };
+    let world_apk = package(&arm);
     let opts_world = HybridVerifyOptions {
         unstripped_android: Some("android.so".into()),
         unstripped_surface: Some("surface.so".into()),
         ..Default::default()
     };
     let exp_world = plant_life_expectation();
-    let sizes_w = verify_hybrid_with(
-        &world_apk,
-        &opts_world,
-        &exp_world,
-        &MockTools::world("org.exact3.plant_life", false),
-    )
-    .expect("valid 9-entry plant-life APK must pass");
-    assert_eq!(sizes_w.surface_library, so.len() as u64);
+    let tools = MockTools::world("org.exact3.plant_life", false);
+    let wrong = verify_hybrid_with(&package(&so), &opts_world, &exp_world, &tools).unwrap_err();
+    assert!(wrong.contains("ELF32 ARM"), "{wrong}");
+    let sizes_w = verify_hybrid_with(&world_apk, &opts_world, &exp_world, &tools)
+        .expect("Plant Life with both Arm ABIs");
+    let library_bytes = (so.len() + arm.len()) as u64;
+    assert_eq!(sizes_w.android_library, library_bytes);
+    assert_eq!(sizes_w.surface_library, library_bytes);
     assert_eq!(sizes_w.shaders, (bundle.len() + PLANT_ASSETS.len()) as u64);
 
     let mut silent = MockTools::world("org.exact3.plant_life", false);
@@ -900,8 +906,7 @@ mod television_tests;
 #[path = "hybrid_verify/widgets_tests.rs"]
 mod widgets_tests;
 
-#[test]
-fn hybrid_verify_arm_folders() {
+fn arm_elf32() -> Vec<u8> {
     let mut arm = vec![0; 84];
     arm[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
     for (at, value) in [
@@ -915,6 +920,12 @@ fn hybrid_verify_arm_folders() {
     ] {
         arm[at..at + 2].copy_from_slice(&value.to_le_bytes());
     }
+    arm
+}
+
+#[test]
+fn hybrid_verify_arm_folders() {
+    let arm = arm_elf32();
     let so = elf(PAGE);
     let exp = HybridExpectation {
         manifest: None,

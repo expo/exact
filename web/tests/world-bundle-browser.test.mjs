@@ -6,7 +6,7 @@ import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
 
-test('a page with a policy starts the worker of its game, and no other worker',async()=>{
+test('a page with a policy starts the worker and the sound of its game, and no others',async()=>{
   const tmp=mkdtempSync(join(tmpdir(),'exact-world-policy-'));
   let browser,server;
   try{
@@ -14,11 +14,14 @@ test('a page with a policy starts the worker of its game, and no other worker',a
     mkdirSync(bundle);
     writeFileSync(join(bundle,'embed.mjs'),`export function mount(canvas,options){
       const worker=new Worker(new URL('./worker.mjs',import.meta.url),{type:'module'});
-      worker.onmessage=({data})=>options.onRecord({count:data},1);
+      const mixer=WebAssembly.compileStreaming(fetch(new URL('./mixer.wasm',import.meta.url)));
+      worker.onmessage=({data})=>mixer.then(()=>options.onRecord({count:data},1),error=>options.onRecord({count:String(error)},1));
       worker.onerror=()=>options.onError('the worker did not start');
       return {ready:Promise.resolve(true),close(){worker.terminate();}};
     }`);
     writeFileSync(join(bundle,'worker.mjs'),'postMessage(7)');
+    // The smallest WebAssembly module: its magic number and version.
+    writeFileSync(join(bundle,'mixer.wasm'),Uint8Array.of(0,97,115,109,1,0,0,0));
     writeFileSync(join(bundle,'index.html'),"<head><script>'the page of the game'</script></head>");
     writeFileSync(join(tmp,'app.contract'),`type Hud = {
   count: number,
@@ -42,8 +45,11 @@ component App:
     };
     const policy=async serve=>(await serve('/')).found.policy;
     expect(await policy(publish('no-worker',[]))).toContain("; worker-src 'none';");
-    expect(await policy(publish('late',['worker.mjs','game.wasm'],true))).toContain("; worker-src 'self';");
-    const serve=publish('site',['worker.mjs','index.html']);
+    const silent=await policy(publish('late',['worker.mjs','game.wasm'],true));
+    expect(silent).toContain("; worker-src 'self';");
+    expect(silent).not.toContain('wasm-unsafe-eval');
+    expect(await policy(publish('late-sound',['worker.mjs','mixer.wasm','game.wasm'],true))).toContain(" 'wasm-unsafe-eval'; worker-src 'self';");
+    const serve=publish('site',['worker.mjs','mixer.wasm','index.html']);
     // The game's own page has no policy, so this site does not serve it.
     const record=join(tmp,'site.json'),envelope=JSON.parse(readFileSync(record,'utf8'));
     const page=envelope.result.files.map(({file})=>file).find(file=>/^worlds\/.*\/index\.html$/.test(file));
@@ -54,7 +60,7 @@ component App:
     server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request){
       const {found}=await serve(new URL(request.url).pathname);
       if(!found)return new Response(null,{status:404});
-      return new Response(found.body,{headers:found.policy?{'Content-Type':'text/html','Content-Security-Policy':found.policy}:{'Content-Type':'text/javascript'}});
+      return new Response(found.body,{headers:found.policy?{'Content-Type':'text/html','Content-Security-Policy':found.policy}:{'Content-Type':found.route.endsWith('.wasm')?'application/wasm':'text/javascript'}});
     }});
     browser=await cdpBrowser();
     const {sessionId}=await browser.page(server.url.href);
@@ -63,7 +69,8 @@ component App:
       if(exceptionDetails)throw Error(exceptionDetails.exception?.description??exceptionDetails.text);
       return result.value;
     };
-    await fixtureReady({evaluate},'the worker',"document.querySelector('[data-testid=count]')?.textContent==='7'");
+    await fixtureReady({evaluate},'the worker and the mixer',"/[^0]/.test(document.querySelector('[data-testid=count]')?.textContent??'')");
+    expect(await evaluate("document.querySelector('[data-testid=count]').textContent")).toBe('7');
   }finally{
     await browser?.close();
     await server?.stop(true);

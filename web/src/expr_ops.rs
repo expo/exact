@@ -16,10 +16,7 @@ pub(super) fn lower_ops(
     traps: &mut bool,
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
-    let mut locals = Slots {
-        values: locals,
-        ..Default::default()
-    };
+    let mut locals = Slots::new(locals);
     let mut stack = Slots::default();
     let mut send_key = None;
     let mut choices = Vec::<(Entry, usize, usize, usize, usize)>::new();
