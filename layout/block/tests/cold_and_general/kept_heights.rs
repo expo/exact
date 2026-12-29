@@ -180,6 +180,36 @@ fn a_box_higher_than_its_ratio_is_laid_out_again_in_an_item_that_has_its_height(
     expect(style(Display::Block), 25.);
 }
 
+/// The `flex-basis` of a column's item is a percentage of a height too.
+#[test]
+fn a_flex_basis_in_a_column_higher_than_its_ratio_follows_its_height() {
+    let mut column_of_ratio = flex(FlexDirection::Column);
+    column_of_ratio.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let mut content = style(Display::Block);
+    content.size = [px(100.), px(20.)];
+    content.flex_shrink = 0.;
+    // The parts of the second page fit into the height from the ratio.
+    for (share, item, height) in [(1., 120., 120.), (0.5, 100., 50.)] {
+        let mut part = style(Display::Block);
+        (part.flex_basis, part.flex_shrink) = (LengthValue::Percent(share), 0.);
+        let parts = vec![node(part, vec![]), node(content.clone(), vec![])];
+        let row = node(
+            flex(FlexDirection::Row),
+            vec![node(column_of_ratio.clone(), parts)],
+        );
+        assert_boxes(
+            node(flex(FlexDirection::Column), vec![row]),
+            &[
+                [0., 0., 320., item],
+                [0., 0., 320., item],
+                [0., 0., 100., item],
+                [0., 0., 100., height],
+                [0., height, 100., 20.],
+            ],
+        );
+    }
+}
+
 fn sized(width: f32, height: f32) -> Node {
     let mut s = style(Display::Block);
     s.size = [px(width), px(height)];
