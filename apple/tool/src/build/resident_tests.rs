@@ -367,7 +367,8 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
                 shared_host: false,
                 resident: Some(("drawn", dir, &recipe)),
                 selected_canvas: None,
-                app_worlds: &publication::worlds(&manifest.json).unwrap(),
+                given: &mut Default::default(),
+                app_worlds: &mut publication::worlds(&manifest.json).unwrap(),
             },
         );
         let refusals = [
@@ -386,6 +387,34 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
             }
         }
     }
+}
+
+#[test]
+fn a_resident_session_names_the_shader_that_needs_a_standalone_build() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let package = exact_shader_build::SHADER.trim_end_matches(':');
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.fog", "name": "Fog"},
+        "packages": [package],
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        format!(
+            r#"use shader from "{package}"
+component App:
+  view:
+    canvas id="fog" surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+"#
+        ),
+    )
+    .unwrap();
+    let message = Resident::preflight("fog", dir).err().unwrap().to_string();
+    assert!(
+        message.contains(&format!("{package}:fog")) && message.contains("exact build ios"),
+        "{message}"
+    );
 }
 
 #[test]

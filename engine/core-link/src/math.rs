@@ -316,6 +316,11 @@ pub(crate) fn reads_lines(ops: &[MathOp]) -> bool {
     ops.iter().any(|op| matches!(op, MathOp::Lh(_)))
 }
 
+/// Whether [`resolve_font`] can read the interned calculation `id`.
+pub(crate) fn font_length(id: u32) -> bool {
+    with_entry(id, |entry| Some(!reads_env(&entry.ops()?.1))).unwrap_or(false)
+}
+
 /// Whether a change to the layout environment can invalidate this expression.
 pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
     ops.iter().any(|op| {
