@@ -76,12 +76,16 @@ struct ReaderPictures {
     _ = try! await store.compileContentRuleList(
       forIdentifier: identifier, encodedContentRuleList: CommandLine.arguments[2])
     let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='7' height='7'/>"
-    show("<img src='data:image/svg+xml;base64,\(Data(svg.utf8).base64EncodedString())'>", "A") {
-      _ in ("image/png", blue)
-    }
-    await wait("embedded SVG") { loaded }
-    let refused = await test("return document.images[0].naturalWidth === 0")
-    precondition(refused && calls.isEmpty, "embedded SVG loaded")
+    show(
+      """
+      <img src='data:image/svg+xml;base64,\(Data(svg.utf8).base64EncodedString())'>
+      <img src='data:image/png;base64,\(blue.base64EncodedString())'>
+      """, "A"
+    ) { _ in ("image/png", blue) }
+    await wait("embedded pictures") { loaded }
+    let onlyRaster = await test(
+      "return document.images[0].naturalWidth === 0 && document.images[1].naturalWidth === 1")
+    precondition(onlyRaster && calls.isEmpty, "embedded SVG loaded or PNG refused")
     let identifiers = await store.availableIdentifiers()
     precondition(identifiers?.contains(identifier) == false, "stale rule list")
 

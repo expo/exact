@@ -419,6 +419,55 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(verdict)
     }
 
+    /// A reset can overtake the first call, before the host knows it opens a stream.
+    /// Only retry an outstanding resource. A send may already have reached the server.
+    pub fn retry_actor_read(&mut self, cap: &Capability) -> bool {
+        if !self.accepts_reply(cap) {
+            return false;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
+            return false;
+        };
+        if session.call_page_budget(cap.record).is_some() || !session.retry_actor_read(index) {
+            return false;
+        }
+        self.publish_turn(false);
+        true
+    }
+
+    pub fn open_actor_read(&mut self, cap: &Capability) -> Verdict {
+        if let Err(verdict) = self.check_reply_admitted(cap) {
+            return verdict;
+        }
+        if self
+            .session
+            .as_mut()
+            .is_some_and(|s| s.open_actor_read(cap.record))
+        {
+            Verdict::Accepted
+        } else {
+            Verdict::AppRefused
+        }
+    }
+
+    pub fn finish_actor_read(&mut self, cap: &Capability) -> Verdict {
+        if let Err(verdict) = self.check_reply_admitted(cap) {
+            return verdict;
+        }
+        if self
+            .session
+            .as_mut()
+            .is_some_and(|s| s.finish_actor_read(cap.record).is_ok())
+        {
+            Verdict::Accepted
+        } else {
+            Verdict::AppRefused
+        }
+    }
+
     /// The first sample is numbered 1. A rejected proposal consumes no sequence.
     /// A new resource generation gets a fresh ticket, even for an identical source.
     /// A due timer advances the turn index and can cancel the stream before the sample lands.
@@ -489,7 +538,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .and(self.session.as_ref())
             .map(|session| session.due_for_clock(live));
         let now = arrival.map(Arrival::ms);
-        let (verdict, refused) = self.take_sample(readers, value, now, &mut Vec::new());
+        let mut changed = Vec::new();
+        let (verdict, refused) = self.take_sample(readers, value, now, &mut changed);
         if verdict != Verdict::Accepted {
             return verdict;
         }
@@ -502,7 +552,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.retire_clock_arm();
         }
         self.timing.arm.commit_arrival(arrival);
-        self.publish_turn(false);
+        let windows = self.project_changes(&changed, false);
+        self.apply_changes(windows);
         verdict
     }
 

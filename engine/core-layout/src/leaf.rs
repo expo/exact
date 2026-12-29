@@ -595,6 +595,10 @@ impl MeasureLeaf for CoreLeaf {
         matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText)
     }
 
+    fn is_one_line_wherever_it_fits(&self) -> bool {
+        self.line_holds(None)
+    }
+
     fn first_line(&self) -> i32 {
         self.first_line.get()
     }

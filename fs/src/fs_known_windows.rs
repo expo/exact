@@ -55,12 +55,40 @@ pub(super) fn create(
     // FILE_CREATE is CREATE_NEW's NT disposition: no existing entry is opened.
     let mut file = parent.file(leaf, OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)?;
     match source {
-        Some(mut source) => {
-            io::copy(&mut source, &mut file)?;
+        // Delete through the handle so a rename cannot redirect cleanup.
+        Some(source) => {
+            super::fs_known_copy::copy(source, &file, || windows_directory::delete(&file))?
         }
         None => file.write_all(data)?,
     }
     Ok(FsResult::Done)
+}
+
+/// Copy one app file into the current Screenshots folder. False means the name was taken.
+pub fn copy_screenshot(
+    app: &Path,
+    grants: &str,
+    path: &str,
+    destination: &str,
+    resolve: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<bool, String> {
+    let leaf = destination
+        .strip_prefix("screenshots:/")
+        .ok_or("Use screenshots:/ followed by a file name.")?;
+    super::windows_path::validate_name(leaf).map_err(|e| e.to_string())?;
+    let source = crate::open_granted_file(app, grants, path).map_err(|e| e.to_string())?;
+    let root = resolve()?;
+    match create(
+        root.into(),
+        &[leaf.into()],
+        FsOp::CopyFile,
+        Some(source),
+        &[],
+    ) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(format!("{destination}: {error}")),
+    }
 }
 
 /// Create every component exclusively. A failure removes what this call
@@ -156,4 +184,37 @@ impl WindowsAgentFolders {
         let directory = parents.pop().unwrap().0;
         Ok((self.path.join(relative), directory).into())
     }
+}
+
+#[test]
+fn screenshot_copy_checks_both_paths_and_keeps_the_first_file() {
+    let app = tempfile::tempdir().unwrap();
+    let redirected = tempfile::tempdir().unwrap();
+    let path = "app:/data/shot.png";
+    let destination = "screenshots:/Shot.png";
+    let grants = "fs.read app:/data/shot.png";
+    let source = app.path().join("shot.png");
+    let saved = redirected.path().join("Shot.png");
+    std::fs::write(&source, b"first").unwrap();
+    let save = |grants, path, destination| {
+        copy_screenshot(app.path(), grants, path, destination, || {
+            Ok(redirected.path().to_owned())
+        })
+    };
+    assert!(save("", path, destination).is_err());
+    std::fs::write(app.path().join("other.png"), b"private").unwrap();
+    assert!(save(grants, "app:/data/other.png", destination).is_err());
+    for bad in [
+        "pictures:/Shot.png",
+        "screenshots:/../Shot.png",
+        "screenshots:/Shot.png:stream",
+    ] {
+        assert!(save(grants, path, bad).is_err());
+    }
+    assert!(!saved.exists());
+    assert!(save(grants, path, destination).unwrap());
+    std::fs::write(source, b"second").unwrap();
+    assert!(!save(grants, path, destination).unwrap());
+    assert_eq!(std::fs::read(saved).unwrap(), b"first");
+    assert_eq!(std::fs::read_dir(redirected.path()).unwrap().count(), 1);
 }
