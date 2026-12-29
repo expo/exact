@@ -167,7 +167,7 @@ class MacMarkdownArea: SceneTextAreaView {
     }
     scan.append(text.substring(from: cursor))
     if let replacing { scan.append((string as NSString).substring(from: NSMaxRange(replacing))) }
-    guard let style = MacMarkdownStyle(scan as String, nil) else { return nil }
+    guard let style = MarkdownStyle(scan as String, nil) else { return nil }
     let images = Set(style.spans.compactMap { $0.1 & 32 != 0 ? $0.0.location : nil })
     let result = NSMutableAttributedString()
     cursor = 0
