@@ -848,7 +848,9 @@ pub unsafe extern "C" fn exact_mac_calls_start(
         notify,
         release,
     };
-    if (!cfg!(exact_live_queries) && (plan.is_null() || plan_len == 0))
+    if (!(cfg!(exact_live_queries)
+        || (cfg!(exact_app_library) && !cfg!(feature = "ibex-carrier") && !cfg!(exact_mac_store)))
+        && (plan.is_null() || plan_len == 0))
         || (input_len != 0 && input.is_null())
         || !cfg!(exact_app_library) && cfg!(feature = "ibex-carrier") != (input_len > 0)
         || cfg!(exact_mac_store) != !library.is_null()

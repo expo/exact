@@ -187,6 +187,23 @@ pub(super) fn resolve_packages(
             // It shows the reminders of an earlier run while the app is in front.
             writeln!(result.start, "  start({module}Provider())").unwrap();
         }
+        if local::app_owned(id)
+            && access
+                .names
+                .iter()
+                .any(|name| name == local::PUSH_REGISTRATION)
+        {
+            writeln!(
+                bindings,
+                "@MainActor public func {module}PushRegistration(_ module: ExactModule, _ result: Result<Data, Error>) {{ (module as? {provider_type})?.pushRegistration(result) }}"
+            )
+            .unwrap();
+            writeln!(
+                result.push_handlers,
+                "  if let module = resolve({module}Provider()) {{ {module}PushRegistration(module, result) }}"
+            )
+            .unwrap();
+        }
         if access.names.iter().any(|name| name == local::SPOTLIGHT) {
             reject_if!(library.is_some() =>
                 "{id} requires app.spotlight. Supply spotlightRoute(for:) in a Swift provider.");

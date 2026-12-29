@@ -426,7 +426,7 @@ fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     let pid = ios.launched_pid.unwrap();
     let edited = format!("\n{}", APP.replace("More", "Add one"));
     std::fs::write(folder.dir.path().join("app.contract"), edited).unwrap();
-    ios.reload().unwrap();
+    ios.reload(None).unwrap();
     assert_eq!(folder.passes("show ios more")["texts"], json!(["Add one"]));
     folder.shows(1);
     check_source(8);

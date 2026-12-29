@@ -1,0 +1,5 @@
+module:
+  view compose-card:
+    prop title: string
+    event add()
+    slot

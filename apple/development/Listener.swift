@@ -194,10 +194,16 @@ final class HostListener {
       act(record)
     }
   }
-  // One connection carries one length-prefixed save.
+  // One connection carries one length-prefixed save. An empty one asks for the page that the app
+  // shows, where `exact dev` starts it again.
   private func receiveEdit() {
     guard buffer.count >= 4 else { return }
     let length = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+    if length == 0, buffer.count == 4 {
+      let url = host.session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
+      send(["url": url])
+      return disconnect()
+    }
     guard length > 0, buffer.count <= length + 4 else {
       disconnect()
       return
