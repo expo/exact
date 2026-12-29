@@ -174,10 +174,16 @@ fn covered_text_guards_keep_refusals_without_building_frames() {
         r#"component App:
   state visible = true
   state limit = 1
+  state note: string? = none
   view:
     column:
       if visible:
         text "Title"
+      match note:
+        some(_value):
+          text "Note"
+        none:
+          text "Empty"
       if range(limit).length > 0:
         text "Details"
 "#,
@@ -188,7 +194,7 @@ fn covered_text_guards_keep_refusals_without_building_frames() {
     let mut membership = members::Membership::default();
     let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
     let code = rows.join(",");
-    assert!(!code.contains("items"), "{code}");
+    assert!(!code.contains("items") && !code.contains("s0"), "{code}");
     assert_eq!(code.matches("$range(").count(), 1, "{code}");
-    assert_eq!(membership.codes.len(), 1);
+    assert_eq!(membership.codes.len(), 1, "{code}");
 }
