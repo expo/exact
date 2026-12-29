@@ -87,3 +87,39 @@ fn capture_before_open_and_changes_reach_the_page_of_one_scene() {
     assert_eq!(text(&mut first), "Hidden");
     assert!(other.take().is_none());
 }
+
+#[test]
+fn screen_brightness_reads_the_committed_request() {
+    let plan = contract::compile(
+        r#"component App
+  state level = 0.25
+  action next
+    level = level + 0.5
+  view
+    column
+      button "Next" press=next testId="next"
+      if level <= 1
+        column screenbrightness=level
+          text "Ticket"
+"#,
+    )
+    .unwrap();
+    let host = exact_core_engine::HostInputs {
+        viewport: host_viewport(390., 700., 17.),
+        platform: Box::new(StyledFixed),
+        column: exact_core_plan::StyleColumn::Ios,
+    };
+    let mut links = exact_core_link::dynamic(host.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let engine = CoreEngine::selected(&plan, 1, host, links).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let read = |raw| unsafe { exact_session_screen_brightness(raw) };
+    presented(&mut session);
+    assert_eq!(read(&session), 0.25);
+    for expected in [0.75, -1.] {
+        assert_eq!(pressed(&mut session, "next"), Verdict::Accepted);
+        session.take();
+        assert_eq!(read(&session), expected);
+    }
+    assert_eq!(read(ptr::null()), -1.);
+}

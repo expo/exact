@@ -16,6 +16,7 @@ const SCENES: &str = r#"
 import Foundation
 typealias UIWindowScene = UIScene
 final class UIScreen: NSObject {
+  static let brightnessDidChangeNotification = Notification.Name("brightness")
   var writes = 0
   var brightness: CGFloat = 0.4 { didSet { writes += 1 } }
 }
@@ -437,6 +438,12 @@ final class SessionView {
 func readBrightness(_ session: Double) -> Double { session }
 @main struct Check {
   @MainActor static func main() {
+    func check(_ ok: Bool, _ reason: String) {
+      if !ok {
+        print(reason)
+        exit(1)
+      }
+    }
     let a = SessionView()
     let b = SessionView()
     let scene = a.window!.windowScene!
@@ -446,12 +453,13 @@ func readBrightness(_ session: Double) -> Double { session }
     syncBrightness(a)
     syncBrightness(b)
     syncBrightness(a)
-    precondition(screen.brightness == 1 && screen.writes == 1)
+    NotificationCenter.default.post(name: UIScreen.brightnessDidChangeNotification, object: screen)
+    check(screen.brightness == 1 && screen.writes == 1, "brightest")
     scene.activationState = .background
     NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
-    precondition(screen.brightness == 0.75)
+    check(screen.brightness == 0.75, "background")
     closeBrightness(b)
-    precondition(screen.brightness == 0.4)
+    check(screen.brightness == 0.4, "close")
     screen.brightness = 0.3
     scene.activationState = .foregroundActive
     NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
@@ -465,35 +473,72 @@ func readBrightness(_ session: Double) -> Double { session }
     screen.brightness = 0.6
     syncBrightness(a)
     closeBrightness(a)
-    precondition(screen.brightness == 0.6)
+    check(screen.brightness == 0.6, "slider")
+    for notified in [false, true] {
+      screen.brightness = 0.6
+      a.session = 1
+      syncBrightness(a)
+      screen.brightness = 0.5
+      if notified {
+        NotificationCenter.default.post(name: UIScreen.brightnessDidChangeNotification, object: screen)
+      } else {
+        a.session = 0.75
+        syncBrightness(a)
+      }
+      screen.brightness = 1
+      closeBrightness(a)
+      check(screen.brightness == 1, notified ? "notification" : "override")
+    }
+    screen.brightness = 0.6
     syncBrightness(b)
     precondition(screen.brightness == 0.75)
     NotificationCenter.default.post(name: UIApplication.willTerminateNotification, object: nil)
-    precondition(screen.brightness == 0.6)
+    check(screen.brightness == 0.6, "termination")
   }
 }
 "#;
-    let check = compile_and_run(
-        "brightness",
-        &[
-            (
-                "WindowVisibility.swift",
-                include_str!("../wakelock/WindowVisibility.swift"),
-            ),
-            ("SceneVisibility.swift", &coordinator(SCENE)),
-            (
-                "Brightness.swift",
-                &include_str!("../wakelock/Brightness.swift")
-                    .replace("import UIKit", "import Foundation"),
-            ),
-            ("Scenes.swift", SCENES),
-            ("Check.swift", harness),
-        ],
-        &["-parse-as-library"],
-    );
-    assert!(
-        check.status.success(),
-        "{}",
-        String::from_utf8_lossy(&check.stderr)
-    );
+    let source =
+        include_str!("../wakelock/Brightness.swift").replace("import UIKit", "import Foundation");
+    let run = |tag: &str, brightness: &str| {
+        compile_and_run(
+            &format!("brightness-{tag}"),
+            &[
+                (
+                    "WindowVisibility.swift",
+                    include_str!("../wakelock/WindowVisibility.swift"),
+                ),
+                ("SceneVisibility.swift", &coordinator(SCENE)),
+                ("Brightness.swift", brightness),
+                ("Scenes.swift", SCENES),
+                ("Check.swift", harness),
+            ],
+            &["-parse-as-library"],
+        )
+    };
+    let pass = run("clean", &source);
+    assert!(pass.status.success(), "{pass:?}");
+    for (reason, from, to) in [
+        (
+            "brightest",
+            "max(levels[request.screen] ?? 0",
+            "min(levels[request.screen] ?? 1",
+        ),
+        ("background", "guard visible,", "guard true,"),
+        ("close", "?.windows.close(view)", "?.windows.sync(view)"),
+        ("termination", "requests.removeAll()", ""),
+        ("slider", "screen.brightness == hold.applied && ", ""),
+        ("override", "holds[screen]?.applied = nil", ""),
+        (
+            "notification",
+            "name: UIScreen.brightnessDidChangeNotification",
+            r#"name: Notification.Name("ignored")"#,
+        ),
+    ] {
+        assert!(source.contains(from), "{from}");
+        let failed = run(reason, &source.replace(from, to));
+        assert!(
+            !failed.status.success() && String::from_utf8_lossy(&failed.stdout).contains(reason),
+            "{failed:?}"
+        );
+    }
 }

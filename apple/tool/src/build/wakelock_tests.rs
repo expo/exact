@@ -85,48 +85,55 @@ fn hello_links_nothing_of_the_wake_result() {
     assert!(select(&player, BuildAction::Link, false).is_err());
 }
 
+fn page(field: &str) -> String {
+    format!("type Page = {{ {field}: bool }}\ncomponent App:\n  resource page = exactPage() as shape Page\n  view:\n    text `${{page.{field}}}`\n")
+}
+
 #[test]
-fn resident_refuses_a_bound_wakelock_before_launch() {
+fn resident_refuses_screen_requests_before_launch() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     std::fs::write(app.join("app.json"), PLAIN).unwrap();
-    std::fs::write(app.join("app.contract"), source(SCREEN)).unwrap();
-    let error = super::super::resident::Resident::preflight("wake", app).unwrap_err();
-    assert!(error.to_string().contains("wakelock"), "{error}");
+    for (input, name) in [
+        (source(SCREEN), "wakelock"),
+        (source("screenbrightness=1"), "screenbrightness"),
+        (page("screenCaptured"), "screenCaptured"),
+    ] {
+        std::fs::write(app.join("app.contract"), input).unwrap();
+        let error = super::super::resident::Resident::preflight("wake", app).unwrap_err();
+        assert!(error.to_string().contains(name), "{error}");
+    }
 }
 
-/// The iOS check refuses `wakelock` exactly where the build would: a world or
-/// account-origin product, and refuses `orientationlock` there too.
 #[test]
-fn the_check_refuses_wakelock_where_the_build_links_no_reader() {
-    let keys = |manifest: &str, is_origin: bool, property: &str| {
+fn the_check_refuses_screen_requests_where_the_build_links_no_reader() {
+    let keys = |manifest: &str, is_origin: bool, plan: &Plan| {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("app.json"), manifest).unwrap();
-        let plan = contract::compile(&source(property)).unwrap();
-        let refusals = crate::admit::check_ios_plan(&plan, dir.path(), is_origin, true)
+        let refusals = crate::admit::check_ios_plan(plan, dir.path(), is_origin, true)
             .err()
             .unwrap_or_default();
         refusals
             .into_iter()
             .filter_map(|r| r.key)
-            .filter(|k| k.starts_with("prop."))
+            .filter(|k| k.starts_with("prop.") || k.starts_with("resource."))
             .collect::<Vec<_>>()
     };
     let world = r#"{"app":{"id":"dev.exact.wake","name":"Wake"},"worlds":{"world":"exact-game-vector-swarm"}}"#;
-    assert!(keys(PLAIN, false, SCREEN).is_empty());
-    assert!(keys(PLAIN, false, "screenbrightness=1").is_empty());
-    for (manifest, origin) in [(world, false), (PLAIN, true)] {
-        assert_eq!(
-            keys(manifest, origin, "screenbrightness=1"),
-            ["prop.screenbrightness"]
-        );
+    for (input, key) in [
+        (source(SCREEN), "prop.wakelock"),
+        (
+            source(r#"orientationlock="portrait""#),
+            "prop.orientationlock",
+        ),
+        (source("screenbrightness=1"), "prop.screenbrightness"),
+        (page("screenCaptured"), "resource.exactPage.screenCaptured"),
+    ] {
+        let plan = contract::compile(&input).unwrap();
+        assert!(keys(PLAIN, false, &plan).is_empty());
+        assert_eq!(keys(world, false, &plan), [key]);
+        assert_eq!(keys(PLAIN, true, &plan), [key]);
     }
-    assert_eq!(keys(world, false, SCREEN), ["prop.wakelock"]);
-    assert_eq!(keys(PLAIN, true, SCREEN), ["prop.wakelock"]);
-    assert_eq!(
-        keys(PLAIN, true, r#"orientationlock="portrait""#),
-        ["prop.orientationlock"]
-    );
     // Selection says the same for a product that is not standalone.
     let plan = contract::compile(&source(SCREEN)).unwrap();
     assert_eq!(
@@ -141,13 +148,41 @@ fn the_check_refuses_wakelock_where_the_build_links_no_reader() {
 
 #[test]
 fn only_a_scene_capture_reader_links_the_trait() {
-    for (field, linked) in [("screenCaptured", true), ("hasFocus", false)] {
-        let plan = contract::compile(&format!(
-            "type Page = {{ {field}: bool }}\ncomponent App:\n  resource page = exactPage() as shape Page\n  view:\n    text `${{page.{field}}}`\n"
-        )).unwrap();
-        let product = select(&plan, BuildAction::Link, true).unwrap();
+    let capture = page("screenCaptured");
+    let both = capture.replace(
+        "screenCaptured: bool",
+        "screenCaptured: bool, hasFocus: bool",
+    );
+    for (input, linked, visibility) in [
+        (capture, true, false),
+        (page("hasFocus"), false, true),
+        (both, true, true),
+    ] {
+        let plan = contract::compile(&input).unwrap();
+        let mut product = select(&plan, BuildAction::LinkOwn(Own::Core), true).unwrap();
         let (mut header, mut registry) = (String::new(), String::new());
-        product.emit_page(true, false, false, &mut header, &mut registry);
+        product
+            .register(
+                &plan,
+                None,
+                false,
+                false,
+                false,
+                false,
+                &mut header,
+                &mut registry,
+            )
+            .unwrap();
+        product.emit_page(false, false, false, &mut header, &mut registry);
+        assert_eq!(
+            header.contains("exact_session_window_visibility"),
+            visibility
+        );
+        assert_eq!(
+            registry.contains("UIScene.didActivateNotification"),
+            visibility
+        );
+        assert_eq!(registry.matches("func followPage(").count(), 1);
         assert_eq!(registry.contains("sceneCaptureState"), linked);
         assert_eq!(header.contains("exact_session_screen_captured"), linked);
         assert_eq!(select(&plan, BuildAction::Link, false).is_err(), linked);

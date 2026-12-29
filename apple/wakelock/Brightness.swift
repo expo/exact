@@ -17,7 +17,8 @@ import UIKit
 
   private struct Hold {
     let prior: CGFloat
-    var applied: CGFloat
+    // Once the display changes independently, leave it alone until the last request ends.
+    var applied: CGFloat?
   }
 
   private var requests: [ObjectIdentifier: Request] = [:]
@@ -48,7 +49,17 @@ import UIKit
     NotificationCenter.default.addObserver(
       made, selector: #selector(terminate), name: UIApplication.willTerminateNotification,
       object: nil)
+    NotificationCenter.default.addObserver(
+      made, selector: #selector(brightnessChanged), name: UIScreen.brightnessDidChangeNotification,
+      object: nil)
     return made
+  }
+
+  @objc private func brightnessChanged(_ change: Notification) {
+    guard let screen = change.object as? UIScreen, let applied = holds[screen]?.applied,
+      screen.brightness != applied
+    else { return }
+    holds[screen]?.applied = nil
   }
 
   private func set(_ id: ObjectIdentifier, _ value: Request?) {
@@ -79,8 +90,10 @@ import UIKit
     for (screen, level) in levels {
       let current = screen.brightness
       var hold = holds[screen] ?? Hold(prior: current, applied: current)
-      // A slider change takes precedence until the last request leaves.
-      guard current == hold.applied else { continue }
+      guard current == hold.applied else {
+        holds[screen]?.applied = nil
+        continue
+      }
       if level != current {
         screen.brightness = level
         hold.applied = screen.brightness

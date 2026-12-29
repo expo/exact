@@ -8,6 +8,7 @@ use alloc::string::String;
 ///
 /// # Safety
 /// The caller exclusively owns this live session for the turn.
+#[cfg(any(exact_page, test))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_window_visibility(
     raw: *mut core::ffi::c_void,

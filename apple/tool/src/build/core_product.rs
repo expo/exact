@@ -717,8 +717,7 @@ impl Selected {
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock = crate::selection::reads_wall_clock(plan);
-            self.config.uikit.page = self.config.uikit.scene_capture
-                || exact_core_plan::host_facts::reads_window_visibility(plan);
+            self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.uikit.activities = exact_core_plan::uses_activities(plan);
             self.config.forget = exact_core_plan::calls_command(plan, exact_plan::FORGET);
             self.config.root_settings = plan.root_settings_required();
