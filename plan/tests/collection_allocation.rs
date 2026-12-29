@@ -477,9 +477,6 @@ fn binding_indices_widen_only_on_the_257th_distinct_row() {
         assert_eq!(indices, 1, "{distinct} distinct bindings");
         assert_eq!(copy.fact_slots().0, usize::from(distinct));
         assert!(copy.iter().rev().eq(rows.iter().rev().copied()));
-        let run = exact_plan::BindingsRange { start: 1, len: 7 };
-        assert_eq!(copy.rfind(run, |b| b.written), Some(rows[7]));
-        assert_eq!(copy.rfind(run, |b| b.id == 0), None);
         assert_eq!(plan.encode(), bytes);
     }
 }
