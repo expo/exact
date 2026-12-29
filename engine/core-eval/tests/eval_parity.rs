@@ -105,6 +105,36 @@ fn a_call_in_a_nested_derive_can_rule_out_sharing() {
 }
 
 #[test]
+fn a_repeated_body_counts_each_reader() {
+    for repeated in [false, true] {
+        let mut b = PlanBuilder::new(0, 1);
+        let ty = b.primitive(TypeKind::Number);
+        let mut floor = Asm::new();
+        floor.number(1.).call(Stdlib::Floor);
+        let body = b.code(floor);
+        let value = b.derive("value", ty, body);
+        b.set_derive_unsettled(value, None);
+        let mut reader = Asm::new();
+        reader.load_derive(value);
+        for _ in 0..410 {
+            reader.number(1.).simple(Opcode::Add);
+        }
+        let expr = b.code(reader);
+        let style = exact_plan::BindingsRow {
+            kind: exact_plan::BindingKind::Style,
+            id: 0,
+            expr,
+            written: true,
+        };
+        b.node(0, None, None, 0, &[style], &[], None);
+        if repeated {
+            b.derive("another", ty, expr);
+        }
+        assert_eq!(exact_core_eval::shares(&b.finish().unwrap()), repeated);
+    }
+}
+
+#[test]
 fn fixed_rounds_the_binary_value_and_decimal_places_whole_units() {
     use exact_plan::Stdlib::{FormatDecimal, ToFixed};
 
