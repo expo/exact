@@ -173,8 +173,8 @@ pub(crate) fn compile_in(
     })
 }
 
-/// Compile Rust bindings and report the same advice as the build command.
-/// The binding generator can still use the shapes when a surface is stale.
+/// [`crate::compile_path_for_rust`], giving `advise` the surface and clock advice from the
+/// same load before the compile, which can still refuse.
 pub fn compile_path_for_rust_advised(
     path: &Path,
     advise: impl FnOnce(Option<SurfaceFindings>, Vec<CompileError>),

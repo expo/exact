@@ -474,6 +474,8 @@ fn sources(args: &[String]) -> ExitCode {
     }
 }
 
+/// Shapes are all a declaration file needs: a game's surface arguments never stop it, and
+/// are named as warnings.
 fn advice(surfaces: Option<contract::SurfaceFindings>, clocks: Vec<contract::CompileError>) {
     if let Some(surfaces) = surfaces {
         surface_warnings(&surfaces);
