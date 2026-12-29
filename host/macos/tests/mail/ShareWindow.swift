@@ -197,11 +197,12 @@ extension ExactMacAppDelegate {
   let document = host.views[find("first")!]!.superview!
   expect(host.performAccessiblePress(find("move")!), "move")
   until("moved document") { document.bounds.minY != 0 }
-  let rows = document.subviews.count
   expect(host.performAccessiblePress(find("deal")!), "deal")
-  until("card") { document.subviews.count == rows + 3 }
+  until("card") { host.testIds.values.contains("title") }
+  let field = find("title")!
+  expect(host.fieldMaterials[field]?.superview === document, "the field has a sibling backdrop")
   // The control is scrolled away, so the picker points at the card.
-  let card = NSRect(x: 0, y: 26 + document.bounds.minY, width: 60, height: 20)
+  let card = NSRect(x: 0, y: 26 + document.bounds.minY, width: 100, height: 20)
   let item = share(document, card)[0] as! NSPreviewRepresentingActivityItem
   var preview: NSImage?
   _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { image, _ in
@@ -222,8 +223,11 @@ extension ExactMacAppDelegate {
     }
     expect(color(5, 10) == [0, 0, 0] && color(25, 2) == [0, 0, 0], "clear padding")
     expect(color(15, 10) == [0, 1, 1], "blue at its place: \(color(15, 10))")
-    expect(color(25, 10) == [1, 0, 1], "the later child is on top: \(color(25, 10))")
+    expect(color(11, 10) == [0, 0, 1], "black border: \(color(11, 10))")
+    expect(color(25, 10) == [0, 1, 1], "the higher z-index is on top: \(color(25, 10))")
     expect(color(35, 10) == [1, 0, 1], "red at its place: \(color(35, 10))")
+    expect(color(50, 17) == [0, 0, 0.5], "half shadow: \(color(50, 17))")
+    expect(color(80, 10)[2] > 0, "field backdrop: \(color(80, 10))")
     expect(color(50, 10) == [0.5, 0, 0.5], "half red: \(color(50, 10))")
   }
   deck.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.minY + 100))

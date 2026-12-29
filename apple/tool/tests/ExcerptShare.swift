@@ -151,13 +151,20 @@ extension DialogPopoverAnchorMain {
     back.layer.zPosition = 1
     let half = box(193, CGRect(x: 50, y: 10, width: 20, height: 20), .red)
     half.alpha = 0.5
+    let overflow = CALayer()
+    overflow.frame = CGRect(x: 15, y: 5, width: 10, height: 10)
+    overflow.backgroundColor = UIColor.green.cgColor
+    half.layer.addSublayer(overflow)
+    host.layers[193] = overflow
     // The border of this child is a layer below its view.
     let framed = box(194, CGRect(x: 80, y: 10, width: 20, height: 20), nil)
     let border = paint(CGRect(x: 80, y: 10, width: 20, height: 20), .green)
     page.layer.insertSublayer(border, below: framed.layer)
+    border.opacity = 0.5
     host.layers[194] = border
     let shadow = paint(CGRect(x: 75, y: 5, width: 30, height: 30), .blue)
     page.layer.insertSublayer(shadow, below: border)
+    shadow.opacity = 0.5
     host.shadows[194] = [shadow]
     // This child paints a layer and has no view, so its own child stands in the page too.
     let ground = paint(CGRect(x: 110, y: 10, width: 30, height: 30), .green)
@@ -200,8 +207,10 @@ extension DialogPopoverAnchorMain {
         (25, 20, [0, 0, 255, 255], "the higher z-index is on top"),
         (35, 20, [255, 0, 0, 255], "the back child"),
         (60, 20, [128, 0, 0, 128], "half opacity"),
-        (90, 20, [0, 255, 0, 255], "the paint below a child's view"),
-        (77, 20, [0, 0, 255, 255], "the shadow of a child"),
+        (67, 20, [0, 128, 0, 128], "grouped paint"),
+        (72, 20, [0, 128, 0, 128], "overflow"),
+        (90, 20, [0, 128, 64, 192], "the paint below a child's view"),
+        (77, 20, [0, 0, 128, 128], "the shadow of a child"),
         (115, 20, [0, 255, 0, 255], "a child that only paints"),
         (130, 20, [255, 0, 0, 255], "the child of one that only paints"),
         (160, 20, [0, 255, 0, 255], "a loaded picture"),

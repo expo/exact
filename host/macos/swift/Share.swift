@@ -41,7 +41,11 @@ import AppKit
     guard let (parent, frame) = placeWithoutView(host, id, owner) else { return nil }
     let parts = host.snapshot?.pictureParts(
       id, in: parent.subviews, view: { mountedMacView(host, $0) },
-      paint: { appOuterShadowCarriers(host, $0) })
+      paint: { id in
+        var views = appOuterShadowCarriers(host, id)
+        if let background = host.fieldMaterials[id] { views.append(background) }
+        return views
+      })
     let views = (parts ?? []).filter { !$0.isHidden && $0.alphaValue > 0 }
     guard !views.isEmpty, views.allSatisfy(macPictureReady),
       let pixels = parent.bitmapImageRepForCachingDisplay(in: frame),
