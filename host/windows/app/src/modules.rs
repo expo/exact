@@ -4,7 +4,7 @@ pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service
 use exact_windows::modules::{Services, SessionGrants, Target};
 /// The app's own window, and the shape that its page keeps.
 #[cfg(windows)]
-pub use exact_windows::{app_window, hold_shape, shaped};
+pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
 pub use exact_windows_api::Runner;
 use std::path::PathBuf;
 /// The app's own window or null, for a provider in a library of its own.

@@ -1401,3 +1401,48 @@ fn login_item_installs_a_mac_only_package() {
         }
     }
 }
+
+#[test]
+fn screenshots_need_both_grants_and_a_windows_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let run = |args: [&str; 2]| {
+        let out = exact_cli::run(&args.map(String::from), app);
+        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
+    };
+    let manifest = app.join("app.json");
+    let read = "fs.read app:/data/shot.png";
+    let create = "fs.write screenshots:/";
+    let mut config = serde_json::json!({
+        "app":{"id":"dev.exact.shot","name":"Shot"}, "grants":[read, create]
+    });
+    fs::write(&manifest, config.to_string()).unwrap();
+    let out = exact_cli::run(&["module", "install", "screenshots"].map(String::from), app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let guide = include_str!("../../../docs/site/pages/platforms/windows.md");
+    let page = guide
+        .split("```contract\n")
+        .find(|block| block.starts_with("use saveScreenshot "))
+        .unwrap();
+    fs::write(app.join("app.contract"), page.split_once("```").unwrap().0).unwrap();
+    let (ok, why) = run(["check", "windows"]);
+    assert!(ok, "{why}");
+    let (ok, why) = run(["check", "linux"]);
+    assert!(!ok && why.contains("screenshots"), "{why}");
+    config["packages"] = serde_json::json!(["local/screenshots"]);
+    for (grant, missing) in [(read, create), (create, "fs.read")] {
+        config["grants"] = serde_json::json!([grant]);
+        fs::write(&manifest, config.to_string()).unwrap();
+        let (ok, why) = run(["check", "windows"]);
+        assert!(!ok && why.contains(missing), "{why}");
+    }
+
+    // A local module can have the same name and serve another purpose.
+    for file in ["app.contract", "modules/screenshots/module.contract"] {
+        let file = app.join(file);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(file, text.replace("saveScreenshot", "exportImage")).unwrap();
+    }
+    let (ok, why) = run(["check", "windows"]);
+    assert!(ok, "{why}");
+}

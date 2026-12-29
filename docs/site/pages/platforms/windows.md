@@ -343,6 +343,26 @@ component App:
 
 The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. With DirectWrite, only `press` reports fractional offsets. Hit testing and `pointerdown`, `pointermove` and `pointerup` use whole layout cells. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
 
+To save an existing PNG without opening a picker, run `exact module install screenshots`. In `app.json`, give the app permission to read the source and create files in Screenshots. For this example, set `"grants": ["fs.read app:/data/shot.png", "fs.write screenshots:/"]`. The file must already exist in the app’s data folder.
+
+```contract
+use saveScreenshot from "local/screenshots"
+
+component App:
+  mutation result as shape string
+  action save:
+    send result = saveScreenshot(path="app:/data/shot.png", destination="screenshots:/Shot.png")
+  view:
+    column:
+      button "Save" press=save disabled=pending(result)
+      if failed(result):
+        text "Save failed"
+      else:
+        text (result ?? "")
+```
+
+Windows supplies the current Screenshots folder on each save, including when it points to OneDrive. Give `destination` a single file name after `screenshots:/`. The result is `"saved"` for a new file or `"exists"` if the name was taken. The first file stays intact. Other errors fail the mutation.
+
 ### Mark a region
 
 With [`pointerdown`, `pointermove` and `pointerup`](../interactions.md#track-one-hold), a selection can follow the mouse. Here `Region` is a layer that can lie over the stills above. It also gets the moves outside its box, until the person lets go:

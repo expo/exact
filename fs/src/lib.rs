@@ -15,6 +15,8 @@ pub mod fs_roots;
 #[cfg(windows)]
 mod fs_known_windows;
 #[cfg(windows)]
+pub use fs_known_windows::copy_screenshot;
+#[cfg(windows)]
 mod windows_directory;
 #[cfg(windows)]
 mod windows_fs;
