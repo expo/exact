@@ -11,11 +11,22 @@ private struct Source {
     CMTime(value: 601 + Int64(index) * 101, timescale: 6000)
   }
 
+  static func width(_ index: Int) -> Int {
+    switch index {
+    case ..<12: 128
+    case 12..<16: 256
+    case 16, 20: 1280
+    case 18, 22: 2560
+    case 19, 23: 3840
+    default: 1920
+    }
+  }
+
   func send(_ index: Int, to consumer: any WindowFrameConsumer) {
     let full = index >= 16
-    let contentWidth = full ? 1920 : index < 12 ? 128 : 256
-    let width = full ? 1920 : contentWidth + 192
-    let height = full ? 1080 : 240
+    let contentWidth = Self.width(index)
+    let width = full ? contentWidth : contentWidth + 192
+    let height = full ? width * 9 / 16 : 240
     let rect =
       full
       ? CGRect(x: 0, y: 0, width: width, height: height)
@@ -53,6 +64,8 @@ private struct Source {
       pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
     descriptor.storageMode = .shared
     let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0)!
+    precondition(FullFrameConverter.supports(texture, rect: rect) == full)
+    precondition(!FullFrameConverter.supports(texture, rect: rect.insetBy(dx: 0.5, dy: 0)))
     let frame = WindowFrame(
       captureTime: Self.time(index), texture: texture, validRect: rect, pixelBuffer: buffer,
       slots: slots)
@@ -100,7 +113,7 @@ private final class Decoder {
       precondition(luma(1440, 200) > 220 && (55...71).contains(luma(1440, 900)))
       let stripe = 4 * index + 2
       if index >= 16 {
-        precondition(luma(stripe, 200) < 35)
+        precondition(luma(stripe * 1920 / Source.width(index), 200) < 35)
       } else if index < 12 {
         precondition(luma(64, 200) < 26 && luma(420 + stripe * 1080 / 128, 200) < 35)
       } else {
@@ -116,21 +129,31 @@ private final class Decoder {
 
 extension WindowEncoder {
   fileprivate func disableMetal() {
-    session.withLockUnchecked { $0?.converter = nil }
+    session.withLockUnchecked { $0?.converter = .init(initialState: nil) }
+  }
+
+  fileprivate var requestedMetal: Bool { session.withLockUnchecked { $0?.converter != nil } }
+
+  fileprivate func waitForMetal(_ device: any MTLDevice) {
+    guard device.supportsFamily(.apple4) else { return }
+    let converter = session.withLockUnchecked { $0!.converter! }
+    while converter.withLock({ $0 == nil }) { usleep(50_000) }
   }
 
   fileprivate var pool: CVPixelBufferPool? { session.withLockUnchecked { $0?.pool } }
 }
 
 @main struct Main {
-  private static func checkPlanes(_ device: any MTLDevice) throws {
+  private static func checkPlanes(_ device: any MTLDevice, scale: CGFloat) throws {
     guard device.supportsFamily(.apple4) else { return }
     let width = 256
-    let height = 16
+    let height = 144
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
     descriptor.storageMode = .shared
     let texture = device.makeTexture(descriptor: descriptor)!
+    let full = CGRect(x: 0, y: 0, width: width, height: height)
+    precondition(!FullFrameConverter.supports(texture, rect: full))
     var pixels = [UInt32]()
     for y in 0..<height {
       for x in 0..<width {
@@ -146,23 +169,26 @@ extension WindowEncoder {
     texture.replace(
       region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
       withBytes: pixels, bytesPerRow: width * 4)
+    let outputWidth = Int(CGFloat(width) * scale)
+    let outputHeight = Int(CGFloat(height) * scale)
     func buffer(shared: Bool) -> CVPixelBuffer {
       var image: CVPixelBuffer?
       let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary]
       precondition(
         CVPixelBufferCreate(
-          nil, width, height,
+          nil, outputWidth, outputHeight,
           kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
           shared ? attributes as CFDictionary : nil, &image) == noErr)
       return image!
     }
     let actual = buffer(shared: true)
     let expected = buffer(shared: true)
-    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+    let bounds = CGRect(x: 0, y: 0, width: outputWidth, height: outputHeight)
     let converter = FullFrameConverter(device)!
     precondition(!converter.render(texture, into: buffer(shared: false)))
     precondition(converter.render(texture, into: actual))
-    let image = CIImage(mtlTexture: texture)!.oriented(.downMirrored)
+    let image = CIImage(mtlTexture: texture)!.oriented(.downMirrored).clampedToExtent()
+      .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
     let destination = CIRenderDestination(pixelBuffer: expected)
     destination.colorSpace = CGColorSpace(name: CGColorSpace.itur_709)
     let context = CIContext(options: [.workingColorSpace: NSNull()])
@@ -183,7 +209,7 @@ extension WindowEncoder {
         }
         let a = row(actual)
         let b = row(expected)
-        for x in 0..<width {
+        for x in 0..<outputWidth {
           precondition(
             abs(Int(a[x]) - Int(b[x])) <= 1, "plane \(plane) \(x),\(y): \(a[x]) vs \(b[x])")
         }
@@ -211,7 +237,9 @@ extension WindowEncoder {
   static func main() async throws {
     DispatchQueue.global().asyncAfter(deadline: .now() + 15) { fatalError("encoder timed out") }
     let source = Source(device: MTLCreateSystemDefaultDevice()!)
-    try checkPlanes(source.device)
+    for scale: CGFloat in [1, 1.5, 0.75, 0.5] {
+      try checkPlanes(source.device, scale: scale)
+    }
     try await checkBackpressure(source)
     let samples = OSAllocatedUnfairLock(uncheckedState: [WindowEncoder.Sample]())
     let ready = DispatchSemaphore(value: 0)
@@ -231,8 +259,10 @@ extension WindowEncoder {
     var decoder: Decoder?
     for index in 0..<24 {
       if index == 6 { encoder.requestKeyFrame() }
-      if index == 18 { encoder.disableMetal() }
+      if index == 20 { encoder.disableMetal() }
       source.send(index, to: encoder)
+      precondition(encoder.requestedMetal == (index >= 16))
+      if index == 16 { encoder.waitForMetal(source.device) }
       if index < 4 { continue }
       precondition(ready.wait(timeout: .now() + 5) == .success)
       let received = index - 4
@@ -253,6 +283,7 @@ extension WindowEncoder {
     try await encoder.stop()
     let all = samples.withLockUnchecked { $0 }
     precondition(all.count == 25 && all.last?.time == Source.time(24))
+    for index in 20..<all.count { decoder?.check(all[index], index: index) }
     precondition(all.last?.isKeyFrame == true && all.last?.dropped == 1 && encoder.dropped == 1)
     precondition(all[0].isKeyFrame && all.contains { !$0.isKeyFrame })
   }

@@ -111,8 +111,11 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             crate::modes::open(p, parse, window)
         }));
     }
-    if let Some(resolve) = links.styles.and_then(|s| s.font_math) {
-        core.link_font_calculations(resolve, viewport_sample.points);
+    if let Some(unit) = links
+        .styles
+        .filter(|unit| unit.font_math.is_some() || cfg!(exact_translate_math))
+    {
+        core.link_viewport(unit.font_math, viewport_sample.points);
     }
     let driver = selection::build_layout_driver(
         p,

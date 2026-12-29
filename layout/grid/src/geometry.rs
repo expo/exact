@@ -1391,20 +1391,25 @@ pub(super) fn block_reads_percentage(style: &BoxStyle, calc: &CalcTable) -> bool
 /// Whether a descendant can make the item's width depend on its height, as one with a ratio
 /// or a column that wraps does. In a block, only a child that asks for that height reads it, and
 /// vertical text, whose lines are as long, only where `can_be_low`: the item can be lower than it.
-pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, can_be_low: bool) -> bool {
+pub(super) fn holds_row_dependent(
+    ctx: &StepContext<'_>,
+    item: Item,
+    can_be_low: impl Fn() -> bool,
+) -> bool {
     let reads = |node| ctx.tree.hints(node).intrinsic_depends_on_block != 0;
     let style = ctx.tree.style(item.node);
     let calc = ctx.tree.calc_table();
     reads(item.node)
         && ctx.tree.children(item.node).iter().any(|&child| {
             let inner = ctx.tree.style(child);
-            (style.aspect_ratio.is_none() || reads(child))
+            let vertical = inner.writing.mode.is_vertical() != style.writing.mode.is_vertical();
+            (style.aspect_ratio.is_none() || reads(child) || vertical)
                 && (style.display != Display::Block
                     || style.block.is_some()
-                    || if inner.writing.mode.is_vertical() == style.writing.mode.is_vertical() {
-                        block_reads_percentage(inner, calc) || inner.uses_stretch(1)
+                    || if vertical {
+                        can_be_low()
                     } else {
-                        can_be_low
+                        block_reads_percentage(inner, calc) || inner.uses_stretch(1)
                     })
         })
 }

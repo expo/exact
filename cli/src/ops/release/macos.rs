@@ -1,6 +1,7 @@
 //! `exact build macos`: the app bundle, its archive and disk image, and what admission refuses.
 use super::*;
 use exact_macos::build::{self, BuildError};
+use exact_macos::package::Notary;
 
 fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFailure) -> Outcome {
     let ctx = admit::AdmissionContext {
@@ -45,6 +46,10 @@ pub(in crate::ops) fn build_refusal(
         Outcome::refused(vec![Diagnostic::new(id, error.to_string()).fix(fix)])
     };
     match error {
+        BuildError::Signing(reason) => Outcome::refused(vec![Diagnostic::new(
+            ids::BUILD_SIGNING_UNAVAILABLE,
+            reason,
+        )]),
         e @ BuildError::GroupIdentity(_) => {
             let fix = Fix::command(
                 "Sign with the App Group team's identity",
@@ -109,11 +114,56 @@ fn sign_identity(request: &Request) -> Option<&str> {
     named.filter(|identity| !identity.is_empty())
 }
 
+fn credentials(
+    request: &Request,
+    profile: DistributionProfile,
+) -> Result<Option<Notary>, &'static str> {
+    let defaults = request.flag("release")
+        && profile.as_str() == "direct"
+        && sign_identity(request).is_some()
+        && !request.flag("unsigned");
+    let input = |flag, variable| {
+        if let Some(value) = request.string(flag) {
+            return Some(value.trim().to_owned());
+        }
+        defaults
+            .then(|| std::env::var(variable).ok())
+            .flatten()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    let key = input("notary-key", "EXACT_NOTARY_KEY");
+    let id = input("notary-key-id", "EXACT_NOTARY_KEY_ID");
+    let issuer = input("notary-issuer", "EXACT_NOTARY_ISSUER");
+    let mut notary = match (request.string("notary-profile").map(str::trim), key, id, issuer) {
+        (None, None, None, None) => return Ok(None),
+        (Some(name), None, None, None) => Notary::Profile(name.into()),
+        (None, Some(path), Some(id), issuer) => Notary::Key { path: path.into(), id, issuer },
+        _ => return Err("choose either --notary-profile or --notary-key with --notary-key-id and an optional --notary-issuer"),
+    };
+    notary.validate()?;
+    if let Notary::Key { path, .. } = &mut notary {
+        *path = request.cwd.join(&*path);
+    }
+    Ok(Some(notary))
+}
+
+fn explicit_notary(request: &Request) -> bool {
+    [
+        "notary-key",
+        "notary-key-id",
+        "notary-issuer",
+        "notary-profile",
+    ]
+    .iter()
+    .any(|flag| request.string(flag).is_some())
+}
+
 /// What the options of a macOS build have wrong by themselves.
 pub(super) fn refused_options(request: &Request, profile: DistributionProfile) -> Option<Outcome> {
     let sign_identity = sign_identity(request);
-    let notary_profile = request.string("notary-profile").map(str::trim);
-    let packaged = request.flag("dmg") || sign_identity.is_some() || notary_profile.is_some();
+    let notary = credentials(request, profile);
+    let packaged = request.flag("dmg") || sign_identity.is_some() || matches!(notary, Ok(Some(_)));
     let reason = if packaged && !request.flag("release") {
         "packaging and signing require --release on macOS"
     } else if request.flag("allow-unpinned-host-pack")
@@ -124,16 +174,23 @@ pub(super) fn refused_options(request: &Request, profile: DistributionProfile) -
         || (request.string("sign-identity").is_some() && matches!(sign_identity, None | Some("-")))
     {
         "specify a signing identity without --unsigned, or omit --sign-identity for ad hoc signing"
-    } else if notary_profile.is_some()
-        && (notary_profile == Some("") || sign_identity.is_none() || profile.as_str() != "direct")
+    } else if let Some(reason) = notary
+        .as_ref()
+        .err()
+        .copied()
+        .filter(|_| explicit_notary(request))
     {
-        "notarization requires --profile direct, --sign-identity and a named Keychain profile"
+        reason
+    } else if matches!(notary, Ok(Some(_)))
+        && (sign_identity.is_none() || profile.as_str() != "direct")
+    {
+        "notarization requires --profile direct and --sign-identity"
     } else {
         return None;
     };
     Some(Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, reason)
         .lost("No macOS release was published.")
-        .expected("exact build macos --release [--dmg] [--sign-identity <identity> [--notary-profile <profile>]]")]))
+        .expected("exact build macos --release [--dmg] [--sign-identity <identity> [--notary-profile <profile> | --notary-key <path> --notary-key-id <id> [--notary-issuer <uuid>]]]")]))
 }
 
 pub(super) fn build_macos(
@@ -154,8 +211,10 @@ pub(super) fn build_macos(
         version_override: request.string("version").map(str::to_owned),
         build_number_override: request.string("build-number").map(str::to_owned),
         signing_identity: sign_identity.map(str::to_owned),
+        provisioning_profile: request
+            .string("provisioning-profile")
+            .map(|file| request.cwd.join(file)),
     };
-    let notary_profile = request.string("notary-profile").map(str::trim);
     let host_pack = request.string("host-pack").map(|dir| request.cwd.join(dir));
     let export_host_pack = request.flag("export-host-pack");
     if plan_only || !cfg!(target_os = "macos") {
@@ -237,17 +296,27 @@ pub(super) fn build_macos(
             )])
         }
     };
-    let artifacts = exact_macos::package::ReleaseOptions {
+    let input = credentials(request, profile);
+    let (notary, defaults) = if explicit_notary(request) {
+        match input {
+            Ok(value) => (value, Ok(None)),
+            Err(reason) => return usage(reason),
+        }
+    } else {
+        (None, input)
+    };
+    let mut artifacts = exact_macos::package::ReleaseOptions {
         dmg,
-        notary_profile,
+        notary,
         host_pack: host_pack.as_deref(),
         export_host_pack,
         shares_caches: true,
     };
-    let (product, packaged) = match build::build_artifacts(&request.cwd, &options, &artifacts) {
-        Ok(p) => p,
-        Err(error) => return build_refusal(request, release, error),
-    };
+    let (product, packaged) =
+        match build::build_with_notary_defaults(&request.cwd, options, &mut artifacts, defaults) {
+            Ok(p) => p,
+            Err(error) => return build_refusal(request, release, error),
+        };
     let summary = artifacts.record(&mut result, &product, packaged.as_ref(), flavor);
     Outcome::new(result, summary)
 }

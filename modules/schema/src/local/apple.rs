@@ -885,6 +885,9 @@ pub fn apple_provider(
                 .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
             sources.extend(paths.iter().map(|path| folder.join(path)));
         }
+        if package == device::PACKAGE_ID && schema.slice(device::CORE).is_some() {
+            sources.remove(&folder.join("swift/DeviceModule.swift"));
+        }
         (schema, folder, sources.into_iter().collect())
     } else if matches!(target, Target::Ios | Target::Macos) && id == SCANNER_PROVIDER {
         let schema = scanner::linked(plan)?;

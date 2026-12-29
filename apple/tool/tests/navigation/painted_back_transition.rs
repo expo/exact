@@ -360,6 +360,20 @@ fn rename_inline_title_keeps_the_deck_across_a_push() -> Result<()> {
 }
 
 #[test]
+#[ignore = "searches a pushed page and taps its bar buttons on an iPhone simulator"]
+fn header_search_keeps_navigation_available() -> Result<()> {
+    let name = "search-bar";
+    let source = fixture(name, include_str!("search_bar.contract"));
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, name, &source)?;
+    run_ui(name, app, "testSearchBar", include_str!("SearchBar.swift"))
+}
+
+#[test]
 #[ignore = "chooses a header option and presses a route toolbar under three tabs"]
 fn header_select_and_bottom_toolbar_follow_the_pushed_route() -> Result<()> {
     let name = "header-select";
