@@ -56,6 +56,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Verdict {
         let [arrangement, classes] = placement.to_le_bytes();
         if (arrangement >> 4) & 7 > 5
+            || arrangement & 0xf0 == 0x80
             || classes & 15 > 2
             || (classes >> 4) & 3 > 2
             || classes >> 6 > 2

@@ -60,12 +60,14 @@ extension ExactMacAppDelegate {
     expect(main.edge >= 160 && main.edge != 280, "the page starts at \(main.edge)")
     let title = main.id("title-library").flatMap { host.snapshot?.node($0)?.height } ?? -1
     expect(title == 0, "the title bar covers \(title) points of a page below it")
-    expect(placement(main) == "sidebar", "no sidebar reading")
+    expect(placement(main) == "sidebar flat", "expected a sidebar without groups")
     move(main, 280)
     main.toggle()
     expect(main.edge == 0, "the page starts at \(main.edge)")
+    expect(placement(main) == "none absent", "collapsed sidebar kept its readings")
     main.toggle()
     expect(main.edge == 280, "the sidebar came back at \(main.edge)")
+    expect(placement(main) == "sidebar flat", "sidebar readings did not return")
 
     // The items of the page are beside the sidebar, and Back is the first of them.
     let bar: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
@@ -94,7 +96,7 @@ extension ExactMacAppDelegate {
 
     // A page without tabs keeps its own items, and the width waits.
     main.press("focus-library")
-    expect(placement(main) == "none", "hidden owner kept its placement")
+    expect(placement(main) == "none absent", "hidden owner kept its placement")
     expect(main.shows("focus") && main.edge == 0, "the page starts at \(main.edge)")
     expect(
       main.items.count == 2 && main.items[0].rawValue == "exact.nav.back", "\(main.items)")
@@ -108,7 +110,8 @@ extension ExactMacAppDelegate {
     move(second, 240)
     saving { second.toggle() }
     expect(
-      placement(second) == "none" && placement(main) == "sidebar", "windows shared a placement")
+      placement(second) == "none absent" && placement(main) == "sidebar flat",
+      "windows shared a placement")
     second.window.close()
     second = notes()
     expect(second.edge == 0, "the hidden sidebar came back at \(second.edge)")

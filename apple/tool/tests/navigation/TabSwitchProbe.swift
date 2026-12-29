@@ -163,11 +163,28 @@ struct TabSwitchMain {
     precondition(first.bounds == second.bounds)
     precondition(host.samplePlacement() == 0xd0, "missing sidebar groups")
     precondition(other.samplePlacement() == 0x10, "hidden sidebar still shows groups")
+
+    // Hiding the bar leaves an open sidebar in the content layout.
+    a.setTabBarHidden(true, animated: false)
+    first.layoutIfNeeded()
+    precondition(a.isTabBarHidden && !a.sidebar.isHidden)
+    precondition(host.samplePlacement() == 0xd0, "hiding the bar lost the visible sidebar")
+    a.setTabBarHidden(false, animated: false)
+    first.layoutIfNeeded()
     let requests = host.viewportRequests
     a.sidebar.isHidden = true
     first.layoutIfNeeded()
     precondition(host.viewportRequests > requests)
     precondition(host.samplePlacement() == 0x10)
+
+    a.sidebar.isHidden = false
+    first.layoutIfNeeded()
+    precondition(host.samplePlacement() == 0xd0)
+    first.frame.size.width = 390
+    first.layoutIfNeeded()
+    precondition(a.traitCollection.horizontalSizeClass == .compact && a.sidebar.isHidden)
+    precondition(a.tabBar.window === first && !a.tabBar.isHidden)
+    precondition(host.samplePlacement() == 0x20, "compact bar should be at the bottom")
     first.rootViewController = nil
     precondition(host.samplePlacement() == 0)
     precondition(other.samplePlacement() == 0x10)

@@ -9,7 +9,8 @@ type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
 
 component Sidebars:
   resource bars = exactGeometry("reading-library") as shape Bars
-  derive place = bars.tabBarPlacement ?? "none"
+  derive sections = match bars.isTabBarShowingSections { case some(v) => (v ? "groups" : "flat"), case none => "absent" }
+  derive place = (bars.tabBarPlacement ?? "none") + " " + sections
   state added = 0
   action pick(name: string):
     nav = select(nav, name)

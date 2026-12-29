@@ -1424,6 +1424,14 @@ component App
     let asked: Vec<_> = std::iter::from_fn(|| engine.next_view_geometry(&mut cursor)).collect();
     assert_eq!(asked, [(left, mask), (right, mask)]);
     assert_eq!(node_text(&mut engine, &scene, "first"), absent);
+    if mask == 1024 {
+        let revision = scene.header.revision;
+        assert_eq!(
+            engine.update_view_geometry(revision, left, LayoutRegions::default(), None, None, 0x80),
+            Verdict::AppRefused,
+            "sections without a placement"
+        );
+    }
     for (id, state, expected) in [
         (right, states[0].0, absent),
         (left, states[1].0, states[1].1),
