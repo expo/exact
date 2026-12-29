@@ -132,6 +132,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             _ => reply,
         };
         self.name_window_account(ticket, &reply);
+        let changes_account = self.test_work.is_some()
+            && matches!(
+                self.books.held[&ticket].1.url.as_str(),
+                "exactSignIn" | "exactSignOut"
+            );
         let mut saved = None;
         let landed = self
             .engine
@@ -147,8 +152,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.books.outstanding.remove(&ticket);
                 let reply = saved.expect("admitted reply has no journal record");
                 let answered = matches!(&reply, Reply::Called(Ok(_)));
+                if changes_account {
+                    let source = &self.books.held[&ticket].1.url;
+                    let plan = self.engine.read_engine().plan();
+                    let change = super::account_change(plan, source, &reply);
+                    self.account_change = change.or(self.account_change);
+                }
                 self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));
                 self.record_test_failure(ticket, verdict);
+                if changes_account {
+                    self.reread_account();
+                }
                 if answered {
                     self.post_reminder(ticket);
                 }
@@ -161,6 +175,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.deferred = table.before_data.then(Deferred::default);
         self.pending_failures = Some(Ok(Vec::new()));
         self.test_work = Some(std::mem::take(&mut self.work));
+    }
+
+    /// Give the test's credentials the sign-in or sign-out that landed since the last call.
+    pub fn follow_account(&mut self, faults: &Faults) {
+        faults.lock().follow_account(self.account_change.take());
     }
 
     /// Tell the test which deferrals have held a reply.
@@ -396,8 +415,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     pub fn land_released(&mut self, ready: Ready, faults: Option<&Faults>) {
-        if let (Err(why), Some(faults)) = (self.land_held(vec![ready]), faults) {
-            faults.lock().error(why);
+        let landed = self.land_held(vec![ready]);
+        if let Some(faults) = faults {
+            self.follow_account(faults);
+            if let Err(why) = landed {
+                faults.lock().error(why);
+            }
         }
     }
 
