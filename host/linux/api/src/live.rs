@@ -143,7 +143,7 @@ pub(super) fn check_services(
             continue;
         }
         if exact_plan::host_owned_source(name)
-            && !matches!(name, "exactViewport" | "exactGeometry")
+            && !matches!(name, "exactViewport" | "exactGeometry" | exact_plan::FRAMES)
             && !(name == "exactSurface" && matches!(drawers, Drawers::Library))
             && !delivery::status(name, clock)
         {

@@ -1,4 +1,4 @@
-//! The fixtures `frame`, `talk`, `pages` and `browse` in the packaged program, with the WebView2
+//! The fixtures `frame`, `talk`, `pages`, `browse` and `mail` in the packaged program, with the WebView2
 //! of this computer. Its pages ask nothing of the network but of this test.
 use super::*;
 use std::{
@@ -611,6 +611,37 @@ fn seeded_the_app_hears_what_a_web_page_does() -> Result<()> {
         close(window)
     }
     packaged("browse", check)
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_the_app_takes_the_links_of_a_document() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let (port, served) = serve();
+        let window = Window::open_with(desktop, program, Some(&[(QUIET.0, &mapped(port))]))?;
+        window.shows("Loads 1");
+        follow(&window, "Same")?;
+        window.shows("Link 1 https://pages.test/two from about:blank");
+        follow(&window, "Window")?;
+        window.shows("Link 2 https://pages.test/two?window from about:blank");
+        // Neither a form nor a link that no web page has reports anything. A place in the
+        // document is no other page.
+        window.press("Send")?;
+        follow(&window, "Elsewhere")?;
+        follow(&window, "Place")?;
+        follow(&window, "Same")?;
+        window.shows("Link 3 https://pages.test/two from about:blank");
+        window.shows("Loads 1");
+        assert_eq!(served.visits.load(Ordering::Relaxed), 0);
+        // The next document has no history either.
+        window.press("Next")?;
+        window.shows("Loads 2");
+        follow(&window, "Second")?;
+        window.shows("Link 4 https://pages.test/two?second from about:blank");
+        assert_eq!(served.visits.load(Ordering::Relaxed), 0);
+        close(window)
+    }
+    packaged("mail", check)
 }
 
 /// The window that takes the keys of the document in the `iframe` with this name. The search
