@@ -3759,7 +3759,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=.
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length.
 ```
 
 ### `type-post-message`
@@ -10347,6 +10347,7 @@ Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web and Android only
+`…` cannot place children in the `slot` of `…`. Use a column around the view and its children on this target or build for iOS or macOS.
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
@@ -11301,7 +11302,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `focus-within-target`
 
 ```text
-`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`.
+`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Omit `within` or target web, iOS, macOS, Android or Linux.
 ```
 
 ### `image-load-target`

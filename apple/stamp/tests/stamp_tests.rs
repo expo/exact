@@ -661,6 +661,42 @@ fn development_hosts_refuse_unlinked_features() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
+        let split = r#"routes nav:
+  library "/" split Library:
+    deck "/deck" Deck
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      outlet
+component Library:
+  view:
+    column navigationScroll="decks":
+      list id="decks" listStyle="sidebar":
+        section:
+          link "Study" href="/deck"
+component Deck:
+  view:
+    text "Study"
+"#;
+        for (style, allowed) in [("sidebar", false), ("inset-grouped", true)] {
+            fs::write(
+                app.path().join("app.contract"),
+                split.replace("sidebar", style),
+            )
+            .unwrap();
+            let result = classify_template(app.path(), sdk, &manifest);
+            assert_eq!(
+                result.stampable, allowed,
+                "{sdk:?} {:?}",
+                result.native_reasons
+            );
+            if !allowed {
+                assert!(result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "sidebar_unlinked" && r.detail.contains("standalone")));
+            }
+        }
         for (start, extra, refusal) in [
             ("start", "", None),
             ("end", "", Some("list_placement_unlinked")),
@@ -710,6 +746,11 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            (
+                "paused = true",
+                r#"poster="assets/cover.jpg""#,
+                Some("video_poster_unlinked"),
+            ),
             ("paused = true", "startTime=2", Some("video_part_unlinked")),
             ("paused = true", "endTime=2", Some("video_part_unlinked")),
             (

@@ -1409,13 +1409,6 @@ pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, can_be_low:
         })
 }
 
-/// Whether an item is a column that wraps, so that its height decides how many columns it has.
-pub(super) fn wraps_columns(style: &BoxStyle) -> bool {
-    matches!(style.display, Display::Flex | Display::InlineFlex)
-        && style.flex_direction.is_column()
-        && style.flex_wrap != FlexWrap::Nowrap
-}
-
 /// Whether an item's height, and with it a width its ratio gives, depends on its rows.
 pub(super) fn block_reads_row(grid: &BoxStyle, style: &BoxStyle, calc: &CalcTable) -> bool {
     block_reads_percentage(style, calc)

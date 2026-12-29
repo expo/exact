@@ -1,6 +1,7 @@
 //! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`, or reads `pushEvents`,
 //! and the alarms of one that sets a time for a reminder.
 
+use super::protocol::literal;
 use super::{
     language_model, libraries::Libraries, library, maps, scanner, sharing, webkit, write, Result,
 };
@@ -143,8 +144,14 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let schema = local::reminder_provider(plan, &id, notifications::schema())?;
         let mut hash = Sha256::new();
         if used(plan) {
-            if crate::hybrid_verify::app_config(app)?["quiet_push_when_shown"] == true {
+            let config = crate::hybrid_verify::app_config(app)?;
+            if config["quiet_push_when_shown"] == true {
                 hash.update(b"quiet_push_when_shown");
+            }
+            if let Some(rows) = config.get("notification_actions") {
+                hash.update(Sha256::digest(rows.to_string()));
+                hash.update(Sha256::digest(notifications::ANDROID_ANSWERS_SOURCE));
+                hash.update(Sha256::digest(notifications::ANDROID_ANSWERS_MANIFEST));
             }
             let settings = std::fs::read_to_string(app.join(SETTINGS))
                 .map_err(|e| format!("{SETTINGS}: {e}"))?;
@@ -255,13 +262,39 @@ pub(super) fn settings(root: &Path, package: &str) -> Result<String> {
 }
 
 /// Write the provider, and what the service needs when Android starts it without the app's activity:
-/// the channels, and whether a page reads the messages.
-pub(super) fn sources(dir: &Path, channels: &str, events: bool, quiet: bool) -> Result<()> {
+/// the channels, whether a page reads the messages, and their buttons.
+pub(super) fn sources(
+    dir: &Path,
+    channels: &str,
+    events: bool,
+    config: &serde_json::Value,
+) -> Result<()> {
+    let quiet = config["quiet_push_when_shown"] == true;
     let shown = if quiet {
         write(dir, "quiet-push", "")?;
         "exact.android.QuietPush.shown(path)"
     } else {
         "false"
+    };
+    let rows = config.get("notification_actions");
+    let buttons = if let Some(rows) = rows.map(|rows| rows.to_string()) {
+        write(dir, "PushAnswer.kt", notifications::ANDROID_ANSWERS_SOURCE)?;
+        // Only an app that keeps a secret links the store.
+        let kept = if rows.contains("{secret:") {
+            "exact.android.KeptSecret.read(context, name)"
+        } else {
+            "null"
+        };
+        format!(
+            "internal const val PUSH_ANSWERS = {}\n\
+             internal fun kept(context: android.content.Context, name: String): String? = {kept}",
+            literal(&rows)?
+        )
+    } else {
+        "internal const val PUSH_ANSWERS = \"\"\n\
+         internal fun pushButtons(context: android.content.Context, post: android.app.Notification.Builder, \
+         data: Map<String, String>, shown: Array<String?>) = Unit"
+            .into()
     };
     let list = Some(channels).filter(|c| !c.is_empty());
     let package = notifications::KOTLIN_PACKAGE;
@@ -270,7 +303,7 @@ pub(super) fn sources(dir: &Path, channels: &str, events: bool, quiet: bool) -> 
         dir,
         "PushChannels.kt",
         format!(
-            "package {package}\n\ninternal const val PUSH_EVENTS = {events}\ninternal const val QUIET_PUSH = {quiet}\ninternal fun quietPush(path: String) = {shown}\ninternal val pushChannels: List<ReminderChannel> = {}\n",
+            "package {package}\n\ninternal const val PUSH_EVENTS = {events}\ninternal const val QUIET_PUSH = {quiet}\ninternal fun quietPush(path: String) = {shown}\n{buttons}\ninternal val pushChannels: List<ReminderChannel> = {}\n",
             list.unwrap_or("emptyList()")
         ),
     )
@@ -303,9 +336,13 @@ pub(super) fn link(
         .map_err(|e| format!("Push on Android links Firebase with Gradle. {e}"))
 }
 
-/// Declare the receiver that Android wakes for a reminder.
-pub(super) fn link_alarms(libraries: &mut Libraries, dir: &Path, min_sdk: u32) -> Result<()> {
-    let manifest = notifications::ANDROID_ALARMS_MANIFEST;
+/// Declare a receiver of this package.
+pub(super) fn link_receiver(
+    libraries: &mut Libraries,
+    manifest: &str,
+    dir: &Path,
+    min_sdk: u32,
+) -> Result<()> {
     libraries.link_package(notifications::PACKAGE_ID, &[], manifest, None, dir, min_sdk)
 }
 

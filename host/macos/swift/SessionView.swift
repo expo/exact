@@ -169,6 +169,7 @@ final class SessionView: SessionViewBase {
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)
+    closeFilePreview(self)
     interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
@@ -491,6 +492,7 @@ final class SessionView: SessionViewBase {
         if !retired, self.session == session {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
+          retryNativeSlotOffers(self)
           routeDividers.retry()
           paneChoice.retry(self)
           routeSheets.retry(self)
@@ -663,6 +665,7 @@ final class SessionView: SessionViewBase {
       applyWindowScheme(UInt32(scheme))
     case 10...15, 53, 83, 105, 110, 111: sharing.apply(self, kind, arg)
     case 112, 113: motionCommand(self, kind, arg)
+    case 122...129: canvasCommand(self, kind, arg)
     case 106: flashIndicators(self, arg)
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
@@ -677,7 +680,8 @@ final class SessionView: SessionViewBase {
     case 80...85: videoSeek.apply(self, kind, arg)
     case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
-    default: applyMacWindowCommand(self, kind, arg)
+    default:
+      if !applyFilePreview(self, kind, arg) { applyMacWindowCommand(self, kind, arg) }
     }
   }
 
@@ -729,16 +733,30 @@ final class SessionView: SessionViewBase {
   func responderChanged(in owner: NSWindow) {
     guard macInputWindow(self) === owner else { return }
     let next = activeFocusedMacNodeId()
-    // Fields schedule their own blur when editing ends. Leave it pending until
-    // the next input or focus delivery, even when the window becomes responder.
+    // Toolbar search can install its editor directly, without calling the field's focus delegate.
+    if macFocusPairs, let next, let search = appSearchField(self, next) {
+      let left = flushPendingFocusOut(to: next)
+      // The blur handler can move the search field back into the page.
+      guard appSearchField(self, next) === search else { return }
+      deliverMacNodeFocus(next, focused: true, other: left)
+      return
+    }
+    // AppKit can focus the window on its way to the toolbar editor. Keep the visit until
+    // the gain or the end of the turn, just as for a field that ends editing.
     if let previous = fieldFocus, previous.node != next,
       snapshot?.node(previous.node)?.kind != SceneKind.field.rawValue
     {
-      fieldFocus?.ending = true
-      flushPendingFocusOut()
+      if macFocusPairs {
+        if next == nil { noteFieldBlur(previous.node) }
+      } else {
+        fieldFocus?.ending = true
+        flushPendingFocusOut()
+      }
     }
+    // A button without a listener can still be the origin of the next move.
     guard let next, let node = snapshot?.node(next), node.kind != SceneKind.field.rawValue,
-      node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) != 0, ownsMacFocus(next)
+      macFocusPairs || node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) != 0,
+      ownsMacFocus(next)
     else { return }
     // A covered route keeps its logical visit. Resume tracking its eventual exit.
     if routeRoots.restores(node) {
@@ -748,11 +766,12 @@ final class SessionView: SessionViewBase {
     }
   }
 
-  func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool) {
+  func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool, other: String = "") {
+    var other = other
     // A field may call back inside makeFirstResponder, before the window returns.
     if macFocusEvents && focused, let previous = fieldFocus, previous.node != nodeId {
       fieldFocus?.ending = true
-      flushPendingFocusOut()
+      other = flushPendingFocusOut(to: nodeId)
     }
     guard let session, let snapshot, let node = snapshot.node(nodeId) else { return }
     let allowed = acceptsMacEditor(node, snapshot)
@@ -762,7 +781,7 @@ final class SessionView: SessionViewBase {
       let same = fieldFocus?.node == nodeId && fieldFocus?.generation == node.generation
       if focused {
         guard allowed, !same else { return }
-        if (macFocusEvents || node.flags & SceneFlag.fieldPolicy != 0)
+        if !macFocusPairs && (macFocusEvents || node.flags & SceneFlag.fieldPolicy != 0)
           && node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) == 0
         {
           return
@@ -784,15 +803,13 @@ final class SessionView: SessionViewBase {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
-    var related = ""
-    if !focused, let next = activeFocusedMacNodeId(), next != nodeId, let row = snapshot.node(next)
-    {
-      related = "\(next) \(row.generation)"
+    if macFocusPairs, !focused, other.isEmpty, let next = activeFocusedMacNodeId(), next != nodeId {
+      other = focusWire(next)
     }
     let posted =
       macFocusEvents && macOrderedKeys
-      ? shortcutInput.postFocus(session, target, snapshot, wire, related)
-      : postAppNativeEvent(session, target, wire, related, snapshot)
+      ? shortcutInput.postFocus(session, target, snapshot, wire, other)
+      : postAppNativeEvent(session, target, wire, other, snapshot)
     if posted || !macCoreOffMain { take() }
   }
 
@@ -1445,6 +1462,9 @@ final class SessionView: SessionViewBase {
   }
 }
 
+@inline(__always) private func canvasCommand(_: some NSView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func retryNativeSlotOffers<T>(_: T) {}
 
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }

@@ -651,6 +651,14 @@ pub(crate) fn wire(
             let answer = "rows[0].value;";
             replace_section(&mut gates, answer, "\n    });", answer)?;
         }
+        // Bindings can compare a retained list by identity. Still update status in
+        // familyRows on every turn, even when all answers match in order.
+        if plan.facts.binding_graph.get() && plan.resources.iter().any(|r| !r.each.is_empty()) {
+            gates.before(
+                "f.value=f.each?",
+                "if(!f.each||rows.length!==f.value.length||rows.some((r,i)=>!Object.is(r.value,f.value[i])))",
+            )?;
+        }
         let app_families = plan
             .resources
             .iter()

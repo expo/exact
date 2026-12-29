@@ -371,27 +371,35 @@ impl Scope {
         };
         let mut reads = plan.facts.outer_item_reads.borrow_mut();
         for child in inner.iter().filter_map(rows) {
-            reads.extend(outer.iter().filter_map(rows).map(|parent| (parent, child)));
+            for parent in outer.iter().filter_map(rows) {
+                reads.entry((parent, child)).or_default().insert(None);
+            }
         }
     }
 
-    pub(super) fn record_outer_item_read(&self, plan: &Plan, depth: u64) {
+    pub(super) fn record_outer_item_read(&self, plan: &Plan, depth: u64, field: Option<u64>) {
         if !plan.facts.flat_view.get() {
             return;
         }
         let Some(frame) = self.frame_region(depth) else {
             return;
         };
-        plan.facts.outer_item_reads.borrow_mut().extend(
-            self.frames
-                .iter()
-                .rev()
-                .take(depth as usize + self.shift as usize)
-                .filter_map(|child| Some((frame, exact_plan::RegionsId(child.3?)))),
-        );
+        let mut reads = plan.facts.outer_item_reads.borrow_mut();
+        for child in self
+            .frames
+            .iter()
+            .rev()
+            .take(depth as usize + self.shift as usize)
+            .filter_map(|child| child.3)
+        {
+            reads
+                .entry((frame, RegionsId(child)))
+                .or_default()
+                .insert(field);
+        }
     }
     pub(crate) fn row_item(&self, plan: &Plan, depth: u64) -> Option<String> {
-        self.record_outer_item_read(plan, depth);
+        self.record_outer_item_read(plan, depth, None);
         self.item(plan, depth)
     }
     /// The items of every row around this code, from the innermost.

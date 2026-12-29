@@ -107,7 +107,17 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         each.patch(emit, prefixed)?;
         emit = prefixed;
     }
-    if scoped {
+    if scoped && crate::projection::props::idref::shared_suffix(plan) {
+        // The suffix belongs to the current row. A handler can keep its own copy of the keys.
+        each.before(
+            "function each(",
+            "const $ids=[],$rowId=keys=>keys.suffix??=encodeURIComponent(JSON.stringify(keys));",
+        )?;
+        each.patch(
+            emit,
+            &format!("const outer=$ids.suffix;$ids.suffix=null;$ids.push(id+':'+ordinal);try{{{emit}}}finally{{$ids.pop();$ids.suffix=outer;}}"),
+        )?;
+    } else if scoped {
         each.before("function each(", "const $ids=[];")?;
         each.patch(
             emit,

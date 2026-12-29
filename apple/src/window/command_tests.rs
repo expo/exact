@@ -305,3 +305,17 @@ fn restart_session_frames_a_local_route_in_scalars() {
     let wire = host_command_wire(HostCommand::RestartSession("/é".into()));
     assert!(wire.eq([(114, 2), (115, 47), (115, 233)]));
 }
+
+#[cfg(exact_show_file)]
+#[test]
+fn show_file_keeps_path_and_title_scalars_separate() {
+    let file = HostCommand::ShowFile(Box::new(("a/é".into(), "📄".into())));
+    assert!(host_command_wire(file).eq([
+        (118, 0),
+        (119, u32::from('a')),
+        (119, u32::from('/')),
+        (119, u32::from('é')),
+        (120, u32::from('📄')),
+        (121, 0),
+    ]));
+}

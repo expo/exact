@@ -151,7 +151,7 @@ fn retained_list_journals_restore_reused_versions_and_nested_publications() {
 const assert=Object.assign(value=>{if(!value)throw Error('cache assertion');},{equal:(actual,expected)=>{if(!Object.is(actual,expected))throw Error('cache assertion '+actual+' != '+expected);}});let version=0,value=0,calls=0;
 const read=id=>viewportList(id,'k',[version],()=>({value,calls:++calls}));read(0);read(1);
 let reads=0;
-const inputs=Object.defineProperty([],0,{get(){reads++;return version;}});
+const inputs=Object.defineProperty([],0,{get(){reads++;return 0;}});
 viewportList(0,'k',inputs,()=>{throw Error('lost version')});
 assert.equal(reads,1);
 viewportBegin();version=1;value=1;read(0);viewportBegin();read(1);viewportEnd();

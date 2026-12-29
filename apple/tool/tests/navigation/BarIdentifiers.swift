@@ -177,6 +177,8 @@ final class Snapshot {
 /// No keyboard opens in this harness.
 @MainActor func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 
+@MainActor func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }
+
 @MainActor
 final class SessionView: UIView, UINavigationControllerDelegate {
   var snapshot: Snapshot?
@@ -747,6 +749,16 @@ enum Main {
     strip.removeFromSuperview()
     hiddenStrip.removeFromSuperview()
     if #available(iOS 18.0, *), let bar = initialTabBar {
+      // An interactive pop can change the toolbar before the engine publishes a new route.
+      let full = nav.view.frame
+      homeVC.toolbarItems = [UIBarButtonItem(systemItem: .add)]
+      session.preparePopChrome(nav, homeVC, stack: nil, animated: false)
+      let bottom = nav.view.convert(nav.view.bounds, to: bar).maxY
+      check(bottom <= bar.bounds.minY, "Back left the toolbar under the tabs")
+      session.preparePopChrome(nav, detailVC, stack: nil, animated: false)
+      check(nav.view.frame == full, "cancelling Back left space above the tabs")
+      homeVC.toolbarItems = nil
+
       let row = UILabel(frame: session.bounds)
       session.insertSubview(row, at: 0)
       session.accessibilityElements = [row] + session.tabBarAccessibleViews()

@@ -26,6 +26,10 @@ impl From<Full> for Refusal {
     }
 }
 
+/// Receives the rows of a surface texture while the frame thread holds the reply.
+#[cfg(feature = "capture")]
+pub type Capture = Box<dyn FnOnce(u32, u32, &[u8]) + Send>;
+
 /// What a mount's host and its frame thread pass each other. Neither waits for the other.
 #[doc(hidden)]
 #[derive(Clone)]
@@ -36,6 +40,10 @@ pub struct Link {
 }
 #[derive(Default)]
 struct Passed {
+    #[cfg(feature = "capture")]
+    captures: Vec<Capture>,
+    #[cfg(feature = "capture")]
+    captures_paused: bool,
     /// The newest arguments, as [`Args::read`](crate::Args::read) takes them.
     args: Option<Vec<u8>>,
     /// Whether the frame thread has yet to take them.
@@ -74,6 +82,29 @@ impl Link {
     pub fn take_args(&self) -> Option<Vec<u8>> {
         let mut passed = self.passed();
         std::mem::take(&mut passed.fresh).then(|| passed.args.clone())?
+    }
+    #[cfg(feature = "capture")]
+    pub fn capture(&self, receive: Capture) {
+        let mut passed = self.passed();
+        if !passed.captures_paused {
+            passed.captures.push(receive);
+        }
+    }
+    /// A paused mount gets no frame to take requests. Drop them outside the lock
+    /// because a receiver may call back into the host on cancellation.
+    #[cfg(feature = "capture")]
+    pub fn pause_captures(&self, paused: bool) {
+        let mut passed = self.passed();
+        passed.captures_paused = paused;
+        if paused {
+            let cancelled = std::mem::take(&mut passed.captures);
+            drop(passed);
+            drop(cancelled);
+        }
+    }
+    #[cfg(feature = "capture")]
+    pub fn take_captures(&self) -> Vec<Capture> {
+        std::mem::take(&mut self.passed().captures)
     }
     /// Adds a contact, hover, wheel or pinch step to those that wait. It takes no place in the
     /// mount's queue.
