@@ -10503,6 +10503,7 @@ component A:
 ### `contract-ts-driver`
 
 ```text
+A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest

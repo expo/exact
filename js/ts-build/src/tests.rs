@@ -192,7 +192,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         &["app.ts"],
         GrantedCapabilities::default(),
         &Default::default(),
-        false,
+        native::Publication::Shared,
     )
     .unwrap();
     let export_range = bundle_mjs.export().map(|c| c.range.clone());
