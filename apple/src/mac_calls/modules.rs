@@ -1,6 +1,6 @@
 //! The VM stays on the worker while an imported operation awaits the UI.
 //! Ordinary operations retain their caller. Shared promises belong to the actor.
-use super::{Answers, Engine, Interim, Request, Runtime, SentBatch, Ticket};
+use super::{Answers, Batch, Engine, Interim, Request, Runtime, Ticket};
 use crate::app_modules::{ModuleResult, Nested};
 use exact_js_ibex::LocalCall;
 use std::{collections::BTreeMap, sync::mpsc};
@@ -76,7 +76,7 @@ impl Jobs {
     pub(super) fn start(
         &mut self,
         runtime: &mut Runtime,
-        batch: SentBatch,
+        batch: Batch,
         #[cfg(feature = "data-actor")] lease: Lease,
     ) -> Answers {
         let mut answers = Vec::new();

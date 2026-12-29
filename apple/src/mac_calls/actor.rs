@@ -1,8 +1,7 @@
 //! Retain the original caller for each ticket. A provider operation belongs
 //! to the instance even when navigation revokes the first caller.
 use super::{
-    modules::Dispatch, Answers, Batch, CallFailure, CallFailureKind, Reply, Runtime, SentCall,
-    Ticket,
+    modules::Dispatch, Answers, Batch, Call, CallFailure, CallFailureKind, Reply, Runtime, Ticket,
 };
 use crate::app_modules::ModuleResult;
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
@@ -181,7 +180,7 @@ impl Actor {
     pub fn start(
         &mut self,
         app: &IbexAppCarrier,
-        call: SentCall,
+        call: Call<Ticket>,
         lease: &Lease,
         dispatch: &Sender<Dispatch>,
     ) -> Answers {

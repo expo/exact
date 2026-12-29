@@ -191,69 +191,39 @@ impl<Cap> Libraries<Cap> {
     }
 
     /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.
+    /// Under `--cfg exact_app_library`, pre-encoded flat-record lists move zero-copy into
+    /// `EXACT_CALL` views for `app.rs` sources and fall back to plan bytes for `app.ts` sources.
     pub fn take(&mut self, calls: &mut Vec<Call<Cap>>, ticket_of: impl Fn(&Cap) -> u64) {
         if self.open.is_empty() {
+            #[cfg(exact_app_library)]
+            for call in calls.iter_mut() {
+                if let Some(raw) = call.raw_args.take() {
+                    call.args = raw.into_plan_list_bytes();
+                }
+            }
             return;
         }
-        for call in std::mem::take(calls) {
-            if self.owner(&call.source).is_none() {
-                calls.push(call);
-                continue;
-            }
-            let ticket = ticket_of(&call.capability);
-            self.ask(ticket, call.capability, &call.source, call.args);
-        }
-    }
-
-    /// Routes calls using `plan` so flat-record list arguments for `app.rs` sources cross memory
-    /// once straight into `EXACT_CALL` table views, while `app.ts` sources receive plan bytes.
-    #[cfg(exact_app_library)]
-    pub fn take_with_plan(
-        &mut self,
-        plan: Option<&exact_plan::Plan>,
-        calls: &mut Vec<Call<Cap>>,
-        ticket_of: impl Fn(&Cap) -> u64,
-    ) {
         for mut call in std::mem::take(calls) {
             if self.owner(&call.source).is_none() {
+                #[cfg(exact_app_library)]
                 if let Some(raw) = call.raw_args.take() {
-                    call.args = exact_plan::Value::list(raw.0).to_bytes();
+                    call.args = raw.into_plan_list_bytes();
                 }
                 calls.push(call);
                 continue;
             }
             let ticket = ticket_of(&call.capability);
-            match (plan, call.raw_args.take()) {
-                (Some(plan), Some(raw)) => {
-                    match tables::encode_call_values(plan, &call.source, &raw.0) {
-                        Ok((args, views)) => {
-                            self.ask_with_tables(
-                                ticket,
-                                call.capability,
-                                &call.source,
-                                args,
-                                views,
-                            );
-                        }
-                        Err(why) => {
-                            let owner = self.owner(&call.source).unwrap_or(0);
-                            self.asked.insert(ticket, (owner, 0, call.capability));
-                            self.answered.give(ticket, Err(Failure::Unavailable(why)));
-                        }
-                    }
-                }
-                (_, Some(raw)) => {
-                    self.ask(
-                        ticket,
-                        call.capability,
-                        &call.source,
-                        exact_plan::Value::list(raw.0).to_bytes(),
-                    );
-                }
-                (_, None) => {
-                    self.ask(ticket, call.capability, &call.source, call.args);
-                }
+            #[cfg(exact_app_library)]
+            if let Some(raw) = call.raw_args.take() {
+                let (args, raw_tables) = raw.into_library_parts();
+                let tables = raw_tables
+                    .into_iter()
+                    .map(|(words, len)| Table::from_words(words, len))
+                    .collect();
+                self.ask_with_tables(ticket, call.capability, &call.source, args, tables);
+                continue;
             }
+            self.ask(ticket, call.capability, &call.source, call.args);
         }
     }
 

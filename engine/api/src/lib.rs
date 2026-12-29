@@ -760,14 +760,10 @@ pub enum Reply {
 /// named by a `plan.sources` row that no `fetches` or `modules` row answers and the runner does
 /// not own. A carrier runs it off the engine's thread and answers through [`Engine::deliver`]
 /// with [`Reply::Called`].
-/// Unencoded call arguments carried straight from Contract state when `exact_app_library` is
-/// linked, so flat-record lists cross memory once directly into an `EXACT_CALL` table view.
 #[cfg(exact_app_library)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct RawCallArgs(pub Vec<exact_plan::Value>);
-
+pub mod call_tables;
 #[cfg(exact_app_library)]
-impl Eq for RawCallArgs {}
+pub use call_tables::RawCallArgs;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call<C> {

@@ -180,13 +180,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let projected = calls
             .into_iter()
             .map(|issued| {
+                #[cfg(exact_app_library)]
+                let (args, raw_args) = match issued.call.raw_args {
+                    Some(vals) => match exact_engine_api::call_tables::encode_call_args(
+                        &self.plan,
+                        &issued.call.source,
+                        &vals,
+                    ) {
+                        Some(encoded) => (Vec::new(), Some(encoded)),
+                        None => (exact_plan::Value::list(vals).to_bytes(), None),
+                    },
+                    None => (issued.call.args, None),
+                };
+                #[cfg(not(exact_app_library))]
+                let args = issued.call.args;
                 let call = Call {
                     capability: self.capability(issued.capability),
                     target: issued.call.target,
                     source: issued.call.source,
-                    args: issued.call.args,
+                    args,
                     #[cfg(exact_app_library)]
-                    raw_args: issued.call.raw_args.map(exact_engine_api::RawCallArgs),
+                    raw_args,
                 };
                 project(self, call, issued.call.forced, issued.call.refresh)
             })

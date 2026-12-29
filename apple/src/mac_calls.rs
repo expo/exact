@@ -34,27 +34,6 @@ type Ticket = <Interim as Engine>::Capability;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 type Calls = exact_js_ibex::capsec_carriers::HttpCalls<Ticket>;
 type Batch = Vec<Call<Ticket>>;
-#[cfg(not(exact_app_library))]
-type SentCall = Call<Ticket>;
-#[cfg(exact_app_library)]
-pub(super) struct SentCall {
-    pub capability: Ticket,
-    pub target: String,
-    pub source: String,
-    pub args: Vec<u8>,
-}
-#[cfg(exact_app_library)]
-impl From<Call<Ticket>> for SentCall {
-    fn from(call: Call<Ticket>) -> Self {
-        Self {
-            capability: call.capability,
-            target: call.target,
-            source: call.source,
-            args: call.args,
-        }
-    }
-}
-type SentBatch = Vec<SentCall>;
 type Answers = Vec<(Ticket, Reply)>;
 type Callback = unsafe extern "C" fn(*mut c_void);
 type Notify = unsafe extern "C" fn(*mut c_void, bool);
@@ -253,7 +232,7 @@ enum Request {
     Close,
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
     Complete(modules::Completion),
-    Calls(SentBatch, #[cfg(feature = "data-actor")] actor::Lease),
+    Calls(Batch, #[cfg(feature = "data-actor")] actor::Lease),
     #[cfg(exact_mac_store)]
     Discard(Wake),
 }
@@ -313,7 +292,7 @@ impl Worker {
         #[cfg(any(exact_live_queries, exact_app_library))]
         let wake = Arc::new(wake);
         #[cfg(exact_app_library)]
-        let libraries = library::Libraries::new(&wake, &plan);
+        let libraries = library::Libraries::new(&wake);
         #[cfg(exact_app_direct)]
         let direct_bytecode = bytecode.clone();
         #[cfg(exact_live_queries)]
@@ -561,13 +540,9 @@ impl Worker {
         self.issued.record(&calls, self.scope.epoch);
         if !calls.is_empty() {
             self.waiting += calls.len();
-            #[cfg(exact_app_library)]
-            let sent: SentBatch = calls.into_iter().map(SentCall::from).collect();
-            #[cfg(not(exact_app_library))]
-            let sent: SentBatch = calls;
             self.requests
                 .send(Request::Calls(
-                    sent,
+                    calls,
                     #[cfg(feature = "data-actor")]
                     self.scope.capture(),
                 ))
@@ -927,10 +902,8 @@ pub unsafe extern "C" fn exact_mac_calls_start(
             _ => return std::ptr::null_mut(),
         }
     };
-    let plan = if (cfg!(feature = "ibex-carrier") || cfg!(exact_app_library))
-        && !plan.is_null()
-        && plan_len != 0
-    {
+    // Only the script carrier reads the plan.
+    let plan = if cfg!(feature = "ibex-carrier") {
         BootBytes::from(slice::from_raw_parts(plan, plan_len))
     } else {
         BootBytes::from(&[][..])
