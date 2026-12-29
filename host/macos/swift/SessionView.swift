@@ -169,6 +169,7 @@ final class SessionView: SessionViewBase {
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)
+    closeFilePreview(self)
     interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
@@ -679,7 +680,8 @@ final class SessionView: SessionViewBase {
     case 80...85: videoSeek.apply(self, kind, arg)
     case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
-    default: applyMacWindowCommand(self, kind, arg)
+    default:
+      if !applyFilePreview(self, kind, arg) { applyMacWindowCommand(self, kind, arg) }
     }
   }
 

@@ -535,6 +535,14 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::OpenUrl(url) => encode_url(&mut parts, &url, 0, false),
         #[cfg(any(not(exact_core_product), exact_url_results))]
         HostCommand::UrlResult { id, url, query } => encode_url(&mut parts, &url, id, query),
+        #[cfg(exact_show_file)]
+        HostCommand::ShowFile(file) => {
+            let (path, title) = *file;
+            parts.extend(path.chars().map(|c| (119, u32::from(c))));
+            parts.extend(title.chars().map(|c| (120, u32::from(c))));
+            parts.push((121, 0));
+            (118, 0)
+        }
         #[cfg(exact_mac_text_export)]
         HostCommand::TextExport(token, request) => {
             let (name, text) = *request;

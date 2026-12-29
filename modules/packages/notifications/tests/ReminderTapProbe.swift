@@ -142,6 +142,8 @@ final class Taps: @unchecked Sendable {
     answered: Bool = false, navigate: String? = nil, in scene: UIScene? = nil
   ) -> UNNotificationResponse {
     let content = UNMutableNotificationContent()
+    content.title = "Visitor"
+    content.body = "At the gate"
     content.userInfo["exact.tapUrl"] = path
     if answered { content.userInfo["exact.answered"] = true }
     if let navigate { content.userInfo["body"] = ["navigate": navigate] }

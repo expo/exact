@@ -60,6 +60,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::web_persist::has_persisted_slots(plan)
         || crate::app_data::esm::enabled(plan)
         || plan.facts.modules.file_picker
+        || !plan.module_events.is_empty()
         || crate::webmcp::enabled(plan)
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)

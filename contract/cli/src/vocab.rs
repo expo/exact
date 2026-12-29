@@ -300,6 +300,7 @@ fn entry(name: &str) -> Option<Entry> {
         | "showNotification"
         | "closeNotification"
         | "notificationclick"
+        | "notificationshow"
         | "setAppBadge"
         | "clearAppBadge"
         | "notificationStatus"
@@ -707,7 +708,8 @@ const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS a
     Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on iOS, macOS, Android and Linux to open a local route on click. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS, macOS and Android, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS, macOS and Linux apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
-    With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks.";
+    With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks. \
+    On the web, import `notificationshow` and `NotificationEvent` and write `column notificationshow=arrived` on the root component's outermost node. `action arrived(e: NotificationEvent)` runs when a reminder of this page appears while the page is visible, and reads `e.id`, `e.title`, `e.body` and `e.data`.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
@@ -722,7 +724,7 @@ fn command_text(name: &str) -> String {
         "openWindow" => "; `openWindow(location)` opens a route in a window. The app needs `routes`",
         "showPane" | "hidePane" => "; `showPane(route)` and `hidePane(route)` show and hide the list of a route with `split`",
         "copyImage" => r##"; `copyImage("#chart")` copies a picture of the mounted element with `id="chart"` on iOS and macOS. Declare `clipboard.write` in app.json"##,
-        "showFile" => "; `showFile(\"app:/data/plan.pdf\", title=\"Plan.pdf\")` shows a file of the app in the platform's viewer: another app on Android, a new tab or a download on the web. Android needs a grant such as `fs.read app:/data` in app.json, and the web gets the file from `shareFiles` in app.ts",
+        "showFile" => "; `showFile(\"app:/data/plan.pdf\", title=\"Plan.pdf\")` opens Quick Look on macOS, another app on Android, and a tab or download on the web. macOS and Android need a grant such as `fs.read app:/data` in app.json, and the web gets the file from `shareFiles` in app.ts",
         "copyText" => "; declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit on iOS, macOS, Android and web",
         "requestMIDIAccess" | "sendMIDI" => "; no host runs the built-in MIDI yet, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`",
         "motion" => "; `motion(transition=\"none\")` shows every change that this action makes at once: no `transition` or `-exact-layout-transition` plays, on any element. A transition that already runs on something else goes on, and the next action plays its transitions as usual. Web and Android. `motion(\"card\", then=advance)` runs `action advance` once when the element with `id=\"card\"` has finished what this action makes it play: transitions, a finite animation, a layout change or its exit. It runs right after the action when nothing plays, and never when another action turns the motion around. Web",
