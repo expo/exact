@@ -444,14 +444,16 @@ for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
 #[test]
 fn a_row_predicate_reads_current_fields_without_comparing_the_list() {
     let compiled = contract::compile(
-        r#"type Product = { id: number, count: number, hidden: bool }
+        r#"type Product = { id: number, count: number, hidden: bool, label: string, code: string }
 component App:
-  state products = [Product(id=1, count=2, hidden=false)]
+  state products = [Product(id=1, count=2, hidden=false, label="Apple", code="P")]
   view:
     column:
       for p in products key=p.id:
         let available = !p.hidden && p.count > 0
+        let first = p.label < p.code
         text (available ? "Available" : "Sold out")
+        text (first ? p.label : p.code)
 "#,
     )
     .unwrap();
@@ -461,16 +463,19 @@ component App:
         plan.facts.joined.set(true).unwrap();
         plan.facts.derive_cache.set(true);
         define(&plan, 0).unwrap();
+        define(&plan, 1).unwrap();
         let script = format!(
             r#"{}{}
 const $work={{derives:{{}}}};
-const read=(count,hidden)=>d0('p',[[1,count,hidden]]);
+const item=(count,hidden)=>[[1,count,hidden,"Apple","P"]];
+const read=(count,hidden)=>d0('p',item(count,hidden));
 if(!read(1,false)||read(0,false)||read(1,true)) process.exit(1);
-if(deriveCache.size!=={}) process.exit(2);
+if(deriveCache.size!=={expected}) process.exit(2);
+if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
 "#,
             prelude(&plan),
             runtime(false, false, false),
-            usize::from(development)
+            expected = usize::from(development),
         );
         assert!(execute(&script), "{script}");
     }

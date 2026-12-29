@@ -347,19 +347,21 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     ))
 }
 
-// Checking a short predicate can be cheaper than comparing its enclosing
-// list. Exclude calls, other derives and equality on composite values.
+// A short predicate can cost less than comparing its enclosing list.
+// An ordering can read two long strings unless one operand is numeric.
 fn row_predicate(body: &[u8]) -> bool {
     use Opcode::*;
+    let mut numeric = false;
     instructions(body).enumerate().all(|(at, op)| {
         let op = op.unwrap().op;
-        at < 64
-            && (matches!(op, LoadItem | LoadIndex | Field | Bool | Number)
-                || matches!(op, Not | Lt | Gt | Le | Ge)
-                || matches!(
-                    op,
-                    BindLocal | LoadLocal | DropLocal | Jump | JumpIfFalse | Return
-                ))
+        let cheap = match op {
+            LoadItem | LoadIndex | Field | Bool | Number | Not | BindLocal | LoadLocal
+            | DropLocal | Jump | JumpIfFalse | Return => true,
+            Lt | Gt | Le | Ge => numeric,
+            _ => false,
+        };
+        numeric = matches!(op, Number | LoadIndex);
+        at < 64 && cheap
     })
 }
 
