@@ -422,6 +422,13 @@ pub(super) fn lower_ops(
         let unlowered = || format!("resource {:?} lowering", i.op);
         let frame = scope.frame(i.args[0]);
         let is_option = |ty| plan.type_(ty).kind == TypeKind::Option;
+        let in_derive_callback = scope.pending_derives.is_some() && !callbacks.is_empty();
+        let index_list = |ty| {
+            in_derive_callback
+                && !counted
+                && !plan.facts.development
+                && plan.type_(ty).kind == TypeKind::List
+        };
         let next = (|| -> Checked<Option<Entry>> {
             let length =
                 crate::derive::length_input(plan, &ops[at..], callbacks.last().map(|c| c.0));
@@ -654,7 +661,12 @@ pub(super) fn lower_ops(
                     Some(entry("nav".into(), false))
                 }
                 Opcode::LoadSlot => {
-                    Some(printer::load_slot(plan, scope, code, id, format_numbers)?)
+                    let mut value = printer::load_slot(plan, scope, code, id, format_numbers)?;
+                    let slot = &plan.slots[id as usize];
+                    if slot.owner.is_none() && index_list(slot.ty) {
+                        value.callback_list = Some(('s', id));
+                    }
+                    Some(value)
                 }
                 Opcode::LoadDerive
                     if scope.visit.is_some() && plan.derives[id as usize].owner.is_some() =>
@@ -691,8 +703,7 @@ pub(super) fn lower_ops(
                     // A callback changes its arguments but keeps the enclosing
                     // row. Read lazily so an empty list or skipped branch cannot
                     // refuse. Development charges each read of a row's list steps.
-                    if scope.pending_derives.is_some()
-                        && !callbacks.is_empty()
+                    if in_derive_callback
                         && (d.owner.is_none() || !plan.facts.development)
                         && !option
                     {
@@ -707,6 +718,7 @@ pub(super) fn lower_ops(
                     }
                     Some(Entry {
                         option,
+                        callback_list: (d.owner.is_none() && index_list(d.ty)).then_some(('d', id)),
                         ..entry(read, false)
                     })
                 }
@@ -1172,18 +1184,33 @@ pub(super) fn lower_ops(
                         .and_then(|list| list.value.clone());
                     let short_encode = id == Stdlib::EncodeRouteSegment as u32
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
-                    let mut printed = Entry {
-                        forwards,
-                        among,
-                        ..call(
-                            plan,
-                            stack.arguments(function.arity()),
-                            function,
-                            traps,
-                            ordered,
-                            budget,
-                            known.as_ref(),
-                        )?
+                    let membership = list
+                        .filter(|_| function == Stdlib::Includes)
+                        .and_then(|list| list.callback_list);
+                    let mut printed = if let Some((kind, source)) = membership {
+                        let key = pop(&mut stack)?;
+                        let list = pop(&mut stack)?;
+                        let name = format!("$members{kind}{source}");
+                        callback_reads.insert(name.clone());
+                        Helper::Membership.require(plan);
+                        entry(
+                            format!("({name}??=$membership({}))({})", list.js, key.js),
+                            true,
+                        )
+                    } else {
+                        Entry {
+                            forwards,
+                            among,
+                            ..call(
+                                plan,
+                                stack.arguments(function.arity()),
+                                function,
+                                traps,
+                                ordered,
+                                budget,
+                                known.as_ref(),
+                            )?
+                        }
                     };
                     // An immediate mapping checks the range and produces the
                     // final list at this same point, even for a discarded result.
