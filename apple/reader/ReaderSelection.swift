@@ -23,8 +23,16 @@ import WebKit
     }
   }
 
+  extension ExactWebViewReader {
+    func enclosingSessionView(_: UInt32) -> SessionView? {
+      sequence(first: self as UIView, next: \.superview).first { $0 is SessionView } as? SessionView
+    }
+  }
+
   extension SessionView {
-    func pressReaderAction(_ id: UInt32, _ scene: Snapshot, _ value: String) {
+    var readerActivation: UInt64 { 0 }
+
+    func pressReaderAction(_ id: UInt32, _ scene: Snapshot, _ value: String, _: UInt64) {
       guard let target = scene.nativeTarget(id) else { return }
       nativeInput(target, .activate, value: value)
     }
@@ -47,9 +55,11 @@ import WebKit
   }
 
   @objc func choose() {
-    current()?.web.readSelection { [current] value in
+    guard let target = current() else { return }
+    let activation = target.host.readerActivation
+    target.web.readSelection { [current] value in
       guard let target = current() else { return }
-      target.host.pressReaderAction(target.id, target.scene, value)
+      target.host.pressReaderAction(target.id, target.scene, value, activation)
     }
   }
 }
@@ -57,11 +67,8 @@ import WebKit
 extension WKWebView {
   func readerCommands() -> [ReaderMenuAction] {
     guard let reader = superview as? ExactWebViewReader, reader.content === self,
-      let parent = reader.superview,
-      let host = sequence(first: parent, next: { $0.superview }).first(where: {
-        $0 is SessionView
-      }) as? SessionView,
-      let id = reader.documentNode, host.views[id] === reader,
+      let id = reader.documentNode, let host = reader.enclosingSessionView(id),
+      host.views[id] === reader,
       let scene = host.snapshot, let generation = scene.node(id)?.generation, !scene.inert(id)
     else { return [] }
     return scene.selectionActions(after: id).map { button, flags in

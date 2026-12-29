@@ -4157,9 +4157,11 @@ and leaves the chapter in place.
 In a standalone macOS or iOS app, put a button immediately after the reader
 and name the frame with `aria-controls`. The button appears only in the text
 selection menu. On macOS, select text and Control-click it. The actions
-follow Look Up when WebKit offers it. Several buttons appear in declaration
-order and can use `disabled`. This placement requires `sandbox=""` and is
-unavailable on Android, Linux, Windows and the web.
+follow Look Up when WebKit offers it. They also appear on selected link text
+and in a reader inside a sheet. Several buttons appear in declaration
+order and can use `disabled`. On macOS, `aria-checked=true` adds a checkmark.
+This placement requires `sandbox=""`. Android, Linux, Windows and the web
+do not support it.
 
 ```contract
 component App:

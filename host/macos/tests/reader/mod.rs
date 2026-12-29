@@ -325,12 +325,28 @@ fn a_reader_action_reads_the_current_selection() {
           row height=32
             text `Chapter ${i}`
 "#;
+    let app = tempfile::tempdir().unwrap();
     for worker in [false, true] {
-        super::mail::exercise_list_fixture(
-            worker,
+        let manifest = serde_json::json!({
+            "app":{"name":"ReaderSelection","id":"org.example.readerselection"},
+            "grants":["fs.write doc:/"], "host":{"macos":{"workerEngine":worker}}
+        });
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        fs::write(
+            app.path().join("app.contract"),
+            [source, if worker { rows } else { "" }].concat(),
+        )
+        .unwrap();
+        let exercise = format!(
+            "private let expectsWorker = {worker}\n{}",
+            include_str!("SelectionWindow.swift")
+        );
+        exercise_window(
+            app.path(),
+            &workspace_root().join(format!("target/macos-readerselection-{worker}")),
             "ReaderSelection",
-            &[source, if worker { rows } else { "" }].concat(),
-            include_str!("SelectionWindow.swift"),
+            &exercise,
+            true,
         );
     }
 }

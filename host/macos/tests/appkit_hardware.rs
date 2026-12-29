@@ -538,7 +538,7 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, source.replace(right, wrong)).unwrap();
     }
-    if name == "TextExport" {
+    if matches!(name, "TextExport" | "ReaderSelection") {
         links = export::isolated_panel(&links, &root);
     }
     if name == "ListSheetReturn" {
