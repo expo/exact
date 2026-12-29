@@ -457,9 +457,7 @@ open class ExactActivity : SourcePictureActivity() {
                 measure = { report -> owner.post { if (report(sessionHandle)) drainOwner() } },
             )
         }
-        if (NATIVE_SLOTS) {
-            scene.slots = nativeSlots(this, canvasView, measurer, images, vectors, ::createFieldHost) { syncSceneImages() }
-        }
+        if (NATIVE_SLOTS) openSlots(canvasView, measurer, images, vectors, ::createFieldHost) { syncSceneImages() }
         dialogHost = ExactDialogHost(
             activity = this,
             scene = scene,
@@ -926,10 +924,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (::dialogHost.isInitialized) {
             dialogHost.onThemeChanged(nextDark, syncingDialogs)
         }
-        if (NATIVE_SLOTS) scene.eachSlot {
-            it.canvas.isDarkMode = it.within.isDarkMode
-            it.canvas.invalidate()
-        }
+        if (NATIVE_SLOTS) scene.eachSlot { it.canvas.invalidate() }
         if (darkChanged) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
     }
@@ -1155,8 +1150,7 @@ open class ExactActivity : SourcePictureActivity() {
                                 val inFront = if (REVEAL_RESULTS && ::dialogHost.isInitialized) dialogHost::isExposed else null
                                 if (FIELD_COMMANDS) {
                                     val front = if (sheet) dialogHost.topFields() else fieldHost
-                                    fun slot(id: Int) = if (NATIVE_SLOTS) scene.slotOf(id) else null
-                                    fun fields(id: Int) = slot(id)?.fields ?: front
+                                    fun fields(id: Int) = (if (NATIVE_SLOTS) scene.slotOf(id)?.fields else null) ?: front
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
                                         if (NATIVE_SLOTS) run.revealInSlots(scene, last, inFront)
@@ -1164,7 +1158,8 @@ open class ExactActivity : SourcePictureActivity() {
                                         val fields = fields(id)
                                         fields.inOrder(id) { fields?.selectRange(id, anchor, edge) }
                                     }, { id, blur ->
-                                        fields(id).moveFocus(slot(id)?.canvas ?: if (sheet) sheetCanvas else canvasView, id, blur)
+                                        val own = if (NATIVE_SLOTS) scene.slotOf(id)?.canvas else null
+                                        fields(id).moveFocus(own ?: if (sheet) sheetCanvas else canvasView, id, blur)
                                         // Without an id it takes the focus from any element.
                                         if (NATIVE_SLOTS && id == 0) scene.eachSlot { it.fields.moveFocus(it.canvas, id, blur) }
                                     }) { id, words ->

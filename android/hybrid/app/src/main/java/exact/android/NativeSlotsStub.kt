@@ -3,11 +3,12 @@
 package exact.android
 
 internal const val NATIVE_SLOTS = false
-internal typealias NativeSlots = Any
+internal typealias SlotOwner = CanvasOwner
 internal typealias SlotCard = Any
+internal typealias SlottedChild = SlottedChildStub
 
 /** The canvas and the fields of a child that the page gives to a native view. */
-internal interface SlottedChild {
+internal interface SlottedChildStub {
     val node: Int
     val within: ExactCanvasView
     val canvas: ExactCanvasView
@@ -15,10 +16,9 @@ internal interface SlottedChild {
     fun windowRoot(): Int
 }
 
-internal inline fun nativeSlots(
-    activity: ExactActivity, page: ExactCanvasView, measurer: Any, images: Any, vectors: Any,
-    makeFields: Any, noinline onScroll: () -> Unit,
-): NativeSlots? = null
+internal inline fun ExactActivity.openSlots(
+    page: ExactCanvasView, measurer: Any, images: Any, vectors: Any, makeFields: Any, noinline onScroll: () -> Unit,
+) {}
 internal inline fun SceneState.eachSlot(act: (SlottedChild) -> Unit) {}
 internal inline fun SceneState.slotOf(id: Int): SlottedChild? = null
 internal inline fun SceneState.isSlotted(id: Int) = false

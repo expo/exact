@@ -16,6 +16,11 @@ internal const val NATIVE_SLOTS = true
 private const val CARD_WIDTH = 0
 private const val REFUSED = -1
 
+/** Keeps the slotted children of a session. */
+open class SlotOwner : CanvasOwner() {
+    internal var slots: NativeSlots? = null
+}
+
 /** Every child that a page has given to a native view, and what the session makes and measures them with. */
 internal class NativeSlots(
     val makeCanvas: (SlottedChild) -> ExactCanvasView,
@@ -139,7 +144,6 @@ internal class SlottedChild(
     /** Returns whether the size changed. */
     fun publish(row: SceneNode, failClosed: Boolean): Boolean {
         if (sent == REFUSED) send()
-        canvas.isDarkMode = within.isDarkMode
         val resized = view.publish((row.width * canvas.density).roundToInt(), (row.height * canvas.density).roundToInt())
         if (nested == null && host.scene.nativeViewIds?.any { ExactNativeViewHost.belongsToRootSubtree(host.scene, it, node) } == true) {
             nested = host.createSheetHost(view, canvas)
@@ -300,51 +304,52 @@ internal fun ViewGroup.slotAt(event: MotionEvent, from: Int): Int {
     return 0
 }
 
-internal fun nativeSlots(
-    activity: ExactActivity,
+internal fun ExactActivity.openSlots(
     page: ExactCanvasView,
     measurer: TextMeasurer,
     images: ImageStore,
     vectors: ExactVectorRenderer,
     makeFields: (FrameLayout, ExactCanvasView?, () -> Boolean) -> ExactFieldHost,
     onScroll: () -> Unit,
-) = NativeSlots(
-    makeCanvas = { child ->
-        lateinit var canvas: ExactCanvasView
-        canvas = ExactCanvasView(
-            context = activity,
-            scene = activity.scene,
-            measurer = measurer,
-            images = images,
-            vectors = vectors,
-            themeState = activity.themeState,
-            onPress = activity::dispatchPressOnOwner,
-            onScrollReport = { node, offset -> activity.dispatchScrollReportOnOwner(canvas, node, offset) },
-            onGestureCommit = { revision, node, generation, kind, payload ->
-                activity.dispatchGestureCommitOnOwner(canvas, revision, node, generation, kind, payload)
-            },
-            onLocalScroll = {
-                child.scrolled()
-                onScroll()
-            },
-        ).apply {
-            isDarkMode = child.within.isDarkMode
-            renderRootOverride = child.node
-            // A tap beside the controls of the child belongs to the card.
-            passThroughUnclaimedTouches = true
-            if (PRESS_DETAIL || CONTEXT_MENUS || POINTER_EVENTS || PINCHES) pressViewport = page
-            isAnnouncementSurfaceActive = { child.within.isAnnouncementSurfaceActive() }
-        }
-        canvas
-    },
-    makeFields = { child ->
-        makeFields(child.view, child.canvas) { child.within.fieldHost?.isSurfaceActive?.invoke() == true }
-    },
-    offer = { child, width, refused ->
-        activity.offerSlot(child, if (width == CARD_WIDTH) -1f else width / child.canvas.density, refused)
-    },
-    post = { task -> page.post(task) },
-)
+) {
+    scene.slots = NativeSlots(
+        makeCanvas = { child ->
+            lateinit var canvas: ExactCanvasView
+            canvas = ExactCanvasView(
+                context = this@openSlots,
+                scene = scene,
+                measurer = measurer,
+                images = images,
+                vectors = vectors,
+                themeState = themeState,
+                onPress = ::dispatchPressOnOwner,
+                onScrollReport = { node, offset -> dispatchScrollReportOnOwner(canvas, node, offset) },
+                onGestureCommit = { revision, node, generation, kind, payload ->
+                    dispatchGestureCommitOnOwner(canvas, revision, node, generation, kind, payload)
+                },
+                onLocalScroll = {
+                    child.scrolled()
+                    onScroll()
+                },
+            ).apply {
+                isDarkMode = child.within.isDarkMode
+                renderRootOverride = child.node
+                // A tap beside the controls of the child belongs to the card.
+                passThroughUnclaimedTouches = true
+                if (PRESS_DETAIL || CONTEXT_MENUS || POINTER_EVENTS || PINCHES) pressViewport = page
+                isAnnouncementSurfaceActive = { child.within.isAnnouncementSurfaceActive() }
+            }
+            canvas
+        },
+        makeFields = { child ->
+            makeFields(child.view, child.canvas) { child.within.fieldHost?.isSurfaceActive?.invoke() == true }
+        },
+        offer = { child, width, refused ->
+            offerSlot(child, if (width == CARD_WIDTH) -1f else width / child.canvas.density, refused)
+        },
+        post = { task -> page.post(task) },
+    )
+}
 
 private fun ExactActivity.offerSlot(child: SlottedChild, width: Float, refused: () -> Unit) {
     owner.post {

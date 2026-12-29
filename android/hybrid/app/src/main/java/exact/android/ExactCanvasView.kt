@@ -532,6 +532,10 @@ class ExactCanvasView(
     internal var swallowingTouchForPredictiveBack: Boolean = false
 
     var isDarkMode: Boolean = false
+        set(dark) {
+            field = dark
+            if (NATIVE_SLOTS) inSlots { it.isDarkMode = dark }
+        }
     var passThroughUnclaimedTouches: Boolean = false
     var renderRootOverride: Int = 0
     internal var pressViewport: View? = null

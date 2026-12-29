@@ -169,14 +169,15 @@ fn drop_repeats(values: &Path) -> Result<()> {
             .children()
             .filter(|i| i.is_element())
         {
-            let range = item.range();
-            let mut value = text[range.clone()].to_string();
-            if let Some(id) = item.attribute_node("msgid") {
-                let id = id.range();
-                value.replace_range(id.start - range.start..id.end - range.start, "");
-            }
-            if !seen.insert(value) {
-                repeats.push(range);
+            let mut attributes = (item.attributes())
+                .filter(|a| a.name() != "msgid")
+                .map(|a| (a.name().to_string(), a.value().to_string()))
+                .collect::<Vec<_>>();
+            attributes.sort();
+            let content = (item.first_child().zip(item.last_child()))
+                .map(|(first, last)| text[first.range().start..last.range().end].to_string());
+            if !seen.insert((item.tag_name().name().to_string(), attributes, content)) {
+                repeats.push(item.range());
             }
         }
         if repeats.is_empty() {

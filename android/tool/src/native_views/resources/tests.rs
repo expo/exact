@@ -206,10 +206,10 @@ fn libraries_can_repeat_a_value() {
     let file = |name: &str| values.path().join(name);
     let first = r#"<resources><string msgid="1" name="autofill">Autofill</string></resources>"#;
     fs::write(file("aar_0_values-de.xml"), first).unwrap();
-    let second = r#"<resources><string msgid="2" name="autofill">Autofill</string><string name="cut">Cut</string></resources>"#;
+    let second = r#"<resources><string name="autofill">Autofill</string><string name="cut">Cut</string></resources>"#;
     fs::write(file("aar_1_values-de.xml"), second).unwrap();
     // aapt2 refuses a different value.
-    let third = r#"<resources><string name="autofill">Fill</string></resources>"#;
+    let third = r#"<resources><string name="autofill">Fill</string><string name="cut" >Cut</string></resources>"#;
     fs::write(file("aar_2_values-de.xml"), third).unwrap();
     drop_repeats(values.path()).unwrap();
     for (name, expected) in [
@@ -218,7 +218,10 @@ fn libraries_can_repeat_a_value() {
             "aar_1_values-de.xml",
             r#"<resources><string name="cut">Cut</string></resources>"#,
         ),
-        ("aar_2_values-de.xml", third),
+        (
+            "aar_2_values-de.xml",
+            r#"<resources><string name="autofill">Fill</string></resources>"#,
+        ),
     ] {
         assert_eq!(fs::read_to_string(file(name)).unwrap(), expected, "{name}");
     }

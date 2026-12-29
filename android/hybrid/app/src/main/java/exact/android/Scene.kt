@@ -126,7 +126,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : CanvasOwner() {
+class SceneState : SlotOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal var revealResults: RevealResults? = null
     internal val transforms = ExactTransforms()
@@ -238,7 +238,6 @@ class SceneState : CanvasOwner() {
     var trackAccessibilityChanges: Boolean = false
     var trackNativeViews: Boolean = false
     var nativeViewIds: HashSet<Int>? = null
-    internal var slots: NativeSlots? = null
     val scrollableIds = HashSet<Int>(8)
     internal val uniform = uniformPage()
     internal var scrollRequests: HashMap<Int, ScrollRequest>? = null
