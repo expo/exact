@@ -779,30 +779,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 a.count_str("layout.overflow-axis", 1, true);
             }
         }
-        // Hosts can replace schema sizes with platform measurements (LLP 1258.004).
-        let (measured, button_box) = match name {
-            Some("Control") => {
-                let button = sites::button(p, &n);
-                let form = sites::form_control(p, &n);
-                if !button && sites::progress(p, &n).is_none() && form.is_none() && !controls() {
-                    a.count_str("layout.control-metrics", 1, true);
-                }
-                use exact_core::layout_seam::LayoutKind;
-                let fitted = uikit
-                    && match form {
-                        Some(LayoutKind::Switch) => true,
-                        Some(LayoutKind::Checkbox) => sites::checkbox_button(p, &n),
-                        Some(LayoutKind::Select) => sites::popup_button(p, &n),
-                        Some(LayoutKind::Date) => {
-                            !node_bindings(p, &n).any(|b| b.is_prop(PropId::Multiple))
-                        }
-                        _ => false,
-                    };
-                (button || fitted, false)
-            }
-            Some("Pressable") => (false, sites::button_box(p, &n)),
-            _ => (false, false),
-        };
+        let button_box = name == Some("Pressable") && sites::button_box(p, &n);
+        if name == Some("Control")
+            && !controls()
+            && !sites::button(p, &n)
+            && sites::progress(p, &n).is_none()
+            && sites::form_control(p, &n).is_none()
+        {
+            a.count_str("layout.control-metrics", 1, true);
+        }
         #[cfg(not(exact_core_product))]
         if keeps_no_drags {
             if let Some(id) = native_tables::private_item(p, &n) {
@@ -841,6 +826,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && paragraph_menu_veto(p, &n).is_none() =>
                 {
                     Some("handlers.contextmenu-conditional")
+                }
+                E::Hover if host != AppKit && p.hover_pointer(p.handler(id)) => {
+                    Some("handlers.hover-pointer")
                 }
                 E::Hover
                     if !matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
@@ -1013,7 +1001,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         let kind = BoxKind {
             text,
-            unmeasured_control: name == Some("Control") && !measured,
             field: name == Some("TextInput"),
             image: name == Some("Image"),
             metadata: name == Some("Head"),

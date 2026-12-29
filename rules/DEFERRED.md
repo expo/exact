@@ -161,7 +161,7 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
-- **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login.
+- **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps.
 - **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS under the same waiver. Telling whose face it is stays out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still and moving shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
@@ -265,7 +265,8 @@ than the beta still needs that reason answered.
   keys in confined actors on iOS and macOS and in `exact test` under the
   waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
   Under that waiver the owner also released streaming source results.
-  Web actor resources can return async iterators (LLP 1209.001 D1).
+  Actor resources can return async iterators on the web, in standalone iOS
+  and macOS development apps and in `exact test` (LLP 1209.001 D1).
   Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
@@ -382,8 +383,8 @@ than the beta still needs that reason answered.
   On Windows the owner waiver also covers `MouseEvent.target` and
   `MouseEvent.defaultPrevented` as a press reaches enclosing buttons.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
-  movement and the lock keys of a `PointerEvent`. The other hosts refuse a
-  read at check. The same waiver covers `PointerEvent.samples` on iOS
+  movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
+  the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement and the lock
   keys on Linux.
 
@@ -553,8 +554,8 @@ than the beta still needs that reason answered.
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
   The same waiver covers declared WebSocket streams on iOS, macOS, Android, Linux and
   Windows.
-  Keep ordinary app output unchanged. Streaming source results, CRDTs and
-  rich-text editing keep their prior milestones.
+  Keep ordinary app output unchanged. CRDTs and rich-text editing keep their
+  prior milestones.
 
 
 - **Minimal release fault capture and offline sidecar symbolication**

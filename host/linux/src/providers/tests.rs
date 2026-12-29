@@ -108,6 +108,7 @@ impl Service for Meter {
         assert_eq!(operation, "read");
         assert_eq!(ctx.call.session_id, 1);
         assert!(!ctx.cancelled());
+        assert_eq!(ctx.app_data_dir()?, self.0);
         assert_eq!(ctx.data_dir()?, self.0.join("modules/meter"));
         assert!(!ctx.data_dir()?.exists());
         let name = args["value"].as_str().unwrap();

@@ -116,7 +116,12 @@ fn context(folder: Option<&Path>) -> Context {
             parent_lease: None,
             presentation_id: None,
         },
-        data_dir: folder.map(Arc::from),
+        folders: folder.map(|dir| {
+            Arc::new(super::super::Folders {
+                app: dir.into(),
+                package: dir.into(),
+            })
+        }),
         cancelled: Arc::default(),
         output: None,
         owner: None,
