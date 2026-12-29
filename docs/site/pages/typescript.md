@@ -165,7 +165,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 **Only development builds support this declaration. Release builds refuse it.** With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-Add this field to `app.json` to keep one TypeScript client in memory between calls. Name every Contract app source that uses the client. Export each one from `app.ts`.
+Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 32 distinct names. Export each one from `app.ts`.
 
 ```json
 {

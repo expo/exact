@@ -515,6 +515,25 @@ fn check_node_features(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
+    if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
+        let site = map.and_then(|map| {
+            let actions = (0..plan.actions.len() as u32).map(ActionsId);
+            map.call_sites(plan, actions, |op, id| {
+                op.op == Opcode::Command && op.args[1] == 4 && plan.str(id) == "showPopover"
+            })
+            .into_iter()
+            .next()
+        });
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "type-popover-command",
+            span: site.map_or(Span::default(), |(_, span)| span),
+            message: format!(
+                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, `showPopover("reading", source="sentence")`."#
+            ),
+        });
+        error.file = site.map(|(file, _)| file.into());
+        errors.push(error);
+    }
     errors.extend(value_refusals(plan, target, map));
     errors.extend(group_drop_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
@@ -1163,10 +1182,12 @@ impl SourceMap {
             }
         }
         let within = sites.event_fields.get("FocusEvent.within");
-        if let Some(read) = within.filter(|_| !matches!(target, "android" | "linux")) {
+        if let Some(read) =
+            within.filter(|_| !matches!(target, "ios" | "macos" | "android" | "linux"))
+        {
             errors.push(refusal(
                 "focus-within-target", read.first,
-                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`."),
+                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Omit `within` or target web, iOS, macOS, Android or Linux."),
             ));
         }
         if let Some(span) = sites.section_reorder {
