@@ -494,6 +494,31 @@ fn show_picker_only_opens_a_live_enabled_control() {
 }
 
 #[test]
+#[ignore = "dismisses Photos and chooses a folder in Files on an iOS Simulator"]
+fn file_picker_reports_a_swipe_and_an_empty_album() {
+    tap_release_app(
+        "file-picker",
+        r#"component App:
+  state photos = true
+  state count = 0
+  state status = "Ready"
+  action cancel:
+    count = count + 1
+  action picked(files: Picked[]):
+    status = `${files.length} files`
+  view:
+    column padding=60 gap=14:
+      input type="file" accept=(photos ? "image/*" : ".zip") cancel=cancel aria-label="Pictures"
+      input type="file" webkitdirectory=true accept="image/*" change=picked aria-label="Album"
+      text `Cancelled ${count}`
+      text status
+"#,
+        "testFilePicker",
+        include_str!("ReminderPicker.swift"),
+    );
+}
+
+#[test]
 #[ignore = "taps the pickers of a release app on an iOS Simulator"]
 fn read_only_pickers_keep_their_values() {
     tap_release_app(
@@ -558,7 +583,8 @@ fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     fs::write(&source, contract).unwrap();
     let product = build::build_simulator_app(name, &source).unwrap();
     // Files opens the app's Documents folder when the app shares it.
-    if test == "testShowPicker" {
+    let shares_files = matches!(test, "testShowPicker" | "testFilePicker");
+    if shares_files {
         for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"] {
             assert!(Command::new("plutil")
                 .args(["-replace", key, "-bool", "YES"])
@@ -570,17 +596,20 @@ fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     }
     let sim = Simulator::create().unwrap();
     simctl(&["install", &sim.id, product.bundle.to_str().unwrap()]).unwrap();
-    if test == "testShowPicker" {
+    let copies = shares_files.then(|| {
         let data = simctl(&["get_app_container", &sim.id, &id, "data"]).unwrap();
-        fs::write(
-            std::path::Path::new(data.trim()).join("Documents/story.txt"),
-            "story",
-        )
-        .unwrap();
-    }
+        let root = std::path::Path::new(data.trim());
+        fs::write(root.join("Documents/story.txt"), "story").unwrap();
+        root.join("tmp/picked")
+    });
     let run = ui::run_xctest(&sim, test, &swift.replace("BUNDLE", &id));
+    let leftovers =
+        copies.is_some_and(|path| path.exists() && path.read_dir().unwrap().next().is_some());
     simctl(&["uninstall", &sim.id, &id]).unwrap();
     run.unwrap();
+    if test == "testFilePicker" {
+        assert!(!leftovers, "an empty album left a copy directory");
+    }
 }
 
 #[test]

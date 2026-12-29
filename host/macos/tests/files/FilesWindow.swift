@@ -94,6 +94,7 @@ extension ExactMacAppDelegate {
     picker.delegate!.picker(picker, didFinishPicking: [])
     settle("photos stayed open") { window.attachedSheet == nil && photos.sheet == nil }
 
+    logs("[cancel]")
     check(attach.title == "Attach" && attach.isEnabled)
     check(attach.cell?.accessibilityRole() == .button)
     check(attach.cell?.accessibilityLabel() == "Attach")
@@ -103,6 +104,12 @@ extension ExactMacAppDelegate {
     answer(album, [folder])
     logs("\(folder.lastPathComponent)/b.png=b.png")
     check(copies() == 1)
+    let documents = folder.appendingPathComponent("documents")
+    try! manager.createDirectory(at: documents, withIntermediateDirectories: false)
+    try! manager.linkItem(at: sources[0], to: documents.appendingPathComponent("story.txt"))
+    answer(open("album"), [documents])
+    logs("[]")
+    check(copies() == 1)
     let large = folder.appendingPathComponent("large")
     try! manager.createDirectory(at: large, withIntermediateDirectories: false)
     for index in 0...10_000 {
@@ -111,6 +118,26 @@ extension ExactMacAppDelegate {
     answer(open("album"), [large])
     logs("[too-many-files]")
     check(copies() == 1)
+    answer(open("folder"), [large])
+    settle("no overflow alert") { window.attachedSheet != nil }
+    func showsLimit(_ view: NSView) -> Bool {
+      if let text = view as? NSTextField, text.stringValue.contains("10,000 matching files") {
+        return true
+      }
+      return view.subviews.contains(where: showsLimit)
+    }
+    check(showsLimit(window.attachedSheet!.contentView!), "missing folder limit")
+    window.endSheet(window.attachedSheet!)
+    settle("the alert stayed") { window.attachedSheet == nil }
+    check(copies() == 1 && text("log") == log)
+
+    photos.performClick(nil)
+    settle("no photo sheet to dismiss") { photos.sheet?.sheetParent === window }
+    window.endSheet(photos.sheet!, returnCode: .cancel)
+    settle("the dismissed photo sheet blocked reopening") {
+      window.attachedSheet == nil && photos.sheet == nil
+    }
+    logs("[cancel]")
     let first = open("attach")
     check(first.sheetParent === window && first.allowsMultipleSelection)
     check(first.canChooseFiles && !first.canChooseDirectories)

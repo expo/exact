@@ -116,3 +116,9 @@ do {
 } catch {
   precondition(FileFolder.failure(error).isEmpty && !manager.fileExists(atPath: target.path))
 }
+
+try data.write(to: album.appendingPathComponent("recording.mp4"))
+for filter in ["audio/*", "audio/mp4", "video/*"] {
+  let copy = try FileFolder(512, filter).copy([album], to: PickedFiles.directory(under: root))
+  precondition(copy.paths.map(\.suffix) == ["mp4"], filter)
+}

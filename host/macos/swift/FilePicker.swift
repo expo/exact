@@ -71,9 +71,12 @@ final class MacFilePicker: NSButton {
     let accept = String(text[0])
     let folder = FileFolder(flags, accept, owner: view)
     let types = folder.active ? [] : PickedFiles.types(accept, owner: view)
-    if !folder.active, let photos = photoPanel(self, types, flags) {
+    if !folder.active, let (photos, awaitingSelection) = photoPanel(self, types, flags) {
       sheet = photos
-      window.beginSheet(photos) { [weak self] _ in focus.restore(self?.host) }
+      window.beginSheet(photos) { [weak self] _ in
+        focus.restore(self?.host)
+        if awaitingSelection() { self?.cancel(photos) }
+      }
       return
     }
     let panel = NSOpenPanel()
@@ -102,16 +105,17 @@ final class MacFilePicker: NSButton {
     }
   }
 
+  private func cancel(_ panel: NSWindow) {
+    guard take(back: panel) != nil else { return }
+    if flags & 64 != 0 { post([.filecancel], "") }
+  }
+
   func finish(
     _ panel: NSWindow, cancelled: Bool,
     copy: @escaping @MainActor (MacImportedFiles) async throws -> PickedFiles
   ) {
     guard self.sheet === panel else { return }
-    guard !cancelled else {
-      self.sheet = nil
-      if flags & 64 != 0 { post([.filecancel], "") }
-      return
-    }
+    if cancelled { return cancel(panel) }
     guard let imports = host?.importedFiles else {
       self.sheet = nil
       return
@@ -168,4 +172,6 @@ final class MacFilePicker: NSButton {
   }
 }
 
-@MainActor private func photoPanel<T>(_: T, _: [UTType], _: UInt32) -> NSWindow? { nil }
+@MainActor private func photoPanel<T>(_: T, _: [UTType], _: UInt32) -> (NSWindow, () -> Bool)? {
+  nil
+}

@@ -12,6 +12,11 @@ struct PickedFiles: Sendable {
     @MainActor private static let warnings = NSObject()
   #endif
 
+  static func declaredTypes(forExtension suffix: String) -> [UTType] {
+    UTType.types(tag: suffix, tagClass: .filenameExtension, conformingTo: .data).filter(
+      \.isDeclared)
+  }
+
   @MainActor static func types(
     _ accept: String, owner: AnyObject? = nil, fallback: [UTType] = [.data]
   ) -> [UTType] {
@@ -25,9 +30,7 @@ struct PickedFiles: Sendable {
       default:
         guard !token.isEmpty else { return [] }
         if token.hasPrefix(".") {
-          let matches = UTType.types(
-            tag: String(token.dropFirst()), tagClass: .filenameExtension, conformingTo: .data
-          ).filter(\.isDeclared)
+          let matches = declaredTypes(forExtension: String(token.dropFirst()))
           if !matches.isEmpty { return matches }
         } else if let type = UTType(mimeType: token), !type.isDynamic {
           return [type]

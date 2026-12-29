@@ -59,11 +59,12 @@ extension PickedFiles {
 
 #if os(macOS)
   @MainActor func photoPanel(_ input: MacFilePicker, _ types: [UTType], _ flags: UInt32)
-    -> NSWindow?
+    -> (NSWindow, () -> Bool)?
   {
     guard let picker = photos(types, flags) else { return nil }
     picker.delegate = input
-    return NSWindow(contentViewController: picker)
+    // The delegate clears itself before ending the sheet to import a selection.
+    return (NSWindow(contentViewController: picker), { picker.delegate != nil })
   }
 
   extension MacFilePicker: PHPickerViewControllerDelegate {
@@ -88,10 +89,17 @@ extension PickedFiles {
   {
     guard let picker = photos(types, flags) else { return nil }
     picker.delegate = input
+    picker.presentationController?.delegate = input
     return picker
   }
 
-  extension SceneFilePicker: PHPickerViewControllerDelegate {
+  extension SceneFilePicker: PHPickerViewControllerDelegate,
+    UIAdaptivePresentationControllerDelegate
+  {
+    func presentationControllerDidDismiss(_ controller: UIPresentationController) {
+      cancel(controller.presentedViewController)
+    }
+
     func picker<Result: FilePhotoResult>(
       _ picker: PHPickerViewController, didFinishPicking results: [Result]
     ) {

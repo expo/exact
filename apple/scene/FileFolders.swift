@@ -30,10 +30,12 @@ struct FileFolder: Sendable {
     if types.isEmpty && extensions.isEmpty || types.contains(.data) { return true }
     let name = url.lastPathComponent.lowercased()
     if extensions.contains(where: name.hasSuffix) { return true }
-    guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-    return types.contains {
-      $0 == type || ([.image, .movie, .audio].contains($0) && type.conforms(to: $0))
-    }
+    return !types.isEmpty
+      && PickedFiles.declaredTypes(forExtension: url.pathExtension).contains { type in
+        types.contains {
+          $0 == type || ([.image, .movie, .audio].contains($0) && type.conforms(to: $0))
+        }
+      }
   }
 
   struct FolderOverflow: LocalizedError {
