@@ -591,7 +591,11 @@ fn a_broken_or_missing_crate_can_be_repaired_with_those_beyond_it() {
 const LINUX: &str = r#"#![allow(unused_imports)]
 pub mod providers { pub use crate::module::{Context, Fields, Json, Service}; }
 pub mod desktop {
-    pub mod editor { pub struct Action; }
+    pub mod editor {
+        pub struct Action;
+        pub struct Editor<T>(pub T);
+        impl<T> Editor<T> { pub fn encode(self) -> Action { Action } }
+    }
     pub mod views {
         use crate::module::{Fields, Json};
         pub mod gtk { pub struct Widget; }
@@ -796,10 +800,28 @@ impl Operations for Provider {
 }
 ",
     );
+    // Linux answers `present` outside the worker, whose adapter then has no operation.
+    let picker = meter_schema("module:\n  present pick() -> bool\n");
+    let api = crate::codegen::generate_linux(&picker).unwrap();
+    app.file(
+        "picker/api.rs",
+        &api.replace("exact_linux::", "crate::exact_linux::"),
+    );
+    app.file("picker/mod.rs", "mod api; mod implementation;");
+    app.file(
+        "picker/implementation.rs",
+        "use super::api::*;
+pub struct Presenter;
+impl Presentations for Presenter {
+    fn pick(_: &str, _: PickArgs) -> Result<Editor<bool>, String> { Ok(Editor(true)) }
+}
+",
+    );
+    app.file("exact_linux.rs", LINUX);
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-runtime/module.rs");
     app.file(
         "main.rs",
-        &format!("#![allow(dead_code)]\nmod api;\nmod implementation;\nmod clock;\n#[path = {runtime:?}]\nmod module;\n"),
+        &format!("#![allow(dead_code)]\nmod api;\nmod implementation;\nmod clock;\nmod picker;\nmod exact_linux;\n#[path = {runtime:?}]\nmod module;\n"),
     );
     let output = std::process::Command::new("rustc")
         .current_dir(&app.0)
