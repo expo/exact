@@ -103,7 +103,7 @@ import UIKit
       tightening: tightens(row?.numeric ?? 0) ?? false)
     attributes.merge(textDecoration(row?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = host.labelInk(ink)
-    markLineInk(&attributes, snapshot, id)
+    markLineInk(&attributes, host, id)
     markLanguage(&attributes, snapshot, id)
     display(attributes)
   #else

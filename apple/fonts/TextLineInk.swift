@@ -20,17 +20,18 @@ struct TextLineInk: Hashable {
     if row.lines & 2 != 0 { through = Pair(light: row.through_light, dark: row.through_dark) }
   }
 
-  func mark(_ attrs: inout [NSAttributedString.Key: Any], dark: Bool = false) {
-    func colour(_ pair: Pair) -> Any {
-      #if canImport(UIKit)
-        return controlColour(pair.light, pair.dark)
-      #else
-        return packedNSColor(dark ? pair.dark : pair.light)
-      #endif
-    }
-    if let underline { attrs[.underlineColor] = colour(underline) }
-    if let through { attrs[.strikethroughColor] = colour(through) }
+  fileprivate func mark(
+    _ attrs: inout [NSAttributedString.Key: Any], colour: (UInt32, UInt32) -> Any
+  ) {
+    if let underline { attrs[.underlineColor] = colour(underline.light, underline.dark) }
+    if let through { attrs[.strikethroughColor] = colour(through.light, through.dark) }
   }
+
+  #if canImport(AppKit)
+    func mark(_ attrs: inout [NSAttributedString.Key: Any], dark: Bool) {
+      mark(&attrs) { packedNSColor(dark ? $1 : $0) }
+    }
+  #endif
 }
 
 func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
@@ -42,9 +43,9 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
 
 #if canImport(UIKit)
   @MainActor func markLineInk(
-    _ attrs: inout [NSAttributedString.Key: Any], _ scene: Snapshot, _ id: UInt32
+    _ attrs: inout [NSAttributedString.Key: Any], _ host: SessionView, _ id: UInt32
   ) {
-    TextLineInk(scene, id).mark(&attrs)
+    if let scene = host.snapshot { TextLineInk(scene, id).mark(&attrs, colour: host.dynamicColor) }
   }
 
   private let lineInkKey = NSAttributedString.Key("ExactTextLineInk")
@@ -55,7 +56,7 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
     guard let scene = host.snapshot, attrs != nil else { return }
     let ink = TextLineInk(scene, id)
     if ink != TextLineInk() {
-      ink.mark(&attrs!)
+      ink.mark(&attrs!, colour: host.dynamicColor)
       attrs?[lineInkKey] = ink
     }
   }

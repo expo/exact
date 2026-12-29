@@ -1135,11 +1135,6 @@ fn a_cached_label_tracks_its_line_colour() {
     fs::write(dir.join("Button.swift"), button).unwrap();
     fs::write(dir.join("TextControl.swift"), control).unwrap();
     let (support, _) = RECYCLED_LABEL_HARNESS.split_once("@main").unwrap();
-    let support = support
-        .lines()
-        .filter(|l| !l.contains("func packedControlColour("))
-        .collect::<Vec<_>>()
-        .join("\n");
     let options = include_str!("../../../fonts/FaceOptionsStub.swift");
     fs::write(dir.join("Support.swift"), format!("{support}\n{options}")).unwrap();
     let bin = dir.join("LineInk");
@@ -1151,7 +1146,6 @@ fn a_cached_label_tracks_its_line_colour() {
             &root.join("swift/RowRecycle.swift"),
             &root.join("swift/TextStyle.swift"),
             &root.join("swift/Typography.swift"),
-            &root.join("swift/Control.swift"),
             &root.join("fonts/TextLineInk.swift"),
             &root.join("tool/tests/typography/LineInkProbe.swift"),
         ],

@@ -118,7 +118,7 @@ func inlineParagraph(
     if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
     if let control { attributes[inlineTarget] = NSNumber(value: control) }
-    markLineInk(&attributes, snapshot, child)
+    markLineInk(&attributes, host, child)
     markLanguage(&attributes, snapshot, child)
     markRoom(&attributes, snapshot, child)
     markHover(&attributes, snapshot, child, in: id)

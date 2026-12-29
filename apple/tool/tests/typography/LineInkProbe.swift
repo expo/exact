@@ -1,6 +1,19 @@
 import UIKit
 
 // The probe changes only a line's colour. Neither its text nor its typography changes.
+extension SessionView {
+  func dynamicColor(_ light: UInt32, _ dark: UInt32) -> UIColor {
+    UIColor { traits in
+      switch traits.userInterfaceStyle == .dark ? dark : light {
+      case 0x00ff_00ff: return .green
+      case 0xff00_00ff: return .red
+      case 0x0000_ffff: return .blue
+      default: return .black
+      }
+    }
+  }
+}
+
 extension Snapshot {
   var raw: Snapshot { self }
 }
