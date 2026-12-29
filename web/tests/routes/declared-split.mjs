@@ -736,8 +736,10 @@ export function declaredSplitTests({ test, afterAll }) {
 
   for (const [reason, variant, start = '/', button, destination, width = 900, folded = false] of [
     ['across the first and next detail', 'split-composition'],
+    ['when the list opens a sibling detail', 'split-composition-switch'],
     ['in a list with viewport groups', 'split-composition-range'],
     ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
+    ['a sheet replacing a detail', 'split-composition-switch', '/first', 'sheet-link', 'sheet'],
     ['a sheet over viewport groups', 'split-composition-range', '/', 'sheet-link', 'sheet'],
     ['a conditional modal', 'split-departure', '/', 'sheet-link', 'sheet'],
     ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
@@ -772,6 +774,7 @@ export function declaredSplitTests({ test, afterAll }) {
           await page.getByTestId(pane).waitFor();
           await frames(page);
         }
+        if (variant === 'split-composition-switch') assert.equal(await page.getByTestId('pane-first').count(), 0);
         await input.send('Input.insertText', { text: '二' });
         assert.equal(await field.inputValue(), '二');
         assert.equal(await saved.textContent(), '0');
