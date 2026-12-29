@@ -658,3 +658,84 @@ fn seeded_a_pointer_names_what_it_is_over_in_a_real_window() {
     let name = "contacts::tests::seeded_a_pointer_names_what_it_is_over_in_a_real_window";
     in_window(name, contract::compile(PLACES).unwrap(), use_places());
 }
+
+/// Which presses an element captures, and what a finger keeps. A browser gives the same log.
+const HOLDS: &str = r#"component App:
+  state log = ""
+  state gone = false
+  action hear(name: string, e: PointerEvent):
+    log = `${log}${name}:${e.target}; `
+  action take(e: PointerEvent):
+    log = `${log}take:${e.target}; `
+    gone = true
+  action clear:
+    log = ""
+  view:
+    column id="page" width=400 height=400:
+      row height=30:
+        button "Clear" press=clear width=100 height=30
+        button "More" popovertarget="tools" width=100 height=30
+      box id="card" width=200 height=40 touch-action="none" pointerdown=hear("down") pointerup=hear("up"):
+        box id="side" width=40 height=20:
+          box id="wide" width=150 height=20 flex-shrink=0
+      box id="rail" width=200 height=60 touch-action="none" pointerdown=hear("down") pointermove=hear("move"):
+        box id="thumb" width=60 height=60
+      scroll id="list" width=200 height=60:
+        box id="row" width=180 height=600 pointerdown=hear("down") pointermove=hear("move") pointerup=hear("up") pointercancel=hear("cancel"):
+          box id="cell" width=60 height=600
+      box id="nest" width=200 height=60 touch-action="none" pointerdown=take pointerup=hear("up"):
+        if !gone:
+          box id="egg" width=60 height=60
+      text `Log ${log}.`
+      column id="tools" popover="auto" role="menu" position="absolute" width=200 height=120:
+        box id="slider" width=200 height=60 pointerdown=hear("down") pointermove=hear("move") pointerup=hear("up"):
+          box id="knob" width=60 height=60:
+            text "Knob"
+"#;
+
+async fn use_holds() {
+    let hand = Hand::opened("Clear").await;
+    let press = ["mousedown", "1"].as_slice();
+    let lift = ["mouseup", "1"].as_slice();
+    at(&hand, 0., [300., 10.], &[]).await;
+    for (from, log) in [
+        // The child is outside the box around it.
+        ([100., 40.], "down:wide; up:wide; "),
+        // Without an end the rail captures nothing.
+        (
+            [20., 120.],
+            "down:thumb; move:thumb; move:thumb; move:thumb; move:thumb; move:thumb; move:thumb; ",
+        ),
+        // The row captures the finger before the scroller takes it.
+        ([20., 180.], "down:cell; move:cell; move:cell; cancel:row; "),
+        ([20., 240.], "take:egg; up:nest; "),
+    ] {
+        swipes(&hand, from).await;
+        logs(&hand, log).await;
+        cleared(&hand).await;
+    }
+    hand.click("1", "More").await;
+    hand.shows("Knob").await;
+    let knob = labelled(hand.0.upcast_ref(), "Knob").unwrap();
+    let [x, y] = native::aim::bounds(&knob)
+        .map(|b| [b.x() + 5., b.y() + 5.])
+        .unwrap();
+    at(&hand, 0., [x, y], press).await;
+    logs(&hand, "move:knob; down:knob; ").await;
+    at(&hand, 0., [x + 20., y], &[]).await;
+    at(&hand, 0., [x + 25., y], &[]).await;
+    at(&hand, 0., [x + 25., y], lift).await;
+    logs(
+        &hand,
+        "move:knob; down:knob; move:knob; move:slider; up:slider; ",
+    )
+    .await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_pointer_names_what_holds_it_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_pointer_names_what_holds_it_in_a_real_window";
+    in_window(name, contract::compile(HOLDS).unwrap(), use_holds());
+}

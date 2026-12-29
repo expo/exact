@@ -210,13 +210,14 @@ impl Snapshot {
 
 impl Points {
     /// The first box under a point of the border box of `node`, wherever the host shows the layer
-    /// of that box. `None` is a point outside the page.
-    pub fn over(&self, node: u32, [x, y]: [f64; 2]) -> Option<u32> {
+    /// of that box. The inner `None` is a point outside the page, and the outer one a `node` that is
+    /// not among the boxes.
+    pub fn over(&self, node: u32, [x, y]: [f64; 2]) -> Option<Option<u32>> {
         let area = self.0.iter().find(|area| area.node == node)?;
         let mut corner = area.placement;
         corner.shift(x, y);
-        let first = *self.under(corner.origin).last()?;
-        Some(self.0[first].node)
+        let first = self.under(corner.origin).last().copied();
+        Some(first.map(|at| self.0[at].node))
     }
 
     /// The `id` at or around the first box under the point.

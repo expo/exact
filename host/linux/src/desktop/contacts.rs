@@ -49,7 +49,8 @@ impl Trail {
             contact.pressure = 0.;
         }
         let heard = match contact.edge {
-            Down => hears.down,
+            // The engine finds what a press is on, which its later events can keep.
+            Down => hears.down || contact.aim.is_some(),
             Move | Over => hears.moves,
             Up => hears.up,
             Cancel => hears.cancel || hears.up,
@@ -93,15 +94,14 @@ struct Hold {
 }
 
 impl Hold {
-    /// Take the pointer's new place. A drag that the element took targets the element. Before it, a
-    /// finger keeps the target of its press, and a mouse targets what it is over
-    /// (https://www.w3.org/TR/pointerevents3/#pointer-capture).
-    fn place(&mut self, contact: Contact, moves: bool) {
-        let aim = match contact.pointer {
-            _ if moves && self.dragged => None,
+    /// Take the pointer's new place. A finger keeps the target of its press, and a mouse targets
+    /// what it is over, until the element captures the pointer.
+    fn place(&mut self, contact: Contact) {
+        let over = match contact.pointer {
             PointerType::Touch => self.contact.aim,
             _ => contact.aim,
         };
+        let aim = self.contact.aim.and(over);
         self.contact = Contact { aim, ..contact };
     }
 }
@@ -161,9 +161,15 @@ impl Listener {
         };
         let mut held = self.held.borrow_mut();
         let Some(hold) = held.as_mut() else { return };
-        hold.place(contact, self.hears.moves);
+        hold.place(contact);
         let contact = hold.contact;
         hold.dragged |= dx.hypot(dy) > DRAG;
+        // As on the web, an element that hears a whole drag captures its pointer, and is the target
+        // from the next event on (https://www.w3.org/TR/pointerevents3/#pointer-capture).
+        let hears = self.hears;
+        if hold.dragged && hears.down && hears.moves && (hears.up || hears.cancel) {
+            hold.contact.aim = None;
+        }
         let finger = contact.pointer == PointerType::Touch && hold.still.is_none();
         if finger && scrolls_inside(&hold.hit, &widget, [dx, dy]) {
             drop(held);
@@ -188,7 +194,7 @@ impl Listener {
         let place = gesture.widget().and_then(|w| forms::contact(&w, event));
         let taken = self.held.borrow_mut().as_mut().and_then(|hold| {
             if let Some(contact) = place {
-                hold.place(contact, self.hears.moves);
+                hold.place(contact);
             }
             let claims = self.hears.moves && hold.dragged && !hold.claimed;
             claims.then(|| hold.hit.clone())

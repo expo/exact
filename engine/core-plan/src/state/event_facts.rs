@@ -34,7 +34,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn authored_id(&self, slot: SlotId) -> Option<String> {
         let row = self.reader().get(slot)?;
         let id = row.properties.owned(StringProperty::Id).ok()??;
-        (!id.is_empty()).then_some(id)
+        // The build names some of its own elements.
+        (!id.is_empty() && !id.starts_with("_exact_")).then_some(id)
     }
 
     /// The id of the nearest element, from `inner` out, that has one.

@@ -197,7 +197,7 @@ fn seeded_a_pointer_event_names_its_target_and_a_contact_of_one_pixel() {
     column id="page" width=300 height=150:
       box id="outer" width=80 height=60 pointerdown=hear pointermove=hear pointerup=hear testId="outer":
         box id="inner" width=40 height=30:
-          box width=20 height=20
+          box id="_exact_box" width=20 height=20
       box id="after" width=80 height=20
       text log
 "#,
@@ -226,7 +226,7 @@ fn seeded_a_pointer_event_names_its_target_and_a_contact_of_one_pixel() {
     };
     let mut steps = Vec::new();
     for (i, (edge, at, aim)) in [
-        // A box without an `id` gives the one around it.
+        // A box that the build named gives the one around it.
         (Down, [5., 5.], Some([5., 5.])),
         (Move, [60., 50.], Some([60., 50.])),
         (Move, [5., 70.], Some([5., 70.])),
