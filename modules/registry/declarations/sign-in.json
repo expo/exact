@@ -173,6 +173,11 @@
       }
     },
     "google": {
+      "adapterSources": {
+        "android": [
+          "android/GoogleSignIn.kt"
+        ]
+      },
       "grants": [
         {
           "kind": "capability",

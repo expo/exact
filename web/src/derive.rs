@@ -16,10 +16,51 @@ pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
 }
 
+// When a map rebuilds a record, every row that captures it would otherwise
+// compare its entire nested list again, even if only a label changed.
+fn mapped_groups(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let ty = plan.type_(d.ty);
+    d.owner.is_none()
+        && ty.kind == List
+        && ty.elem.is_some_and(|id| {
+            let record = plan.type_(id);
+            record.kind == Record
+                && record
+                    .fields
+                    .iter()
+                    .any(|f| plan.type_(plan.field(f).ty).kind == List)
+        })
+        && instructions(plan.code(d.body)).any(|op| op.unwrap().op == Opcode::Map)
+}
+
+fn group_lists(plan: &Plan) -> bool {
+    let eligible = |id: usize| mapped_groups(plan, &plan.derives[id]);
+    if plan.facts.tx_split {
+        (0..plan.derives.len()).any(eligible)
+    } else {
+        plan.facts
+            .derive_functions
+            .borrow()
+            .keys()
+            .any(|&id| eligible(id as usize))
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn runtime(scoped: bool, journal: bool, root_only: bool) -> String {
+    cache_runtime(scoped, journal, root_only, false)
+}
+
+pub(crate) fn for_page(plan: &Plan, scoped: bool, journal: bool, root_only: bool) -> String {
+    cache_runtime(scoped, journal, root_only, group_lists(plan))
+}
+
+fn cache_runtime(scoped: bool, journal: bool, root_only: bool, groups: bool) -> String {
     select(
         include_str!("derive.js"),
         &[
+            ("groups", groups),
             // The unscoped range runtime has no owner path or retirement journal.
             ("root", root_only),
             ("journal", journal && !root_only),
@@ -115,6 +156,20 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
 }
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
+    Ok(binding_inputs(plan, code, scope)?.values)
+}
+
+#[derive(PartialEq)]
+pub(crate) struct BindingInputs {
+    pub values: Vec<String>,
+    pub forwarded: bool,
+}
+
+pub(crate) fn binding_inputs(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
     let conditional = instructions(plan.code(code))
         .any(|i| i.is_ok_and(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone)));
@@ -122,6 +177,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
+    let mut forwarded = false;
     let mut pending = vec![(code, 0)];
     let mut seen = BTreeSet::new();
     while let Some((code, offset)) = pending.pop() {
@@ -184,6 +240,8 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                         pending.push((body, offset));
                         continue;
                     }
+                    forwarded |=
+                        plan.derives[id as usize].owner.is_some() && needs_frames(plan, body);
                     call(plan, id, scope)?
                 }
                 op => match request_input(plan, op, id) {
@@ -199,7 +257,15 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
     }
-    Ok(inputs.into_iter().collect())
+    Ok(BindingInputs {
+        values: inputs.into_iter().collect(),
+        forwarded: forwarded
+            && !lexical
+            && scope.flat
+            && !scope.root_text
+            && scope.uses_route_frames(plan)
+            && !plan.facts.development,
+    })
 }
 
 // A refusing input stays at the body read. Its declared dependencies still
@@ -511,14 +577,19 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
             finite_writes::finish_derive(plan, id, &mut body, true);
+            let nested = if mapped_groups(plan, d) { ",1" } else { "" };
             // Without the counter, neither this derive nor one it reads takes a list step.
-            if crate::expr::Helper::ListSteps.needed(plan) {
+            let close = if crate::expr::Helper::ListSteps.needed(plan) {
                 definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));
-                body = format!("$run(()=>{body}))");
+                body = format!("$run(()=>{body})");
+                ")"
             } else {
                 definition.push_str("return ");
-            }
-            definition.push_str(&format!("derived({id},k,{deps},()=>{body});"));
+                ""
+            };
+            definition.push_str(&format!(
+                "derived({id},k,{deps},()=>{body}{nested}){close};"
+            ));
         }
         definition.push('}');
         entry.insert(definition);

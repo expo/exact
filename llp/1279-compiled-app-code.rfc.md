@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Draft
 **Systems:** App sources, the TypeScript carrier, grants, host services, platform builders, delivery, the web publisher
-**Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000
+**Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000, LLP 1279.001
 **Scope:** The foundations for app code in languages other than TypeScript: how it is compiled and run, how it exchanges data with Exact and TypeScript, and what an edit costs in time and disk. LLP 1279.000 says what such code can do. Implementer: the app-code lane. First consumer: `apps/caltrain`. Games and per-frame drawing stay as they are.
 
 ## Properties
@@ -76,7 +76,8 @@ typedef struct {
 typedef struct {
     uint32_t version;   /* of this interface */
     uint32_t size;      /* of this struct */
-    uint8_t shapes[32]; /* of the sources it answers, and their types */
+    exact_bytes exports; /* what it offers. Constant, as this table is */
+    const void *const *functions; /* the direct ones, in the order of exports */
     void *(*open)(const exact_host *host);
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
@@ -92,7 +93,10 @@ typedef struct {
 - **`wake` takes a number and no pointer.** Exact ignores one that names a closed library, and drops a reply that was meant for it.
 - **An app can link several libraries.** The build hides every symbol except the one function, as it does for Rust modules
   on Apple systems. Without this, two libraries that each contain a language's own runtime do not link. On Windows each library is a DLL. Each source belongs to one library (LLP 1172.026 §3.2), and the build refuses a name that two of them answer.
-- **Exact refuses a library** whose version or shapes do not match the plan. An update of the screens that keeps the shapes is accepted.
+- **`exports` lists what the library offers:** each source and function, with its kind, its name and the SHA-256 of its types, written out in full
+  with the names of their fields in order.
+- **The plan names one owner for each source.** Exact refuses a library of another version, or one that does not offer something that the plan or `app.ts` takes from it, with the same types. A library can offer more than is taken.
+  Exact does not open one from which nothing is taken.
 
 **A function is called directly.** The build generates its C declaration and a typed import for `app.ts`. It takes records and
 views. It returns a value of fixed size, or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
@@ -126,7 +130,12 @@ the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls 
   An iPhone app cannot restart itself either, so it opens a new session in the same process, and the installed native library stays unused. The interpreter
   is part of the development app and never of a release. It has limits on memory and on instructions. `exact dev` builds the WebAssembly form when it installs the app, so that code
   which only compiles for 64 bits is refused then and not at the first edit.
-- **Compiled code changes with a release.** An update can change the screens and `app.ts`. LLP 1172.014 E7 also lets an update contain Rust that is
+- **Compiled code changes with a release.** An update can change the screens and `app.ts`. It can also name `app.ts` as the new owner of a source,
+  and an `app.ts` can replace a function that it imported with its own. The library's is then not called. This is how an author changes what compiled code does without a release. The TypeScript can use only the grants and host services that the installed app has. It cannot read the
+  library's state. In a release it keeps none between calls, except as a trusted source on the web. So a source that shares state with others is harder to move. Undoing the update gives the source back to the library.
+- **An app without TypeScript ships no JavaScript engine,** so an update cannot bring `app.ts` to it, and its code changes only with a release. That is the default, because it saves the
+  bytes. An author who wants the option names the engine in the app's update envelope (LLP 1172.014 E7).
+- **No release contains an interpreter for WebAssembly.** LLP 1172.014 E7 also lets an update contain Rust that is
   interpreted, and app code does not use that. An interpreter in every release would cost bytes in apps that never use it (P9), run a
   calculation up to 55 times slower, and need the approval of each store.
 - **`"native-only": true`** in `app.json` is for code that needs threads, an operating system library or more than
@@ -318,7 +327,6 @@ check learns the one place that loads a library at the start of a process.
   language and adapters, and browsers need a translation step.
 - **A process for each library.** Its isolation is stronger. An iOS app cannot start a process of its own.
 
-## Decisions for the owner
+## Decision for the owner
 
-1. **When is a language supported?** The recommendation is D6: when a release in it passes the whole suite on every host and on the web.
-2. **Does compiled code change only with a release?** The recommendation is yes, until an app needs more.
+**When is a language supported?** The recommendation is D6: when a release in it passes the whole suite on every host and on the web.

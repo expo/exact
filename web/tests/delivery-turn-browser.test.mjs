@@ -168,7 +168,8 @@ function check(readings) {
   for (const row of readings) {
     const {mode, size, bindings, turns, writes, observedWrites} = row;
     const base = readings.find(row => row.mode === mode && row.size === 0);
-    expect({bindings, turns, writes}).toEqual({bindings: 2, turns: 1, writes: 2});
+    // A release reads the answer's label in its row directly. Development counts every binding.
+    expect({bindings, turns, writes}).toEqual({bindings: mode === 'release' ? 1 : 2, turns: 1, writes: 2});
     expect(observedWrites).toEqual([['characterData', true], ['characterData', true]]);
     for (const metric of ['iterations', 'captures', 'kept', 'comparisons']) {
       expect(row[metric], `${mode}/${size}: ${metric}`).toBeLessThanOrEqual(base[metric]);

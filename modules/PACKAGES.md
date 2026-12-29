@@ -3018,11 +3018,12 @@ from your server when the user opts out. The OS delivers visible alerts.
 Silent background wakes are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
 
-#### Answer a push from its buttons on iOS
+#### Answer a push from its buttons
 
-A push can carry buttons, such as Accept and Refuse, that answer without opening
-the app. A press sends one POST from native code, also with the app closed. No
-app code runs. Declare the address, the login and the buttons in `app.json`:
+On iOS and Android a push can carry buttons, such as Accept and Refuse, that
+answer without opening the app. A press sends one POST from native code, also
+with the app closed. No app code runs. Declare the address, the login and the
+buttons in `app.json`:
 
 ```json
 "notification_actions": {
@@ -3050,7 +3051,7 @@ made for this person and this request, works once and expires soon.
 
 The push names the row in `category`. `answer` is text of at most a few hundred
 bytes that tells your service what the person answers, such as the ID of a
-request:
+request. On iOS:
 
 ```json
 {
@@ -3063,9 +3064,29 @@ request:
 }
 ```
 
+On Android, send a message that carries only `data`. With a `notification`
+part, Android shows the message itself, without buttons, unless the app is open.
+`priority` wakes a sleeping phone, and `tag` names the request:
+
+```json
+{
+  "message": {
+    "token": "<token>",
+    "data": {
+      "title": "Swap request", "body": "Friday 15 January, night", "tag": "swap-17",
+      "category": "swap", "navigate": "/requests/17", "answer": "17"
+    },
+    "android": { "priority": "high" }
+  }
+}
+```
+
 A press on Accept sends `{"action": "accept", "answer": "17"}` as JSON to `url`.
 A push cannot change the address. The request has no cookies, follows no
-redirect and ends after 8 seconds. iOS asks the person to unlock the phone first.
+redirect and ends after 8 seconds, or 6 on Android. A locked phone must be
+unlocked first. Before Android 12, a press on a locked phone sends nothing. It
+asks for the unlock and opens `navigate`, and the buttons stay on the
+notification.
 
 | The service answers | The person sees |
 | --- | --- |
@@ -3087,13 +3108,15 @@ Your service has four things to do:
 - Tell the person's other devices. Send them a push with the same
   [`apns-collapse-id`](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns),
   the new `badge`, `"interruption-level": "passive"`, and no `sound` or `category`. It
-  replaces the request with a quiet notice. APNs does not promise delivery, so
-  the app also needs to show the current state when it opens.
+  replaces the request with a quiet notice. On Android, send `data` with the same `tag`,
+  no `category`, and a `channelId` whose `importance` is `low`. Neither service promises
+  delivery, so the app also needs to show the current state when it opens.
 
-Apple can read a push, so keep private details out of `answer`. Buttons show only
-on iOS yet: `exact check` warns for other hosts. Send `category` and `answer` only to
-iOS devices, because elsewhere [`pushEvents`](#push-on-android) can give the data of a
-push to app code. Titles are fixed text and do not follow the app's translations.
+Apple and Google can read a push, so keep private details out of `answer`. On Android,
+[`pushEvents`](#push-on-android) leaves `answer` out of the `data` that app code reads.
+Other hosts show no buttons, and `exact check` warns for them. Send `category` and
+`answer` only to iOS and Android. Titles are fixed text and do not follow the app's
+translations.
 
 #### Push on Android
 
@@ -3795,8 +3818,9 @@ has drawn, and `error` says why it cannot.
 
 ### `@exact/sign-in`
 
-Sign in with Apple on iOS, macOS or the web. Sign in with Google on the
-web. Both operations return an identity token for your server.
+Sign in with Apple on iOS, macOS or the web. Sign in with Google on
+Android or the web. `exact check` refuses each operation on the other
+hosts. Both return an identity token for your server.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -3810,6 +3834,11 @@ nonce of 16 to 256 bytes to each sign-in. The Apple operations need
 `apple.clientId` under `config["@exact/sign-in"]`, and the Google operation
 needs `google.serverClientId` in the same object.
 
+Apple and Google receive the lowercase hex SHA-256 digest of the nonce,
+and the token's `nonce` claim is that digest. Hash the nonce that your
+server issued and compare the two there. A call fails with `NonceMismatch`
+if the token has another nonce.
+
 For native Apple sign-in, use a standalone app without collections. Set
 `apple.clientId` to the signed app’s bundle identifier.
 The build uses `--bundle-id` when supplied, then `host.ios.bundleId`
@@ -3818,8 +3847,7 @@ and sign with a profile that allows it. The build adds
 `com.apple.developer.applesignin` with the value `["Default"]`.
 On macOS use a development or Mac App Store profile.
 
-Start sign-in from a press. AuthenticationServices receives the lowercase
-hex SHA-256 digest of the nonce. Send the token and single-use
+Start sign-in from a press. Send the token and single-use
 `authorizationCode` to your server. Verify the signature, issuer, audience,
 expiry and nonce there before trusting the subject. Clear the mutation
 after the exchange and keep only the verified account ID. For a token
@@ -3831,6 +3859,69 @@ the current state of the returned `userId`.
 A dismissed sheet reports `Cancelled`. Check the account on the device for
 `AccountUnavailable` and the signing profile for `MissingEntitlement`.
 When the system gives no specific reason, the call reports `SignInFailed`.
+
+On Android, `signInWithGoogle` shows the accounts on the device in the
+system's [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
+It needs Android 14 or later with Google Play services and adds no library
+to the app. In one Google Cloud project, create two OAuth clients:
+
+- A **Web application** client for your server. Set its ID as
+  `google.serverClientId`. The token names it as its audience.
+- An **Android** client with the app's package name and the SHA-1 digest of
+  its signing certificate. Its ID goes nowhere in the app. Add one for each
+  certificate you sign with, such as Play App Signing's.
+
+The credential has no `authorizationCode`, `email` or `fullName`. Read the
+address from the token on your server. Verify the token there as for Apple,
+and clear the mutation after the exchange. `failure(cred)?.code` is one of
+these:
+
+| Code | Reason |
+|---|---|
+| `Cancelled` | The person closed the sheet, or the screen went away |
+| `AccountUnavailable` | Android found no account that can sign in to the app |
+| `Unavailable` | The device runs Android 13 or earlier, or has no Credential Manager. Offer another way to sign in |
+| `NonceMismatch`, `InvalidCredential` | The token does not answer this call |
+| `InvalidNonce` | The nonce is shorter than 16 or longer than 256 bytes |
+| `SignInFailed` | Anything else. Check both OAuth clients if every attempt fails |
+
+This app takes a nonce from its server and exchanges the token for the
+server's own account ID:
+
+```contract
+use signInWithGoogle, SignInCredential from "@exact/sign-in"
+
+type Challenge = { nonce: string }
+type Session = { accountId: string }
+
+source issue() -> Challenge:
+  url "https://example.org/nonce"
+
+source exchange(identityToken: string) -> Session:
+  url "https://example.org/session"
+  method "POST"
+  body json
+
+component App:
+  resource challenge = issue() as shape Challenge else empty()
+  mutation google as shape SignInCredential then submit
+    on failed(e):
+      refresh challenge
+  mutation session as shape Session
+    on failed(e):
+      refresh challenge
+  action start:
+    send google = signInWithGoogle(nonce=challenge.nonce)
+  action submit:
+    send session = exchange(match google { case some(g) => g.identityToken, case none => "" })
+    google = none
+  view:
+    column:
+      button "Continue with Google" press=start disabled=(pending(google) || pending(challenge) || challenge.nonce == "")
+      if failure(google)?.code == some("AccountUnavailable"):
+        text "Add a Google account to this device, then try again." role="status"
+      text (match session { case some(s) => s.accountId, case none => "" })
+```
 
 On the web, load Sign in with Apple JS (`AppleID.auth`) or Google Identity
 Services (`google.accounts.id`) before calling the corresponding operation.

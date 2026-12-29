@@ -22,7 +22,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   var nodeId: UInt32
   var incarnation: UInt64 = 1
   let playerLayer = AVPlayerLayer()
-  private let snapshotStillLayer = CALayer()
+  let snapshotStillLayer = CALayer()
   private(set) var player: AVQueuePlayer?
   /// AVKit's player view while the video shows native controls.
   var controls: NSView?
@@ -115,6 +115,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   func stopPlayback() {
+    forgetPoster(self)
     unwatchVideo(self)
     releasePlayer()
     placePicture()
@@ -157,6 +158,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let sourceChanged =
       !self.source.utf8.elementsEqual(source.utf8) || previous.bundled != playback.bundled
     if sourceChanged {
+      forgetPoster(self)
       self.source = source
       rebuildPlayer()
     } else if previous.looping != playback.looping {
@@ -182,6 +184,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     if sourceChanged ? position > 0 : position >= 0 && previous.position != position {
       seek(to: Double(position))
     } else if let part {
+      movePoster(self)
       seek(to: part.start, notify: false)
     }
     if sourceChanged || previous.paused != playback.paused {
@@ -292,6 +295,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   /// Moves the player each time it is asked.
   func seek(to seconds: Double, notify: Bool = true) {
+    if notify { movePoster(self) }
     guard let player else { return }
     seek(
       to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), on: player.currentItem,
@@ -380,6 +384,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   /// Give the picture to AVKit's view while it shows controls and take it back afterwards.
   private func placePicture() {
+    defer { placePoster(self) }
     presentMacVideoControls(self, playback.showsControls)
     guard controls == nil, let layer else {
       // AVKit's view lies below this layer's sublayers, where a still would cover it.
@@ -402,6 +407,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     !axHidden && !(accessibilityLabel() ?? "").isEmpty
   }
 }
+
+@MainActor private func forgetPoster<T: NSView>(_: T) {}
+@MainActor private func placePoster<T: NSView>(_: T) {}
+@MainActor private func movePoster<T: NSView>(_: T) {}
 
 // VideoReports.swift replaces these in an app that handles a playback event of a video.
 @MainActor private func watchVideo<T: NSView>(
