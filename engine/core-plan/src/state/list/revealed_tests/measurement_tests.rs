@@ -1065,18 +1065,21 @@ fn the_first_page_is_measured_at_the_width_of_the_first_report() {
     let mut s = boot(source);
     let id = s.target("window").unwrap();
     let height = |s: &Session, row| s.list(id).unwrap().index.borrow().height(row);
-    let mut resize = |s: &mut Session, width: i32| {
+    let mut resize = |s: &mut Session, width: i32, offset| {
         s.resize_roots(&[id], Constraints::new(width * 64, 250 * 64))
             .unwrap();
-        s.report_window(id, 0.).unwrap();
+        s.report_window(id, offset).unwrap();
         drain(s);
     };
-    resize(&mut s, 80);
+    resize(&mut s, 80, 0.);
     assert_eq!(height(&s, 3), Some(40.));
-    // Later the rows out of sight lose the heights of the old width.
+    // After a later change of width, a row out of the window has no height until it returns.
     settle(&mut s, id, 0.);
     settle(&mut s, id, 1200.);
-    resize(&mut s, 160);
+    let measured = |s: &Session| s.list(id).unwrap().index.borrow().range_measured(3..4);
+    assert!(measured(&s));
+    resize(&mut s, 160, 1200.);
+    assert!(!measured(&s));
     settle(&mut s, id, 0.);
     assert_eq!(height(&s, 3), Some(80.));
 }
