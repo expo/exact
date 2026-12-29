@@ -24,7 +24,7 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
     let source = app.join("app.contract");
     fs::write(
         &source,
-        include_str!("../../../../apps/apple-fields/native.contract"),
+        include_str!("fields.contract"),
     )
     .unwrap();
     fs::write(app.join("modules/apple/FieldPanel.swift"), r#"import UIKit
