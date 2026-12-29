@@ -62,6 +62,7 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
             continue;
         }
         // An element of a shared component leaves with any arm around one of its calls.
+        // The arm that changes can be in its body and the list around a call, at another place.
         let (places, _) = plan.places_of(&[site]);
         let mut arms = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
         if arms.any(|(_, region)| changes(region)) {

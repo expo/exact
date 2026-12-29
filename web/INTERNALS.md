@@ -268,9 +268,10 @@ files of a split share a session, so there one route with such an element
 selects it for all. `web/tests/commit-windows/leaving.mjs` refuses a patch in
 each form of the walk.
 
-An accepted turn can move the row that holds the focus or the selection out of
-the drawn rows. The row stays in the document, as it does when the list scrolls
-(`windowHeld`).
+An accepted turn can move the focused row out of the drawn rows. The row stays in
+the document, as it does when the list scrolls (`windowPatchBand`). A text
+selection in such a row is lost, because the browser drops it when the row takes
+its new place.
 
 ## Generated resource cases
 
