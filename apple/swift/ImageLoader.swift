@@ -470,13 +470,17 @@ final class ImageLoader {
         }
         let natW = image.size.width * image.scale
         let natH = image.size.height * image.scale
-        let scale =
-          fit == 3
-          ? thumbnail.limit(CGSize(width: natW, height: natH)) / max(1, natW, natH)
-          : min(1, max(pixels.width / max(1, natW), pixels.height / max(1, natH)))
-        let target = CGSize(
-          width: max(1, (natW * scale).rounded()),
-          height: max(1, (natH * scale).rounded()))
+        let target: CGSize
+        if fit == 3 {
+          // UIKit fits the source into a box in points.
+          let edge = thumbnail.limit(CGSize(width: natW, height: natH)) / image.scale
+          target = CGSize(width: edge, height: edge)
+        } else {
+          let scale = min(1, max(pixels.width / max(1, natW), pixels.height / max(1, natH)))
+          target = CGSize(
+            width: max(1, (natW * scale).rounded()),
+            height: max(1, (natH * scale).rounded()))
+        }
         guard let prepared = image.preparingThumbnail(of: target), let cg = prepared.cgImage else {
           throw NSError(domain: "bundled image \(name) is missing", code: 1)
         }
