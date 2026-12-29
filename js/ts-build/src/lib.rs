@@ -198,6 +198,8 @@ pub struct BuiltBundle {
     // A retained import can have no grants. Its carrier will refuse to load it.
     fetch: Option<Vec<String>>,
     secrets: Option<Vec<String>>,
+    /// The `net.websocket` lines, if the bundle opens a socket. They select the host's transport.
+    sockets: Option<Vec<String>>,
     pub bundle_mjs: BundleSource,
     pub manifest: BundleManifest,
     pub manifest_json: String,
@@ -559,7 +561,7 @@ fn build_staged(
         return Err(BuildError::joined(reasons).expect("a refusal"));
     }
     let mut built = built?;
-    if built.fetch.is_some() || built.secrets.is_some() {
+    if built.fetch.is_some() || built.secrets.is_some() || built.sockets.is_some() {
         if let Some(export) = exact_js_admit::check_app_grants(&original)
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
         {
@@ -575,6 +577,7 @@ fn build_staged(
                 }
             }
             built.secrets = built.secrets.map(|_| export.secrets);
+            built.sockets = built.sockets.map(|_| export.sockets);
         }
     }
     Ok(built)
@@ -663,11 +666,13 @@ pub fn compile_with_reservations(
     } else {
         exact_js_ibex_compile::compile_module(BUNDLE_FILENAME, &built.bundle_mjs)
     };
+    let requests = built.fetch.iter().chain(&built.sockets).flatten();
+    let requests: Vec<_> = requests.cloned().collect();
     compiled
         .map(|module| {
             let module = module
                 .with_grants(exact_js_prelude::stateless_grants(built.grants))
-                .with_fetch_grants(built.fetch.as_deref().unwrap_or_default())
+                .with_fetch_grants(&requests)
                 .with_secret_grants(&kept);
             if built.bundle_mjs.runtime_keys.is_empty() && built.secrets.is_none() {
                 module.bytes
@@ -758,6 +763,9 @@ const WEB_EXPORTS: [&str; 3] = ["pickFiles", "saveFile", "shareFiles"];
 
 /// Staged only for a session actor. It defines the globals that live longer than one call.
 const ACTOR_GLOBALS: &str = "__exact_actor.mjs";
+
+/// What a bundle with the `WebSocket` of that file says without a grant.
+const SOCKET: &str = "to the grants of app.ts to open this WebSocket";
 
 const NATIVE_ENTRY: &str = "__exact_entry.mjs";
 
@@ -1028,6 +1036,7 @@ fn bundle(
         grants,
         fetch: retains(HTTP_CAPABILITY).then(Vec::new),
         secrets: retains(secrets::IMPORT).then(Vec::new),
+        sockets: bundle_mjs.contains(SOCKET).then(Vec::new),
         bundle_mjs,
         manifest,
         manifest_json: format!("{json}\n"),

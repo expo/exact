@@ -132,6 +132,7 @@ fn build_at(
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
     own.config.app_download = app_download;
+    own.config.app_socket = app_socket(app_bytecode.as_deref());
     own.config.app_secrets = ibex_carrier && app_secrets(app_bytecode.as_deref());
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
@@ -723,6 +724,7 @@ fn build_at(
             app_http,
             app_upload,
             app_download,
+            app_socket: own.config.app_socket,
             account_view: account,
             account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks

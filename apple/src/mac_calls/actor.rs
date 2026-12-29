@@ -6,7 +6,10 @@ use super::{
 use crate::app_modules::ModuleResult;
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::{
-    actor::{ActorInstance, ActorOperation, ActorTicket},
+    actor::{
+        sockets::{SocketEvent, SocketRequest},
+        ActorInstance, ActorOperation, ActorTicket,
+    },
     IbexActorRuntime, IbexAppCarrier,
 };
 use sha2::{Digest, Sha256};
@@ -129,14 +132,23 @@ pub(super) struct Actor {
     pub vm: IbexActorRuntime,
     digest: [u8; 32],
     #[cfg(any(exact_app_http, test))]
-    http: Option<(super::url_session::Sender<()>, Sender<super::Request>)>,
+    http: Option<super::url_session::Sender<()>>,
+    #[cfg(any(exact_app_socket, test))]
+    pub(super) sockets: super::sockets::Sockets,
+    /// What happens outside the worker comes back to it here.
+    requests: Sender<super::Request>,
     pub(super) calls: BTreeMap<u64, (ActorTicket, Ticket, String)>,
-    /// The last call that started. A timer works for it.
+    /// The last call that started. A timer and a socket work for it.
     caller: Option<(Ticket, Lease)>,
 }
 
 impl Actor {
-    pub fn new(sources: Sources, scope: Scope, bytes: &[u8]) -> Result<Self, String> {
+    pub fn new(
+        sources: Sources,
+        scope: Scope,
+        bytes: &[u8],
+        requests: Sender<super::Request>,
+    ) -> Result<Self, String> {
         let vm = IbexActorRuntime::new(
             EngineConfig::default(),
             scope.epoch,
@@ -153,6 +165,9 @@ impl Actor {
             caller: None,
             #[cfg(any(exact_app_http, test))]
             http: None,
+            #[cfg(any(exact_app_socket, test))]
+            sockets: Default::default(),
+            requests,
         })
     }
 
@@ -221,11 +236,35 @@ impl Actor {
     }
 
     pub fn timer(&mut self, dispatch: &Sender<Dispatch>) -> Answers {
+        self.turn(dispatch, IbexActorRuntime::run_timer)
+    }
+
+    pub fn socket(&mut self, id: u64, event: SocketEvent, dispatch: &Sender<Dispatch>) -> Answers {
+        #[cfg(any(exact_app_socket, test))]
+        let read = matches!(event, SocketEvent::Message(_));
+        #[cfg(any(exact_app_socket, test))]
+        if matches!(event, SocketEvent::Closed { .. } | SocketEvent::Failed(_)) {
+            self.sockets.ended(id);
+        }
+        let answers = self.turn(dispatch, |vm| vm.hear_socket(id, event));
+        #[cfg(any(exact_app_socket, test))]
+        if read {
+            self.sockets.read(id);
+        }
+        answers
+    }
+
+    /// Run a turn that no call asked for, unless navigation has retired the actor.
+    fn turn(
+        &mut self,
+        dispatch: &Sender<Dispatch>,
+        run: impl FnOnce(&mut IbexActorRuntime) -> Option<ActorInstance>,
+    ) -> Answers {
         let Some((cap, lease)) = self.caller.clone().filter(|(_, lease)| lease.current()) else {
             self.vm.retire();
             return self.answers();
         };
-        match self.vm.run_timer() {
+        match run(&mut self.vm) {
             Some(token) => self.drain(token, cap, &lease, dispatch),
             None => vec![],
         }
@@ -307,6 +346,18 @@ impl Actor {
             ));
             break;
         }
+        // After everything that can retire the actor, which closes its sockets.
+        for (id, request) in self.vm.take_sockets() {
+            #[cfg(any(exact_app_socket, test))]
+            if self.sockets.ask(id, &request, &self.requests) {
+                continue;
+            }
+            if let SocketRequest::Open { .. } = request {
+                let why = "This build has no WebSocket. Build and install the app again";
+                let failed = super::Request::Socket(id, SocketEvent::Failed(why.into()));
+                let _ = self.requests.send(failed);
+            }
+        }
         answers
     }
 }
@@ -319,19 +370,14 @@ use exact_js_ibex::{
 
 #[cfg(any(exact_app_http, test))]
 impl Actor {
-    pub fn configure_http(
-        &mut self,
-        sender: &super::url_session::Sender<Ticket>,
-        resume: Sender<super::Request>,
-    ) {
+    pub fn configure_http(&mut self, sender: &super::url_session::Sender<Ticket>) {
         self.vm.enable_http();
-        self.http = Some((sender.owned_by(Default::default()), resume));
+        self.http = Some(sender.owned_by(Default::default()));
     }
 
     fn send(&self, fetch: Fetch, lease: Lease, cap: Ticket) -> std::io::Result<()> {
-        let (sender, resume) = self.http.as_ref().unwrap();
-        let mut sender = sender.clone();
-        let resume = resume.clone();
+        let mut sender = self.http.clone().unwrap();
+        let resume = self.requests.clone();
         // A reset can end the lease while the turn runs. The error retires the VM.
         let owner = lease.http_owner().ok_or(std::io::ErrorKind::Interrupted)?;
         sender.owner = Arc::downgrade(&owner);

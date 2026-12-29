@@ -2,6 +2,7 @@
 //! Only StatefulActor retains the live module between turns.
 
 pub mod http;
+pub mod sockets;
 mod timers;
 
 use crate::{
@@ -65,6 +66,7 @@ enum Input<'a> {
     Start(&'a str, &'a [u8], &'a CallSignature),
     Module,
     Timer(u64),
+    Socket(u64, sockets::Heard),
     Fetched(Box<dyn FnOnce(&mut Vm, &mut http::Exchanges)>),
 }
 
@@ -90,8 +92,8 @@ struct Realm {
     clock: bool,
     fixed: Rc<Cell<Option<i64>>>,
     local: Option<Rc<RefCell<Host>>>,
-    /// The guest function that runs a timer.
-    run_timer: Rc<OnceCell<HostRoot>>,
+    /// The guest function that runs a timer or takes an event of a socket.
+    run: Rc<OnceCell<HostRoot>>,
     _binding: Option<turn_host::BoundCall>,
     pending: Vec<Pending>,
     http: Option<Arc<std::sync::Mutex<http::Exchanges>>>,
@@ -110,6 +112,7 @@ pub struct IbexActorRuntime {
     diagnostics: Diagnostics,
     allowed_origins: BTreeSet<Origin>,
     timers: Rc<RefCell<Timers>>,
+    sockets: Rc<RefCell<sockets::Sockets>>,
 }
 
 impl IbexActorRuntime {
@@ -146,6 +149,7 @@ impl IbexActorRuntime {
             diagnostics: Diagnostics::default(),
             allowed_origins: normalized_origins,
             timers: Rc::default(),
+            sockets: Rc::default(),
         })
     }
 
@@ -179,6 +183,7 @@ impl IbexActorRuntime {
         }
         self.instance = ActorInstance(Arc::new(self.instance.identity()));
         self.timers.borrow_mut().clear();
+        self.sockets.borrow_mut().end();
         if let Some(engine) = &mut self.engine {
             engine.release_idle_vm();
             engine.replace_retired_runtime();
@@ -221,8 +226,10 @@ impl IbexActorRuntime {
         let grants = engine.apply_grant_limit(verified.grants);
         let local = carrier.map(Host::open).transpose()?;
         engine.turn_host = local.as_ref().map(|_| turn_host::HostBinding::default());
-        let calls = timers::Calls::new(self.timers.clone());
-        let run_timer = calls.run.clone();
+        let granted = self.sockets.borrow_mut().grant(&verified.sockets);
+        granted.map_err(|detail| RuntimeFault::InvalidBytecode { detail })?;
+        let calls = timers::Calls::new(self.timers.clone(), self.sockets.clone());
+        let run = calls.run.clone();
         if let Some(host) = &local {
             host.borrow_mut().actor = Some(Box::new(calls));
         }
@@ -254,7 +261,7 @@ impl IbexActorRuntime {
             clock: grants.clock,
             fixed,
             local,
-            run_timer,
+            run,
             _binding: binding,
             pending: Vec::new(),
             http,
@@ -422,7 +429,8 @@ impl IbexActorRuntime {
                         settle(turn.vm, &mut realm.http.as_ref().unwrap().lock().unwrap());
                         Ok(JsValue::UNDEFINED)
                     }
-                    Input::Timer(id) => turn.run_timer(realm.run_timer.get(), id),
+                    Input::Timer(id) => turn.run(realm.run.get(), id, None),
+                    Input::Socket(id, heard) => turn.run(realm.run.get(), id, Some(heard)),
                     _ => Host::invoke(
                         turn.vm,
                         turn.config,
@@ -452,6 +460,7 @@ impl IbexActorRuntime {
                     Some(i) => i,
                     None if !host.borrow().pending.is_empty()
                         || a.timers.borrow().waiting()
+                        || a.sockets.borrow().waiting()
                         || realm
                             .http
                             .as_ref()
@@ -632,12 +641,24 @@ impl Turn<'_> {
         self.drain(root).inspect_err(|_| self.vm.pop_roots(saved))
     }
 
-    fn run_timer(&mut self, run: Option<&HostRoot>, id: u64) -> Result<JsValue, RuntimeFault> {
+    fn run(
+        &mut self,
+        run: Option<&HostRoot>,
+        id: u64,
+        heard: Option<sockets::Heard>,
+    ) -> Result<JsValue, RuntimeFault> {
+        let saved = self.vm.push_root(JsValue::from_f64(id as f64));
+        let pushed = heard.map_or(Ok(()), |heard| heard.push(self.vm));
+        // The event's data can move what the heap holds, so read the function after it.
         let run = run.and_then(|run| self.vm.read_host_root(run));
-        let run = run.expect("the guest set this timer");
-        self.vm
-            .call_value(run, JsValue::UNDEFINED, &[JsValue::from_f64(id as f64)])
-            .map_err(|error| crate::exc_fault(self.config, crate::exc_facts(self.vm, error)))
+        let run = run.expect("the guest set this timer or opened this socket");
+        let args = self.vm.roots.handles[saved..].to_vec();
+        let result = pushed.and_then(|()| {
+            let called = self.vm.call_value(run, JsValue::UNDEFINED, &args);
+            called.map_err(|error| crate::exc_fault(self.config, crate::exc_facts(self.vm, error)))
+        });
+        self.vm.pop_roots(saved);
+        result
     }
 
     fn encode(

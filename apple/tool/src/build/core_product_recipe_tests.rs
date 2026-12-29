@@ -146,6 +146,10 @@ fn every_actor_source_reaches_the_worker() {
         .iter()
         .find_map(|arg| arg.strip_prefix("env.EXACT_DATA_ACTOR.value="));
     assert_eq!(names, Some(r#""save\nread""#));
+    let socket = |args: &[String]| args.iter().any(|arg| arg.contains("exact_app_socket"));
+    assert!(!socket(&args));
+    selected.config.app_socket = true;
+    assert!(socket(&recipe(&selected)));
 }
 
 #[test]

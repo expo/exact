@@ -1,5 +1,5 @@
 //! The timers of an actor. The host asks when the next one is due and gives each its own turn.
-use super::{ActorInstance, IbexActorRuntime, Input};
+use super::{sockets::Sockets, ActorInstance, IbexActorRuntime, Input};
 use crate::turn_host::ActorCalls;
 use ibex_value::Value;
 use ibex_vm::{HostRoot, Vm};
@@ -101,14 +101,16 @@ impl Timers {
 /// What the names that `exact-actor.mjs` defines ask of their actor.
 pub(super) struct Calls {
     timers: Rc<RefCell<Timers>>,
-    /// The guest function that runs a timer by its number.
+    sockets: Rc<RefCell<Sockets>>,
+    /// The guest function that runs a timer by its number, or takes an event of a socket.
     pub(super) run: Rc<OnceCell<HostRoot>>,
 }
 
 impl Calls {
-    pub(super) fn new(timers: Rc<RefCell<Timers>>) -> Self {
+    pub(super) fn new(timers: Rc<RefCell<Timers>>, sockets: Rc<RefCell<Sockets>>) -> Self {
         Self {
             timers,
+            sockets,
             run: Rc::default(),
         }
     }
@@ -117,21 +119,23 @@ impl Calls {
 impl ActorCalls for Calls {
     fn call(&mut self, vm: &mut Vm, name: &str, args: &[Value]) -> Result<Value, Value> {
         let number = |at: usize| args.get(at).and_then(|v| v.as_f64()).unwrap_or(0.);
+        if matches!(name, "@actor.set" | "@actor.open") {
+            let run = args.get(2).copied().unwrap_or(Value::UNDEFINED);
+            self.run.get_or_init(|| vm.pin_host_root(run, 0));
+        }
         let mut timers = self.timers.borrow_mut();
         match name {
             "@actor.set" => {
                 let id = timers
                     .set(number(0), args.get(1) == Some(&Value::TRUE))
                     .map_err(|why| vm.make_range_error(&why))?;
-                let run = args.get(2).copied().unwrap_or(Value::UNDEFINED);
-                self.run.get_or_init(|| vm.pin_host_root(run, 0));
                 Ok(Value::from_f64(id as f64))
             }
             "@actor.clear" => {
                 timers.waiting.remove(&(number(0) as u64));
                 Ok(Value::NULL)
             }
-            _ => Err(vm.make_type_error("unknown actor call")),
+            _ => self.sockets.borrow_mut().call(vm, name, args),
         }
     }
 }

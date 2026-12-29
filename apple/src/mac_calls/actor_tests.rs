@@ -92,7 +92,13 @@ fn host_sharing(session: u64, source: &str, sources: &'static str) -> Host {
     let batch = engine.take_calls();
     assert_eq!(batch.len(), 2);
     let scope = actor::Scope::default();
-    let actor = actor::Actor::new(actor::Sources(sources), scope.clone(), &code).unwrap();
+    let actor = actor::Actor::new(
+        actor::Sources(sources),
+        scope.clone(),
+        &code,
+        mpsc::channel().0,
+    )
+    .unwrap();
     assert_eq!(actor.vm.live_vm_count(), 0);
     let runtime = Runtime {
         http: Default::default(),
@@ -744,8 +750,14 @@ fn seeded_data_actor_http_settles_callers_when_a_reset_precedes_the_request() {
         download: None,
     };
     let actor = &mut h.jobs.actor;
-    *actor = actor::Actor::new(actor::Sources("count"), h.scope.clone(), &[]).unwrap();
-    actor.configure_http(&sender, mpsc::channel().0);
+    *actor = actor::Actor::new(
+        actor::Sources("count"),
+        h.scope.clone(),
+        &[],
+        mpsc::channel().0,
+    )
+    .unwrap();
+    actor.configure_http(&sender);
     h.runtime.ibex =
         exact_js_ibex::IbexAppCarrier::from_bytes(&plan(), http_code(), Default::default())
             .and_then(|ibex| ibex.with_http_transport(std::sync::Arc::new(sender)));
@@ -831,3 +843,5 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
     }
     assert_eq!(ask("read"), value(4.));
 }
+
+mod sockets;

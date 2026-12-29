@@ -298,6 +298,7 @@ selection_flags! {
         app_http: true,
         app_upload: true,
         app_download: true,
+        app_socket: false,
         app_secrets: false,
         app_modules: false from app_modules,
         mac_view_commands: false,

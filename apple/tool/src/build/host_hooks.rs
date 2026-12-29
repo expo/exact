@@ -374,6 +374,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::APP_HTTP_STUB,
         );
         out.when(
+            (self.ibex_carrier || self.rust_queries) && !self.app_socket,
+            crate::build::APP_SOCKET_STUB,
+        );
+        out.when(
             self.app_http && !self.app_upload,
             crate::build::APP_UPLOAD_STUB,
         );

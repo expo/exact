@@ -250,7 +250,9 @@ than the beta still needs that reason answered.
   apps the owner also released incremental response reads for chat replies.
   Readers from `exact:fetch` share the eight slots with `exact:http`.
   The same waiver covers `setTimeout`, `setInterval` and the two calls that
-  clear them, with at most 256 timers waiting in one actor.
+  clear them, with at most 256 timers waiting in one actor. It also covers the
+  web's `WebSocket` under a `net.websocket` grant, with at most eight sockets
+  open in one actor and 1 MiB in one message.
   Other new globals, durable state, streaming source results and heap migration
   remain deferred.
 
