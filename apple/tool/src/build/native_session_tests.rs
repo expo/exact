@@ -150,6 +150,31 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
 }
 
 #[test]
+fn only_a_style_that_reads_the_display_corner_links_the_probe() {
+    for (style, linked) in [
+        (r#"border-radius=9"#, false),
+        (
+            r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
+            true,
+        ),
+        (r#"width="env(-exact-display-corner-radius, 9px)""#, true),
+    ] {
+        let plan = plan(&format!("column {style}"));
+        let files = host_without("").emit(&plan).unwrap().required_sources;
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("DisplayCorner.swift")),
+            linked,
+            "{style}"
+        );
+        if linked {
+            assert!(refusals(host_without("viewport"), &plan)
+                .iter()
+                .any(|(method, _)| method == "viewport"));
+        }
+    }
+}
+
+#[test]
 fn only_a_plan_with_room_between_lines_links_it() {
     for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
         let plan = plan(&format!("text \"One\" line-height={height}"));

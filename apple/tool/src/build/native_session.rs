@@ -248,7 +248,10 @@ impl Host {
         need.images = selection::native(plan, "Image");
         need.hover = selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
-        need.viewport = selection::viewport(plan) || need.fold_env || owner.scroll_geometry;
+        need.viewport = exact_core_plan::uses_display_corner(plan)
+            || selection::viewport(plan)
+            || need.fold_env
+            || owner.scroll_geometry;
         need.visual_effects = selection::visual_effects(plan);
         need.test_identifiers = selection::test_identifiers(plan);
         need.row_recycle = selection::reports(plan);
@@ -475,6 +478,10 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        files.swift(
+            exact_core_plan::uses_display_corner(plan),
+            "display-corner/DisplayCorner",
+        );
         if hooks.vectors {
             selected.select_vector_features(plan);
             let uikit = &selected.config.uikit;
