@@ -8,8 +8,8 @@ use exact_js_api::direct::{
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-pub const APP_CAPABILITY: &str = "exact:app";
-pub const TABLE_CAPABILITY: &str = "exact:table";
+pub(crate) const APP_CAPABILITY: &str = "exact:app";
+pub(crate) const TABLE_CAPABILITY: &str = "exact:table";
 
 /// Direct functions and flat Contract tables available to `app.ts` during compilation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub struct DirectSurface {
 }
 
 impl DirectSurface {
-    pub fn cache_fingerprint(&self) -> Vec<(String, String)> {
+    pub(crate) fn cache_fingerprint(&self) -> Vec<(String, String)> {
         let mut items = Vec::with_capacity(self.tables.len() + self.functions.len());
         for table in &self.tables {
             let mut sig = String::new();
@@ -35,7 +35,7 @@ impl DirectSurface {
 
 /// Refuses any direct function imported by `app.ts` that `app.rs` does not offer and builds the
 /// minimal `XD01` trailer containing only the needed tables and functions.
-pub fn build_trailer(
+pub(crate) fn build_trailer(
     surface: &DirectSurface,
     imported_fns: &BTreeSet<String>,
     uses_table: bool,
@@ -71,7 +71,7 @@ pub fn build_trailer(
 }
 
 /// Render `exact-table.d.ts` declaring `Table<Row, Name>` and `table.<RecordName>(rows)`.
-pub fn render_table_dts(tables: &[TableSchema]) -> String {
+pub(crate) fn render_table_dts(tables: &[TableSchema]) -> String {
     let mut out = String::from(
         "declare module \"exact:table\" {\n\
          \x20 export interface Table<Row, Name extends string = string> {\n\
@@ -95,7 +95,7 @@ pub fn render_table_dts(tables: &[TableSchema]) -> String {
 }
 
 /// Render `exact-app.d.ts` declaring each direct function exported by `app.rs`.
-pub fn render_app_dts(functions: &[DirectFunction]) -> String {
+pub(crate) fn render_app_dts(functions: &[DirectFunction]) -> String {
     let mut out = String::from("declare module \"exact:app\" {\n");
     for func in functions {
         write!(out, "  export function {}(", func.name).unwrap();
@@ -143,10 +143,11 @@ fn ts_row_type(schema: &TableSchema) -> String {
     for col in &schema.columns {
         let name = serde_json::to_string(&col.name).unwrap();
         let base = match col.kind {
-            TableScalar::Number => "number",
+            TableScalar::F64 => "number",
             TableScalar::Bool => "boolean",
-            TableScalar::String => "string",
+            TableScalar::Str => "string",
             TableScalar::Unit => "null",
+            TableScalar::I64 | TableScalar::U32 => "number",
         };
         if col.nullable {
             write!(out, "{name}: {base} | null; ").unwrap();
@@ -172,7 +173,7 @@ mod tests {
             columns: vec![
                 TableColumn {
                     name: "price".into(),
-                    kind: TableScalar::Number,
+                    kind: TableScalar::F64,
                     nullable: false,
                 },
                 TableColumn {
@@ -182,7 +183,7 @@ mod tests {
                 },
                 TableColumn {
                     name: "name".into(),
-                    kind: TableScalar::String,
+                    kind: TableScalar::Str,
                     nullable: false,
                 },
             ],
@@ -191,7 +192,7 @@ mod tests {
             name: "Other".into(),
             columns: vec![TableColumn {
                 name: "x".into(),
-                kind: TableScalar::Number,
+                kind: TableScalar::F64,
                 nullable: false,
             }],
         };

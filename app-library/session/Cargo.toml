@@ -16,12 +16,8 @@ http = ["dep:exact-grants", "dep:exact-js-ibex"]
 [dependencies]
 exact-engine-api = { path = "../../engine/api" }
 exact-library-carrier = { path = "../carrier" }
-exact-plan = { path = "../../plan" }
 exact-grants = { path = "../../grants", optional = true }
 exact-js-ibex = { path = "../../js/ibex", default-features = false, optional = true }
-
-[dev-dependencies]
-exact-app = { path = "../sdk" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_app_library)'] }

@@ -1697,6 +1697,7 @@ version = "0.1.0"
 dependencies = [
  "exact-library-abi",
  "exact-plan",
+ "exact-slab",
 ]
 
 [[package]]
@@ -2326,6 +2327,7 @@ version = "0.1.0"
 dependencies = [
  "exact-core",
  "exact-core-eval",
+ "exact-engine-api",
  "exact-num",
  "exact-plan",
  "spin",
@@ -2636,6 +2638,7 @@ dependencies = [
  "exact-scene",
  "exact-scene-images",
  "exact-session",
+ "exact-slab",
  "serde",
  "serde_json",
  "tempfile",
@@ -2976,6 +2979,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "exact-slab",
  "sha2 0.10.9",
 ]
 
@@ -2997,6 +3001,7 @@ dependencies = [
  "exact-library-abi",
  "exact-library-carrier",
  "exact-plan",
+ "exact-slab",
  "getrandom 0.4.4",
  "ibex-bc",
  "ibex-compile",
@@ -3131,6 +3136,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-slab",
  "exact-sort",
  "serde_json",
 ]
@@ -3328,12 +3334,10 @@ dependencies = [
 name = "exact-library-session"
 version = "0.1.0"
 dependencies = [
- "exact-app",
  "exact-engine-api",
  "exact-grants",
  "exact-js-ibex",
  "exact-library-carrier",
- "exact-plan",
 ]
 
 [[package]]
@@ -4418,6 +4422,10 @@ dependencies = [
  "exact-plan-analysis",
  "serde_json",
 ]
+
+[[package]]
+name = "exact-slab"
+version = "0.1.0"
 
 [[package]]
 name = "exact-sort"

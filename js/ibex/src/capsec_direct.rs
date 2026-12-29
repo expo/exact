@@ -8,10 +8,11 @@ use exact_js_api::direct::{
 };
 use exact_library_abi as abi;
 use exact_library_carrier::Library;
+use exact_slab::MAX_BYTES;
 use ibex_heap::{CellHeader, CellKind};
 use ibex_seam::slab::{
     RegisteredSlabShape, SlabFieldKind, StringOffsetMode, TypedSlab, TypedSlabBuilder,
-    TypedSlabSchema, DEFAULT_DECODE_BUDGET_BYTES,
+    TypedSlabSchema,
 };
 use ibex_seam::views::as_str_cow;
 use ibex_seam::{RegisteredRecordShape, RowWriter};
@@ -22,14 +23,13 @@ use ibex_vm::object::{
     put_own_prop_unchecked, put_own_prop_with_attrs, read_own_slot,
 };
 use ibex_vm::Vm;
+use std::fmt::Display;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Mints the frozen `exact:app` or `exact:table` namespace for a VM realm.
 pub(crate) type Mint = Arc<dyn Fn(&mut Vm, &str) -> Result<JsValue, JsValue> + Send + Sync>;
 
-/// Per-table host payload attached to the JS `Table<Row>` wrapper via `Vm::attach_host_data`.
-/// Dropping the JS wrapper lets Ibex GC drop this struct and release the underlying `Arc<[u8]>`.
+/// Backing payload attached to a JS `Table<Row>` wrapper; GC drops this and releases the slab.
 pub(crate) struct TableHandle {
     pub(crate) slab: TypedSlab,
     pub(crate) schema_id: u64,
@@ -43,8 +43,8 @@ struct BoundDirectFn {
     ret_layout: ReturnLayout,
 }
 
-/// Checks that `libraries` offer every direct function required by `ibc_bytes` with the exact
-/// SHA-256 type digest. Returns `Ok(())` when `ibc_bytes` carries no `XD01` trailer.
+/// Checks that `libraries` offer every direct function in `ibc_bytes` with the exact SHA-256 type
+/// digest. Returns `Ok(())` when `ibc_bytes` has no `XD01` trailer.
 pub fn check_direct_libraries(ibc_bytes: &[u8], libraries: &[Library]) -> Result<(), String> {
     let verified = crate::verified_module(ibc_bytes).map_err(|e| e.to_string())?;
     if verified.direct.is_empty() {
@@ -56,20 +56,19 @@ pub fn check_direct_libraries(ibc_bytes: &[u8], libraries: &[Library]) -> Result
     resolve_functions(&trailer, libraries).map(drop)
 }
 
-/// Resolves all direct functions and builds the `exact:app` and `exact:table` binders.
 pub(crate) fn bind(
     trailer: &DirectTrailer,
     libraries: &[Library],
 ) -> Result<(Option<Mint>, Option<Mint>), String> {
     let bound = Arc::new(resolve_functions(trailer, libraries)?);
     let tables = Arc::new(trailer.tables.clone());
-    let app_mint: Option<Mint> = (!bound.is_empty()).then(|| {
+    let app_mint = (!bound.is_empty()).then(|| {
         let bound = bound.clone();
-        Arc::new(move |vm: &mut Vm, _principal: &str| mint_app_binding(vm, &bound)) as Mint
+        Arc::new(move |vm: &mut Vm, _: &str| mint_app_binding(vm, &bound)) as Mint
     });
-    let table_mint: Option<Mint> = (!tables.is_empty()).then(|| {
+    let table_mint = (!tables.is_empty()).then(|| {
         let tables = tables.clone();
-        Arc::new(move |vm: &mut Vm, _principal: &str| mint_table_binding(vm, &tables)) as Mint
+        Arc::new(move |vm: &mut Vm, _: &str| mint_table_binding(vm, &tables)) as Mint
     });
     Ok((app_mint, table_mint))
 }
@@ -78,192 +77,176 @@ fn resolve_functions(
     trailer: &DirectTrailer,
     libraries: &[Library],
 ) -> Result<Vec<BoundDirectFn>, String> {
-    let offered: Vec<(String, String)> = libraries
+    let offered: Vec<_> = libraries
         .iter()
-        .flat_map(|lib| lib.exports().iter())
+        .flat_map(Library::exports)
         .filter(|e| e.function)
         .map(|e| (e.name.clone(), e.digest.clone()))
         .collect();
-    let required: Vec<(String, String)> = trailer
+    let required: Vec<_> = trailer
         .functions
         .iter()
         .map(|f| (f.name.clone(), f.digest()))
         .collect();
     check_direct_exports(&required, &offered)?;
 
-    let mut bound = Vec::with_capacity(trailer.functions.len());
-    for spec in &trailer.functions {
-        let digest = spec.digest();
-        let raw = libraries
-            .iter()
-            .find_map(|lib| lib.function(&spec.name, &digest))
-            .ok_or_else(|| {
-                format!(
-                    "app.ts imports direct function `{}`, which app.rs does not offer.",
-                    spec.name
-                )
-            })?;
-        // SAFETY: `check_direct_exports` and `Library::function` matched the SHA-256 digest of
-        // this function's exact types against the build-generated `DirectFn` wrapper.
-        let fn_ptr: abi::DirectFn = unsafe { core::mem::transmute(raw) };
-        let param_schemas = spec
-            .params
-            .iter()
-            .map(|p| match p {
-                DirectParam::Table(schema) => Some(schema.schema_id()),
-                _ => None,
-            })
-            .collect();
-        let ret_layout = spec.ret.c_layout();
-        bound.push(BoundDirectFn {
-            spec: spec.clone(),
-            fn_ptr,
-            param_schemas,
-            ret_layout,
-        });
-    }
-    Ok(bound)
+    Ok(trailer
+        .functions
+        .iter()
+        .map(|spec| {
+            let raw = libraries
+                .iter()
+                .find_map(|lib| lib.function(&spec.name, &spec.digest()))
+                .expect("verified by check_direct_exports");
+            // SAFETY: `check_direct_exports` and `Library::function` matched the SHA-256 digest.
+            let fn_ptr: abi::DirectFn = unsafe { core::mem::transmute(raw) };
+            let param_schemas = spec
+                .params
+                .iter()
+                .map(|p| match p {
+                    DirectParam::Table(s) => Some(s.schema_id()),
+                    _ => None,
+                })
+                .collect();
+            BoundDirectFn {
+                ret_layout: spec.ret.c_layout(),
+                spec: spec.clone(),
+                fn_ptr,
+                param_schemas,
+            }
+        })
+        .collect())
+}
+
+fn type_err(vm: &mut Vm, msg: impl Display) -> JsValue {
+    vm.make_type_error(&msg.to_string())
+}
+
+fn range_err(vm: &mut Vm, msg: impl Display) -> JsValue {
+    vm.make_range_error(&msg.to_string())
+}
+
+fn non_neg_int(v: JsValue) -> Option<usize> {
+    v.as_f64()
+        .filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0)
+        .map(|n| n as usize)
 }
 
 fn mint_table_binding(vm: &mut Vm, schemas: &[TableSchema]) -> Result<JsValue, JsValue> {
-    let saved = vm.push_root(JsValue::UNDEFINED);
-    let mut ctor_roots: Vec<(&str, usize)> = Vec::with_capacity(schemas.len());
-
-    // One shared `get(index)` method checks `this`'s `TableHandle` and materializes only row `i`.
-    let (get_fn, _) = vm
+    let mut scope = vm.root_scope();
+    let (get_fn, _) = scope
+        .vm()
         .mint_host_method_cap(
             "exact:table.get",
             Box::new(|vm, _cap, this, args| {
-                let idx_val = args.first().copied().unwrap_or(JsValue::UNDEFINED);
-                let Some(n) = idx_val.as_f64() else {
-                    return Err(vm.make_range_error("table.get(index) requires an integer index"));
-                };
-                if !n.is_finite() || n < 0.0 || n.fract() != 0.0 {
-                    return Err(vm.make_range_error("table.get(index) index out of range"));
-                }
-                let index = n as usize;
+                let index = args
+                    .first()
+                    .copied()
+                    .and_then(non_neg_int)
+                    .ok_or_else(|| range_err(vm, "table.get(index) index out of range"))?;
                 let (slab, reg) = {
-                    let Some((handle, _)) = vm.host_data::<TableHandle>(this) else {
-                        return Err(vm.make_type_error("table.get must be called on a Table"));
+                    let Some((h, _)) = vm.host_data::<TableHandle>(this) else {
+                        return Err(type_err(vm, "table.get must be called on a Table"));
                     };
-                    if index >= handle.slab.row_count() {
-                        return Err(vm.make_range_error("table.get(index) index out of range"));
+                    if index >= h.slab.row_count() {
+                        return Err(range_err(vm, "table.get(index) index out of range"));
                     }
-                    (handle.slab.clone(), handle.reg.clone())
+                    (h.slab.clone(), h.reg.clone())
                 };
                 slab.materialize_row_to_js(vm, &reg, index)
-                    .map_err(|e| vm.make_type_error(&e.to_string()))
+                    .map_err(|e| type_err(vm, e))
             }),
         )
-        .map_err(|_| {
-            vm.pop_roots(saved);
-            vm.make_range_error("capability table exhausted")
-        })?;
-    let proto = wrap_frozen_binding(vm, &[("get", get_fn)]).map_err(|e| {
-        vm.pop_roots(saved);
-        e
-    })?;
-    let r_proto = vm.push_root(proto);
-    let proto_slot = vm.roots.atoms.intern_internal("ExactTableProto");
-    let global = vm.roots.intrinsics.global_obj;
-    let live_proto = vm.root_at(r_proto);
-    if put_own_prop_with_attrs(vm, global, proto_slot, live_proto, 0).is_err() {
-        vm.pop_roots(saved);
-        return Err(vm.make_range_error("out of memory"));
-    }
+        .map_err(|_| range_err(scope.vm(), "capability table exhausted"))?;
+    let proto = wrap_frozen_binding(scope.vm(), &[("get", get_fn)])?;
+    let h_proto = scope.root(proto);
+    let proto_slot = scope.vm().roots.atoms.intern_internal("ExactTableProto");
+    let global = scope.vm().roots.intrinsics.global_obj;
+    let live_proto = scope.get(h_proto);
+    put_own_prop_with_attrs(scope.vm(), global, proto_slot, live_proto, 0)
+        .map_err(|_| range_err(scope.vm(), "out of memory"))?;
 
+    let mut ctors = Vec::with_capacity(schemas.len());
     for schema in schemas {
         let Some(slab_schema) = to_ibex_schema(schema) else {
             continue;
         };
-        let reg = Rc::new(slab_schema.register_in_vm(vm).map_err(|e| {
-            vm.pop_roots(saved);
-            vm.make_type_error(&e.to_string())
-        })?);
+        let reg = Rc::new(
+            slab_schema
+                .register_in_vm(scope.vm())
+                .map_err(|e| type_err(scope.vm(), e))?,
+        );
         let schema_id = schema.schema_id();
-        let (ctor, _) = vm
+        let (ctor, _) = scope
+            .vm()
             .mint_host_cap(
                 "exact:table.ctor",
                 Box::new(move |vm, _cap, args| {
-                    let rows_val = args.first().copied().unwrap_or(JsValue::UNDEFINED);
-                    let slab = encode_js_array_to_slab(vm, &reg, rows_val)?;
+                    let slab = encode_js_array_to_slab(
+                        vm,
+                        &reg,
+                        args.first().copied().unwrap_or(JsValue::UNDEFINED),
+                    )?;
                     let row_count = slab.row_count();
                     let global = JsValue::from_object(vm.roots.intrinsics.global_obj);
-                    let Some(proto_ptr) = get_prop_by_atom(vm, global, proto_slot).as_ptr() else {
-                        return Err(vm.make_type_error("exact:table prototype missing"));
-                    };
-                    let obj = alloc_object_with_proto(vm, proto_ptr, 2)
-                        .map_err(|_| vm.make_range_error("out of memory"))?;
-                    let r_obj = vm.push_root(JsValue::from_object(obj));
-                    let len_atom = vm.roots.atoms.intern("length");
-                    let live = vm.root_at(r_obj).as_ptr().unwrap();
-                    if put_own_prop_unchecked(
-                        vm,
-                        live,
+                    let proto_ptr = get_prop_by_atom(vm, global, proto_slot)
+                        .as_ptr()
+                        .ok_or_else(|| type_err(vm, "exact:table prototype missing"))?;
+                    let mut s = vm.root_scope();
+                    let obj = alloc_object_with_proto(s.vm(), proto_ptr, 2)
+                        .map_err(|_| range_err(s.vm(), "out of memory"))?;
+                    let h_obj = s.root(JsValue::from_object(obj));
+                    let len_atom = s.vm().roots.atoms.intern("length");
+                    let ptr = s.get_ptr(h_obj);
+                    put_own_prop_unchecked(
+                        s.vm(),
+                        ptr,
                         len_atom,
                         JsValue::from_f64(row_count as f64),
                     )
-                    .is_err()
-                    {
-                        vm.pop_roots(r_obj);
-                        return Err(vm.make_range_error("out of memory"));
-                    }
-                    let live_val = vm.root_at(r_obj);
-                    let attached = match vm.attach_host_data(
-                        live_val,
-                        TableHandle {
-                            slab,
-                            schema_id,
-                            reg: reg.clone(),
-                        },
-                        JsValue::UNDEFINED,
-                    ) {
-                        Ok(v) => v,
-                        Err(_) => {
-                            vm.pop_roots(r_obj);
-                            return Err(vm.make_range_error("capability table exhausted"));
-                        }
-                    };
-                    let live_ptr = attached.as_ptr().unwrap();
-                    freeze_object(vm, live_ptr);
-                    vm.pop_roots(r_obj);
+                    .map_err(|_| range_err(s.vm(), "out of memory"))?;
+                    let live = s.get(h_obj);
+                    let attached = s
+                        .vm()
+                        .attach_host_data(
+                            live,
+                            TableHandle {
+                                slab,
+                                schema_id,
+                                reg: reg.clone(),
+                            },
+                            JsValue::UNDEFINED,
+                        )
+                        .map_err(|_| range_err(s.vm(), "capability table exhausted"))?;
+                    freeze_object(s.vm(), attached.as_ptr().unwrap());
                     Ok(attached)
                 }),
             )
-            .map_err(|_| {
-                vm.pop_roots(saved);
-                vm.make_range_error("capability table exhausted")
-            })?;
-        let r_ctor = vm.push_root(ctor);
-        ctor_roots.push((schema.name.as_str(), r_ctor));
+            .map_err(|_| range_err(scope.vm(), "capability table exhausted"))?;
+        ctors.push((schema.name.as_str(), scope.root(ctor)));
     }
 
-    let entries: Vec<(&str, JsValue)> = ctor_roots
-        .iter()
-        .map(|&(name, r)| (name, vm.root_at(r)))
-        .collect();
-    let table_obj = wrap_frozen_binding(vm, &entries).map_err(|e| {
-        vm.pop_roots(saved);
-        e
-    })?;
-    let r_table = vm.push_root(table_obj);
-    let _ = vm.root_at(r_proto);
-    let namespace = wrap_frozen_binding(vm, &[("table", vm.root_at(r_table))]);
-    vm.pop_roots(saved);
-    namespace
+    let entries: Vec<_> = ctors.iter().map(|&(n, h)| (n, scope.get(h))).collect();
+    let table_obj = wrap_frozen_binding(scope.vm(), &entries)?;
+    let h_table = scope.root(table_obj);
+    let live_table = scope.get(h_table);
+    wrap_frozen_binding(scope.vm(), &[("table", live_table)])
 }
 
 fn to_ibex_schema(schema: &TableSchema) -> Option<TypedSlabSchema> {
-    let mut fields = Vec::with_capacity(schema.columns.len());
-    for col in &schema.columns {
-        let kind = match col.kind {
-            TableScalar::Number => SlabFieldKind::F64,
-            TableScalar::Bool => SlabFieldKind::Bool,
-            TableScalar::String => SlabFieldKind::Str,
-            TableScalar::Unit => return None,
-        };
-        fields.push((col.name.clone(), kind, col.nullable));
-    }
+    let fields: Vec<_> = schema
+        .columns
+        .iter()
+        .map(|col| {
+            let kind = match col.kind {
+                TableScalar::F64 => SlabFieldKind::F64,
+                TableScalar::Bool => SlabFieldKind::Bool,
+                TableScalar::Str => SlabFieldKind::Str,
+                _ => return None,
+            };
+            Some((col.name.clone(), kind, col.nullable))
+        })
+        .collect::<Option<_>>()?;
     TypedSlabSchema::new(schema.schema_id(), fields).ok()
 }
 
@@ -273,63 +256,48 @@ fn encode_js_array_to_slab(
     arr_val: JsValue,
 ) -> Result<TypedSlab, JsValue> {
     if !arr_val.is_object() {
-        return Err(vm.make_type_error("table constructor requires an array of records"));
+        return Err(type_err(
+            vm,
+            "table constructor requires an array of records",
+        ));
     }
-    let r_arr = vm.push_root(arr_val);
-    let res = encode_js_array_rooted(vm, reg, r_arr);
-    vm.pop_roots(r_arr);
-    res
-}
-
-fn encode_js_array_rooted(
-    vm: &mut Vm,
-    reg: &RegisteredSlabShape,
-    r_arr: usize,
-) -> Result<TypedSlab, JsValue> {
-    let arr_val = vm.root_at(r_arr);
-    let is_fast_array = is_plain_array(vm, arr_val);
-    let len = if is_fast_array {
-        array_len(vm, arr_val.as_ptr().unwrap())
+    let mut scope = vm.root_scope();
+    let h_arr = scope.root(arr_val);
+    let is_fast =
+        cell_hdr(scope.vm(), arr_val).is_some_and(|(_, h)| h.kind() == Some(CellKind::Array));
+    let len = if is_fast {
+        array_len(scope.vm(), arr_val.as_ptr().unwrap())
     } else {
-        let len_v = get_prop_result(vm, arr_val, vm.wk.length, None)?;
-        let Some(n) = len_v.as_f64() else {
-            return Err(vm.make_type_error("table rows.length must be a non-negative integer"));
-        };
-        if !n.is_finite() || n < 0.0 || n.fract() != 0.0 {
-            return Err(vm.make_range_error("table rows.length must be a non-negative integer"));
-        }
-        n as usize
+        let len_atom = scope.vm().wk.length;
+        let v = get_prop_result(scope.vm(), arr_val, len_atom, None)?;
+        non_neg_int(v).ok_or_else(|| {
+            range_err(
+                scope.vm(),
+                "table rows.length must be a non-negative integer",
+            )
+        })?
     };
-    let mut builder = TypedSlabBuilder::new(
-        &reg.schema,
-        1,
-        len,
-        StringOffsetMode::Utf8Bytes,
-        DEFAULT_DECODE_BUDGET_BYTES,
-    );
-
+    let mut builder =
+        TypedSlabBuilder::new(&reg.schema, 1, len, StringOffsetMode::Utf8Bytes, MAX_BYTES);
     for i in 0..len {
-        let live_arr = vm.root_at(r_arr);
-        let row_val = if is_fast_array {
-            array_get(vm, live_arr.as_ptr().unwrap(), i)
+        let live_arr = scope.get(h_arr);
+        let row_val = if is_fast {
+            array_get(scope.vm(), live_arr.as_ptr().unwrap(), i)
         } else {
-            let key = vm.roots.atoms.intern(&i.to_string());
-            get_prop_result(vm, live_arr, key, None)?
+            let key = scope.vm().roots.atoms.intern(&i.to_string());
+            get_prop_result(scope.vm(), live_arr, key, None)?
         };
         if !row_val.is_object() {
-            return Err(vm.make_type_error(&format!("table row {i} must be an object")));
+            return Err(type_err(
+                scope.vm(),
+                format!("table row {i} must be an object"),
+            ));
         }
-        let r_row = vm.push_root(row_val);
-        let row_res = encode_js_row(vm, reg, r_row, i, &mut builder);
-        vm.pop_roots(r_row);
-        row_res?;
+        encode_js_row(scope.vm(), reg, row_val, i, &mut builder)?;
     }
-
-    let slab = builder
-        .finish()
-        .map_err(|e| vm.make_range_error(&e.to_string()))?;
-    if slab.as_bytes().len() > DEFAULT_DECODE_BUDGET_BYTES {
-        return Err(vm.make_range_error("table exceeds 16 MiB limit"));
+    let slab = builder.finish().map_err(|e| range_err(scope.vm(), e))?;
+    if slab.as_bytes().len() > MAX_BYTES {
+        return Err(range_err(scope.vm(), "table exceeds 16 MiB limit"));
     }
     Ok(slab)
 }
@@ -337,143 +305,102 @@ fn encode_js_array_rooted(
 fn encode_js_row(
     vm: &mut Vm,
     reg: &RegisteredSlabShape,
-    r_row: usize,
+    row_val: JsValue,
     row_index: usize,
     builder: &mut TypedSlabBuilder<'_>,
 ) -> Result<(), JsValue> {
-    let row_val = vm.root_at(r_row);
-    let fast_ptr = is_fast_shape_match(vm, row_val, reg.record.shape_id);
+    let mut scope = vm.root_scope();
+    let h_row = scope.root(row_val);
+    let fast_ptr = cell_hdr(scope.vm(), row_val)
+        .filter(|(_, h)| {
+            h.kind() == Some(CellKind::Object)
+                && h.extra == reg.record.shape_id
+                && !scope.vm().shapes.has_accessor(h.extra)
+        })
+        .map(|(ptr, _)| ptr);
     builder
         .begin_row(0, 1, 0)
-        .map_err(|e| vm.make_range_error(&e.to_string()))?;
+        .map_err(|e| range_err(scope.vm(), e))?;
 
-    for (i, ((atom, slot, _, _), field)) in reg
-        .record
-        .fields
-        .iter()
-        .zip(reg.schema.fields.iter())
-        .enumerate()
+    for (i, ((atom, slot, _, _), field)) in
+        reg.record.fields.iter().zip(&reg.schema.fields).enumerate()
     {
         let fv = if let Some(ptr) = fast_ptr {
-            read_own_slot(vm, ptr, *slot)
+            read_own_slot(scope.vm(), ptr, *slot)
         } else {
-            let live_row = vm.root_at(r_row);
-            get_prop_result(vm, live_row, *atom, None)?
+            let live = scope.get(h_row);
+            get_prop_result(scope.vm(), live, *atom, None)?
         };
         if fv.is_null() || fv.is_undefined() || fv.is_empty() {
             if field.nullable {
-                builder
-                    .set_null(i)
-                    .map_err(|e| vm.make_type_error(&e.to_string()))?;
+                builder.set_null(i).map_err(|e| type_err(scope.vm(), e))?;
                 continue;
             }
-            return Err(vm.make_type_error(&format!(
-                "table row {row_index} field `{}` cannot be null",
+            return Err(type_err(
+                scope.vm(),
+                format!(
+                    "table row {row_index} field `{}` cannot be null",
+                    field.name
+                ),
+            ));
+        }
+        let bad = |want| {
+            format!(
+                "table row {row_index} field `{}` expects {want}",
                 field.name
-            )));
-        }
-        match field.kind {
-            SlabFieldKind::F64 => {
-                let Some(n) = fv.as_f64().filter(|n| n.is_finite()) else {
-                    return Err(vm.make_type_error(&format!(
-                        "table row {row_index} field `{}` expects a finite number",
-                        field.name
-                    )));
-                };
-                builder
-                    .set_f64(i, n)
-                    .map_err(|e| vm.make_type_error(&e.to_string()))?;
-            }
-            SlabFieldKind::Bool => {
-                let Some(b) = fv.as_bool() else {
-                    return Err(vm.make_type_error(&format!(
-                        "table row {row_index} field `{}` expects a boolean",
-                        field.name
-                    )));
-                };
-                builder
-                    .set_bool(i, b)
-                    .map_err(|e| vm.make_type_error(&e.to_string()))?;
-            }
-            SlabFieldKind::Str => {
-                let Some(text) = as_str_cow(vm, fv) else {
-                    return Err(vm.make_type_error(&format!(
-                        "table row {row_index} field `{}` expects a string",
-                        field.name
-                    )));
-                };
-                builder
-                    .set_str(i, &text)
-                    .map_err(|e| vm.make_range_error(&e.to_string()))?;
-            }
+            )
+        };
+        let err = match field.kind {
+            SlabFieldKind::F64 => fv.as_f64().filter(|n| n.is_finite()).map_or_else(
+                || Some(bad("a finite number")),
+                |n| builder.set_f64(i, n).err().map(|e| e.to_string()),
+            ),
+            SlabFieldKind::Bool => fv.as_bool().map_or_else(
+                || Some(bad("a boolean")),
+                |b| builder.set_bool(i, b).err().map(|e| e.to_string()),
+            ),
+            SlabFieldKind::Str => as_str_cow(scope.vm(), fv).map_or_else(
+                || Some(bad("a string")),
+                |s| builder.set_str(i, &s).err().map(|e| e.to_string()),
+            ),
             SlabFieldKind::I64 | SlabFieldKind::U32 => unreachable!(),
+        };
+        if let Some(msg) = err {
+            return Err(type_err(scope.vm(), msg));
         }
     }
-    builder
-        .finish_row()
-        .map_err(|e| vm.make_range_error(&e.to_string()))?;
-    Ok(())
+    builder.finish_row().map_err(|e| range_err(scope.vm(), e))
 }
 
 #[inline]
-fn is_plain_array(vm: &Vm, val: JsValue) -> bool {
-    let Some(ptr) = val.as_ptr() else {
-        return false;
-    };
-    if ptr.is_null() {
-        return false;
-    }
-    // SAFETY: `ptr` is a live JS object pointer from `val`.
-    let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
-    hdr.kind() == Some(CellKind::Array)
-}
-
-#[inline]
-fn is_fast_shape_match(vm: &Vm, row_val: JsValue, shape_id: u32) -> Option<HeapPtr32> {
-    let ptr = row_val.as_ptr()?;
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: `ptr` is a live JS object pointer from `row_val`.
-    let hdr = unsafe { *(vm.heap.ptr_to_raw(ptr) as *const CellHeader) };
-    if hdr.kind() == Some(CellKind::Object)
-        && hdr.extra == shape_id
-        && !vm.shapes.has_accessor(hdr.extra)
-    {
-        Some(ptr)
-    } else {
-        None
-    }
+fn cell_hdr(vm: &Vm, val: JsValue) -> Option<(HeapPtr32, CellHeader)> {
+    let ptr = val.as_ptr().filter(|p| !p.is_null())?;
+    // SAFETY: `ptr` is a live JS heap pointer from `val`.
+    Some((ptr, unsafe {
+        *(vm.heap.ptr_to_raw(ptr) as *const CellHeader)
+    }))
 }
 
 fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue, JsValue> {
-    let saved = vm.push_root(JsValue::UNDEFINED);
-    let mut fn_roots: Vec<(&str, usize)> = Vec::with_capacity(functions.len());
+    let mut scope = vm.root_scope();
+    let mut fns = Vec::with_capacity(functions.len());
 
     for func in functions {
-        let ret_shape: Option<Rc<RegisteredRecordShape>> = match &func.spec.ret {
+        let ret_shape = match &func.spec.ret {
             DirectReturn::Record { fields, .. } => {
-                let slab_fields: Vec<(String, SlabFieldKind, bool)> = fields
+                let slab_fields: Vec<_> = fields
                     .iter()
                     .map(|f| {
-                        (
-                            f.name.clone(),
-                            match f.kind {
-                                ReturnScalar::Number => SlabFieldKind::F64,
-                                ReturnScalar::Bool => SlabFieldKind::Bool,
-                            },
-                            false,
-                        )
+                        let k = match f.kind {
+                            ReturnScalar::Number => SlabFieldKind::F64,
+                            ReturnScalar::Bool => SlabFieldKind::Bool,
+                        };
+                        (f.name.clone(), k, false)
                     })
                     .collect();
-                let schema = TypedSlabSchema::new(0, slab_fields).map_err(|e| {
-                    vm.pop_roots(saved);
-                    vm.make_type_error(&e.to_string())
-                })?;
-                let reg = schema.register_in_vm(vm).map_err(|e| {
-                    vm.pop_roots(saved);
-                    vm.make_type_error(&e.to_string())
-                })?;
+                let reg = TypedSlabSchema::new(0, slab_fields)
+                    .and_then(|s| s.register_in_vm(scope.vm()))
+                    .map_err(|e| type_err(scope.vm(), e))?;
                 Some(Rc::new(reg.record))
             }
             _ => None,
@@ -486,126 +413,116 @@ fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue,
         let ret = func.spec.ret.clone();
         let ret_layout = func.ret_layout.clone();
 
-        let (js_fn, _) = vm
+        let (js_fn, _) = scope
+            .vm()
             .mint_host_cap(
                 "exact:app.call",
                 Box::new(move |vm, _cap, args| {
                     if args.len() < params.len() {
-                        return Err(vm.make_type_error(&format!(
-                            "direct function `{name}` expects {} arguments, got {}",
-                            params.len(),
-                            args.len()
-                        )));
+                        return Err(type_err(
+                            vm,
+                            format!(
+                                "direct function `{name}` expects {} arguments, got {}",
+                                params.len(),
+                                args.len()
+                            ),
+                        ));
                     }
                     let mut raw_args = [abi::DirectArg::ZERO; MAX_DIRECT_PARAMS];
                     let mut owned_strings: Vec<Box<str>> = Vec::new();
-
                     for (i, param) in params.iter().enumerate() {
-                        let arg = args[i];
-                        match param {
-                            DirectParam::Table(_) => {
-                                let Some((handle, _)) = vm.host_data::<TableHandle>(arg) else {
-                                    return Err(vm.make_type_error(&format!(
-                                        "direct function `{name}` argument {i} expects a Table"
-                                    )));
-                                };
-                                if Some(handle.schema_id) != param_schemas[i] {
-                                    return Err(vm.make_type_error(&format!(
-                                        "direct function `{name}` argument {i} has the wrong table schema"
-                                    )));
-                                }
-                                let bytes = handle.slab.as_bytes();
-                                raw_args[i] = abi::DirectArg {
-                                    view: abi::View {
-                                        handle: 1,
-                                        bytes: abi::Bytes {
-                                            data: bytes.as_ptr(),
-                                            length: bytes.len(),
-                                        },
-                                    },
-                                };
-                            }
-                            DirectParam::Number => {
-                                let Some(n) = arg.as_f64().filter(|n| n.is_finite()) else {
-                                    return Err(vm.make_type_error(&format!(
-                                        "direct function `{name}` argument {i} expects a finite number"
-                                    )));
-                                };
-                                raw_args[i] = abi::DirectArg { number: n };
-                            }
-                            DirectParam::Bool => {
-                                let Some(b) = arg.as_bool() else {
-                                    return Err(vm.make_type_error(&format!(
-                                        "direct function `{name}` argument {i} expects a boolean"
-                                    )));
-                                };
-                                raw_args[i] = abi::DirectArg {
-                                    boolean: u8::from(b),
-                                };
-                            }
-                            DirectParam::String => {
-                                let Some(text) = as_str_cow(vm, arg) else {
-                                    return Err(vm.make_type_error(&format!(
-                                        "direct function `{name}` argument {i} expects a string"
-                                    )));
-                                };
-                                let (data, length) = match text {
-                                    std::borrow::Cow::Borrowed(s) => (s.as_ptr(), s.len()),
-                                    std::borrow::Cow::Owned(s) => {
-                                        owned_strings.push(s.into_boxed_str());
-                                        let slot = owned_strings.last().unwrap();
-                                        (slot.as_ptr(), slot.len())
-                                    }
-                                };
-                                raw_args[i] = abi::DirectArg {
-                                    bytes: abi::Bytes { data, length },
-                                };
-                            }
-                        }
+                        raw_args[i] = marshal_arg(
+                            vm,
+                            &name,
+                            i,
+                            param,
+                            param_schemas[i],
+                            args[i],
+                            &mut owned_strings,
+                        )?;
                     }
-
-                    if ret_layout.size <= 64 {
-                        let mut small = [0u64; 8];
-                        // SAFETY: `raw_args` points to valid table/string slices for the call, and
-                        // `small` is 8-byte-aligned with 64 bytes (>= `ret_layout.size`).
-                        let status = unsafe {
-                            (fn_ptr)(raw_args.as_ptr(), small.as_mut_ptr().cast())
-                        };
-                        drop(owned_strings);
-                        if status != 0 {
-                            return Err(direct_call_error(vm, &name, status));
-                        }
-                        decode_direct_return(vm, &ret, &ret_layout, ret_shape.as_deref(), &small)
-                    } else {
-                        let mut large = [0u64; 64];
-                        // SAFETY: `raw_args` points to valid table/string slices for the call, and
-                        // `large` is 8-byte-aligned with 512 bytes (>= any <=64-field flat record).
-                        let status = unsafe {
-                            (fn_ptr)(raw_args.as_ptr(), large.as_mut_ptr().cast())
-                        };
-                        drop(owned_strings);
-                        if status != 0 {
-                            return Err(direct_call_error(vm, &name, status));
-                        }
-                        decode_direct_return(vm, &ret, &ret_layout, ret_shape.as_deref(), &large)
+                    // 64 words = 512 bytes: covers the maximum 64-field `f64` return struct.
+                    let mut out_words = [0u64; 64];
+                    // SAFETY: `raw_args` views/strings stay live until after the call and
+                    // `out_words` is 8-byte-aligned with at least `ret_layout.size` bytes.
+                    let status =
+                        unsafe { (fn_ptr)(raw_args.as_ptr(), out_words.as_mut_ptr().cast()) };
+                    drop(owned_strings);
+                    if status != 0 {
+                        return Err(direct_call_error(vm, &name, status));
                     }
+                    decode_direct_return(vm, &ret, &ret_layout, ret_shape.as_deref(), &out_words)
                 }),
             )
-            .map_err(|_| {
-                vm.pop_roots(saved);
-                vm.make_range_error("capability table exhausted")
-            })?;
-        let r_fn = vm.push_root(js_fn);
-        fn_roots.push((func.spec.name.as_str(), r_fn));
+            .map_err(|_| range_err(scope.vm(), "capability table exhausted"))?;
+        fns.push((func.spec.name.as_str(), scope.root(js_fn)));
     }
 
-    let entries: Vec<(&str, JsValue)> = fn_roots
-        .iter()
-        .map(|&(name, r)| (name, vm.root_at(r)))
-        .collect();
-    let binding = wrap_frozen_binding(vm, &entries);
-    vm.pop_roots(saved);
-    binding
+    let entries: Vec<_> = fns.iter().map(|&(n, h)| (n, scope.get(h))).collect();
+    wrap_frozen_binding(scope.vm(), &entries)
+}
+
+#[inline]
+fn marshal_arg(
+    vm: &mut Vm,
+    name: &str,
+    i: usize,
+    param: &DirectParam,
+    expected_schema: Option<u64>,
+    arg: JsValue,
+    owned_strings: &mut Vec<Box<str>>,
+) -> Result<abi::DirectArg, JsValue> {
+    let bad = |vm: &mut Vm, want: &str| {
+        type_err(
+            vm,
+            format!("direct function `{name}` argument {i} expects {want}"),
+        )
+    };
+    Ok(match param {
+        DirectParam::Table(_) => {
+            let Some((h, _)) = vm.host_data::<TableHandle>(arg) else {
+                return Err(bad(vm, "a Table"));
+            };
+            if Some(h.schema_id) != expected_schema {
+                return Err(bad(vm, "a matching Table schema"));
+            }
+            let bytes = h.slab.as_bytes();
+            abi::DirectArg {
+                view: abi::View {
+                    handle: 1,
+                    bytes: abi::Bytes {
+                        data: bytes.as_ptr(),
+                        length: bytes.len(),
+                    },
+                },
+            }
+        }
+        DirectParam::Number => abi::DirectArg {
+            number: arg
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| bad(vm, "a finite number"))?,
+        },
+        DirectParam::Bool => abi::DirectArg {
+            boolean: u8::from(arg.as_bool().ok_or_else(|| bad(vm, "a boolean"))?),
+        },
+        DirectParam::String => {
+            let Some(text) = as_str_cow(vm, arg) else {
+                return Err(bad(vm, "a string"));
+            };
+            let (data, length) = match text {
+                std::borrow::Cow::Borrowed(s) => (s.as_ptr(), s.len()),
+                std::borrow::Cow::Owned(s) => {
+                    owned_strings.push(s.into_boxed_str());
+                    let slot = owned_strings.last().unwrap();
+                    (slot.as_ptr(), slot.len())
+                }
+            };
+            abi::DirectArg {
+                bytes: abi::Bytes { data, length },
+            }
+        }
+    })
 }
 
 #[inline]
@@ -616,54 +533,51 @@ fn decode_direct_return(
     shape: Option<&RegisteredRecordShape>,
     out_words: &[u64],
 ) -> Result<JsValue, JsValue> {
-    // SAFETY: `out_words` is an initialized `&[u64]`.
-    let out_bytes = unsafe {
+    // SAFETY: `out_words` is initialized `[u64]`.
+    let out = unsafe {
         core::slice::from_raw_parts(out_words.as_ptr().cast::<u8>(), out_words.len() * 8)
     };
     match ret {
         DirectReturn::Number => Ok(JsValue::from_f64(f64::from_bits(out_words[0]))),
-        DirectReturn::Bool => Ok(JsValue::from_bool(out_bytes[0] != 0)),
+        DirectReturn::Bool => Ok(JsValue::from_bool(out[0] != 0)),
         DirectReturn::Record { fields, .. } => {
-            let reg = shape.expect("registered record shape");
-            if let Ok(mut writer) = RowWriter::new(vm, reg) {
-                let mut oom = false;
+            if let Ok(mut writer) = RowWriter::new(vm, shape.expect("record shape")) {
+                let mut ok = true;
                 for (i, (field, &off)) in fields.iter().zip(&layout.field_offsets).enumerate() {
                     match field.kind {
                         ReturnScalar::Number => {
-                            let v = f64::from_le_bytes(out_bytes[off..off + 8].try_into().unwrap());
+                            let v = f64::from_le_bytes(out[off..off + 8].try_into().unwrap());
                             if writer.set_f64(i, v).is_err() {
-                                oom = true;
+                                ok = false;
                                 break;
                             }
                         }
-                        ReturnScalar::Bool => {
-                            writer.set_bool(i, out_bytes[off] != 0);
-                        }
+                        ReturnScalar::Bool => writer.set_bool(i, out[off] != 0),
                     }
                 }
-                if !oom {
+                if ok {
                     return Ok(writer.finish());
                 }
             }
-            Err(vm.make_range_error("out of memory"))
+            Err(range_err(vm, "out of memory"))
         }
     }
 }
 
 fn direct_call_error(vm: &mut Vm, name: &str, status: i32) -> JsValue {
-    let err = vm.make_type_error(&format!(
-        "direct function `{name}` failed with status {status}"
-    ));
+    let err = type_err(
+        vm,
+        format!("direct function `{name}` failed with status {status}"),
+    );
     let Some(ptr) = err.as_ptr().filter(|_| err.is_object()) else {
         return err;
     };
-    let saved = vm.push_root(err);
-    let atom = vm.roots.atoms.intern("code");
-    let live = vm.root_at(saved).as_ptr().unwrap_or(ptr);
-    let _ = put_own_prop_unchecked(vm, live, atom, JsValue::from_f64(f64::from(status)));
-    let err = vm.root_at(saved);
-    vm.pop_roots(saved);
-    err
+    let mut scope = vm.root_scope();
+    let h = scope.root(err);
+    let atom = scope.vm().roots.atoms.intern("code");
+    let live = scope.get(h).as_ptr().unwrap_or(ptr);
+    let _ = put_own_prop_unchecked(scope.vm(), live, atom, JsValue::from_f64(f64::from(status)));
+    scope.get(h)
 }
 
 #[cfg(test)]

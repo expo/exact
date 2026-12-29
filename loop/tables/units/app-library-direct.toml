@@ -1,18 +1,19 @@
-check = "cargo test -p exact-js-api direct && cargo test -p exact-app && cargo test -p exact-library-build direct && cargo test -p exact-library-session tables && cargo test -p exact-js-ts-build direct && cargo test -p exact-js-ibex --lib --features direct capsec_direct::tests && cargo test -p exact-cli --lib ios_android_and_web_refuse_direct_functions_with_one_sentence"
+check = "cargo test -p exact-slab && cargo test -p exact-js-value golden_tests && cargo test -p exact-js-api direct && cargo test -p exact-app && cargo test -p exact-library-build direct && cargo test -p exact-js-ts-build direct && cargo test -p exact-js-ibex --lib --features direct capsec_direct::tests && cargo test -p exact-cli --lib ios_android_and_web_refuse_direct_functions_with_one_sentence"
 gate = false
 package = "exact-js-ibex"
 paths = [
+    "app-library/slab/src/lib.rs",
     "js/api/src/direct.rs",
     "js/api/src/grants.rs",
     "js/ibex-compile/src/lib.rs",
     "js/ts-build/src/direct.rs",
     "js/ibex/src/capsec_direct.rs",
     "js/ibex/src/capsec_direct_tests.rs",
+    "js/value/src/slab.rs",
     "app-library/abi/src/lib.rs",
     "app-library/sdk/src/slab.rs",
     "app-library/sdk/src/slab_tests.rs",
     "app-library/build/src/direct.rs",
-    "app-library/session/src/tables.rs",
     "engine/api/src/call_tables.rs",
 ]
-reason = "Direct functions (`exact:app`) and shared IBSL v1 tables (`exact:table`) pass typed rows with zero copy, enforce lifetimes at compile time, validate headers in O(1), catch panics and non-zero returns, check SHA-256 type digests at build and open, route Contract flat-record lists straight into `EXACT_CALL` table views, and refuse direct functions on iOS, Android, and Web (LLP 1279 D1, D4)."
+reason = "Direct functions (`exact:app`) and shared IBSL v1 tables (`exact:table`) share one `#![no_std]` table crate (`exact-slab`) pinned by golden bytes across all consumers, pass typed rows with zero copy, enforce lifetimes at compile time, validate headers in O(1), catch panics and non-zero returns, check SHA-256 type digests at build and open, and route Contract flat-record lists straight into `EXACT_CALL` table views (LLP 1279 D1, D4)."

@@ -36,7 +36,7 @@ intl = ["vm", "dep:exact-js-intl-catalogue"]
 # `download::stage`, for a host that writes a reply to an app file.
 reply-files = ["dep:exact-fs"]
 # Direct functions (`exact:app`) and shared tables (`exact:table`) for compiled app code (LLP 1279 D1, D4).
-direct = ["vm", "dep:exact-library-abi", "dep:exact-library-carrier"]
+direct = ["vm", "dep:exact-library-abi", "dep:exact-library-carrier", "dep:exact-slab"]
 
 [dependencies]
 tz-rs = { version = "0.7.3", default-features = false, optional = true }
@@ -50,6 +50,7 @@ exact-js-intl-catalogue = { path = "../intl", optional = true }
 exact-js-value = { path = "../value", optional = true }
 exact-library-abi = { path = "../../app-library/abi", optional = true }
 exact-library-carrier = { path = "../../app-library/carrier", optional = true }
+exact-slab = { path = "../../app-library/slab", optional = true }
 exact-plan = { path = "../../plan", optional = true }
 url = "2.5"
 ibex-bc = { workspace = true, optional = true }

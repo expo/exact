@@ -12,7 +12,6 @@ use std::{
 
 #[cfg(feature = "http")]
 pub mod network;
-pub mod tables;
 
 /// What the build links or packs for an app: each library's entry and `grants` from `app.json`.
 #[repr(C)]
@@ -150,11 +149,10 @@ impl<Cap> Libraries<Cap> {
     /// Asks the owning library for `source` and returns `true`, or leaves it untouched and returns
     /// `false` when no library offers it.
     pub fn ask(&mut self, ticket: u64, cap: Cap, source: &str, args: Vec<u8>) -> bool {
-        self.ask_with_tables(ticket, cap, source, args, Vec::new())
+        self.ask_tables(ticket, cap, source, args, Vec::new())
     }
 
-    /// As [`Self::ask`], also handing `tables` as `EXACT_CALL` views.
-    pub fn ask_with_tables(
+    fn ask_tables(
         &mut self,
         ticket: u64,
         cap: Cap,
@@ -171,23 +169,6 @@ impl<Cap> Libraries<Cap> {
         });
         self.asked.insert(ticket, (owner, id, cap));
         true
-    }
-
-    /// Encodes `values` once — flat-record lists straight into IBSL v1 `Table` views and other
-    /// arguments into plan bytes — and sends the call to the owning library.
-    pub fn ask_values(
-        &mut self,
-        plan: &exact_plan::Plan,
-        ticket: u64,
-        cap: Cap,
-        source: &str,
-        values: &[exact_plan::Value],
-    ) -> Result<bool, String> {
-        if self.owner(source).is_none() {
-            return Ok(false);
-        }
-        let (args, tables) = tables::encode_call_values(plan, source, values)?;
-        Ok(self.ask_with_tables(ticket, cap, source, args, tables))
     }
 
     /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.
@@ -221,7 +202,7 @@ impl<Cap> Libraries<Cap> {
                     .into_iter()
                     .map(|(words, len)| Table::from_words(words, len))
                     .collect();
-                self.ask_with_tables(ticket, call.capability, &call.source, args, tables);
+                self.ask_tables(ticket, call.capability, &call.source, args, tables);
                 continue;
             }
             self.ask(ticket, call.capability, &call.source, call.args);

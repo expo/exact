@@ -96,35 +96,11 @@ impl App for Probe {
     }
 }
 
-const fn fnv_update(mut h: u64, bytes: &[u8]) -> u64 {
-    let mut i = 0;
-    while i < bytes.len() {
-        h ^= bytes[i] as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        i += 1;
-    }
-    h
-}
-
-const fn order_schema_id() -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    h = fnv_update(h, &3u32.to_le_bytes());
-    h = fnv_update(h, &[1, 0]);
-    h = fnv_update(h, &5u32.to_le_bytes());
-    h = fnv_update(h, b"price");
-    h = fnv_update(h, &[4, 0]);
-    h = fnv_update(h, &6u32.to_le_bytes());
-    h = fnv_update(h, b"active");
-    h = fnv_update(h, &[5, 0]);
-    h = fnv_update(h, &4u32.to_le_bytes());
-    h = fnv_update(h, b"name");
-    h
-}
-
 struct OrderRow;
 impl exact_app::slab::Row for OrderRow {
     const NAME: &'static str = "Order";
-    const SCHEMA_ID: u64 = order_schema_id();
+    // Schema ID for `{ price: number, active: bool, name: string }` (matches exact_slab::GOLDEN_ORDER_SCHEMA_ID).
+    const SCHEMA_ID: u64 = 0xc36e_b1ec_cdd9_b409;
     const ROW_STRIDE: usize = 24;
     const HAS_NULL_MASK: bool = false;
     type Ref<'a> = OrderRowRef<'a>;

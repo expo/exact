@@ -223,57 +223,7 @@ pub struct Call {
 
 #[cfg(exact_app_library)]
 pub(crate) fn source_has_table_param(plan: &Plan, source: &str) -> bool {
-    if exact_plan::host_owned_source(source)
-        || plan.module_named(source).is_some()
-        || plan.fetch_named(source).is_some()
-    {
-        return false;
-    }
-    let Some(row) = plan.sources.iter().find(|s| plan.str(s.name) == source) else {
-        return false;
-    };
-    let start = row.params.start as usize;
-    let end = start + row.params.len as usize;
-    let Some(params) = plan.source_params.get(start..end) else {
-        return false;
-    };
-    params.iter().any(|p| is_flat_record_list(plan, p.ty))
-}
-
-#[cfg(exact_app_library)]
-fn is_flat_record_list(plan: &Plan, ty: TypesId) -> bool {
-    let Some(list) = plan.types.get(ty.0 as usize) else {
-        return false;
-    };
-    if list.kind != exact_plan::TypeKind::List {
-        return false;
-    }
-    let Some(elem) = list.elem.and_then(|id| plan.types.get(id.0 as usize)) else {
-        return false;
-    };
-    if elem.kind != exact_plan::TypeKind::Record || elem.fields.len == 0 || elem.fields.len > 64 {
-        return false;
-    }
-    elem.fields
-        .iter()
-        .all(|fid| is_slab_scalar(plan, plan.field(fid).ty, false))
-}
-
-#[cfg(exact_app_library)]
-fn is_slab_scalar(plan: &Plan, ty: TypesId, in_option: bool) -> bool {
-    let Some(row) = plan.types.get(ty.0 as usize) else {
-        return false;
-    };
-    match row.kind {
-        exact_plan::TypeKind::Number
-        | exact_plan::TypeKind::Bool
-        | exact_plan::TypeKind::String
-        | exact_plan::TypeKind::Unit => true,
-        exact_plan::TypeKind::Option if !in_option => row
-            .elem
-            .is_some_and(|inner| is_slab_scalar(plan, inner, true)),
-        _ => false,
-    }
+    exact_engine_api::call_tables::source_has_table_param(plan, source)
 }
 
 pub struct Issued {

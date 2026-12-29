@@ -88,19 +88,12 @@ fn raw_section<'a>(tag: &[u8], bytes: &'a [u8]) -> Option<(Vec<u8>, &'a [u8])> {
     Some((payload.to_vec(), rest))
 }
 
-/// The lines of the section `tag` at the start of `bytes` and the bytes after it. A missing
-/// section has no lines; an empty or truncated one is refused.
 fn lines<'a>(tag: &[u8], bytes: &'a [u8]) -> Option<(Vec<String>, &'a [u8])> {
-    let Some(rest) = bytes.strip_prefix(tag) else {
-        return Some((Vec::new(), bytes));
-    };
-    let (len, rest) = rest.split_first_chunk::<4>()?;
-    let len = u32::from_le_bytes(*len) as usize;
-    if len == 0 || len > rest.len() {
-        return None;
+    let (raw, rest) = raw_section(tag, bytes)?;
+    if raw.is_empty() {
+        return Some((Vec::new(), rest));
     }
-    let (text, rest) = rest.split_at(len);
-    let text = core::str::from_utf8(text).ok()?;
+    let text = core::str::from_utf8(&raw).ok()?;
     Some((text.split('\n').map(String::from).collect(), rest))
 }
 
