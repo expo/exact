@@ -146,3 +146,28 @@ fn a_build_reports_the_directory_it_compiled_in() {
     assert_eq!(result["bundle"], "export/Hi.app");
     assert_eq!(result["compiler_work"], "app/.exact/build/macos/work");
 }
+
+#[test]
+fn submission_passes_exactly_one_credential_to_notarytool() {
+    let key = |issuer| Notary::Key {
+        path: "test.p8".into(),
+        id: "ID".into(),
+        issuer,
+    };
+    for (credential, args) in [
+        (Notary::Profile("Local".into()), "--keychain-profile Local"),
+        (key(None), "--key test.p8 --key-id ID"),
+        (
+            key(Some("UUID".into())),
+            "--key test.p8 --key-id ID --issuer UUID",
+        ),
+    ] {
+        credential.submit(Path::new("app.zip"), |cmd, _| {
+            assert_eq!(cmd.get_program(), "/usr/bin/xcrun");
+            let expected = format!(
+                "notarytool submit app.zip {args} --wait --timeout 30m --output-format json"
+            );
+            assert!(cmd.get_args().eq(expected.split_whitespace()));
+        });
+    }
+}

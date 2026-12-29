@@ -605,3 +605,39 @@ fn an_output_folder_with_the_name_of_an_app_file_is_refused() {
         assert!(message.contains("Write `--out x/app`"), "{message}");
     }
 }
+
+#[test]
+fn mac_notary_environment_completes_flags_and_excludes_a_profile() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"hi\"\n",
+    )
+    .unwrap();
+    for (args, code) in [
+        (&[][..], 0),
+        (&["--notary-key-id", "private-other"], 0),
+        (&["--notary-profile", "Local"], 2),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command
+            .current_dir(app.path())
+            .args([
+                "build",
+                "macos",
+                "--release",
+                "--sign-identity",
+                "Test",
+                "--plan",
+                "--json",
+            ])
+            .env("EXACT_NOTARY_KEY", "private.p8")
+            .env("EXACT_NOTARY_KEY_ID", "private-id")
+            .env("EXACT_NOTARY_ISSUER", "private-issuer");
+        let output = command.args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        for stream in [output.stdout, output.stderr] {
+            assert!(!String::from_utf8_lossy(&stream).contains("private-"));
+        }
+    }
+}

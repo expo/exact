@@ -18,10 +18,39 @@ pub struct MacosPackage {
     pub hardened_runtime: bool,
 }
 
+pub enum Notary {
+    Profile(String),
+    Key {
+        path: PathBuf,
+        id: String,
+        issuer: Option<String>,
+    },
+}
+
+impl Notary {
+    fn submit<T>(&self, upload: &Path, run: impl FnOnce(&mut Command, &str) -> T) -> T {
+        let mut command = Command::new("/usr/bin/xcrun");
+        command.args(["notarytool", "submit"]).arg(upload);
+        match self {
+            Self::Profile(name) => {
+                command.arg("--keychain-profile").arg(name);
+            }
+            Self::Key { path, id, issuer } => {
+                command.arg("--key").arg(path).arg("--key-id").arg(id);
+                if let Some(value) = issuer {
+                    command.arg("--issuer").arg(value);
+                }
+            }
+        }
+        command.args(["--wait", "--timeout", "30m", "--output-format", "json"]);
+        run(&mut command, "submit for notarization")
+    }
+}
+
 #[derive(Default)]
 pub struct ReleaseOptions<'a> {
     pub dmg: bool,
-    pub notary_profile: Option<&'a str>,
+    pub notary: Option<Notary>,
     pub host_pack: Option<&'a Path>,
     pub export_host_pack: bool,
     /// Compile in the app's own build folder, also for a product that goes to another one.
@@ -47,7 +76,7 @@ impl ReleaseOptions<'_> {
         result["bundle"] = json!(bundle.to_string());
         result["signed"] = json!(product.signed);
         result["plan_digest"] = json!(product.plan_digest);
-        result["distributable"] = json!(self.notary_profile.is_some());
+        result["distributable"] = json!(self.notary.is_some());
         result["notarized"] = result["distributable"].clone();
         result["macos_host_pack"] = if self.export_host_pack {
             json!(product.bundle.parent().map(|dir| dir.join("MacHostPack")))
@@ -202,7 +231,7 @@ fn accepted(response: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn notarize(item: &Path, profile: &str) -> Result<(), String> {
+pub(super) fn notarize(item: &Path, credentials: &Notary) -> Result<(), String> {
     let is_app = item.extension().is_some_and(|x| x == "app");
     let mut upload = item.to_owned();
     if is_app {
@@ -210,9 +239,7 @@ pub(super) fn notarize(item: &Path, profile: &str) -> Result<(), String> {
         run_tool!("ditto", "-c", "-k", "--keepParent", item, &upload =>
             "prepare app for notarization")?;
     }
-    let result = run_tool!("xcrun", "notarytool", "submit", &upload, "--keychain-profile", profile,
-        "--wait", "--timeout", "30m", "--output-format", "json" =>
-        "submit for notarization")?;
+    let result = credentials.submit(&upload, checked)?;
     accepted(&result.stdout)?;
     for action in ["staple", "validate"] {
         run_tool!("xcrun", "stapler", action, item =>
@@ -274,7 +301,7 @@ pub(super) fn stage_image(
     product: &MacosProduct,
     out_dir: &Path,
     identity: Option<&str>,
-    notary: Option<&str>,
+    notary: Option<&Notary>,
 ) -> Result<MacosPackage, String> {
     reject_if!(!cfg!(target_os = "macos") =>
         "packaging a macOS .dmg requires macOS");

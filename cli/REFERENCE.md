@@ -5287,7 +5287,7 @@ Its result, when it passes:
 ```text
 exact build: Build for web, desktop or mobile.
 
-Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
@@ -5308,6 +5308,9 @@ Arguments:
   --bundle-id <string>  optional. Set CFBundleIdentifier.
   --version <string>  optional. Debian version or CFBundleShortVersionString.
   --build-number <string>  optional. Linux build number or CFBundleVersion.
+  --notary-key <string>  optional. App Store Connect .p8 path for Mac notarization (EXACT_NOTARY_KEY).
+  --notary-key-id <string>  optional. Key ID for --notary-key (EXACT_NOTARY_KEY_ID).
+  --notary-issuer <string>  optional. Issuer UUID for a team key (EXACT_NOTARY_ISSUER). Omit for individual keys.
   --notary-profile <string>  optional. Keychain profile for Mac notarization and ticket verification.
   --sign-identity <string>  optional. macOS release identity or iOS development certificate fingerprint.
   --provisioning-profile <string>  optional. iOS development profile path for --sign-identity.

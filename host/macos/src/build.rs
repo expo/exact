@@ -500,12 +500,12 @@ pub fn build_artifacts(
     options: &MacosBuildOptions,
     release: &ReleaseOptions<'_>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
-    reject_if!(!options.release && (release.dmg || release.notary_profile.is_some()) =>
+    reject_if!(!options.release && (release.dmg || release.notary.is_some()) =>
         "packaging requires a macOS release");
-    if let Some(profile) = release.notary_profile {
+    if release.notary.is_some() {
         let id = package::identity(options.signing_identity.as_deref());
-        reject_if!(profile.trim().is_empty() || options.unsigned || matches!(id, None | Some("-")) =>
-            "notarization requires a keychain profile and a Developer ID identity");
+        reject_if!(options.unsigned || matches!(id, None | Some("-")) =>
+            "notarization requires a Developer ID identity");
     }
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
@@ -1022,7 +1022,7 @@ fn build_compiled(
             plan::verify_team(group, &String::from_utf8_lossy(&info.stderr))?;
         }
     }
-    if let Some(profile) = release.notary_profile {
+    if let Some(profile) = release.notary.as_ref() {
         package::notarize(&stage_bundle, profile)?;
     }
     let executable_bytes = fs::metadata(&stage_exec).map_err(|e| e.to_string())?.len();
@@ -1046,7 +1046,7 @@ fn build_compiled(
     };
     let mut image = release
         .dmg
-        .then(|| package::stage_image(&product, stage_root, identity, release.notary_profile))
+        .then(|| package::stage_image(&product, stage_root, identity, release.notary.as_ref()))
         .transpose()?;
     let dmg = image.as_ref().map(|pkg| pkg.dmg.as_path());
     let pack = release.export_host_pack.then_some(pack_dir.as_path());
