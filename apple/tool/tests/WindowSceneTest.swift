@@ -3,7 +3,21 @@ import UIKit
 
 final class Page: UIView {
   var screen: UIWindow?
+  var views: [UInt32: UIView] = [:]
+  var modals: Page { self }
+  var presentedWindow: UIWindow?
   override var window: UIWindow? { screen }
+}
+
+@MainActor func pressContext(_ view: Page) -> CallContext {
+  let gesture = true
+  let node: UInt32 = 7
+  let sessionID: UInt64 = 1
+  let generation: UInt64 = 1
+  let owner: UInt64 = 1
+  let ticket: UInt64 = 2
+  // Insert the call context from NativeCalls.swift.
+  return context
 }
 
 final class Scene: UIWindowScene {
@@ -97,9 +111,12 @@ final class Screen: UIViewController {
     try await save {}
     precondition(reviews == [scene, scene], "The covering screen belongs to the same scene")
     // The scene can enter the background after an accepted press but before the picker starts.
-    let press = CallContext(
-      sessionId: 1, generation: 1, owner: 1, requestId: 2, origin: .userGesture,
-      userActivation: true, foreground: true)
+    screen.page.presentedWindow = window
+    scene.state = .background
+    precondition(!pressContext(screen.page).foreground, "Accepted a background press")
+    scene.state = .foregroundActive
+    let press = pressContext(screen.page)
+    precondition(press.foreground, "Lost a press in the covering route")
     host.begin(press, resolve: { _ in top }) { true }
     host.bind(module, press, grants: [])
     scene.state = .background
