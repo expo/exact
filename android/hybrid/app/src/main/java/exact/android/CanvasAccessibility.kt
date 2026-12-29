@@ -36,6 +36,7 @@ internal class CanvasAccessibility(
     internal class VisibleRect(val parent: Int, val bounds: Rect)
 
     private val density = view.resources.displayMetrics.density
+    private val lookupTransform = gestures::transformFor
     private val axManager = view.context.getSystemService(AccessibilityManager::class.java)
     internal val screenLoc = IntArray(2)
     private val tmpScreenLoc = IntArray(2)
@@ -474,7 +475,7 @@ internal class CanvasAccessibility(
                     nowMs = SystemClock.uptimeMillis(),
                     renderRootOverride = view.renderRootOverride,
                     readingRank = liveReadingRank,
-                    transformFor = gestures::transformFor,
+                    transformFor = lookupTransform,
                 ) { _, _ -> false }
             }
             liveBaselineInitialized = true
@@ -635,7 +636,7 @@ internal class CanvasAccessibility(
             vt / density,
             vr / density,
             vb / density,
-            gestures::transformFor,
+            lookupTransform,
             view.height / density,
             rootOverride = view.renderRootOverride,
             hiddenReorderRowId = if (EXACT_NATIVE_VIEWS_ENABLED) gestures.hiddenReorderRowId else 0,
@@ -707,7 +708,7 @@ internal class CanvasAccessibility(
             yDp = yPx / density,
             viewW = view.width / density,
             viewH = view.height / density,
-            transformFor = gestures::transformFor,
+            transformFor = lookupTransform,
             hiddenReorderRowId = gestures.hiddenReorderRowId,
             renderRootOverride = view.renderRootOverride,
             nativeViewsEnabled = EXACT_NATIVE_VIEWS_ENABLED && (view.nativeViewAncestorCheck != null || scene.trackNativeViews),
@@ -812,7 +813,7 @@ internal class CanvasAccessibility(
             val rect = absRects[origId]?.bounds
             if (origNode == null ||
                 rect == null ||
-                !validateScopedLiveSnapshot(scene, origId, snap.generation, snap.text, gestures::transformFor)
+                !validateScopedLiveSnapshot(scene, origId, snap.generation, snap.text, lookupTransform)
             ) {
                 snaps.remove(virtualViewId)
                 return null
@@ -877,10 +878,10 @@ internal class CanvasAccessibility(
         ) {
             val skipNestedLive = node.isAxLive || isLiveContainerRole(node.role)
             val name = if (TEXT_LANGUAGE) {
-                scene.spokenName(node, skipNestedLive, gestures::transformFor)
+                scene.spokenName(node, skipNestedLive, lookupTransform)
             } else {
                 val sb = StringBuilder()
-                scene.descendantText(node, sb, skipNestedLive, name = true, transformFor = gestures::transformFor)
+                scene.descendantText(node, sb, skipNestedLive, name = true, transformFor = lookupTransform)
                 sb.toString()
             }
             if (name.isNotEmpty()) {
