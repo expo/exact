@@ -484,7 +484,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
             && matches!(kind, Kind::Button | Kind::Pressable)
             && computed_style.as_deref().is_some_and(helpers::written_row)
-            && helpers::in_popover(core, row.id)
+            && core.any_parent(row, |parent| {
+                parent
+                    .properties
+                    .carried()
+                    .is_some_and(|c| c.get(PropId::Popover as u16).is_some())
+            })
         {
             let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
             face.node = node;
@@ -698,7 +703,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             || cfg!(any(exact_mac_focus, exact_key_routes))
                 && flags & exact_scene::flag::FOCUSABLE != 0
         {
-            crate::submit::focus_flags(self, core, row.id, flags)
+            crate::submit::focus_flags(self, core, row, site, flags)
         } else {
             flags
         };
