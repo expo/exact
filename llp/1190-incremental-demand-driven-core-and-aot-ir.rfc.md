@@ -386,11 +386,12 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-In a keyed list among siblings, the prefix before the first changed key
-keeps its indices. Check each item, its reads and local writes as in an
-unchanged list. Replace the remaining rows together, including the last
-surviving row on a trim. Retire the old paths even if they emitted no
-rows. Replacing a third counter skips both earlier buttons and labels.
+In a keyed list among siblings, check the common prefix and any common
+suffix at unchanged indices against their items, reads and local writes.
+Replace the entire intervening span together so a move cannot cross a
+retained row. On a trim include the last surviving row in the replacement.
+Retire old paths even if they emitted no rows. Replacing the first or
+last of three counters skips the other two buttons and labels.
 Restoring the removed counter starts its count at zero
 (`keyed_siblings_retain_local_writes_across_insertions_and_key_changes`).
 

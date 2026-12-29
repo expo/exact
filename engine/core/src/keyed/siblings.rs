@@ -371,8 +371,8 @@ impl<V: Clone + Default> Siblings<V> {
         self.renew_all()
     }
 
-    /// Keep rows only before the first changed key. Moving a later row
-    /// across a retained span would change its position among the siblings.
+    /// Keep the common prefix and any common suffix whose indices did not
+    /// change. Replace the middle together so no move crosses a retained row.
     pub fn occurrences(&mut self, paths: &[String], items: &[V], same: fn(&V, &V) -> bool) {
         if self.disabled {
             return;
@@ -387,20 +387,26 @@ impl<V: Clone + Default> Siblings<V> {
             .take_while(|(p, key)| &*p.path == key.as_str())
             .count();
         if prefix < self.parts.len() {
-            // Replace the whole tail as one span. On a trim include the
-            // last surviving row so there is a span to carry the old count.
+            // On a trim the last surviving row carries the old count.
             let start = prefix.min(paths.len().saturating_sub(1));
-            if start == 0 {
+            let mut end = self.parts.len();
+            if end == paths.len() {
+                while end > start + 1 && *self.parts[end - 1].path == paths[end - 1] {
+                    end -= 1;
+                }
+            }
+            if start == 0 && end == self.parts.len() {
                 self.parts.clear();
             } else {
+                let replacements = paths[start..end.min(paths.len())]
+                    .iter()
+                    .map(|s| Self::part(s));
                 let mut rows = 0;
-                for part in self.parts.drain(start..) {
+                for part in self.parts.splice(start..end, replacements) {
                     rows += part.rows;
                     self.retired.push(part.path);
                 }
-                let mut first = Self::part(&paths[start]);
-                first.rows = rows;
-                self.parts.push(first);
+                self.parts[start].rows = rows;
             }
         }
         if self.parts.len() != paths.len() {

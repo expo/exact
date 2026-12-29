@@ -1037,6 +1037,10 @@ fn keyed_siblings_retain_local_writes_across_insertions_and_key_changes() {
     names = ["a:/", "a", "b"]
   action replace:
     names = ["a:/", "a", "b:/"]
+  action first:
+    names = ["c", "a:/", "a:/0"]
+  action swap:
+    names = ["a:/", "c", "a:/0"]
   view:
     column:
       if open:
@@ -1060,6 +1064,8 @@ component Counter(label: string):
     .unwrap();
     let mut sessions = pair(&p, FRAMES);
     let slot = sessions[0].target("count-a:/").unwrap();
+    assert!(action(&mut sessions, 5) >= 4, "both later counters stand");
+    assert!(action(&mut sessions, 6) >= 2, "the last counter stands");
     for (turn, id) in [0, 1, 0, 2, 3, 4, 3, 2, 3, 0].into_iter().enumerate() {
         let kept = action(&mut sessions, id);
         if id == 3 || id == 4 {
