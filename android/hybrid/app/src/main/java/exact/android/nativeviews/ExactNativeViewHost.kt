@@ -27,7 +27,7 @@ internal class ExactNativeViewHost private constructor(
     private val context: Context,
     internal val packageName: String,
     private val rootLayout: FrameLayout,
-    private val scene: SceneState,
+    internal val scene: SceneState,
     internal val canvasView: ExactCanvasView,
     private val onNativeEvent: (Long, Int, Int, Int, String) -> Unit,
     internal val shared: SharedNativeModuleState,
@@ -637,6 +637,7 @@ internal class ExactNativeViewHost private constructor(
             }
         }
 
+        if (NATIVE_SLOTS) for (binding in bindings.values.toList()) assignSlots(binding, failClosed)
         updateColours()
         updateVisibleAncestors(visibleIds, rootOverride)
         syncStackOrder(visibleIds, rootOverride)
@@ -805,6 +806,7 @@ internal class ExactNativeViewHost private constructor(
             }
             if (existing !is FailedPresentation) binding.bindCommand(props["@exact:id"])
             binding.lastPropsJson = spec.propsJson
+            if (NATIVE_SLOTS) binding.resetGrowth()
             binding.mountedView?.let { mv ->
                 ensureRootAccessibilityDelegate(binding, mv)
                 if (binding.isDisabled) syncDisabledAccessibilityProtection(binding, mv)
@@ -894,7 +896,8 @@ internal class ExactNativeViewHost private constructor(
                 val reported = Triple(w, h, baseline)
                 shared.enqueueEvent {
                     if (!destroyed && binding.nonce == mine && !shared.destroyed &&
-                        scene.nodes[binding.nodeId]?.generation == binding.generation && size != reported
+                        scene.nodes[binding.nodeId]?.generation == binding.generation && size != reported &&
+                        (!NATIVE_SLOTS || binding.allowsGrowth(size, reported))
                     ) {
                         size = reported
                         shared.onIntrinsicSize?.invoke(scene.revision, binding.nodeId, binding.generation, w, h, baseline)
@@ -962,6 +965,7 @@ internal class ExactNativeViewHost private constructor(
         if (force || !binding.isHidden) {
             binding.isHidden = true
             binding.canvasPunchExclusions = emptyList()
+            if (NATIVE_SLOTS) binding.syncSlotFields()
             binding.container.visibility = View.GONE
             binding.container.blockInteraction = true
             binding.container.allowExploreHoverWhenDisabled = false
@@ -1234,6 +1238,7 @@ internal class ExactNativeViewHost private constructor(
         } catch (t: Throwable) {
             android.util.Log.w("Exact", formatNativeViewErrorLog(tag, "cancelTouch", t))
         }
+        if (NATIVE_SLOTS) binding.retireSlots()
         try {
             teardownInstance(binding)
         } catch (t: Throwable) {

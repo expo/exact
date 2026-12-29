@@ -1245,6 +1245,19 @@ fn seeded_focused_text_needs_both_grants_and_a_mac() {
 }
 
 #[test]
+fn desktop_commands_require_a_mac_and_both_grants() {
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, section) = guide.split_once("### Choose a menu command").unwrap();
+    let (_, example) = section.split_once("```contract\n").unwrap();
+    check_mac_module(
+        "desktop-accessibility",
+        "menuCommands",
+        example.split_once("```").unwrap().0,
+        &["device.desktop-accessibility", "device.global-shortcuts"],
+    );
+}
+
+#[test]
 fn seeded_global_pointer_needs_a_mac_and_its_own_grant() {
     let dir = check_mac_module(
         "global-pointer",

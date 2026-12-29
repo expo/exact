@@ -1279,6 +1279,9 @@ impl GridFrame {
     pub(super) fn column_uses_content(&self, item: Item) -> bool {
         let span = self.range(item, 0);
         let columns = self.axes[0].as_ref().unwrap();
+        if columns.adds_to_none(&span) {
+            return false;
+        }
         let shares_flex = columns.shares_flexible(&span);
         match columns.contribution_need(&span) {
             sizing::ContributionNeed::None => false,

@@ -52,7 +52,39 @@ pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
         }
         sources.push(name.to_owned());
     }
+    if sources.is_empty() {
+        return Err(
+            "app.rs exports no source. Name one in exact_app::export!, or remove app.rs.".into(),
+        );
+    }
     Ok(sources)
+}
+
+/// The grants of an app, one on each line. Its library reads them as it opens, so a wrong one is
+/// refused before.
+pub fn grants(manifest: &serde_json::Value) -> Result<String, String> {
+    let lines = manifest["grants"].as_array().into_iter().flatten();
+    let lines: Vec<_> = lines.filter_map(|line| line.as_str()).collect();
+    for line in lines
+        .iter()
+        .filter(|line| capability(line).starts_with("net."))
+    {
+        exact_grants::GrantSet::parse(line).map_err(|why| format!("app.json: {why}"))?;
+    }
+    Ok(lines.join("\n"))
+}
+
+fn capability(grant: &str) -> &str {
+    grant.split_whitespace().next().unwrap_or_default()
+}
+
+/// Whether the code can send a request, so that the host links a sender.
+pub fn sends(manifest: &serde_json::Value) -> bool {
+    let mut lines = manifest["grants"].as_array().into_iter().flatten();
+    lines.any(|line| {
+        line.as_str()
+            .is_some_and(|line| capability(line) == "net.fetch")
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +157,6 @@ impl Package<'_> {
         );
         let file = package.join("Cargo.toml");
         write_changed(&file, &manifest)?;
-        let target = work.join("cargo");
         let mut cargo = Command::new("cargo");
         // The checkout names the compiler.
         cargo
@@ -135,7 +166,7 @@ impl Package<'_> {
             .arg("--manifest-path")
             .arg(&file)
             .arg("--target-dir")
-            .arg(&target)
+            .arg(work.join("cargo"))
             // Cargo then takes no flag or wrapper from the author's own configuration, such as one
             // that ends the app at a panic.
             .env("CARGO_ENCODED_RUSTFLAGS", "")
@@ -145,10 +176,16 @@ impl Package<'_> {
             cargo.env(key, value);
         }
         run(cargo, "compile app.rs")?;
-        let profile = if release { "release" } else { "debug" };
-        let library = target
+        self.built(release)
+    }
+
+    /// What the last build made.
+    pub fn built(&self, release: bool) -> Result<Built, String> {
+        let library = self
+            .work
+            .join("cargo")
             .join(self.target)
-            .join(profile)
+            .join(if release { "release" } else { "debug" })
             .join(self.crate_type.artifact(self.target));
         let record = library.with_extension("d");
         let text = fs::read_to_string(&record).map_err(|e| format!("{}: {e}", record.display()))?;

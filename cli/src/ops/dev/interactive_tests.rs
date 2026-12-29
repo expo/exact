@@ -538,33 +538,33 @@ fi
             .replace("Read", "Read again"),
     )
     .unwrap();
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     let pid = runner.launched_pid.unwrap();
     let bundle = runner.current_dir.clone().unwrap();
     let swift = root.join("modules/meter/ios/Meter.swift");
     let source = fs::read_to_string(&swift).unwrap();
     fs::write(&swift, "let invalid =").unwrap();
-    let error = runner.reload().unwrap_err().to_string();
+    let error = runner.reload(None).unwrap_err().to_string();
     assert!(error.contains(&format!("{}:", swift.display())), "{error}");
     assert_eq!(runner.launched_pid, Some(pid));
     assert!(pid_alive(pid) && bundle.join("exact-cohort.json").is_file());
     fs::write(&swift, source.replace("\"ready\"", "\"changed\"")).unwrap();
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     let manifest = root.join("app.json");
     let mut value: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     value["host"]["ios"]["minimumOS"] = json!("18.0");
     fs::write(&manifest, value.to_string()).unwrap();
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     value["app"]["id"] = json!("org.example.other");
     fs::write(&manifest, value.to_string()).unwrap();
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     fs::write(Path::new(&tools).join("updated"), "").unwrap();
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     let resources = swift.parent().unwrap().join("Resources");
     fs::create_dir_all(resources.join("Example.bundle")).unwrap();
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     fs::remove_dir_all(resources).unwrap();
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
 }
 
 /// The app needs a text style that no prebuilt host draws.
@@ -645,24 +645,24 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
     let first = uuid();
 
     edit("app.contract", ": read`", ": read now`");
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     assert!(holds("hello.plan", "read now"));
     edit("app.ts", "first", "second");
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     assert!(holds("app.ibc", "second"));
     assert_eq!(uuid(), first);
     // The app is not built from every file in its folder.
     let shown = runner.launched_pid.unwrap();
     fs::write(dir.join("bench.swift"), "// not part of the app").unwrap();
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     assert!(runner.launched_pid == Some(shown) && pid_alive(shown));
 
     let swift = "modules/meter/ios/Meter.swift";
     edit(swift, "\"ready\"", "nothing");
-    let error = runner.reload().unwrap_err().to_string();
+    let error = runner.reload(None).unwrap_err().to_string();
     assert!(error.contains(&format!("{swift}:")), "{error}");
     edit(swift, "nothing", "\"changed\"");
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     assert_ne!(uuid(), first);
 
     edit(
@@ -670,14 +670,14 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
         "      button",
         "      text \"Low\" color=\"#a00\"\n      button",
     );
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
 
     let icon = include_bytes!("../../../../game/3d/tests/material_maps/base.png");
     fs::create_dir(dir.join("assets")).unwrap();
     fs::write(dir.join("assets/icon.png"), icon).unwrap();
     let image = "      image \"assets/icon.png\" alt=\"\"\n      button";
     edit("app.contract", "      button", image);
-    runner.reload().unwrap();
+    runner.reload(None).unwrap();
     assert!(bundle.join("assets/icon.png").is_file());
 }
 
@@ -1115,12 +1115,12 @@ fn ios_follows_the_drawers_current_path_dependencies() {
     fs::write(data.join("src/lib.rs"), "pub use palette::COLOR;").unwrap();
     let mut watch = InputWatch::new(&app);
     watch.opens(Some("ios"));
-    watch.rebuild(true, |inputs| observe_ios(inputs, &app));
+    watch.rebuild(true, |inputs| observe_ios(inputs, &app, &[]));
     let mut poll = || {
         let mut builds = 0;
         watch.rebuild(false, |inputs| {
             builds += 1;
-            observe_ios(inputs, &app);
+            observe_ios(inputs, &app, &[]);
         });
         builds
     };
@@ -1149,7 +1149,7 @@ fn a_web_refresh_keeps_the_missing_ios_override_under_observation() {
     fs::write(app.join(".parts/label.contract"), caption).unwrap();
     let mut inputs = InputWatch::new(&app);
     let refresh = |inputs: &mut InputWatch| {
-        observe_ios(inputs, &app);
+        observe_ios(inputs, &app, &[]);
         inputs.observe(SourceTarget::Web, vec![], true);
     };
     inputs.rebuild(true, refresh);
@@ -1296,7 +1296,7 @@ fn ios_literal_save_keeps_the_process_and_refuses_a_new_tree() {
     let original = ios.running.clone().unwrap();
     let changed = hello.replace("Hello world", "Hello again");
     fs::write(&entry, &changed).unwrap();
-    ios.reload().unwrap();
+    ios.reload(None).unwrap();
     assert_eq!(ios.launched_pid, Some(pid));
     let saved = ios.running.clone().unwrap();
     assert_ne!(original, saved);
@@ -1305,10 +1305,14 @@ fn ios_literal_save_keeps_the_process_and_refuses_a_new_tree() {
         changed.replace("    text", "    column:\n      text"),
     )
     .unwrap();
-    assert!(ios.reload().unwrap_err().to_string().contains("rebuild"));
+    assert!(ios
+        .reload(None)
+        .unwrap_err()
+        .to_string()
+        .contains("rebuild"));
     assert_eq!(ios.running.as_ref(), Some(&saved));
     fs::write(&entry, hello).unwrap();
-    ios.reload().unwrap();
+    ios.reload(None).unwrap();
     assert_eq!(ios.running.as_ref(), Some(&original));
     assert_eq!(ios.launched_pid, Some(pid));
     assert!(pid_alive(pid));
