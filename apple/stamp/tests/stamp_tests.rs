@@ -164,6 +164,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
                 .then(|| exact_apple_stamp::manifest_impact::CORE_ADMISSION_DIGEST.to_string()),
             materials: false,
             scroll_policy: false,
+            split_presenter: false,
             view_margins: false,
             system_bars: false,
             clipboard_writer: false,
@@ -600,6 +601,58 @@ fn loaded_scroll_policies_require_a_capable_template() {
 }
 
 #[test]
+fn a_split_and_hello_share_the_template_but_only_a_split_needs_its_presenter() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.mail","name":"Mail"}}),
+    );
+    let entry = app.path().join("app.contract");
+    let hello = fs::read_to_string(&entry).unwrap();
+    let reader = include_str!("../../../host/linux/tests/split.contract");
+    let plain = reader.replace(r#"splitCollapsed(nav, "home")"#, "true");
+    for (sdk, id) in [
+        (SdkTarget::Device, "dev-device"),
+        (SdkTarget::Simulator, "dev-sim"),
+    ] {
+        let current = HostPackManifest::default_for(sdk);
+        let mut json = serde_json::to_value(&current).unwrap();
+        json["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("split_presenter");
+        let old = serde_json::from_value(json).unwrap();
+        for (source, split, reads) in [
+            (hello.as_str(), false, false),
+            (plain.as_str(), true, false),
+            (reader, true, true),
+        ] {
+            fs::write(&entry, source).unwrap();
+            for (manifest, missing) in [(&current, false), (&old, true)] {
+                let result = classify_template(app.path(), sdk, manifest);
+                let host = result.host.unwrap();
+                assert_eq!(host.host_id, id);
+                assert_eq!(host.omits_split, split && missing);
+                assert_eq!(
+                    result.stampable,
+                    !(missing && reads),
+                    "{:?}",
+                    result.native_reasons
+                );
+                assert_eq!(
+                    result
+                        .native_reasons
+                        .iter()
+                        .any(|r| r.kind == "split_reader_unlinked"
+                            && r.detail.contains("splitCollapsed")),
+                    missing && reads
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn development_hosts_refuse_unlinked_features() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -608,17 +661,42 @@ fn development_hosts_refuse_unlinked_features() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
-        fs::write(
-            app.path().join("app.contract"),
-            include_str!("../../../host/linux/tests/split.contract"),
-        )
-        .unwrap();
-        let split = classify_template(app.path(), sdk, &manifest);
-        assert!(!split.stampable, "{sdk:?}");
-        assert!(split
-            .native_reasons
-            .iter()
-            .any(|r| r.kind == "split_reader_unlinked" && r.detail.contains("splitCollapsed")));
+        let split = r#"routes nav:
+  library "/" split Library:
+    deck "/deck" Deck
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      outlet
+component Library:
+  view:
+    column navigationScroll="decks":
+      list id="decks" listStyle="sidebar":
+        section:
+          link "Study" href="/deck"
+component Deck:
+  view:
+    text "Study"
+"#;
+        for (style, allowed) in [("sidebar", false), ("inset-grouped", true)] {
+            fs::write(
+                app.path().join("app.contract"),
+                split.replace("sidebar", style),
+            )
+            .unwrap();
+            let result = classify_template(app.path(), sdk, &manifest);
+            assert_eq!(
+                result.stampable, allowed,
+                "{sdk:?} {:?}",
+                result.native_reasons
+            );
+            if !allowed {
+                assert!(result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "sidebar_unlinked" && r.detail.contains("standalone")));
+            }
+        }
         for (start, extra, refusal) in [
             ("start", "", None),
             ("end", "", Some("list_placement_unlinked")),
@@ -668,6 +746,11 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            (
+                "paused = true",
+                r#"poster="assets/cover.jpg""#,
+                Some("video_poster_unlinked"),
+            ),
             ("paused = true", "startTime=2", Some("video_part_unlinked")),
             ("paused = true", "endTime=2", Some("video_part_unlinked")),
             (

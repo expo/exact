@@ -232,7 +232,14 @@ impl Session {
                 None,
                 export.present.then_some(key),
             )
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| match e {
+                exact_module_door::DoorError::UserActivationRequired { .. }
+                    if export.package == exact_module_schema::local::app_icon::PACKAGE_ID =>
+                {
+                    "Presentation needs a foreground user action".to_owned()
+                }
+                _ => format!("{e:?}"),
+            })?;
         let queued = matches!(admission, Admission::Queued(_)) && export.package == NOTIFICATIONS;
         if !queued && !matches!(admission, Admission::Acquired(_)) {
             self.door.cancel_call(&mut self.leases, call.request_id);
@@ -579,7 +586,8 @@ impl Services {
                         // The number on the icon needs the main thread only where the toolkit shows it.
                         present: op.affinity == ExecutionAffinity::Main
                             && *package != NOTIFICATIONS,
-                        reads_clipboard: *package == clipboard::PACKAGE_ID,
+                        reads_clipboard: target == Target::Linux
+                            && *package == clipboard::PACKAGE_ID,
                         result: Shape::from_plan(plan, result.ty)?,
                         stream: schema
                             .streams
@@ -718,7 +726,7 @@ impl Gate {
         job.context.output = line.clone().map(|line| {
             Arc::new(Output {
                 line,
-                mailbox: answer.mailbox(),
+                mailbox: answer.mailbox().clone(),
                 session: self.shared.clone(),
                 key,
             })

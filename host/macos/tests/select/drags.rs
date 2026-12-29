@@ -78,6 +78,13 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
             false,
             "MacPointerInput",
         ),
+        (
+            r#"gesture="long-press" longpress=done"#,
+            "",
+            true,
+            false,
+            "MacSwipeInput",
+        ),
         (swipe, "", true, false, "MacSwipeInput"),
         (
             r#"gesture="swipe(left, haptic=none)" swipeleft=done"#,
@@ -121,6 +128,10 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
         assert_eq!(selected.archive_plan.gestures, swipes || reorders);
         assert_eq!(selected.archive_plan.mac_swipes, swipes);
         assert_eq!(swift.contains("class MacSwipeInput"), swipes);
+        assert_eq!(
+            swift.contains("class MacHoldClock"),
+            row.contains("longpress")
+        );
         assert_eq!(
             swift.contains("NSHapticFeedbackManager.defaultPerformer"),
             row.contains("haptic=both")
@@ -301,5 +312,20 @@ component App:
             linked,
             "{accepted}"
         );
+    }
+}
+
+#[test]
+fn only_a_bound_pinch_links_magnification() {
+    let config = MacosAppConfig::defaults_for("grid");
+    for bound in [false, true] {
+        let source = include_str!("../mail/pinch.contract");
+        let plain = source.replace(" pinch=zoom pinchrelease=endZoom", "");
+        let plan = contract::compile(if bound { source } else { &plain }).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.pinch, bound);
+        assert_eq!(header.contains("exact_mac_pinch_threshold"), bound);
+        assert_eq!(swift.contains("final class MacPinch"), bound);
     }
 }

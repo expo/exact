@@ -12,7 +12,7 @@ fn release(routed: bool, selection: Selection) -> String {
         Default::default(),
         false,
         (false, false),
-        (false, false, false),
+        (false, false, false, false),
     )
     .unwrap()
 }
@@ -162,14 +162,11 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
         ),
         ("height=96 estimated-item-width=(size / 2)", "", Some(32.)),
         (r#"height=96 align-items="center""#, "", Some(32.)),
-        // An item has no place to snap to before it is built.
-        (
-            r#"height=96 scroll-snap-type="x mandatory""#,
-            "width=96",
-            None,
-        ),
+        // The page reads the width of its list. An item can share it with no margin of its own.
+        ("height=96", r#"width="100%""#, Some(960.)),
+        ("height=96", r#"width="100%" margin-left=8"#, None),
+        ("height=96", r#"width="50%""#, None),
         (r#"height=96 align-items="baseline""#, "width=96", None),
-        ("height=96", r#"width="100%""#, None),
         ("height=96", r#"width=96 padding-inline-start="5%""#, None),
         ("height=96", r#"width=96 margin-inline-end="5%""#, None),
         ("height=96", "width=96 flex-grow=1", None),
@@ -181,6 +178,71 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
     ] {
         assert_eq!(window(list, item), pitch, "{list} {item}");
     }
+    // A strip that snaps needs the place of an item that is not built.
+    let start = r#"scroll-snap-align="start""#;
+    for (list, item, pitch) in [
+        (
+            "",
+            format!("width=96 {start} scroll-margin-left=4"),
+            Some(96.),
+        ),
+        ("", format!(r#"width="100%" {start}"#), Some(960.)),
+        (
+            "estimated-item-width=size",
+            format!("width=size {start}"),
+            Some(32.),
+        ),
+        (
+            "estimated-item-width=60",
+            format!("width=size {start}"),
+            None,
+        ),
+        ("estimated-item-width=60", start.into(), None),
+        ("", format!("width=96 min-width=size {start}"), None),
+        ("", format!("width=96 margin-right=8 {start}"), None),
+        // Padding and borders add to the width of a content box.
+        ("", format!("width=96 padding=8 {start}"), None),
+        (
+            "",
+            format!(r#"width="100%" border-left-width=1 {start}"#),
+            None,
+        ),
+        // A border without a width is of medium width.
+        (
+            "",
+            format!(r#"width=96 border-style="solid" {start}"#),
+            None,
+        ),
+        (
+            "",
+            format!(r#"width=96 padding=8 box-sizing="border-box" {start}"#),
+            Some(96.),
+        ),
+        // The empty elements have no theme to read a margin from.
+        (
+            "",
+            format!(r#"width=96 {start} scroll-margin-left="space.md""#),
+            None,
+        ),
+        (
+            "",
+            r#"width=96 scroll-snap-align=(i == size ? "start" : "center")"#.into(),
+            None,
+        ),
+    ] {
+        let list = format!(r#"height=96 scroll-snap-type="x mandatory" {list}"#);
+        assert_eq!(window(&list, &item), pitch, "{list} {item}");
+    }
+    // Without a snap position it is a plain strip, whose items can differ in width.
+    for item in ["", r#"scroll-snap-align="none""#] {
+        let list = r#"height=96 scroll-snap-type="x mandatory""#;
+        assert_eq!(window(list, item), Some(32.), "{item}");
+    }
+    let none = window(
+        r#"height=96 scroll-snap-type="none""#,
+        r#"scroll-snap-align="start""#,
+    );
+    assert_eq!(none, Some(32.));
 }
 
 #[test]

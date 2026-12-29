@@ -362,17 +362,26 @@
         "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
         "linux": "hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds.",
         "web": "A page cannot see what the clipboard holds without asking to read it.",
-        "windows": "writeImage works on Android, Linux and the web, writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
       }
     },
     "image": {
+      "adapterSources": {
+        "ios": [
+          "swift/Module.swift",
+          "swift/Sanitizer.swift",
+          "swift/Write.swift",
+          "swift/WriteImage.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Sanitizer.swift",
+          "swift/Write.swift",
+          "swift/WriteImage.swift"
+        ]
+      },
       "grants": [],
-      "linkUnit": "exact_clipboard_image",
-      "targetRefusals": {
-        "ios": "writeImage works on Android, Linux and the web. Here, copyImage copies a mounted element.",
-        "macos": "writeImage works on Android, Linux and the web. Here, copyImage copies a mounted element.",
-        "windows": "writeImage works on Android, Linux and the web, writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
-      }
+      "linkUnit": "exact_clipboard_image"
     },
     "items": {
       "adapterSources": {
@@ -410,7 +419,7 @@
       "targetRefusals": {
         "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
         "web": "A page cannot see what the clipboard holds without asking to read it.",
-        "windows": "writeImage works on Android, Linux and the web, writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
       }
     },
     "link": {
@@ -432,7 +441,7 @@
       "linkUnit": "exact_clipboard_link",
       "targetRefusals": {
         "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
-        "windows": "writeImage works on Android, Linux and the web, writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
       }
     }
   },

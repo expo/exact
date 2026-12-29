@@ -31,6 +31,35 @@ pub(super) fn refused(request: &Build, feature: &str) -> Diagnostic {
 }
 
 #[test]
+fn header_search_bar_visibility_emits_no_web_bytes() {
+    let source = r#"routes nav:
+  home "/" render=build
+  notfound render=build
+component App:
+  state query = ""
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          header:
+            h2 "Search"
+            input type="search" bind=query aria-label="Find"
+"#;
+    let pages = |setting: &str| {
+        let (_dir, mut request) = fixture(&format!("{}{}\n", source.trim_end(), setting));
+        request.development = false;
+        prepare(&request).unwrap().files
+    };
+    let plain = pages("");
+    for setting in [
+        " hidesNavigationBar=false",
+        r#" hidesNavigationBar=(query == "")"#,
+    ] {
+        assert!(pages(setting) == plain, "{setting} changed the page");
+    }
+}
+
+#[test]
 fn web_admits_the_photo_picker_and_refuses_library_access_at_the_call() {
     let picker = include_str!("../../modules/packages/photos/tests/picker.contract");
     let (_temp, request) = fixture(picker);
@@ -799,7 +828,7 @@ component App:
     let shell = std::fs::read_to_string(req.out.join("routes/1.html")).unwrap();
     assert!(shell.contains("function routeMove("), "{shell}");
     assert!(
-        shell.contains(r#"routeMove("push", nav, "/items/1").stack.length"#),
+        shell.contains(r#"routeNext("push", nav, "/items/1").stack.length"#),
         "{shell}"
     );
 }
@@ -846,6 +875,22 @@ fn inline_runs_are_spans_of_their_paragraph() {
         "{html}"
     );
     assert!(html.contains("{tag:'span',key:'n2'+k"), "{html}");
+}
+
+/// The body of the component is in the page once, away from the paragraph.
+#[test]
+fn shared_runs_are_spans_of_their_paragraph() {
+    let source = "component App\n  view\n    text line-clamp=2 text-fit=\"shrink 50%\"\n      Chip(name=\"One\")\n      Chip(name=\"Two\")\ncomponent Chip(name: string)\n  view\n    text name text-fit=\"shrink 50%\"\n";
+    let (_temp, request) = fixture(source);
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains(">One</span><span"), "{html}");
+    assert!(html.contains("function _c0("), "{html}");
+    assert_eq!(html.matches("tag:'span'").count(), 1, "{html}");
+    let body = &html[html.find("<body").unwrap()..];
+    let shrinks = |html: &str| html.matches(" data-exact-text-fit=").count();
+    assert_eq!(shrinks(body), 1, "{html}");
 }
 
 #[test]
@@ -1235,6 +1280,11 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let published = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(published.contains("No measurement") && published.contains("No controller"));
+    let bars = source.replace("generation: number", "isTabBarShowingSections: bool?");
+    let (_dir, bad) = fixture(&bars);
+    let result = build(&bad);
+    assert_ne!(result.verdict, Verdict::Pass);
+    assert!(format!("{:?}", result.findings).contains("isTabBarShowingSections"));
     let accessory = source.replace("generation: number", "tabAccessoryEnvironment: string?");
     let (_dir, bad) = fixture(&accessory);
     let result = build(&bad);
@@ -1285,6 +1335,31 @@ fn translate_filter_and_transform_transitions_print_as_css() {
         assert!(html.contains(css), "{css} missing from {html}");
     }
     assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn a_calculated_translate_reaches_the_browser_as_css() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      box translate="0 min(50vh, 320px)"
+      box translate=(open ? "0 0" : "calc(100% + 2vw) 50vh") transition="translate 200ms"
+      box translate=(open ? "0 0" : "0 max(1vw, 5px)")
+"#,
+    )
+    .unwrap();
+    for css in [
+        "translate:0px min(50vh, 320px);",
+        "translate:calc(100% + 2vw) 50vh;",
+        "translate:0px max(1vw, 5px);",
+    ] {
+        assert!(html.contains(css), "{css} missing from {html}");
+    }
 }
 
 #[test]

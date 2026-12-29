@@ -44,7 +44,11 @@ component App:
     text "Welcome"
 ```
 
-Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. `dist` must not exist before the first build. After the build succeeds, open `dist/index.html`. Run the same command again after an edit to replace `dist`. Do not add, change or remove files there, or the build can refuse. While you edit, `exact dev web` serves a development build on loopback HTTP, opens it in your browser and rebuilds after each saved change. To open it from another device on a trusted private IPv4 network, run `exact dev web --lan` and replace `127.0.0.1` in the printed URL with this computer's LAN IPv4 address. [Some features need HTTPS](#serve-and-deploy) there.
+Run `exact check web app.contract --jobs 2` to check the release and development pages with at most two threads working at once. The caller counts when it works and waits while workers project routes. Use `--jobs 1` to run one job at a time. The checker uses at most eight available threads even if you request more.
+
+Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. `dist` must not exist before the first build. After the build succeeds, open `dist/index.html`. Run the same command again after an edit to replace `dist`. Do not add, change or remove files there, or the build can refuse.
+
+While you edit, `exact dev web` serves a development build on loopback HTTP, opens it in your browser and rebuilds after each saved change. To open it from another device on a trusted private IPv4 network, run `exact dev web --lan` and open the printed LAN address with this computer's LAN IPv4 address in place of the placeholder. [Some features need HTTPS](#serve-and-deploy) there. If a reverse proxy serves the preview at another address, set [`EXACT_DEV_PUBLIC_URL`](REFERENCE.md#preview-through-a-reverse-proxy) to the address that the command should print and open.
 
 ## Add pages
 

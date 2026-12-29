@@ -10,6 +10,7 @@ fn standalone_reminders_and_badges_link_only_the_calls_they_make() {
         let sources = &pkg.providers[0].sources;
         let links = |name| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(links("ExactNotifications.swift"), calls("scheduleLocal"));
+        assert!(!links("ReminderShows.swift"));
         assert_eq!(links("CancelProvider.swift"), calls("cancelLocal"));
         assert_eq!(
             links("SettingsProvider.swift"),
@@ -301,4 +302,161 @@ fn quiet_push_requires_routes_and_push_registration() {
     let mut sources = Vec::new();
     package.link_notifications(true, &plan, false, &mut registry, &mut sources);
     assert!(sources.is_empty() && registry.is_empty());
+}
+
+#[test]
+fn reminder_click_links_the_delegate_without_a_route() {
+    let app = root().join("modules/packages/notifications/tests/clicks");
+    let entry = app.join("app.contract");
+    for host in ["ios", "macos"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!()
+        };
+        let packages = if host == "ios" {
+            ios(&plan, &app)
+        } else {
+            macos(&plan, &app)
+        }
+        .unwrap();
+        assert!(packages.reminder_paths && !packages.can_register());
+        let mut sources = vec![];
+        packages.link_notifications(true, &plan, false, &mut String::new(), &mut sources);
+        assert!(sources
+            .iter()
+            .any(|s| s.ends_with("NotificationClicks.swift")));
+    }
+    let errors = contract::compile_path_ported_for_target(&entry, "web")
+        .err()
+        .unwrap();
+    assert!(format!("{errors:?}").contains("notificationclick"));
+}
+
+/// An app that registers for push without `notification_actions` compiles nothing of the buttons.
+#[test]
+fn only_declared_push_buttons_link_their_sender() {
+    let fixture = root().join("modules/packages/notifications/tests");
+    for (app, declared) in [("push-route", false), ("push-answer", true)] {
+        let manifest = contract::Manifest::read(&fixture.join(app)).unwrap();
+        let (mut registry, mut sources) = (String::new(), Vec::new());
+        crate::build::push_answers::link(&manifest, "org.example", &mut registry, &mut sources)
+            .unwrap();
+        let names: Vec<_> = sources
+            .iter()
+            .filter_map(|s| s.file_name()?.to_str())
+            .collect();
+        if declared {
+            assert_eq!(names, ["PushAnswer.swift", "Send.swift"]);
+            let sender = "SealedRequest(origins: [\"http://127.0.0.1:8787\"], \
+                          secrets: [\"session\"], service: \"org.example/exact.secrets\")";
+            assert!(registry.contains(sender), "{registry}");
+        } else {
+            assert!(names.is_empty() && registry.is_empty());
+        }
+    }
+}
+
+#[test]
+fn remote_notification_follows_the_mode_or_the_root_event() {
+    use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
+    use exact_apple_stamp::SdkTarget;
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.json");
+    let mut doc = serde_json::json!({"app":{"id":"org.example.sync","name":"Sync"},"grants":["notifications.push"]});
+    let base = contract::compile("component App:\n  view:\n    text \"Sync\"\n").unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(base);
+    let check = |plan: &Plan, doc: &serde_json::Value, enabled: bool| {
+        fs::write(&path, doc.to_string()).unwrap();
+        let packages = ios(plan, app.path()).unwrap();
+        let mut plist = PlistOptions::minimal("org.example.sync", "Sync");
+        packages.apply_plist(&mut plist);
+        assert_eq!(
+            render_info_plist(&plist).contains("remote-notification"),
+            enabled
+        );
+        let signing = packages.ios_entitlements(
+            &Default::default(),
+            "org.example.sync",
+            SdkTarget::Device,
+            false,
+            false,
+        );
+        assert_eq!(signing.plist(false).contains("aps-environment"), enabled);
+    };
+    check(builder.plan(), &doc, false);
+    doc["host"]["ios"]["backgroundModes"] = serde_json::json!(["remote-notification"]);
+    check(builder.plan(), &doc, true);
+    doc["host"]["ios"]["backgroundModes"] = serde_json::json!([]);
+    builder.module_event(
+        ("", exact_pkg_notifications::PACKAGE_ID),
+        "pushmessage",
+        exact_plan::ActionsId(0),
+        "wake",
+        1,
+        25000,
+    );
+    check(builder.plan(), &doc, true);
+    doc["grants"] = serde_json::json!([]);
+    fs::write(path, doc.to_string()).unwrap();
+    let errors = ios(builder.plan(), app.path()).err().unwrap();
+    assert!(format!("{errors:?}").contains("notifications.push"));
+    let errors = crate::admit_ios_plan(builder.plan(), app.path(), false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("notifications.push")));
+}
+
+#[test]
+fn reminder_listener_requires_a_standalone_host() {
+    let app = root().join("modules/packages/notifications/tests/shows");
+    let output = tempfile::tempdir().unwrap();
+    let ctx = Build {
+        out: output.path(),
+        cache: output.path(),
+        resources: output.path(),
+        sdk: "",
+        sdk_name: "iphonesimulator",
+        triple: "arm64-apple-ios17.0-simulator",
+        has_exact_modules: false,
+    };
+    let contract::PortCompiled::Ordinary(mut plan, _) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "ios").unwrap()
+    else {
+        panic!()
+    };
+    for hears in [true, false] {
+        let archive = crate::build::session_archive::SessionArchive::for_plan(&plan, false, None);
+        assert_eq!(archive.is_some_and(|a| a.page), hears);
+        for mut packages in [ios(&plan, &app).unwrap(), macos(&plan, &app).unwrap()] {
+            assert_eq!(packages.can_register(), !hears);
+            if hears {
+                let reason = packages
+                    .simulator_inputs(&app, output.path())
+                    .unwrap()
+                    .unwrap_err();
+                let installed = packages.attach_installed(&ctx, output.path()).unwrap_err();
+                assert!(
+                    reason.contains("notificationshow") && installed.contains("notificationshow"),
+                    "{reason} / {installed}"
+                );
+            }
+            assert_eq!(
+                packages.providers[0]
+                    .sources
+                    .iter()
+                    .any(|p| p.ends_with("ReminderShows.swift")),
+                hears
+            );
+            let mut sources = Vec::new();
+            packages.add_host_sources(ctx.sdk_name, &mut sources);
+            assert_eq!(
+                sources
+                    .iter()
+                    .any(|p| p.ends_with("NotificationShows.swift")),
+                hears
+            );
+        }
+        plan.module_events.clear();
+    }
 }

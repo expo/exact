@@ -110,6 +110,8 @@ pub use win32::*;
 
 #[cfg(all(windows, feature = "directwrite"))]
 mod labels;
+#[cfg(all(windows, feature = "uniform"))]
+mod uniform;
 #[cfg(all(windows, feature = "directwrite", feature = "quads"))]
 pub use labels::hardware::DeviceText;
 #[cfg(all(windows, feature = "directwrite"))]
@@ -241,6 +243,17 @@ impl<C: Sources> Animation<C> {
     }
 }
 
+const fn forms<C: Sources>() -> bool {
+    #[cfg(feature = "forms")]
+    {
+        C::FORMS
+    }
+    #[cfg(not(feature = "forms"))]
+    {
+        false
+    }
+}
+
 const LINKS: Links = Links {
     data: None,
     fetches: None,
@@ -252,8 +265,9 @@ const LINKS: Links = Links {
     all(feature = "text-export", not(feature = "outside")),
     feature = "before-unload"
 ))]
-const fn display_tables() -> exact_core_plan::native_tables::NativeTables {
-    let tables = exact_core_plan::native_tables::NativeTables::DYNAMIC;
+const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeTables {
+    let tables =
+        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(forms::<C>());
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -269,6 +283,7 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     let tables = tables
+        .with_windows_display(forms::<C>())
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
@@ -430,14 +445,28 @@ impl Program {
             || C::DATA
             || !C::NAMES.is_empty()
             || !offline;
-        let mut links = LINKS;
+        let mut links = Links {
+            native: Some(&const { LINKS.native.unwrap().with_windows_display(forms::<C>()) }),
+            ..LINKS
+        };
         if needs_wake {
             #[cfg(any(feature = "artwork", feature = "surfaces"))]
-            let window = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+            let window = {
+                const DESKTOP: Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+                Links {
+                    native: Some(
+                        &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
+                    ),
+                    ..DESKTOP
+                }
+            };
             #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
-            let window = match pictures {
-                true => exact_core_link::dynamic_images(StyleColumn::Neutral),
-                false => exact_core_link::dynamic(StyleColumn::Neutral),
+            let window = Links {
+                native: links.native,
+                ..match pictures {
+                    true => exact_core_link::dynamic_images(StyleColumn::Neutral),
+                    false => exact_core_link::dynamic(StyleColumn::Neutral),
+                }
             };
             links = exact_core_link::split_readers(window, false);
         } else if plan.mutations.is_empty()
@@ -476,7 +505,7 @@ impl Program {
         #[cfg(any(feature = "range-text", feature = "before-unload"))]
         let links = if guarded || range {
             Links {
-                native: Some(&const { display_tables() }),
+                native: Some(&const { display_tables::<C>() }),
                 ..links
             }
         } else {
@@ -502,7 +531,7 @@ impl Program {
             }
             #[cfg(not(feature = "outside"))]
             let links = Links {
-                native: Some(&const { display_tables().with_text_export() }),
+                native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
             };
             links
@@ -524,8 +553,7 @@ impl Program {
         };
         // The checks below read a sound plan, and name an unsupported construct for Windows.
         let plan = plan.into_plan();
-        #[cfg(feature = "forms")]
-        let links = links.with_windows_fields(C::FORMS);
+        let links = links.with_windows_events();
         let admitted = Host::<C>::admit(plan.clone(), links);
         if admitted.is_err() {
             links.admit(&plan)?;
@@ -618,6 +646,8 @@ impl Program {
             #[cfg(feature = "forms")]
             ("setSelectionRange", 3 | 4) if C::FORMS => false,
             ("copyText", 1) if writer => false,
+            #[cfg(feature = "outside")]
+            ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
             #[cfg(feature = "outside")]
             ("openURL" | "setScheme", 1) | ("blur", 0) if C::OUTSIDE => false,
             #[cfg(feature = "player")]
@@ -941,6 +971,18 @@ impl<C: Sources> Display<C> {
             .map_err(|e| e.to_string())?;
         #[cfg(all(windows, feature = "forms"))]
         let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
+        #[cfg(feature = "artwork")]
+        let detail = detail::Detail::default();
+        #[cfg(all(windows, feature = "uniform"))]
+        let labels = labels.map(|mut labels| {
+            let artwork = calls.artwork().cloned().unwrap_or_default();
+            labels.uniform = Some(uniform::Uniform::new(artwork, detail.files.clone(), dpi));
+            labels
+        });
+        #[cfg(all(windows, feature = "uniform"))]
+        let prepare = uniform::measure;
+        #[cfg(not(all(windows, feature = "uniform")))]
+        let prepare = |_: &mut _| ();
         #[cfg(all(windows, feature = "directwrite"))]
         let platform = match &labels {
             Some(labels) => labels.platform(),
@@ -964,29 +1006,36 @@ impl<C: Sources> Display<C> {
         #[cfg(feature = "surfaces")]
         let wake = move || wake();
         let host = if !program.needs_wake {
-            Host::boot_window_measured(
+            Host::boot_window_with(
                 (&program.app, &program.admitted),
                 (id, &program.url),
                 (calls, Default::default()),
                 size,
                 wake,
-                platform,
+                (platform, prepare),
             )?
         } else {
             let wake = Arc::new(wake);
             let notify = Arc::downgrade(&wake);
-            #[cfg(feature = "picture-preview")]
-            let pictures = reads::provider(program.app.plan(), &calls, notify.clone())?;
             #[cfg(feature = "loopback")]
             let local = calls.local_get().is_some();
             let http = reads::open(program.app.plan(), &calls, notify.clone())?;
-            let mut host = Host::boot_window_measured(
+            #[cfg(feature = "picture-preview")]
+            let pictures = reads::provider(
+                program.app.plan(),
+                &calls,
+                &http,
+                notify.clone(),
+                #[cfg(feature = "artwork")]
+                detail,
+            )?;
+            let mut host = Host::boot_window_with(
                 (&program.app, &program.admitted),
                 (id, &program.url),
                 (calls, http),
                 size,
                 move || wake(),
-                platform,
+                (platform, prepare),
             )?;
             #[cfg(feature = "picture-preview")]
             if let Some(install) = pictures {
@@ -1074,6 +1123,22 @@ impl<C: Sources> Display<C> {
         self.view.targets.clone()
     }
 
+    /// Show the page in a window, by its handle, as the uniform renderer draws it. Whether it does,
+    /// and the frames then have nothing to show. `wake` asks the engine for a turn.
+    #[cfg(all(windows, feature = "uniform"))]
+    pub(crate) fn present_uniform(
+        &mut self,
+        window: usize,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<bool, String> {
+        let labels = self.view.labels.as_mut();
+        let Some(uniform) = labels.and_then(|labels| labels.uniform.as_mut()) else {
+            return Ok(false);
+        };
+        uniform.present(uniform::Presenter::start(window, wake)?);
+        Ok(true)
+    }
+
     fn receive(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.read(message)?;
         #[cfg(feature = "hints")]
@@ -1128,3 +1193,6 @@ impl<C: Sources> Display<C> {
         self.dispatch(input, show)
     }
 }
+
+#[cfg(all(feature = "outside", any(windows, test)))]
+mod shown_file;

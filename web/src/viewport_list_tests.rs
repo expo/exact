@@ -150,6 +150,10 @@ fn retained_list_journals_restore_reused_versions_and_nested_publications() {
     let check = r#"
 const assert=Object.assign(value=>{if(!value)throw Error('cache assertion');},{equal:(actual,expected)=>{if(!Object.is(actual,expected))throw Error('cache assertion '+actual+' != '+expected);}});let version=0,value=0,calls=0;
 const read=id=>viewportList(id,'k',[version],()=>({value,calls:++calls}));read(0);read(1);
+let reads=0;
+const inputs=Object.defineProperty([],0,{get(){reads++;return 0;}});
+viewportList(0,'k',inputs,()=>{throw Error('lost version')});
+assert.equal(reads,1);
 viewportBegin();version=1;value=1;read(0);viewportBegin();read(1);viewportEnd();
 viewportRollback();cacheRefuse();version=0;value=0;viewportEnd();
 const before=calls;assert.equal(read(0).value,0);assert.equal(read(1).value,0);assert.equal(calls,before);
@@ -168,6 +172,11 @@ viewportForget('viewport-list:0|k');viewportForget('viewport-list:1|k');assert.e
             )
         },
         &[
+            (
+                "cache assertion 2 != 1",
+                "bindingCache.get(identity)!==old&&",
+                "",
+            ),
             (
                 "cache assertion",
                 "for(const [identity,entry]of journal)if(entry)",
@@ -357,5 +366,63 @@ fn seeded_publication_hooks_require_every_anchor() {
         check_anchor(&source, anchor, |s| {
             crate::resource::sources::wire(&plan, s, &Default::default(), false, false)
         });
+    }
+}
+
+#[test]
+fn viewport_collects_stale_unkeyed_rows_for_removal() {
+    let check = r#"
+const kept={dataset:{k:'row'}},stale={localName:'div',dataset:{}},other={localName:'span',dataset:{}};
+const assets=['script','style','link','template'].map(localName=>({localName,dataset:{}}));
+const rail={dataset:{routeSplitRail:''}},handle={dataset:{},_blockHandle:true};
+const old=viewportOld({children:[rail,stale,kept,...assets,handle,other]});
+if(old.get('row')!==kept)throw Error('lost row');
+old.delete('row');
+const removed=Array.from(old.values());
+if(removed.length!==2||removed[0]!==stale||removed[1]!==other)throw Error('wrong removals');
+"#;
+    check_script(&format!("{RUNTIME}{check}"), "");
+}
+
+#[test]
+fn navigation_lists_compare_a_shared_version_only_at_the_outer_list() {
+    for (key, extra) in [
+        ("t.name", false),
+        (r#"(shown ? t.name : "alternate")"#, true),
+    ] {
+        let source = r#"type Screen = { width: number }
+routes nav:
+  tab home "/" render=client:
+    next "/next" render=client
+  notfound render=client
+component App:
+  resource screen = exactViewport() as shape Screen
+  state shown = true
+  action toggle:
+    shown = !shown
+  action open:
+    nav = push(nav, "/next")
+  view:
+    main navigationKey=top(nav).url:
+      button "Open" press=open
+      button "Toggle" press=toggle
+      for t in nav.tabs key=KEY:
+        for visit in t.stack key=visit.id:
+          column navigationKey=visit.url:
+            text `${visit.id} ${screen.width}`
+"#
+        .replace("KEY", key);
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let scripts = site
+            .files
+            .values()
+            .filter_map(|b| std::str::from_utf8(b).ok())
+            .find(|s| s.contains("function viewportList("))
+            .unwrap();
+        assert!(scripts.contains("viewport-list:1"));
+        assert!(scripts.contains("viewportList(0,"));
+        assert_eq!(scripts.contains("viewportList(1,"), extra);
     }
 }

@@ -17,6 +17,7 @@ use exact_pkg_location as location;
 use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
 use exact_pkg_photos as photos;
+use exact_pkg_sign_in as sign_in;
 use library::Library;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -374,6 +375,9 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
         photos::PACKAGE_ID => local::photos_provider(plan, id, photos::schema()),
+        sign_in::PACKAGE_ID => {
+            local::sign_in_provider(plan, id, sign_in::schema(), Target::Android)
+        }
         scanner::ID => local::scanner::linked(plan),
         language_model::ID => local::language_model::linked(plan, id),
         _ => {
@@ -450,6 +454,25 @@ fn passkey_sources(schema: &ModuleSchema) -> Result<BTreeMap<&str, &'static str>
     Ok(sources)
 }
 
+/// The server's OAuth client, which the identity token names as its audience.
+fn google_client(config: &serde_json::Value) -> Result<String> {
+    let key = sign_in::GOOGLE_SERVER_CLIENT_ID_KEY;
+    let id = config["config"][sign_in::PACKAGE_ID][key]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            format!(
+                "Set {key} under config[\"{}\"] in app.json to the client ID of your server",
+                sign_in::PACKAGE_ID
+            )
+        })?;
+    Ok(format!(
+        "package {}\n\ninternal const val SERVER_CLIENT_ID = {}\n",
+        sign_in::KOTLIN_PACKAGE,
+        protocol::literal(id)?
+    ))
+}
+
 /// What the release record of an APK with this plan holds, for `exact module inspect`.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan) -> Result<local::Release> {
     match push::release(app, plan)? {
@@ -464,6 +487,12 @@ fn launches(app: &Path, schema: &ModuleSchema, library: Option<&Library>) -> Res
     reject_if!(launches && library.is_some() =>
         "{} requires {}, which needs a provider written in Kotlin", schema.package_id, local::LAUNCH);
     Ok(launches)
+}
+
+/// Whether Android can reach a view of this package. An app's own module needs no Kotlin for the
+/// views that the app shows only on other platforms.
+pub(crate) fn shows_views(plan: &exact_plan::Plan, id: &str) -> bool {
+    !local::app_owned(id) || plan.views.iter().any(|v| plan.str(v.package) == id)
 }
 
 /// Inspect selected modules without running Gradle or publishing provider files.
@@ -497,6 +526,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | notifications::PACKAGE_ID
         | passkeys::PACKAGE_ID
         | photos::PACKAGE_ID
+        | sign_in::PACKAGE_ID
         | language_model::ID
         | scanner::ID = local::provider_interface(id)
         {
@@ -691,7 +721,18 @@ pub(crate) fn stage_or_check(
             let mut plain = schema.clone();
             plain.slices.retain(|slice| slice.name != device::CORE);
             plain.operations.retain(|op| op.slice != device::CORE);
-            plain.streams.clear();
+            // Android only records exits of previous processes. The initial
+            // list is the final answer for the lifetime of this process.
+            for stream in plain.streams.drain(..).filter(|s| s.slice == device::EXITS) {
+                plain
+                    .operations
+                    .push(exact_module_schema::OperationDecl::reading(
+                        &stream.name,
+                        &stream.slice,
+                        stream.args,
+                        stream.item,
+                    ));
+            }
             if !plain.slices.is_empty() {
                 let slices: Vec<_> = plain.slices.iter().map(|s| s.name.as_str()).collect();
                 let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
@@ -766,12 +807,7 @@ pub(crate) fn stage_or_check(
             };
             let mut channels = channels::stage(&root, dir, settings)?;
             if pushes {
-                push::sources(
-                    dir,
-                    &channels,
-                    !schema.streams.is_empty(),
-                    config["quiet_push_when_shown"] == true,
-                )?;
+                push::sources(dir, &channels, !schema.streams.is_empty(), &config)?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
             if push::waits(plan) {
@@ -950,6 +986,13 @@ pub(crate) fn stage_or_check(
                 sources += 1;
             }
             (schema, package.into(), Vec::new())
+        } else if local::provider_interface(id) == sign_in::PACKAGE_ID {
+            let (mut schema, _) = granted(plan, id, &root)?;
+            retain_reached(&mut schema);
+            write(dir, "GoogleSignIn.kt", sign_in::ANDROID_SOURCE)?;
+            write(dir, "GoogleClient.kt", google_client(&config)?)?;
+            sources += 2;
+            (schema, sign_in::KOTLIN_PACKAGE.into(), Vec::new())
         } else if id == local::SCANNER_PROVIDER {
             // The view and the calls are two extensions of the package.
             if std::mem::replace(&mut scanned, true) {
@@ -1017,14 +1060,15 @@ pub(crate) fn stage_or_check(
             schema.package_id != bluetooth::PACKAGE_ID
                 || !bluetooth::LEGACY.contains(&name.as_str())
         }));
-        for view in &schema.views {
+        let shown = shows_views(plan, id);
+        for view in schema.views.iter().filter(|_| shown) {
             let tag = local::view_tag(id, &view.name);
             views.push_str(&format!(
                 "            \"{tag}\" to ExactNativeFactory.bind(m{idx}, \"{}\"),\n",
                 view.name
             ));
         }
-        if !schema.views.is_empty() {
+        if shown && !schema.views.is_empty() {
             providers.push_str(&format!(
                 "        private val m{idx} = lazy<ExactModule> {{ {pkg}.exactModule(context) }}\n"
             ));
@@ -1072,7 +1116,12 @@ pub(crate) fn stage_or_check(
         }
     }
     if push::waits(plan) {
-        push::link_alarms(&mut libraries, dir, min_sdk)?;
+        let manifest = notifications::ANDROID_ALARMS_MANIFEST;
+        push::link_receiver(&mut libraries, manifest, dir, min_sdk)?;
+    }
+    if pushes && config.get("notification_actions").is_some() {
+        let manifest = notifications::ANDROID_ANSWERS_MANIFEST;
+        push::link_receiver(&mut libraries, manifest, dir, min_sdk)?;
     }
     if sharing::used(plan) {
         libraries.declare(sharing::provider());

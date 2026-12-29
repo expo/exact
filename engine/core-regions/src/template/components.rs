@@ -218,13 +218,23 @@ impl Forest {
             Group::Node(id) => id as usize,
             Group::Arm(id) => nodes + id as usize,
         };
-        // What stands directly above each group: the group that holds it, and its site there.
-        let mut above = vec![Vec::new(); nodes + p.arms.len()];
+        // Link each group to its parents. All fills of a definition lead to
+        // the same outlets, so they share the list of those outlets.
+        let outlets = nodes + p.arms.len();
+        let mut above = vec![None; outlets + p.component_defs.len()];
+        let mut extra = Vec::new();
+        let mut link = |child: usize, parent, site| {
+            let next = above[child].map(|prior| {
+                extra.push(prior);
+                extra.len() - 1
+            });
+            above[child] = Some((parent, site, next));
+        };
         let groups = (0..nodes as u32).map(Group::Node);
         for group in groups.chain((0..p.arms.len() as u32).map(Group::Arm)) {
             for child in self.tree.children(group) {
                 let site = child.unpack();
-                let mut under = |below| above[at(below)].push((at(group), site));
+                let mut under = |below| link(at(below), at(group), Some(site));
                 match site {
                     Site::Node(id) => under(Group::Node(id)),
                     Site::Branch(id) => {
@@ -235,28 +245,26 @@ impl Forest {
                         let def = p.component_uses[id as usize].def;
                         under(Group::Arm(p.component_def(def).arm.0));
                     }
-                    // Each call that fills the slot can put its rows here.
                     Site::Slot(id) => {
                         let def = p.component_slots[id as usize].def;
-                        for (call, &scope) in p.component_uses.iter().zip(&self.scopes) {
-                            let fill = ComponentScope::unpack(scope).slot_arm;
-                            if let Some(fill) = fill.filter(|_| call.def == def) {
-                                under(Group::Arm(fill.0));
-                            }
-                        }
+                        link(outlets + def.0 as usize, at(group), Some(site));
                     }
                 }
             }
         }
+        for (call, &scope) in p.component_uses.iter().zip(&self.scopes) {
+            if let Some(fill) = ComponentScope::unpack(scope).slot_arm {
+                link(at(Group::Arm(fill.0)), outlets + call.def.0 as usize, None);
+            }
+        }
         let mut sites = BTreeSet::new();
-        let mut seen = vec![false; above.len()];
         let mut stack: Vec<usize> = (0..nodes).filter(|&n| test(n as u32)).collect();
         while let Some(group) = stack.pop() {
-            if !core::mem::replace(&mut seen[group], true) {
-                for &(holder, site) in &above[group] {
-                    sites.insert(site);
-                    stack.push(holder);
-                }
+            let mut edge = above[group].take();
+            while let Some((holder, site, next)) = edge {
+                sites.extend(site);
+                stack.push(holder);
+                edge = next.map(|i| extra[i]);
             }
         }
         sites
@@ -335,7 +343,7 @@ impl Forest {
                 previous,
                 writes,
                 caller.context,
-                path.clone(),
+                &path,
                 frame.carrier_region,
                 id,
                 def.props.start,

@@ -5,7 +5,9 @@
 
 use crate::{build::select_for_plan, MacosAppConfig};
 use exact_apple_tool::admit::format_refusal_guidance;
-use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
+use exact_apple_tool::build::{
+    account_origin, clipboard::clipboard_writer, draws_with_gpu, native_views::local,
+};
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
 use exact_diag::Range;
@@ -81,6 +83,8 @@ pub(crate) fn collection_product(
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
     let collection = &compiled.plan;
+    reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
+        "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
     let Some(account) = account_origin::select(dir, collection)? else {
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
@@ -99,18 +103,19 @@ pub(crate) fn collection_product(
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
+    let manifest = contract::Manifest::read(dir)?;
     reject_if!(selected.workspace
         || selected.keep_running
         || selected.accessory
-        || crate::launches_documents(&contract::Manifest::read(dir)?.json) =>
+        || crate::launches_documents(&manifest.json) =>
         "The macOS account collection `{name}` supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
     reject_if!(dir.join("delivery.json").exists()
         || dir.join("app.ts").exists()
         || config.store
-        || crate::build::app_has_worlds(dir)? =>
-        "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from the macOS account collection `{name}`.");
+        || draws_with_gpu(&manifest, plan) =>
+        "Remove delivery.json, app.ts, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");
     use exact_core_plan::{native_tables::literal_string, BindingKey};
     for binding in plan
         .bindings
@@ -249,6 +254,18 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    if exact_core_plan::native_tables::popover_range(plan) {
+        use exact_apple_stamp::popovers::unique_range_source;
+        let valid = exact_core_plan::native_tables::range_sources(plan).is_some_and(|sources| {
+            sources
+                .into_iter()
+                .all(|source| unique_range_source(plan, source))
+        });
+        if !valid {
+            let key = "command.showPopover";
+            refusals.insert(key.to_owned(), keyed(key, "For selectionStart and selectionEnd on showPopover, give a plain text input or textarea a unique constant id and name it as source. Otherwise omit both offsets."));
+        }
+    }
     let leaf = exact_core_plan::leaf_test(plan);
     let mut cache = Default::default();
     let mounts = std::cell::LazyCell::new(|| exact_core_plan::Mounts::new(plan, &mut cache));
@@ -530,6 +547,12 @@ pub(super) fn plan_refusals(
             "setSelectionRange with then= needs an `input` or a `textarea` in the app",
         ));
     }
+    if is_origin && exact_core_link::plan_restarts_session(plan) {
+        out.push(keyed(
+            "command.restartSession",
+            "restartSession requires a standalone Mac window. Close and reopen this window instead.",
+        ));
+    }
     if is_origin && exact_core_plan::uses_motion_results(plan) {
         out.push(keyed(
             "command.motion.then",
@@ -561,6 +584,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_poster(plan) {
+            out.push(keyed(
+                "video.poster",
+                "Remove `poster` from the video or build a standalone Mac app.",
+            ));
+        }
         for (_, key) in exact_core_plan::native_tables::video_parts(plan) {
             out.push(keyed(
                 key,
@@ -574,6 +603,20 @@ pub(super) fn plan_refusals(
         "Build a standalone Mac app to float a video above other apps.",
     )));
     out.extend(picture.map(|(key, message)| keyed(key, message)));
+    let manifest = crate::build::mapped_manifest(app_dir, map);
+    let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
+    if exact_core_plan::show_file_required(plan) {
+        let grants = manifest.as_ref().map_err(Clone::clone).and_then(|m| {
+            if is_origin || gpu == Ok(true) {
+                Err("Use a standalone Mac app for `showFile`, or offer a web link.".into())
+            } else {
+                contract::file_commands::show_file(plan, &m.json)
+            }
+        });
+        if let Err(message) = grants {
+            out.push(keyed("command.showFile", message));
+        }
+    }
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {
@@ -601,9 +644,8 @@ pub(super) fn plan_refusals(
         }
     }
     // A manifest that does not read is no fault of a stream: the build refuses it by itself.
-    let streams = crate::build::mapped_manifest(app_dir, map).ok();
-    let streams = streams.and_then(|m| {
-        exact_apple_tool::build::streams::rows(&m, plan, !is_origin, account, !release).err()
+    let streams = manifest.as_ref().ok().and_then(|m| {
+        exact_apple_tool::build::streams::rows(m, plan, !is_origin, account, !release).err()
     });
     if let Some(error) = streams {
         let mut refusal = keyed("event_streams", error.message);
@@ -634,11 +676,22 @@ pub(super) fn plan_refusals(
             .err()
             .map(|message| keyed("prop.atomFaces", message)),
     );
-    let rows = if crate::build::app_has_worlds(app_dir).unwrap_or(false) {
-        contract::Manifest::read(app_dir).and_then(|manifest| {
-            exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
-                .map(|(rows, _)| rows)
-                .map_err(|finding| finding.message)
+    let rows = if gpu == Ok(true) || exact_core_plan::uses_canvas_capture(plan) {
+        manifest.as_ref().map_err(Clone::clone).and_then(|manifest| {
+            let (mut rows, _) = exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
+                .map_err(|finding| finding.message)?;
+            rows.extend(exact_apple_tool::build::apple_shaders(plan, app_dir, !is_origin)?.rows());
+            if is_origin && exact_core_plan::uses_canvas_capture(plan) {
+                out.push(keyed(
+                    "command.captureScreenshot",
+                    "Use a standalone Mac app with a Rust surface to save a canvas with `captureScreenshot`.",
+                ));
+            } else if let Err(message) =
+                exact_apple_tool::build::capture_folders(plan, &manifest.json, &rows)
+            {
+                out.push(keyed("command.captureScreenshot", message));
+            }
+            Ok(rows)
         })
     } else {
         Ok(Default::default())
@@ -677,10 +730,10 @@ pub(super) fn plan_refusals(
         if !required {
             continue;
         }
-        let message = match crate::build::app_has_worlds(app_dir) {
+        let message = match gpu {
             Ok(false) if !is_origin => continue,
             Ok(_) => missing.into(),
-            Err(error) => error,
+            Err(error) => error.clone(),
         };
         out.push(MacosAdmissionRefusal {
             guidance: Some(fix.into()),
@@ -728,6 +781,54 @@ pub(crate) fn check_build_plan(
     macos_checker(app_dir, Some(map), is_origin, account, false, release)(plan, true)
 }
 
+// Every named window mounts the app view. A strip inside a conditional only
+// suffices if the other branch has one too. A list can have no rows.
+fn has_drag_strip(plan: &Plan) -> bool {
+    use exact_core_plan::{literal_text, native_tables::literal_string, node_bindings};
+    use exact_plan::RegionKind;
+    use exact_schema::{NodeType, PropId, StyleId};
+
+    let visible = |parent| {
+        std::iter::successors(parent, |&id| plan.node(id).parent).all(|id| {
+            let node = plan.node(id);
+            node.surface.is_none()
+                && !node_bindings(plan, &node).any(|b| {
+                    b.is_style(StyleId::Display) && literal_string(plan, b.expr) == Some("none")
+                })
+        })
+    };
+    let mut strips = BTreeSet::new();
+    for (id, node) in plan.nodes.iter().enumerate() {
+        if node.node_type == NodeType::View as u8
+            && literal_text(plan, &node, PropId::AppRegion) == Some("drag")
+            && visible(Some(exact_plan::NodesId(id as u32)))
+        {
+            strips.insert(node.arm);
+        }
+    }
+    while !strips.contains(&None) {
+        let before = strips.len();
+        for call in &plan.component_uses {
+            if strips.contains(&Some(plan.component_def(call.def).arm)) && visible(call.parent) {
+                strips.insert(call.arm);
+            }
+        }
+        for region in &plan.regions {
+            if matches!(region.kind, RegionKind::When | RegionKind::Match)
+                && region.arms.len >= 2
+                && visible(region.parent)
+                && region.arms.iter().all(|arm| strips.contains(&Some(arm)))
+            {
+                strips.insert(region.arm);
+            }
+        }
+        if before == strips.len() {
+            return false;
+        }
+    }
+    true
+}
+
 // Scroll selection changes only node kinds. Reuse the manifest and preflight
 // for one plan, then check workspace roles and product links on each variant.
 fn macos_checker<'a>(
@@ -748,6 +849,11 @@ fn macos_checker<'a>(
         };
         let general = |message| vec![refusal(message, None)];
         let config = config.as_ref().map_err(|r| vec![r.clone()])?;
+        if !config.window.traffic_lights && !has_drag_strip(plan) {
+            return Err(general(
+                r#"With host.macos.window.trafficLights set to false, add app-region="drag" to a box in every window view so the window can move."#.into(),
+            ));
+        }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
             .admit_document(plan, !is_origin)

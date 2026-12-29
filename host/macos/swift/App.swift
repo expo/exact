@@ -2,6 +2,8 @@ import AppKit
 import CoreText
 import Foundation
 
+@MainActor private func receiveMacClicks(_: some NSObject) {}
+
 // NSData keeps a stable address for the lifetime of the bundle. A Data
 // buffer borrowed through withUnsafeBytes alone ends with the closure.
 private let bundledPlan: NSData? = {
@@ -83,6 +85,10 @@ private func refuseMacFlags() {
   }
 }
 
+private enum HiddenTitleFrame {
+  static let key = unsafeBitCast(HiddenTitleFrame.self, to: UnsafeRawPointer.self)
+}
+
 extension ExactWindow {
   static let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
   static let options =
@@ -108,7 +114,17 @@ extension ExactWindow {
     self.init(contentRect: contentRect, styleMask: style, backing: .buffered, defer: true)
     self.title = title
     backgroundColor = macosHasWindowBackground ? Self.openingBackground : .windowBackgroundColor
-    if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
+    if macosCanHideButtons, named, Self.options["trafficLights"] as? Bool == false {
+      styleMask.insert(.fullSizeContentView)
+      titleVisibility = .hidden
+      titlebarAppearsTransparent = true
+      titlebarSeparatorStyle = .none
+      for button in [ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+        standardWindowButton(button)?.isHidden = true
+      }
+      setContentSize(contentRect.size)
+    } else if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
+      objc_setAssociatedObject(self, HiddenTitleFrame.key, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       titleVisibility = .hidden
       titlebarAppearsTransparent = true
       titlebarSeparatorStyle = .none
@@ -136,8 +152,14 @@ extension NSSize {
 }
 
 extension NSWindow {
+  var hasHiddenWindowButtons: Bool {
+    macosCanHideButtons && self is ExactWindow
+      && standardWindowButton(.closeButton)?.isHidden == true
+      && ExactWindow.options["trafficLights"] as? Bool == false
+  }
+
   var reservesWindowButtons: Bool {
-    macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
+    macosHasHiddenTitle && objc_getAssociatedObject(self, HiddenTitleFrame.key) != nil
   }
 
   /// Keeps the height of an open or restored window after its title bar changed. An opening window
@@ -193,6 +215,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   /// Wait for AppKit to deliver any opening document, link or Spotlight selection.
   func applicationWillFinishLaunching(_ notification: Notification) {
+    receiveMacClicks(self)
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
     if !waitsForLoginItem(self), !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) {
@@ -242,10 +265,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
-    view.autoresizingMask = [.width, .height]
-    if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
-    placeMacPage(win, view)
-    (win.sessionView, win.initialFirstResponder) = (view, view)
+    mountMacSession(view, in: win)
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
@@ -410,4 +430,11 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
 extension ExactMacAppDelegate {
   func replacePrimarySession(_ view: SessionView) { sessionView = view }
+}
+
+@MainActor func mountMacSession(_ view: SessionView, in win: ExactWindow) {
+  view.autoresizingMask = [.width, .height]
+  if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
+  placeMacPage(win, view)
+  (win.sessionView, win.initialFirstResponder) = (view, view)
 }

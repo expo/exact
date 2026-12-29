@@ -566,6 +566,57 @@ fn nodes_item_boolean_selects_presence_removal_without_state_reads() {
 }
 
 #[test]
+fn row_ids_share_an_encoding_until_the_row_returns_or_throws() {
+    let source = r#"component Rows:
+  view:
+    column:
+      for i in range(2) key=i:
+        column:
+          text "One" id="a"
+          text "Two" id="b"
+          text "Three" id="c"
+          text "Four" id="d"
+          text "Five" id="e"
+"#;
+    let mixed = source.replace(r#"id="e""#, "id=`e-${i}`");
+    let mixed = contract::compile(&mixed).unwrap();
+    let mixed = crate::plan::Plan::new(&mixed);
+    assert!(!props::idref::shared_suffix(&mixed));
+
+    let plan = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&plan);
+    let each = crate::resource::RUNTIME
+        .lines()
+        .find(|s| s.starts_with("function each("))
+        .unwrap();
+    assert!(nodes::scoped_ids(&plan));
+    let site = plan
+        .view_nodes()
+        .find(|(site, _)| props::idref::repeated_id(&plan, *site).is_some())
+        .unwrap()
+        .0;
+    let id = props::idref::instance_id(&plan, site, site, "details");
+    for flat in [false, true] {
+        let runtime = crate::resource::each_runtime(&plan, each, flat).unwrap();
+        crate::tests::run_js(&format!(
+            r#"{runtime}
+const encode=globalThis.encodeURIComponent;
+let calls=0;
+const encodeURIComponent=s=>{{calls++;return encode(s)}};
+const key=v=>v;
+const ids=each([1,1],key,()=>{{
+  const first={id};
+  try{{each([2],key,()=>{{if({id}===first)throw 'parent';throw 'stop'}})}}
+  catch(e){{if(e!=='stop')throw e}}
+  if(first!=={id})throw 'lost parent';
+  return [first];
+}});
+if(ids[0]===ids[1]||$ids.length||calls!==4)throw Error([ids,calls]);"#
+        ));
+    }
+}
+
+#[test]
 fn seeded_property_hooks_refuse_missing_and_duplicate_anchors() {
     let plan =
         contract::compile(include_str!("../../apps/web-fixture/wprops/app.contract")).unwrap();

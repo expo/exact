@@ -174,6 +174,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         "instances",
         plan.repeated_mutations(),
     );
+    let end = select_template(&end, "snaps", census.list_windows.snaps);
     let end = select_template(&end, "across", census.list_windows.across);
     let end = select_template(&end, "windows", census.list_windows.enabled());
     runtime.push_str(&host_reply(&end, reply_cause)?);
@@ -422,7 +423,13 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
         "writes",
         "reads",
     ];
-    select(source, &choices.map(|choice| (choice, needs(choice))))
+    let choices = choices.map(|choice| (choice, needs(choice)));
+    if choices.contains(&("scheduled", true)) {
+        let body = crate::events::compact_script(include_str!("mutation-land.js"));
+        select(&source.replace("/*landing.body*/", &body), &choices)
+    } else {
+        select(source, &choices)
+    }
 }
 
 /// The transaction with every record and queue, for a page that sends writes or only reads.
@@ -561,7 +568,7 @@ impl Inspector {
     pub(crate) fn publish(
         self,
         files: &mut BTreeMap<String, Vec<u8>>,
-        scripts: BTreeMap<String, Vec<&str>>,
+        scripts: BTreeMap<std::sync::Arc<String>, Vec<&str>>,
         reader: bool,
     ) {
         fn asset(files: &mut BTreeMap<String, Vec<u8>>, tag: &str, js: String) -> String {
@@ -576,7 +583,9 @@ impl Inspector {
             .unwrap_or_default();
         const RETRY: &str = include_str!("development-retry.js");
         let mut recovery = None;
-        for (mut script, documents) in scripts {
+        for (script, documents) in scripts {
+            let mut script = script.as_str();
+            let mut replacement;
             if let Some((tag, body)) = script
                 .strip_suffix("</script>")
                 .and_then(|s| s.split_once('>'))
@@ -591,14 +600,15 @@ impl Inspector {
                     } else {
                         format!("if(!document.currentScript.previousElementSibling?.hasAttribute('data-exact-inspector')){{{body}}}")
                     };
-                    script = if share {
+                    replacement = if share {
                         asset(files, tag, body)
                     } else {
                         format!("{tag}>{body}</script>")
                     };
-                    script.push_str(recovery.get_or_insert_with(|| {
+                    replacement.push_str(recovery.get_or_insert_with(|| {
                         asset(files, "<script data-exact-retry", RETRY.into())
                     }));
+                    script = &replacement;
                 }
             }
             for file in documents {
@@ -1025,9 +1035,8 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
     }
     js.push_str("const hostStyleSchema={");
     let rows = entries.iter().filter(|(id, ..)| match id {
-        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd => {
-            bound.has(*id)
-        }
+        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd
+        | TouchCallout => bound.has(*id),
         _ => true,
     });
     for (idx, (id, val, css)) in rows.enumerate() {

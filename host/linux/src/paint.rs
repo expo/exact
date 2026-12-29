@@ -655,10 +655,13 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = view.companion.node(id);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if snapshot.display_none(id)
-        || navigation.covered(snapshot, id)
-        || (!top_root && (dialog || menu))
-    {
+    // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
+    let hidden = if top_root {
+        navigation.covered(snapshot, id)
+    } else {
+        navigation.hidden.contains(&id)
+    };
+    if snapshot.display_none(id) || hidden || (!top_root && (dialog || menu)) {
         return;
     }
     out.visited += 1;
@@ -744,15 +747,26 @@ fn node<'scene, const HARDWARE: bool>(
     let canvas = (kind == Kind::Canvas).then(|| canvas_source(id, record.generation));
     #[cfg(feature = "app-surfaces")]
     let source = canvas.as_deref().or(source);
-    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0));
+    // A delegate that shows the boxes shows the pictures that it takes too.
+    let elsewhere = cfg!(feature = "artwork") && delegated && moving;
+    let drawn = alpha != 0 && !elsewhere;
+    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| drawn));
     let mut background = 0;
-    if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
+    // A box that is drawn elsewhere still clips what is in it. That of a control is drawn here.
+    let clips = cfg!(feature = "drawn-elsewhere") && native.composes();
+    let own = fill.filter(|_| !navigation.transparent(id) && (!moving || clips));
+    if let Some(p) = own {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
         paint.background_light = change.background.unwrap_or(paint.background_light);
         widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
+        } else if moving && !(clips && kind.drawn_by_role()) {
+            #[cfg(feature = "drawn-elsewhere")]
+            if alpha == 255 && paint.background_light & 255 == 255 {
+                hide::<HARDWARE>(&mut out.frame, (rect, radii), from.clip, batch, native);
+            }
         } else {
             boxed::<HARDWARE>(
                 &mut out.frame,
@@ -817,7 +831,7 @@ fn node<'scene, const HARDWARE: bool>(
         );
     }
     #[cfg(feature = "artwork")]
-    if alpha != 0 && (source.is_some() || kind == Kind::Svg) {
+    if drawn && (source.is_some() || kind == Kind::Svg) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let (inside, at) = (rect.inset(widths), (grid, from.clip));
         artwork::draw(
@@ -1267,6 +1281,31 @@ fn caption<const HARDWARE: bool>(
         flush::<HARDWARE>(frame, batch);
     }
     frame.text(line, x, y, scale, clip, rgba);
+}
+
+/// Takes away what is under a box that is drawn elsewhere, below the frame.
+#[cfg(feature = "drawn-elsewhere")]
+fn hide<const HARDWARE: bool>(
+    frame: &mut Frame,
+    (rect, radii): (Rect, Radii),
+    clip: Clip,
+    batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
+) {
+    let grid = native.grid();
+    let (area, clip) = (grid.rect(rect), grid.clip(clip));
+    let seen = area.intersect(clip.rect).intersect(frame.bounds());
+    if seen.is_empty() {
+        return;
+    }
+    let mut quads = batch.iter().flat_map(|quads| quads.iter());
+    let waits = quads.any(|quad| !quad.rect.intersect(quad.clip).intersect(seen).is_empty());
+    if waits || native.waits(seen) {
+        finish::<HARDWARE>(frame, batch, native);
+    }
+    if frame.drawn.has(seen) {
+        frame.clear(area, grid.radii(radii), clip);
+    }
 }
 
 fn boxed<const HARDWARE: bool>(

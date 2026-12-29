@@ -10,8 +10,9 @@ use contract_syntax::ModuleKind;
 use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-mod host_checks;
+pub(crate) mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
 use host_checks::{alternates, multiple_selects, selection_actions, sidebar_tabs};
@@ -414,7 +415,7 @@ fn compile_loaded_once(
             }
             Ok(())
         })
-        .and_then(|()| selection_actions(&file, host))
+        .and_then(|()| selection_actions(&mut file, host))
         .and_then(|()| sidebar_tabs(&file, host))
         .and_then(|()| multiple_selects(&file, host))
         .and_then(|()| alternates(&file))
@@ -437,7 +438,7 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
@@ -517,10 +518,13 @@ fn compile_loaded_once(
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
     if manifest.json["renderer"] == "uniform"
-        && !matches!(host, None | Some("android" | "ios" | "macos"))
+        && !matches!(
+            host,
+            None | Some("android" | "ios" | "linux" | "macos" | "windows")
+        )
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
+            "Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -687,6 +691,15 @@ fn compile_loaded_once(
     let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
+        if manifest.json["renderer"] == "uniform"
+            && matches!(host, Some("ios" | "macos"))
+            && exact_core_plan::image_fade(plan)
+        {
+            return Err(invalid_manifest(
+                "The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.".into(),
+                &app_root.join("app.json"),
+            ));
+        }
         if plan.publishes_handoff() {
             if host.is_some_and(|target| target != "ios") || account {
                 return Err(invalid_manifest(
@@ -702,6 +715,12 @@ fn compile_loaded_once(
             && !exact_module_schema::local::subscribes_to_push(plan)
         {
             return Err(invalid_manifest("Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.".into(), &app_root.join("app.json")));
+        }
+        if host.is_none_or(|host| matches!(host, "ios" | "android")) {
+            let pushes = exact_module_schema::local::subscribes_to_push(plan);
+            manifest
+                .check_push_answers(&app_root, pushes && file.routes.is_some())
+                .map_err(|why| invalid_manifest(why, &app_root.join("app.json")))?;
         }
         if matches!(
             host,
@@ -875,6 +894,11 @@ fn compile_loaded_once(
                 Some(manifest),
                 host,
             ));
+            if let Some(why) = manifest.push_answer_warning(host) {
+                let mut warning = invalid_manifest(why, &app_root.join("app.json"));
+                warning[0].pass = "warning";
+                own.append(&mut warning);
+            }
             let ships_ios = || manifest.json.pointer("/host/ios").is_some();
             if host.map_or_else(ships_ios, |host| host == "ios") {
                 use exact_core_plan::presentation::{native_pane_layout, PANE_LAYOUTS};
@@ -1158,7 +1182,7 @@ fn compile_file_lowered_with_holes<'a>(
             done => Ok(done),
         }
     };
-    or_keyed(file, compile)?
+    or_keyed(file, compile).map_err(|all| crate::design_faults::first(file, all))?
 }
 
 fn has_keyed_call(file: &File) -> bool {
@@ -1310,6 +1334,10 @@ fn compile_file_as_shared<'a>(
     };
     if let Some(selected) = &mut cx.selected {
         declare_inferred_types(selected, &checked);
+        if let Some(ready) = cx.selected_ready.take() {
+            // Nothing receives it when no thread could start.
+            let _ = ready.send(selected.clone());
+        }
     }
     if !port {
         contract_lower::check_collection_port(file).map_err(CompileError::from)?;
@@ -1447,7 +1475,7 @@ fn compile_file_as_shared<'a>(
     }
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {
-            cache.lowered = Some(Box::new(crate::cache::Lowered {
+            cache.lowered = Some(Arc::new(crate::cache::Lowered {
                 file: authored.clone(),
                 key,
                 reads,

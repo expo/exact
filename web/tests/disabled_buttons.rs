@@ -39,18 +39,24 @@ fn disabled_button_publications() {
 }
 
 /// One rule dims every button of a page, unless a button that can be disabled has another look.
-/// Then the rule names each of the buttons that dim.
+/// Then only buttons with the same paint share a selector.
 #[test]
 fn buttons_that_dim_alike_share_one_rule() {
     let rules = |source: &str| {
         let html = publish(source, false);
-        let selectors: Vec<_> = html.split(":disabled{opacity:.45}").collect();
+        let selectors: Vec<_> = html.split("{opacity:.45}").collect();
         let (_, dimmed) = selectors.split_last().unwrap();
         let mut named: Vec<_> = dimmed
             .iter()
             .map(|before| {
                 let selector = before.rsplit(['}', '>']).next().unwrap();
-                selector.matches("[data-exact-control=").count()
+                let Some((_, control)) = selector.split_once(":disabled[data-exact-control=")
+                else {
+                    return 0;
+                };
+                let number = control.split_once(']').unwrap().0;
+                html.matches(&format!(" data-exact-control={number}"))
+                    .count()
             })
             .collect();
         named.sort();

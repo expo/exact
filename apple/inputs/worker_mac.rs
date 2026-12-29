@@ -719,14 +719,14 @@ impl Recovery {
 
 // Both operations hold the projection lock. A frame with no commands reaches
 // AppKit before its acknowledgement, so it needs a wake only for waiting input.
-#[cfg(any(exact_native, test))]
+#[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
 #[derive(Default)]
 pub(super) struct KeyCompletion {
     ready: Option<u64>,
     waiting: Option<u64>,
 }
 
-#[cfg(any(exact_native, test))]
+#[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
 impl KeyCompletion {
     pub(super) fn needs_wake(&mut self, request: u64) -> bool {
         return_if!(self.ready == Some(request) => false);
@@ -770,8 +770,14 @@ pub(super) struct Projection {
     dropped_presses: u32,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
-    #[cfg(all(exact_mac_calls, exact_app_http))]
+    #[cfg(all(
+        exact_mac_calls,
+        any(exact_app_http, exact_app_library, exact_live_queries)
+    ))]
     pub(super) retired: Vec<Ticket>,
+    /// The calls that main took and the engine still waits for.
+    #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
+    pub(super) asked: Vec<<CoreEngine as Engine>::Capability>,
     #[cfg(exact_mac_modules)]
     pub(super) modules: modules::Projection,
 }
@@ -812,6 +818,7 @@ pub(super) struct Frame {
 }
 
 // The ordered set of live scroll nodes supplies both the list and quiet rows.
+#[cfg(any(exact_host_appkit, all(test, not(feature = "shown-archive"))))]
 pub(super) fn lookup<T>(rows: &[(u32, T)], node: u32) -> Option<&T> {
     let index = rows.binary_search_by_key(&node, |r| r.0).ok()?;
     Some(&rows[index].1)
@@ -843,7 +850,7 @@ pub(super) fn project<T: Copy + PartialEq>(
 }
 
 impl Frame {
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "shown-archive")))]
     pub(super) fn shares_identifiers(&self, other: &Self) -> bool {
         self.stamp == other.stamp
             && Arc::ptr_eq(self.rows.as_ref().unwrap(), other.rows.as_ref().unwrap())
@@ -889,7 +896,7 @@ impl Projection {
         (old, reveals)
     }
 
-    #[cfg(any(exact_native, test))]
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     pub(super) fn stage_reveals(
         &mut self,
         ack: Acknowledgement,
@@ -901,7 +908,7 @@ impl Projection {
         )
     }
 
-    #[cfg(any(exact_native, test))]
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     pub(super) fn take_reveals(&mut self, ack: Acknowledgement) -> Vec<(u32, u32)> {
         self.shown_reveals
             .take_if(|(shown, _)| *shown == ack)
@@ -1012,6 +1019,25 @@ impl WorkerCore {
         drop(meta);
     }
 
+    /// Tell main which calls the engine stopped waiting for. The loader reports only the
+    /// requests of its own.
+    #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
+    pub(super) fn retire_calls(&mut self) {
+        let engine = &self.loaded.engine;
+        let mut meta = self.meta.0.lock().unwrap();
+        let app = &mut meta.appkit;
+        app.calls.retain(|c| engine.accepts_reply(&c.capability));
+        let ended = app.asked.extract_if(.., |cap| !engine.accepts_reply(cap));
+        let ended: Vec<_> = ended.map(|cap| cap.ticket()).collect();
+        return_if!(ended.is_empty() => ());
+        app.retired.extend(ended);
+        let wake = meta.wake.clone();
+        drop(meta);
+        if let Some(wake) = wake {
+            wake.call();
+        }
+    }
+
     #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
     pub(super) fn publish_calls(&mut self) {
         let calls = self.loaded.engine.take_calls();
@@ -1093,11 +1119,11 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     }) {
         worker.mailbox().request_revision();
     }
-    #[cfg(exact_app_http)]
+    #[cfg(any(exact_app_http, exact_app_library, exact_live_queries))]
     let retired = std::mem::take(&mut s.meta.0.lock().unwrap().appkit.retired);
     let result = exact_apple_session::mac_calls::exchange_worker_calls(
         raw,
-        #[cfg(exact_app_http)]
+        #[cfg(any(exact_app_http, exact_app_library, exact_live_queries))]
         &retired,
         |answers| {
             for (cap, reply) in answers {
@@ -1118,12 +1144,25 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
                     .deliver_pending(&mut s.pending_replies)
                     .map_err(|e| format!("app reply refused: {e:?}"))?;
             }
-            Ok(std::mem::take(&mut s.meta.0.lock().unwrap().appkit.calls))
+            let app = &mut s.meta.0.lock().unwrap().appkit;
+            let calls = std::mem::take(&mut app.calls);
+            #[cfg(any(exact_live_queries, exact_app_library))]
+            app.asked.extend(calls.iter().map(|c| c.capability.clone()));
+            Ok(calls)
         },
     );
     if let Err(error) = result {
         s.error = error;
         return false;
+    }
+    // A reread before a waiting answer would drop that answer.
+    #[cfg(exact_live_queries)]
+    if s.pending_replies.is_empty() {
+        exact_apple_session::mac_calls::take_query_wake(raw, || {
+            let mut signals = s.pending_signals.lock().unwrap();
+            let post = || worker.post_scroll_or_wake(Event::Clock { by_ms: None });
+            admit_signal(&mut signals, WorkerSignal::Reread, post).is_ok()
+        });
     }
     true
 }

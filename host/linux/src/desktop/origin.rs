@@ -118,7 +118,7 @@ fn run_presenter<const MOTION: bool>(
     options.entry = entry;
     options.hint_delays = app.hint_delays;
     if MOTION {
-        options.motion = Some(motion::install);
+        options.play(plan.plan());
     }
     #[cfg(feature = "surfaces")]
     {
@@ -407,11 +407,18 @@ impl Backend for Device {
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }
+    fn take_motions(&mut self) -> Vec<(u32, u32)> {
+        self.session.engine.0.take_awaited_motions()
+    }
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
         if facts.tell(&mut self.session.engine.0) {
             self.settle()?;
         }
         Ok(())
+    }
+
+    fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {
+        self.session.engine.0.engine_mut().show_layers(layers);
     }
 
     fn stale(&self) -> bool {
@@ -521,20 +528,15 @@ impl Device {
         sent.retain(|call| !cancelled.contains(&Collecting::info(&call.capability).ticket));
         calls.retire(|capability| cancelled.contains(&Collecting::info(capability).ticket));
         let kind = |capability: &_| Some(Collecting::info(capability).kind);
-        #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
-        for (earlier, text) in engine.take_ordered_clipboard_writes(&mut sent) {
-            calls.dispatch(earlier, press, kind);
-            if press {
-                calls.write_text(&text);
-            }
+        #[cfg(feature = "providers")]
+        {
+            // Only a press copies a text.
+            let copied = script::copied(engine);
+            let copied = if press { copied } else { Vec::new() };
+            calls.send(copied, sent, |_| press, kind);
         }
-        #[cfg(all(feature = "clipboard", not(feature = "clipboard-read")))]
-        engine.take_clipboard_writes(|text| {
-            if press {
-                calls.write_text(text);
-            }
-        });
-        calls.dispatch(sent, press, kind);
+        #[cfg(not(feature = "providers"))]
+        calls.dispatch(sent, |_| press, kind);
     }
 }
 
@@ -996,6 +998,10 @@ impl Display {
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => return event.apply(engine),
+            Action::Moved(ended) => {
+                engine.post(ended.event());
+                return Ok(());
+            }
             Action::Back(_) => {
                 let core = engine.engine();
                 let modal = self.companion.open_modals.last();

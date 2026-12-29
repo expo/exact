@@ -44,7 +44,7 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
 }
 
 #[test]
-fn ios_preflight_warns_when_the_resident_omits_a_split() {
+fn ios_preflight_accepts_the_resident_split_presenter() {
     let temp = tempfile::Builder::new()
         .prefix("Split Preview ")
         .tempdir()
@@ -56,20 +56,7 @@ fn ios_preflight_warns_when_the_resident_omits_a_split() {
         r#"{"app":{"id":"org.example.inbox","name":"Inbox"}}"#,
     )
     .unwrap();
-    let split = r#"routes nav:
-  home "/" split List width=290 minWidth=700 empty=Detail:
-    item "/item" Detail
-component App:
-  view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      outlet
-component List:
-  view:
-    link "Open" href="/item"
-component Detail:
-  view:
-    text "Detail"
-"#;
+    let split = SPLIT;
     let mut ios = IosRunner::new(dir.to_owned());
     let mut preview = |source: &str| -> exact_apple_tool::Result<String> {
         fs::write(&entry, source)?;
@@ -79,33 +66,84 @@ component Detail:
     };
     let plain = split.replace(" split List width=290 minWidth=700 empty=Detail", " List");
     assert!(preview(&plain).unwrap().is_empty());
-    let message = preview(split).unwrap();
-    assert!(
-        message.contains("split presenter") && message.contains("one column"),
-        "{message}"
-    );
-    let path = exact_diag::render_argv(&[entry.display().to_string()]);
-    let command =
-        format!("cargo run --locked -p exact-apple-tool -- build simulator --app {path} core");
-    assert!(message.lines().any(|line| line == command), "{message}");
     assert!(preview(split).unwrap().is_empty());
-    assert!(preview(&plain).unwrap().is_empty());
-    assert_eq!(preview(split).unwrap(), message);
-
     let reader = split.replace(
         r#"text "Detail""#,
         r#"text `${splitCollapsed(nav, "home")}`"#,
     );
-    if cfg!(target_os = "macos") {
-        let reason = preview(&reader).unwrap();
-        assert!(reason.contains("splitCollapsed"), "{reason}");
-        assert!(preview(&reader).unwrap().is_empty());
-        let host = Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
-        assert!(matches!(host.host, InteractiveHost::Standalone(_)));
-    } else {
-        let err = preview(&reader).unwrap_err();
-        assert!(err.to_string().contains("splitCollapsed"), "{err}");
+    assert!(preview(&reader).unwrap().is_empty());
+    let preview = Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
+    assert!(preview.uses_split);
+    assert!(matches!(preview.host, InteractiveHost::Resident));
+}
+
+const SPLIT: &str = include_str!("../../../tests/fixtures/split.contract");
+
+#[test]
+fn ios_preflight_checks_the_installed_split_presenter() {
+    use exact_apple_stamp::{
+        host_manifest::{HostPackManifest, HOST_MANIFEST_REL_PATH},
+        SdkTarget,
+    };
+    let Some(root) = std::env::var_os("EXACT_TEST_SPLIT_PACK") else {
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap()])
+            .env("EXACT_TOOLCHAIN_ROOT", dir.path())
+            .env("EXACT_TEST_SPLIT_PACK", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    let root = PathBuf::from(root);
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.inbox","name":"Inbox"}}"#,
+    )
+    .unwrap();
+    let path = root.join(HOST_MANIFEST_REL_PATH);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut pack = HostPackManifest::default_for(SdkTarget::Simulator);
+    let mut ios = IosRunner::new(app.clone());
+    ios.modules.installed = Some((root, None, None));
+    let reader = SPLIT.replace(
+        r#"text "Detail""#,
+        r#"text `${splitCollapsed(nav, "home")}`"#,
+    );
+    let mut warnings = Vec::new();
+    for presenter in [true, false] {
+        pack.hosts[0].split_presenter = presenter;
+        fs::write(&path, serde_json::to_vec(&pack).unwrap()).unwrap();
+        fs::write(app.join("app.contract"), &reader).unwrap();
+        let result = ios.preflight(&mut warnings);
+        if presenter {
+            assert!(matches!(result.unwrap(), InteractiveHost::Modules));
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("splitCollapsed") && error.contains("pack-dev-sim"),
+                "{error}"
+            );
+        }
+        assert!(warnings.is_empty());
     }
+    fs::write(app.join("app.contract"), SPLIT).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            ios.preflight(&mut warnings).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
+    assert_eq!(
+        String::from_utf8(warnings)
+            .unwrap()
+            .matches("pack-dev-sim ../ios-host-simulator")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -417,7 +455,7 @@ fn seeded_ios_swift_blocked_link_offers_only_the_plan() {
     let dir = app.path();
     let entry = dir.join("app.contract");
     let source = fs::read_to_string(&entry).unwrap();
-    let unsupported = "    button touch-action=\"pan-left pan-y\"";
+    let unsupported = "    button touch-action=\"pan-left pinch-zoom\"";
     fs::write(entry, source.replace("    button", unsupported)).unwrap();
     let refusal = swift_refusal(dir);
     assert!(refusal.findings[0].message.contains("touch-action"));
@@ -693,6 +731,76 @@ fn a_mac_app_keeps_running_until_an_edit_changes_it() {
     expect("Native caption");
     fs::remove_file(app.path().join("label.macos.contract")).unwrap();
     expect("Base caption");
+}
+
+/// Starting a program that macOS has not checked takes half a second longer.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens an app in the shared macOS development host"]
+fn an_edit_of_app_rs_starts_the_same_program_with_the_new_library() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    let code = |text: &str| {
+        let call = "fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering";
+        format!(
+            "use exact_app::{{Answering, App, Table, Value}};\nuse std::rc::Rc;\n\nstruct Kept;\n\n\
+             exact_app::export!(Kept: greeting);\n\nimpl App for Kept {{\n    fn open(_: bool) -> Self {{\n        Kept\n    }}\n\n    \
+             {call} {{\n        Box::pin(async {{ Ok(Value::Text({text}.into())) }})\n    }}\n}}\n"
+        )
+    };
+    let view = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.kept","name":"Kept"}}"#,
+    );
+    write("app.contract", view);
+    write("app.rs", &code("\"first\""));
+    let mut inputs = InputWatch::new(app.path());
+    let mut runner = MacosRunner::new(app.path().to_owned());
+    runner.launch(&mut inputs).unwrap();
+    let running = |runner: &MacosRunner| {
+        let bundle = runner.current_bundle.clone().unwrap();
+        let library = fs::read(bundle.join(app_code::BUNDLED)).unwrap();
+        (runner.child.as_ref().unwrap().id(), bundle, library)
+    };
+    let holds =
+        |library: &[u8], text: &str| library.windows(text.len()).any(|w| w == text.as_bytes());
+    let first = running(&runner);
+    assert!(holds(&first.2, "first"));
+
+    write("app.rs", &code("missing"));
+    let error = runner.reload(&mut inputs).unwrap_err().to_string();
+    assert!(error.contains("app.rs:14:"), "{error}");
+    assert_eq!(running(&runner).0, first.0);
+
+    write("app.rs", &code("\"second\""));
+    runner.reload(&mut inputs).unwrap();
+    let second = running(&runner);
+    assert_ne!(second.0, first.0);
+    assert_eq!(second.1, first.1);
+    assert!(holds(&second.2, "second"));
+
+    write(
+        "app.contract",
+        &view.replace("text greeting", "text \"Now\""),
+    );
+    runner.reload(&mut inputs).unwrap();
+    assert_ne!(running(&runner).1, first.1);
+
+    let still = view.replace("  resource greeting = greeting() as shape string\n", "");
+    let still = still.replace("text greeting", "text \"Still\"");
+    write("app.contract", &still);
+    runner.reload(&mut inputs).unwrap();
+    let library = |runner: &MacosRunner| {
+        let bundle = runner.current_bundle.as_ref().unwrap();
+        bundle.join(app_code::BUNDLED).exists()
+    };
+    fs::remove_file(app.path().join("app.rs")).unwrap();
+    runner.reload(&mut inputs).unwrap();
+    assert!(!library(&runner));
+    write("app.rs", &code("\"third\""));
+    runner.reload(&mut inputs).unwrap();
+    assert!(library(&runner));
 }
 
 #[test]

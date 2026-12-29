@@ -5,6 +5,48 @@ use super::{acquire_simulator, compile_tab_bar_host, repo_root, run_on_sim, tab_
 const TAB_STACK_PROBE_SWIFT: &str = include_str!("TabStackProbe.swift");
 
 #[test]
+fn each_ipad_window_reads_its_visible_tab_presentation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |src: &str, name: &str| {
+        compile_tab_bar_host(
+            tmp.path(),
+            src,
+            super::TAB_SWITCH_PROBE_SWIFT,
+            name,
+            &["NAVIGATION", "VIEWPORT"],
+        )
+    };
+    let source = super::tab_switch_source();
+    let bin = compile(&source, "sidebars");
+    let Some(pad) = super::own_simulator::create(std::path::Path::new("xcrun"), "iPad") else {
+        eprintln!("no iPad simulator runtime; verified compilation only");
+        return;
+    };
+    let result = run_on_sim(&pad, &bin);
+    let output = String::from_utf8_lossy(&result.stdout);
+    if output.contains("TAB_SWITCH_SKIPPED") {
+        eprintln!("{output}");
+        return;
+    }
+    assert!(
+        result.status.success() && output.contains("SIDEBARS_PASSED"),
+        "{result:?}"
+    );
+    let availability = source.replace(
+        "!tabs.sidebar.isHidden",
+        "({ if #available(iOS 27, *) { return tabs.sidebar.isAvailable }; return true })()",
+    );
+    let seed = compile(&availability, "available_sidebar");
+    let result = run_on_sim(&pad, &seed);
+    assert!(
+        !result.status.success()
+            && String::from_utf8_lossy(&result.stderr)
+                .contains("hidden sidebar still shows groups"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
     let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
@@ -547,19 +589,31 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "forgets-hidden-tabs",
-            "for slot in slotControllers where slot !== container && slot !== split {",
-            "for slot in slotControllers where slot === container {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers where slot === adoptedNav?.parent {",
             "beside a page a hidden tab gives up",
         ),
         (
             "forgets-tabs-beside-columns",
-            "for slot in slotControllers where slot !== container && slot !== split {",
-            "for slot in slotControllers\n        where slot !== container && session.splitColumnCount(outletNode) < 2 {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers\n        where slot !== adoptedNav?.parent && session.splitColumnCount(outletNode) < 2 {",
             "beside columns a hidden tab gives up",
         ),
         (
+            "uses-launch-size",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers {",
+            "the incoming stack measures",
+        ),
+        (
+            "skips-outgoing-page",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers where slot !== container && slot !== adoptedNav?.parent {",
+            "before selection the old page ends at",
+        ),
+        (
             "widens-column",
-            "for slot in slotControllers where slot !== container && slot !== split {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
             "for slot in slotControllers where slot !== container {",
             "before its tab is selected a column is as wide as",
         ),
@@ -571,7 +625,7 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "covers-page",
-            "max(0, frame.height - underKeyboard)",
+            "max(0, frame.height - covered)",
             "frame.height",
             "above the keyboard the page ends at",
         ),
@@ -580,6 +634,18 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
             "if page.window != nil {",
             "if true {",
             "animations that move a hidden tab",
+        ),
+        (
+            "omits-tab-clearance",
+            "whole.size.height += max(0, slot.bounds.maxY",
+            "whole.size.height += 0 * max(0, slot.bounds.maxY",
+            "with a route toolbar the content ends at",
+        ),
+        (
+            "counts-keyboard-twice",
+            "slot.bounds.maxY - underKeyboard - nav.view.frame.maxY",
+            "slot.bounds.maxY - nav.view.frame.maxY",
+            "with a route toolbar the content ends at",
         ),
         (
             "covers-columns",
@@ -655,6 +721,9 @@ const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("../../../tabs/InertTabs.swift"),
     include_str!("../../../tabs/TabPages.swift"),
     include_str!("../../../tabs/SidebarSections.swift"),
+    include_str!("../../../tabs/SidebarDelegate.swift"),
+    include_str!("../../../tabs/SidebarVisibility.swift"),
+    include_str!("../../../tabs/SidebarContent.swift"),
     include_str!("SidebarProbe.swift"),
 );
 
@@ -726,6 +795,24 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
 #[test]
 fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
+        (
+            "painted-box",
+            "node = UInt32(exactly: scene.parent(current))",
+            "node = UInt32(exactly: scene.parent(current))\n    if let node, host.views[node] != nil { break }",
+            "mounted through painted box",
+        ),
+        (
+            "hidden-controller",
+            "view.window != nil, !view.isHidden",
+            "view.window != nil",
+            "hidden controller accepts sidebar input",
+        ),
+        (
+            "sidebar-visibility",
+            "func tabBarController(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "func ignored(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "closed sidebar kept the toolbar",
+        ),
         (
             "wrapper",
             "return child\n}",

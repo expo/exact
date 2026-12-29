@@ -1,6 +1,7 @@
 import UIKit
 
 @inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
+@MainActor private func refreshEnteredHover<T>(_: T, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 
 private func cssPolicy(_ view: UIView) -> (SessionView, UInt32)? {
@@ -72,6 +73,7 @@ extension SessionView {
 
   func applyNativeAppearance(_ id: UInt32, gated: Bool = false) {
     guard let s = snapshot, let n = s.node(id) else { return }
+    if gated { refreshEnteredHover(self, id) }
     let r: ExactSceneEffect? = s.row(id, .effect)
     let alpha = drawnAlpha(n, r)
     if let view = views[id] {

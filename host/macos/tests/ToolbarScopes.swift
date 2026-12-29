@@ -1,5 +1,7 @@
 import AppKit
 
+typealias MacToolbarState = NSObject
+
 let macPriorityMask: UInt32 = 0
 func macApplyPriority(_: NSToolbarItem, _: UInt32) {}
 let macHeaderDefaultFlag: UInt32 = 0

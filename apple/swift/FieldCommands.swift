@@ -31,6 +31,8 @@ extension SessionView {
   func applyFocusCommand(_ kind: UInt32, _ argument: UInt32) {
     applyEditorCommand(kind, argument)
     applySurfaceCommand(self, kind, argument)
+    // An explicit blur ends the visit even if another command immediately takes focus.
+    if kind == 3 { settleFocusLoss(self) }
   }
 
   @discardableResult
@@ -61,7 +63,9 @@ extension SessionView {
   )
     -> Bool
   {
+    if restartWindow(self, commands) { return true }
     var sharing = shareCommands(self)
+    var previews = previewCommands(self)
     var explicit = false
     var start = commands.startIndex
     let unsettled = unsettledFields(self)
@@ -71,6 +75,7 @@ extension SessionView {
       let batch = commands[start...index]
       switch kind {
       case 112, 113: motionCommand(self, kind, argument)
+      case 122...129: canvasCommand(self, kind, argument)
       case 1: applyWindowScheme(argument)
       case 2, 3, 60:
         explicit = true
@@ -90,7 +95,8 @@ extension SessionView {
       case 82:
         seekAudio(batch)
         seekVideo(batch)
-      default: sharing.apply(self, kind, argument)
+      default:
+        if !previews.consume(self, kind, argument) { sharing.apply(self, kind, argument) }
       }
       start = index + 1
     }
@@ -100,9 +106,17 @@ extension SessionView {
 
 @inline(__always) private func unsettledFields(_: some UIView) -> Set<UInt32> { [] }
 
+@inline(__always) private func settleFocusLoss<T>(_: T) {}
+
 @inline(__always) private func applySurfaceCommand(_: some UIView, _: UInt32, _: UInt32) {}
 
 @inline(__always) private func flashIndicators<T>(_: T, _: UInt32) {}
+
+private struct NoFilePreviews {
+  @inline(__always) func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false }
+}
+
+@inline(__always) private func previewCommands<T: UIView>(_: T) -> NoFilePreviews { .init() }
 
 private struct NoShareCommands {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
@@ -110,4 +124,7 @@ private struct NoShareCommands {
 
 @inline(__always) private func shareCommands<T: UIView>(_: T) -> NoShareCommands { .init() }
 
+@inline(__always) private func canvasCommand(_: some UIView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some UIView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func restartWindow<T>(_: some UIView, _: T) -> Bool { false }

@@ -12,6 +12,7 @@ pub(crate) use super::style_insets::*;
 use crate::control_emission::choose;
 use crate::events::Template;
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
+use exact_kernel_style::style::offset::Offset;
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
@@ -582,7 +583,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::FontVariationSettings | S::FontFeatureSettings => Print(Text),
         S::FontFamily => Print(FontStack),
 
-        S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom | S::LocalInsetLeft => Print(Length),
+        S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom | S::LocalInsetLeft
+        | S::TextUnderlineOffset => Print(Length),
         S::TintColor => Print(Color),
         S::PositionArea => Print(Keyword),
         S::PositionTryFallbacks => Print(Text),
@@ -632,7 +634,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::OutlineColor => Print(Color),
         S::VerticalAlign | S::BaselineShift => NotYet("inline image and atom paint rows need the paragraph atom projection"),
         S::PlaceholderColor => Behaviour("the field paints its hint through ::placeholder"),
-        S::FontSmoothing => Print(Keyword),
+        S::TouchCallout | S::FontSmoothing => Print(Keyword),
         S::Rotate => Print(Text),
         S::RotateAxis => MergedInto(S::Rotate),
         S::TranslatePercent => MergedInto(S::Translate),
@@ -662,6 +664,7 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         StyleId::PressHaptic => return "--exact-press-haptic",
         StyleId::DragTimeline => return "--exact-drag",
         StyleId::PlaceholderColor => return "--exact-placeholder",
+        StyleId::TouchCallout => return "-webkit-touch-callout",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
         StyleId::Rotate => return "rotate",
@@ -738,6 +741,22 @@ pub(crate) fn declaration(
     let mut css = own_declaration(style, id, plan)?;
     crate::tint::apply(plan, id, &mut css);
     Ok(css)
+}
+
+/// The declaration of a calculated `translate`. The browser resolves its lengths. The rows beside
+/// `translate` print nothing, and other values have no calculation.
+pub(crate) fn offset(id: StyleId, value: &exact_plan::Value) -> Option<Result<String, String>> {
+    let rows = [
+        StyleId::Translate,
+        StyleId::TranslatePercent,
+        StyleId::TranslateZ,
+    ];
+    let offset = Offset::read(rows.contains(&id).then(|| value.as_str())??)?;
+    Some(match offset {
+        Ok(offset) if id == StyleId::Translate => Ok(format!("translate:{};", offset.css())),
+        Ok(_) => Ok(String::new()),
+        Err(why) => Err(why.into()),
+    })
 }
 
 /// A single declaration before resolving the accent across modes.
@@ -1016,19 +1035,19 @@ fn quoted_css(value: &str) -> String {
     )
 }
 
-pub(crate) fn font_faces(plan: &crate::plan::Plan) -> Result<String, String> {
+pub(crate) fn font_faces(
+    plan: &crate::plan::Plan,
+    assets: &crate::assets::Cache,
+) -> Result<String, String> {
     use std::fmt::Write as _;
     let mut css = String::new();
     for family in &plan.families {
         let name = quoted_css(plan.str(family.name));
         for face in family.faces.iter().map(|id| plan.face(id)) {
             let authored = plan.str(face.source);
-            if !crate::assets::local_asset(authored)
-                .is_some_and(|(name, _)| plan.facts.asset_urls.contains_key(name))
-            {
-                return Err(format!("Place the local font {authored} under assets/"));
-            }
-            let source = quoted_css(&crate::assets::url_for(plan, authored));
+            let (asset, suffix) = crate::assets::local_asset(authored)
+                .and_then(|(name, suffix)| Some((assets.get(name)?, suffix)))
+                .ok_or_else(|| format!("Place the local font {authored} under assets/"))?;
             let weight = if face.weight == face.weight_max {
                 face.weight.to_string()
             } else {
@@ -1044,7 +1063,16 @@ pub(crate) fn font_faces(plan: &crate::plan::Plan) -> Result<String, String> {
                 )
             };
             let style = if face.italic { "italic" } else { "normal" };
-            write!(css, "@font-face{{font-family:{name};src:url({source}) format(\"woff2\");font-weight:{weight};font-stretch:{stretch};font-style:{style};font-display:swap}}").unwrap();
+            // A browser tries the last rule first, and a mark is in every piece. The first piece
+            // goes last, so that a mark on a common letter does not load another.
+            for file in asset.files.iter().rev() {
+                let source = quoted_css(&format!("/{}{suffix}", file.path));
+                let range = match file.range.as_str() {
+                    "" => String::new(),
+                    range => format!(";unicode-range:{range}"),
+                };
+                write!(css, "@font-face{{font-family:{name};src:url({source}) format(\"woff2\");font-weight:{weight};font-stretch:{stretch};font-style:{style};font-display:swap{range}}}").unwrap();
+            }
         }
     }
     Ok(css)

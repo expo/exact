@@ -390,6 +390,8 @@ fn omit_call(host: &str) -> String {
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
+        "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset" =>
+            exact_apple_tool::admit::VIEW_TIMELINE_HINT,
         "select.options" => "For a changing list, put a button for each choice in a column.",
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
@@ -406,12 +408,12 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Android, Linux and Windows do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "The web, standalone iOS apps, macOS and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
-        "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
+        "handlers.event.pinch" | "handlers.event.pinchrelease" => "The web, Android, iOS and macOS report a pinch. Here, put buttons beside it that run the same action.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web, Android and Linux answer what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
-        "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android. No other native host saves a picture of a `canvas` yet.",
+        "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android, iOS or macOS.",
         "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS, macOS and Linux can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
@@ -421,7 +423,9 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.symbol_value" => "Omit `-exact-symbol-value` here. Only iOS and macOS draw variable system symbols.",
         "value.style.symbol_value" => "Set `-exact-symbol-value` on an image to a number from 0 to 1 or `none`.",
         "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
-        "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
+        "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, iOS, macOS, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
+        "style.text_underline_offset" => "Omit `text-underline-offset` in this entry. The web and Android draw an underline at a distance. Here it is where the font puts it.",
+        "value.style.text_underline_offset" => "Give `text-underline-offset` a length such as `4px`, `0.2em` or `1vw`, a percentage of the font size, `auto`, or a `calc()`, `min()`, `max()` or `clamp()` of px, rem, viewport units and percentages. It cannot read `env()`.",
         "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
@@ -722,10 +726,7 @@ pub(super) fn push_admission_missing(
         {
             (refusal, None)
         } else if key == "resources.delivery-refusal" {
-            let hint = match host {
-                "ios" => "Read `checkStatus` there, which is `\"failed\"` after a refused update.",
-                _ => "Read `version` and `buildNumber` there, which name the installed app.",
-            };
+            let hint = "Read `version` and `buildNumber` there, which name the installed app.";
             (format!("The `{host}` host does not say why it refused an update, so its `exactDelivery()` has no `refusedReason` and no `refusedSeq` ({uses}). {hint}"), Some(hint.into()))
         } else {
             let computed = key.ends_with(exact_core_link::COMPUTED);
@@ -745,7 +746,10 @@ pub(super) fn push_admission_missing(
                 (audio.or_else(|| guidance_for(key, count, sites)))
                     .or_else(|| binding_repair(key).map(String::from))
             };
-            let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
+            let elsewhere = !matches!(
+                key.as_str(),
+                "command.requestMIDIAccess" | "command.sendMIDI" | "command.restartSession"
+            );
             let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
                 true => Some(match hint {
                     Some(hint) => format!("{}. {}", hint.trim_end_matches('.'), omit_call(host)),
@@ -801,20 +805,6 @@ pub(super) fn host_finding(
         }
     }
     diag
-}
-
-/// The warning about a translated app whose session never hears the person's languages. `app` names
-/// the kind of app. A language picker still works there.
-pub(super) fn untold_languages(ctx: &AdmissionContext<'_>, app: &str) -> Option<Diagnostic> {
-    let plan = ctx.plan;
-    if plan.locale.is_none() || plan.locales.len() < 2 || plan.chooses_locale() {
-        return None;
-    }
-    let message = format!("{app} does not read the person's languages, so it starts in the same language for everyone. An action that calls `setLocale` works there: add a language picker, or keep one table in strings/. On Linux, an app with a collection starts in the person's language.");
-    let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual("strings");
-    let tables = refusal_ranges(ctx, Some("table.locales"), &BTreeSet::new());
-    warning.range = tables.into_iter().next();
-    Some(warning)
 }
 
 pub(super) fn refusal_ranges(

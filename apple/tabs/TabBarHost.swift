@@ -79,6 +79,11 @@ private func placeAtList(
 // Apps with `inert` link InertTabs.swift.
 @inline(__always) private func hideInertTabs(_: some NSObject) {}
 
+@inline(__always) private func observeSidebarContent(_: some UIView, _: UITabBarController) {}
+
+@inline(__always) private func syncSidebarContent(_: some UIView, _: UITabBarController?, _: UInt32)
+{}
+
 // Apps with a menu on a tab link TabMenus.swift.
 @inline(__always) private func bindTabMenus(_: some NSObject) {}
 
@@ -322,7 +327,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
       selectTab(tbc: tbc, index: selectedTabIndex)
-      if #available(iOS 18.0, *) { observeCompactTabs(self, tbc) }
+      if #available(iOS 18.0, *) {
+        observeCompactTabs(self, tbc)
+        observeSidebarContent(session, tbc)
+      }
     }
     bindTabMenus(self)
     #if os(iOS)
@@ -399,6 +407,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         tbc.tabBar.isHidden = hidden
       }
     }
+    syncSidebarContent(session, tbc, bar.node)
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
     if !wasActive || wasHidden != hidden || previousAccessory != accessoryNode {
@@ -481,10 +490,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         }
         fitPage(nav.view, in: container.view)
       }
-      // UIKit can select another tab before the next revision. A split sizes its own columns, also
-      // while UIKit still shows the tab before it.
-      let split = session.splitColumnCount(outletNode) > 1 ? adoptedNav?.parent : nil
-      for slot in slotControllers where slot !== container && slot !== split {
+      // The prepared stack already fits the visible area or its split columns.
+      // Its slot can still have the launch size. Fit the outgoing stack until selection commits.
+      for slot in slotControllers where slot !== adoptedNav?.parent {
         for case let other as UINavigationController in slot.children {
           fitPage(other.view, in: slot.view)
         }
@@ -551,7 +559,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       (multiColumn ? tbc.view : (activeView?.window != nil ? activeView : nil)) ?? tbc.view!
     let safe = target.safeAreaLayoutGuide.layoutFrame
     var whole = target.bounds
-    if target === tbc.view { whole.size.height -= underKeyboard }
+    if target === tbc.view {
+      whole.size.height -= underKeyboard
+    } else if let nav = adoptedNav, !nav.isToolbarHidden, let slot = nav.view.superview {
+      whole.size.height += max(0, slot.bounds.maxY - underKeyboard - nav.view.frame.maxY)
+    }
     guard whole.width > 0, whole.height > 0 else { return nil }
     var topInset = max(0, safe.minY - whole.minY)
     #if NAVIGATION && NAV_CHROME
@@ -580,6 +592,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       iconSlot = nil
       for id in iconLoads.keys { cancelIcon(id, restoring: session) }
     #endif
+    if let sessionView { syncSidebarContent(sessionView, nil, 0) }
     let releasedAccessory = accessoryNode
     releaseAccessory()
     if let session, releasedAccessory != 0, session.views[releasedAccessory] != nil {

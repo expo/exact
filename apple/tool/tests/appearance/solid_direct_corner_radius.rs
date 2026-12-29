@@ -61,7 +61,9 @@ pub(super) fn compile_scene_with_defines(
     let target = target(catalyst);
     let header = out.with_extension("h");
     let scene = out.with_extension("swift");
-    let (c, swift) = if defines.contains(&"COLOUR_SCOPES") {
+    let (c, swift) = if defines.contains(&"IMAGES") {
+        exact_scene_images::scene_headers(false, false, native, true, false)
+    } else if defines.contains(&"COLOUR_SCOPES") {
         exact_scene::scene_headers(true, false, true, false, false)
     } else if defines.contains(&"TIER2") {
         exact_scene::scene_headers(false, false, true, false, true)
@@ -123,6 +125,7 @@ func hasGestureBridge(_ view: UIView) -> Bool { false }
   }
 #endif
 final class Snapshot {
+  var extra: [UInt32: [SceneTable: Any]] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
   var clips: [UInt32: ExactSceneClipRect] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
@@ -140,6 +143,7 @@ final class Snapshot {
   var pattern: ExactSceneBorderPattern?
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if let value = extra[id]?[table] { return value as? T }
     switch table {
     #if APPEARANCE
       case .textcolour: return inks[id] as? T
@@ -288,6 +292,8 @@ fn opacity_composites_box_paint_and_contents_once() {
             &root().join("apple/swift/FitSheet.swift"),
             &root().join("apple/transform/TransitionTiming.swift"),
             &root().join("apple/transform/TransformHost.swift"),
+            &root().join("apple/transform/PanDirections.swift"),
+            &root().join("apple/swift/GestureScroll.swift"),
             &harness,
         ],
         &bin,
@@ -330,11 +336,17 @@ fn only_the_pressed_glass_gets_room_outside_the_scroll_clip() {
         true,
         true,
     );
-    let run = Command::new(bin).output().unwrap();
+    let run = Command::new(&bin).output().unwrap();
     assert!(
         run.status.success(),
         "{}",
         String::from_utf8_lossy(&run.stderr)
+    );
+    let direct = Command::new(bin).arg("direct").output().unwrap();
+    let error = String::from_utf8_lossy(&direct.stderr);
+    assert!(
+        !direct.status.success() && error.contains("the material scrolled"),
+        "{error}"
     );
 }
 

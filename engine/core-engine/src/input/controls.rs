@@ -138,6 +138,7 @@ pub(crate) fn control_args(
     all(exact_host_appkit, exact_mac_file_drops),
     all(feature = "form-controls", not(exact_core_no_std))
 ))]
+#[cfg_attr(not(feature = "form-controls"), allow(dead_code))]
 pub(crate) const COPY_FAILED: &str = "copy-failed";
 
 /// A desktop host turned a folder away for its number of files.
@@ -765,7 +766,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let verdict = match (event, input.release) {
                 #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                 (Press, Some(release)) if release.valid() => {
-                    self.deliver_mouse(target, release, writes)
+                    self.deliver_press(target, target, Some(release), writes)
                 }
                 (Press, Some(_)) => Verdict::AppRefused,
                 _ => self.deliver_action(target, event, None, writes),

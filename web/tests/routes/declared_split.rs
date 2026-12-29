@@ -190,6 +190,35 @@ fn declared_split_regression_publication() {
         "split-empty-reader" => READER
             .replace("empty=Books", "empty=Nothing")
             .replace("component Books:", "component Nothing:\n  view:\n    text `Nothing ${splitCollapsed(nav, \"home\")}` testId=\"nothing\"\ncomponent Books:"),
+        "split-composition" => composition(),
+        "filter-removed" => composition().replace("input autofocus", "if top(nav).name == \"home\":\n              input autofocus"),
+        "filter-unfocused" => composition().replace("autofocus=true", "autofocus=(top(nav).name == \"home\")"),
+        "filter-disabled" => composition().replace("input autofocus", "input disabled=(top(nav).name != \"home\") autofocus"),
+        "filter-readonly" => composition().replace("input autofocus", "input readonly=(top(nav).name != \"home\") autofocus"),
+        "filter-hidden" => composition().replace("input autofocus", "column display=(top(nav).name == \"home\" ? \"flex\" : \"none\"):\n              input autofocus"),
+        "filter-inert" => composition().replace("input autofocus", "column inert=(top(nav).name != \"home\"):\n              input autofocus"),
+        "split-departure" => composition()
+            .replace("first \"/first\" render=build\n    second", "first \"/first\" split width=250 minWidth=600 render=build:\n      second")
+            .replace("navigationPresentation=\"modal\"", "navigationPresentation=(label == \"initial\" ? \"modal\" : \"none\")")
+            .replace("testId=\"list\"", "testId=\"list\" navigationSplit=(label == \"updated\" ? \"collapsed\" : \"none\")")
+            .replace("label = \"updated\"", "label = \"updated\"\n    nav = push(nav, \"/second\")")
+            .replace("  notfound", "  tab other \"/other\" render=build\n  notfound")
+            .replace("nav = back(nav)", "nav = select(nav, \"other\")")
+            .replace("        if visit.name == \"home\":", "        if visit.name == \"other\":\n          text \"Other\" testId=\"other\"\n        if visit.name == \"home\":"),
+        "split-fragment" => {
+            let app = Path::new(&directory).join(&name);
+            app_at(&app, &composition().replace("scroll height=170 overflow=\"auto\"", "column"));
+            for (profile, dev) in [("dev", true), ("release", false)] {
+                let mut build = super::publication(&app, app.join(profile), dev);
+                build.fragment = Some("library".into());
+                let result = exact_static_web::build(&build);
+                assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+                let file = build.out.join("index.html");
+                let html = fs::read_to_string(&file).unwrap();
+                fs::write(file, format!(r#"<!doctype html><div id="library">{html}</div>"#)).unwrap();
+            }
+            return;
+        }
         "split-revisit" => REVISIT.to_owned(),
         "split-revisit-fixed" => REVISIT
             .replace("width=320 minWidth=600 minPane=200 maxPane=600", "width=400 minWidth=600"),
@@ -218,6 +247,10 @@ fn declared_split_regression_publication() {
             .replace("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`"),
         "split-widths" => include_str!("split-widths.contract").to_owned(),
         "split-live" => include_str!("split-live.contract").to_owned(),
+        "split-editor" => include_str!("split-live.contract")
+            .replace("  action open:", "  state saved = 0\n  action save:\n    saved = saved + 1\n  action open:")
+            .replace("            text `Width ${wide}`", "            input autofocus=true submit=open blur=save aria-label=\"Filter\"\n            text `${saved}` testId=\"saved\""),
+        "split-focus" => include_str!("split-focus.contract").to_owned(),
         "split-live-bounded" => include_str!("split-live.contract")
             .replace("width=320 minWidth", "width=320 minPane=200 maxPane=400 minWidth")
             .replace("wide > 0 ?", "wide == 1 ? \"0x100\" : wide > 0 ?")
@@ -319,7 +352,22 @@ fn declared_split_regression_publication() {
         ).replace("text \"Other\"", "text `${viewport.width}`"),
         _ => panic!("unknown split fixture {name}"),
     };
-    fixture(Path::new(&directory), &name, &source);
+    let root = Path::new(&directory);
+    fixture(root, &name, &source);
+    if matches!(name.as_str(), "split-composition" | "split-editor") {
+        let tracked = name == "split-composition";
+        let html = fs::read_to_string(root.join(name).join("release/index.html")).unwrap();
+        assert!(!html.contains("routeBlur.retry"), "no deferred module");
+        assert_eq!(html.contains("routeSplitKeepsField"), tracked);
+    }
+}
+
+fn composition() -> String {
+    CONTRACT
+        .replace("home \"/\"", "home \"/\" split width=280 minWidth=600")
+        .replace(" navigationSplit=280", "")
+        .replace("  action rename:", "  state saves = 0\n  state filter = \"\"\n  action edit(value: string):\n    filter = value\n  action save:\n    saves = saves + 1\n  action rename:")
+        .replace("            if label ==", "            input autofocus=true value=filter input=edit aria-label=\"Filter\" blur=save\n            text `${saves}` testId=\"saves\"\n            if label ==")
 }
 
 fn fixture(directory: &Path, name: &str, source: &str) {
@@ -721,6 +769,25 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
             assert!(!pane(&html, "list").contains("data-sheet-width"));
             assert_eq!(html.matches("--sheet-width:640px").count(), 1);
         }
+    }
+}
+
+#[test]
+fn declared_sheets_use_the_dialog_backdrop() {
+    let temp = tempfile::tempdir().unwrap();
+    let dialogs = CONTRACT
+        .replace(r#"sheet "/sheet""#, r#"sheet "/sheet" modal"#)
+        .replace(r#" navigationPresentation="modal""#, "");
+    let mixed = dialogs.replace(
+        r#"testId="sheet""#,
+        r#"testId="sheet" navigationPresentation=(label == "updated" ? "modal" : "")"#,
+    );
+    for (name, source) in [("mixed", mixed), ("dialogs", dialogs)] {
+        let app = temp.path().join(name);
+        app_at(&app, &source);
+        let page = fs::read_to_string(publish(&app, false).join("index.html")).unwrap();
+        assert!(page.contains("dialog[data-route-sheet]::backdrop"));
+        assert_eq!(page.contains(":has(>[data-route-modal]"), name == "mixed");
     }
 }
 

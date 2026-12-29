@@ -640,19 +640,13 @@ fn windows_names_what_works_instead_of_reading_and_moving_a_scroller() {
 }
 
 #[test]
-fn ios_points_a_scroll_refusal_at_its_own_call() {
+fn native_hosts_accept_both_forms_of_scroll_by() {
     let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
-    for (first, second, line) in [(page, element, 3), (element, page, 4)] {
+    for (first, second) in [(page, element), (element, page)] {
         let source = format!(
             "component App:\n  action go:\n    {first}\n    {second}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
         );
-        let out = run_app("exact check ios", &source);
-        assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-        let key = "command.scrollBy.page";
-        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
-        let said = &finding(&out, key).unwrap().message;
-        assert!(said.contains("`scrollBy(id, x, y)`"), "{said}");
-        for host in ["android", "linux"] {
+        for host in ["ios", "macos", "android", "linux"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
@@ -1061,11 +1055,11 @@ fn a_line_colour_is_admitted_or_refused_by_host() {
     ] {
         let source =
             format!("component App:\n  state on = false\n  view:\n    text \"Sale\" {line}\n");
-        for host in ["web", "android", "linux"] {
+        for host in ["web", "android", "linux", "ios", "macos"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
-        for host in ["ios", "macos", "windows"] {
+        for host in ["windows"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_ne!(out.exit_code, 0, "{host}");
             let repair = "the line in the text's own colour";
@@ -1079,12 +1073,12 @@ fn a_line_colour_is_admitted_or_refused_by_host() {
 }
 
 #[test]
-fn a_line_colour_token_cannot_change_while_a_native_app_runs() {
+fn a_line_colour_token_follows_a_mode_or_a_dial_unless_it_names_a_role() {
     let check = |host: &str, token: &str| {
         let source = format!(
             "component App:\n  view:\n    text \"Sale\" color=\"plain\" text-decoration=\"underline {token}\"\n"
         );
-        let design = "forma lines\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  plain = light-dark(#245c46, #7fd1ae)\n  moded = light-dark(#245c46, #7fd1ae)\n    when dark-style=dim: light-dark(#245c46, #40a0ff)\n  dialled = light-dark(oklch(0.5 0.1 hue), #7fd1ae)\n";
+        let design = "forma lines\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\naxes\n  dark-style = black | dim  under scheme=dark\n  tone = calm | loud\n\ntheme\n  plain = light-dark(#245c46, #7fd1ae)\n  moded = light-dark(#245c46, #7fd1ae)\n    when dark-style=dim: light-dark(#245c46, #40a0ff)\n  dialled = light-dark(oklch(0.5 0.1 hue), #7fd1ae)\n  system = light-dark(#245c46, #7fd1ae)\n    when tone=loud: -exact-label\n";
         run(
             &format!("exact check {host}"),
             &[
@@ -1098,18 +1092,85 @@ fn a_line_colour_token_cannot_change_while_a_native_app_runs() {
         )
         .0
     };
-    for host in ["android", "linux", "web"] {
-        let fixed = check(host, "plain");
-        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
-        for token in ["moded", "dialled"] {
+    for host in ["android", "linux", "web", "ios", "macos"] {
+        for token in ["plain", "moded", "dialled"] {
             let out = check(host, token);
-            if host == "web" {
-                assert_eq!(out.exit_code, 0, "{token}: {:?}", out.findings);
-                continue;
-            }
-            let sites = finding_sites(&out, "value.style.text_decoration_color");
-            assert_eq!(sites, [("app.contract", 3)], "{host} {token}");
+            assert_eq!(out.exit_code, 0, "{host} {token}: {:?}", out.findings);
         }
+        if host != "web" {
+            let out = check(host, "system");
+            let sites = finding_sites(&out, "value.style.text_decoration_color");
+            assert_eq!(sites, [("app.contract", 3)], "{host}");
+        }
+    }
+}
+
+#[test]
+fn an_underline_distance_is_admitted_or_refused_by_host() {
+    for offset in ["4", "\"0.2em\"", "\"-10%\"", "(on ? \"4px\" : \"auto\")"] {
+        let source = format!(
+            "component App:\n  state on = false\n  view:\n    text \"Sale\" text-decoration=\"underline\" text-underline-offset={offset}\n"
+        );
+        for host in ["web", "android"] {
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_eq!(out.exit_code, 0, "{host} {offset}: {:?}", out.findings);
+        }
+        for host in ["ios", "macos", "linux", "windows"] {
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_ne!(out.exit_code, 0, "{host}");
+            let repair = "where the font puts it";
+            assert!(
+                (out.findings.iter()).any(|f| format!("{f:?}").contains(repair)),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn an_underline_distance_that_android_cannot_measure_is_refused() {
+    let check = |offset: &str| {
+        let source = format!(
+            r#"component App:
+  state on = false
+  state far = "1vw"
+  state n = 2
+  view:
+    column:
+      text "Sale" text-decoration="underline" text-underline-offset={offset}
+      Line(at="0")
+
+component Line(at: string):
+  view:
+    text "Sale" text-decoration="underline" text-underline-offset=at
+"#
+        );
+        run_app("exact check android", &source)
+    };
+    for offset in [
+        "\"0\"",
+        "\"1vw\"",
+        "\"min(4px, 10%)\"",
+        "\"max(0.2rem, 1vh)\"",
+        "\"clamp(1px, 1cqw, 9px)\"",
+        "\"calc(10% - 0.3px)\"",
+        "(on ? \"1vw\" : \"auto\")",
+        "far",
+    ] {
+        let out = check(offset);
+        assert_eq!(out.exit_code, 0, "{offset}: {:?}", out.findings);
+    }
+    for offset in [
+        "\"env(safe-area-inset-top)\"",
+        "\"max(4px, env(safe-area-inset-top))\"",
+        "\"min(4px, 0.2em)\"",
+        "`calc(${n}px + 1vw)`",
+        "`${n}vw`",
+        "(on ? \"env(safe-area-inset-top)\" : \"auto\")",
+    ] {
+        let out = check(offset);
+        assert_ne!(out.exit_code, 0, "{offset}");
     }
 }
 

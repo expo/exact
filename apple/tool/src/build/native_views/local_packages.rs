@@ -1,5 +1,28 @@
 use super::*;
 
+pub(super) fn swift_bindings(
+    schema: &exact_module_schema::ModuleSchema,
+    sources: &[PathBuf],
+    bindings: &mut String,
+) -> Result<(), String> {
+    let mut protocols = super::super::calls::RecordProtocols::default();
+    if local::app_owned(&schema.package_id) && !schema.shapes.is_empty() {
+        let module = codegen::pascal_slug(&schema.package_id);
+        for path in sources {
+            let source =
+                fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            protocols.read(&module, path, &source);
+        }
+    }
+    let records = protocols.selected();
+    let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+    for file in codegen::generate_swift6_provider(schema, &slices, "ExactModules", &records)? {
+        bindings.push_str(&file.content);
+    }
+    bindings.push_str("import Foundation\nimport ExactAppModules\n");
+    Ok(())
+}
+
 pub(super) fn resolve_packages(
     plan: &Plan,
     app: &Path,
@@ -12,6 +35,11 @@ pub(super) fn resolve_packages(
     // App targets can import linked packages. Keep sibling imports in plan order.
     let mut ids: Vec<_> = local::provider_ids(plan).collect();
     ids.sort_by_key(|id| local::app_owned(id));
+    let images: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter_map(|n| exact_core_link::reader::illustration(plan, &n).map(|pair| pair.0))
+        .collect();
     for id in ids {
         let schemas = (
             exact_pkg_media::schema,
@@ -111,6 +139,8 @@ pub(super) fn resolve_packages(
         let launches = access.names.iter().any(|name| name == local::LAUNCH);
         reject_if!(launches && library.is_some() =>
             "{id} requires {}, which needs a provider written in Swift", local::LAUNCH);
+        reject_if!(library.is_some() && images.iter().any(|key| key.starts_with(&format!("{id}."))) =>
+            "Use a Swift provider for `fetch=` in {id}.");
         if let Some(library) = &library {
             bindings = library.swift(&module)
         } else {
@@ -127,18 +157,26 @@ pub(super) fn resolve_packages(
                     writeln!(bindings, "typealias {name} = MapLayers").unwrap();
                 }
             }
-            let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-            for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
-                bindings.push_str(&file.content);
-            }
-            bindings.push_str("import Foundation\nimport ExactAppModules\n");
+            swift_bindings(&schema, &provider.sources, &mut bindings)?;
             writeln!(
                 bindings,
                 "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
             )
             .unwrap();
-            super::super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
-            super::super::views::emit(&schema, &module, &provider_type, &mut bindings);
+            super::super::calls::adapter_for(
+                &schema,
+                &module,
+                &provider_type,
+                &images,
+                &mut bindings,
+            );
+            super::super::views::emit(
+                &schema,
+                &module,
+                &provider_type,
+                result.slots,
+                &mut bindings,
+            );
         }
         if local::provider_interface(id) == local::NOTIFICATIONS
             && schema
@@ -278,6 +316,11 @@ pub(super) fn resolve_packages(
         exact_apple_stamp::classify::check_call_audio(plan, &manifest.json)?;
     }
     if let Some(record) = local::release_record(app, plan, target, calls)? {
+        if record.remote_notification {
+            result
+                .background_modes
+                .insert(local::REMOTE_NOTIFICATION.into());
+        }
         if record.background_audio {
             result.background_modes.insert("audio".into());
         }

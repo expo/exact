@@ -290,6 +290,46 @@ fn a_whole_client_shell_names_its_reasons() {
     }
 }
 
+/// The policy of a split page admits the worker of the app's Rust sources and no other.
+#[test]
+fn a_client_shell_splits_beside_rust_sources() {
+    use serde_json::json;
+    let app = local_routes(true, 48);
+    let parts = [OUT, TWICE, "      text out.value.toString()\n"];
+    let rust = json!({"module": {"package": "answers"}});
+    shell_with(
+        &app,
+        json!({"modules": ["app-sources"], "rust": rust}),
+        parts,
+    );
+    let logic = app.path().join("logic");
+    std::fs::create_dir_all(logic.join("src")).unwrap();
+    let manifest = "[workspace]\n[package]\nname = \"answers\"\nedition = \"2021\"\n[lib]\ncrate-type = [\"cdylib\"]\n";
+    std::fs::write(logic.join("Cargo.toml"), manifest).unwrap();
+    std::fs::write(logic.join("src/lib.rs"), "").unwrap();
+    let helper = "export const start = () => new Worker('/own.js');";
+    std::fs::write(app.path().join("helper.ts"), helper).unwrap();
+    for (code, whole) in [
+        ("export {}", false),
+        (
+            "export const own = new Worker('/own.js'); own.onerror = null;",
+            true,
+        ),
+        // The bundler puts the helper in a file of its own.
+        ("export const own = () => import('./helper')", true),
+    ] {
+        std::fs::write(app.path().join("app.ts"), code).unwrap();
+        let dir = app.path().to_str().unwrap();
+        let (result, _temp) = publish(dir, ColdEntries::Automatic, Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(result.result["regions"].is_null(), whole);
+        if whole {
+            let why = json!([crate::route_loading::MODULE_POLICY]);
+            assert_eq!(result.result["route_loading"]["blocked_by"], why);
+        }
+    }
+}
+
 /// The policy of the split page would refuse the provider's code.
 #[test]
 fn a_client_shell_stays_whole_for_a_provider_that_evaluates_text() {
@@ -444,4 +484,35 @@ fn documents_per_route_name_the_sign_in_that_keeps_them_whole() {
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         assert_eq!(result.result["route_loading"]["blocked_by"][0], why);
     }
+}
+
+/// Routes that send the same request share one script. Each document still takes its URL reader
+/// from its own launch script.
+#[test]
+fn routes_that_share_a_script_each_take_the_url_reader_from_their_launch() {
+    let app = local_routes(true, 48);
+    let source =
+        "type Item = { id: string }\nsource feed() -> Item:\n  url \"https://api.example/feed\"\n";
+    let read = "  resource item = feed() as shape Item else empty()\n";
+    let parts = [source, read, "      text item.id\n"];
+    let entries = serde_json::json!({"web_entries": ["/page1", "/page7"]});
+    shell_with(&app, entries, parts);
+    let published = |disable_activation_cache| {
+        let work = PublicationWork {
+            disable_activation_cache,
+            ..Default::default()
+        };
+        published(app.path(), work).1
+    };
+    let (cached, uncached) = (published(false), published(true));
+    let pages = (cached.iter()).map(|(path, page)| (path, String::from_utf8_lossy(page)));
+    let documents: Vec<_> = pages
+        .filter(|(_, page)| page.contains("<script data-exact-route-requests>"))
+        .collect();
+    assert_eq!(documents.len(), 3, "{:?}", cached.keys());
+    let codec = "codec=document.currentScript.parentElement.exactLaunchScript.exactLaunch;";
+    for (path, page) in documents {
+        assert!(page.contains(codec), "{path:?}");
+    }
+    assert!(cached == uncached);
 }

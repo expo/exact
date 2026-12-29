@@ -367,7 +367,8 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
                 shared_host: false,
                 resident: Some(("drawn", dir, &recipe)),
                 selected_canvas: None,
-                app_worlds: &publication::worlds(&manifest.json).unwrap(),
+                given: &mut Default::default(),
+                app_worlds: &mut publication::worlds(&manifest.json).unwrap(),
             },
         );
         let refusals = [
@@ -386,6 +387,34 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
             }
         }
     }
+}
+
+#[test]
+fn a_resident_session_names_the_shader_that_needs_a_standalone_build() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let package = exact_shader_build::SHADER.trim_end_matches(':');
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.fog", "name": "Fog"},
+        "packages": [package],
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        format!(
+            r#"use shader from "{package}"
+component App:
+  view:
+    canvas id="fog" surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+"#
+        ),
+    )
+    .unwrap();
+    let message = Resident::preflight("fog", dir).err().unwrap().to_string();
+    assert!(
+        message.contains(&format!("{package}:fog")) && message.contains("exact build ios"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -476,4 +505,103 @@ fn only_synced_watch_previews_need_the_phone_link() {
     } else {
         assert!(matches!(host(&manifest), InteractiveHost::Resident));
     }
+}
+
+#[test]
+fn restart_session_selects_a_direct_window_for_virtual_lists() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    list virtualized=true height=144 estimated-item-height=48:
+      for i in range(20) key=i:
+        row height=48:
+          button "Leave" press=leave
+"#;
+    for restart in [false, true] {
+        let source = if restart {
+            source.to_string()
+        } else {
+            source.replace(
+                "restartSession(path(\"login\"))",
+                "nav = push(nav, \"/login\")",
+            )
+        };
+        let plan = contract::compile(&source).unwrap();
+        let commands = sharing::select(&plan, false, false, false).unwrap();
+        let hooks = swift_hooks::SwiftHooks {
+            row_recycle: crate::selection::reports(&plan),
+            text_styles: true,
+            ..Default::default()
+        };
+        let worker = hooks.worker_engine_enabled(app.path(), true, false, false)
+            && !commands.requires_direct_session();
+        assert_eq!(worker, !restart, "{source}");
+        let mut links = String::new();
+        sharing::emit(None, commands, &mut vec![], &mut String::new(), &mut links);
+        assert_eq!(links.contains("sessions[index] = session"), restart);
+    }
+}
+
+#[test]
+fn restart_session_stays_out_of_the_resident_host() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.restart","name":"Restart"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  login "/"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    let refusal = Resident::preflight("restart", app.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("restartSession")
+            && refusal.contains("iOS")
+            && refusal.contains("listener"),
+        "{refusal}"
+    );
+    let flags = prebuilt::Recipe::new(ResidentKind::Core).rust_flags(true, None);
+    assert!(!flags.contains("exact_restart_session"), "{refusal}");
+}
+
+#[test]
+fn remote_notification_requires_a_standalone_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Sync\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        serde_json::json!({
+            "app":{"id":"org.example.sync","name":"Sync"},
+            "grants":["notifications.push"],
+            "host":{"ios":{"backgroundModes":["remote-notification"]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let message = Resident::check("sync", app).unwrap_err().to_string();
+    assert!(
+        message.contains("remote-notification") && message.contains("standalone"),
+        "{message}"
+    );
 }

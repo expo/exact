@@ -1,14 +1,14 @@
-"""python3 build.py   - writes ExchequerMono-Regular.ttf and ExchequerMono-Bold.ttf to the folder above.
+"""python3 build.py   - writes the four fonts of Exchequer Mono to the folder above.
 regular/ and bold/ draw the letters. boxes.py makes line drawing and blocks to fit the cell."""
 import os, subprocess, sys, tempfile
 from pathlib import Path
 H = Path(__file__).resolve().parent; sys.dont_write_bytecode = True
-import boxes
+import boxes, extension
 from fontTools.ttLib import TTFont, newTable
 FAMILY = "Exchequer Mono"
 COPYRIGHT = "Copyright 2026 The Exchequer Mono Project Authors (https://github.com/expo/exact)"
 LICENCE = "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org"
-MODIFIED = 3881344606   # the date in the files, in seconds from 1904, so that every build gives the same bytes; change it with the drawings
+MODIFIED = 3881347200   # the date in the files, in seconds from 1904, so that every build gives the same bytes; change it with the drawings
 SPACES = [0xa0, 0x2002, 0x2003, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f]; HYPHENS = [0xad, 0x2010, 0x2011]
 def draw(style, out):
     subprocess.run([sys.executable, str(H / style / "build.py"), str(out)], check=True, stdout=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": os.pathsep.join([str(H), *sys.path[1:]]), "PYTHONDONTWRITEBYTECODE": "1"})
@@ -33,6 +33,8 @@ def main():
         for s in ("regular", "bold"): draw(s, t / f"{s}.ttf"); boxes.extend(t / f"{s}.ttf", t / f"{s}-boxes.ttf")
         R, B, L, M = (TTFont(t / n) for n in ("regular-boxes.ttf", "bold.ttf", "regular-boxes.ttf", "bold-boxes.ttf"))
         for f, ps in ((R, finish(R, "Regular")), (B, finish(B, "Bold", L, M))):
+            extension.extend(f)
             f.save(H.parent / f"{ps}.ttf")
             print(ps, len(f.getBestCmap()), "characters")
+    subprocess.run([sys.executable, str(H / "italic" / "build.py")], check=True)
 if __name__ == "__main__": main()

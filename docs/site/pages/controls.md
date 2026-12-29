@@ -52,7 +52,7 @@ component App:
       text status
 ```
 
-For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, use a press or a menu choice, because [an ordinary window sends no `keydown`](interactions.md#keyboard).
+For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, a key down does not count, so use a press or a menu choice. Enter or Space on the focused button counts as a press, and so does a shortcut in the button's `aria-keyshortcuts`.
 
 On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
@@ -309,6 +309,26 @@ On iOS, give each editing role a stable name so UIKit can remember the keyboard 
 
 On iOS, write `-exact-keyboard-accessory="done"` on a `textarea` to put a Done button above the keyboard. Return still inserts a line break. Done ends editing. With `keyboardDismissMode="interactive"`, the button follows the keyboard as you drag and stays if you reverse the drag. A field without the attribute does not inherit the button.
 
+On iOS, buttons directly after a plain `input` or `textarea` can act on that field. Give the field a literal `id`, and name it in `aria-controls` for a keyboard button or in `commandfor` for Scan Text:
+
+```contract
+component App:
+  state sentence = "a red book"
+  action clear:
+    sentence = ""
+  view:
+    column:
+      textarea id="sentence" bind=sentence aria-label="Sentence"
+      button "Clear" aria-controls="sentence" toolbarPlacement="keyboard" press=clear
+      button "Scan Text" commandfor="sentence" command="capture-text-from-camera"
+```
+
+- `toolbarPlacement="keyboard"` needs a `press` and keeps the button in the page. On iPad the button also shows in the keyboard's shortcuts bar while the field has focus and accepts edits.
+- `command="capture-text-from-camera"` opens the system's Scan Text camera. Accepted text replaces the selection or goes in at the caret. Leave off `press`. The button is disabled when the device cannot scan or the field does not accept edits.
+- Write both values as literals. Password, search and `multiple` inputs cannot have either button.
+
+`exact check` refuses both for the web, Android, macOS, Linux and Windows. For an app that also runs there, put the field and its buttons under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). In the `else:`, write the field with an ordinary Clear button and let the person type or paste. An `if` around the buttons alone is refused, because the field has to come directly before them.
+
 iOS and macOS can turn a typed straight quote into a curly one and two hyphens into a dash. Where the text must stay as typed, as in a tag, a code or a search, write `-exact-smart-quotes=false` or `-exact-smart-dashes=false` on the `input` or `textarea`. With `markup="markdown"` both are off unless you write `true`. On macOS, `-exact-text-replacement=false` also keeps the person's own text replacements out of the field. iOS cannot turn these off for one field and ignores that attribute. On the web, the browser decides.
 
 iOS and macOS also add spaces around a pasted word and take the extra space away with a cut one. Where each character counts, as in an answer that is compared or annotated by position, write `-exact-smart-insert-delete=false` on the `input` or `textarea`. That field then inserts exactly what was copied and removes exactly what was selected. Its smart quotes, dashes and correction stay as they are. On the web, the browser decides. Android ignores the attribute, Linux accepts only `false`, and `exact check` refuses it for Windows.
@@ -352,6 +372,15 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
+With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. On iOS and macOS, a plain text area in a custom font with a line gap keeps the font’s line height throughout a paragraph that wraps. A paragraph that fits on one line can grow. Set `line-height` to reserve the same height for every line.
+
+On iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
+
+The editor draws these in place of the marks on iOS and macOS:
+
+- **Bulleted lists** show a dot for each item, and **quotes** show a bar for each `>` before text. The caret or a selection in the paragraph brings back its `-`, `*`, `+` or `>`.
+- **Tasks** such as `- [ ] Milk` show a checkbox (a circle on iOS), also while the caret is in the paragraph. A press on it writes `[x]` or `[ ]` in `body`. A checked box takes `accent-color`. On iOS, `accent-color` (or an explicit `caret-color`, when set) tints the circle in both states. The box is disabled while the field is not editable.
+
 ### Format a Markdown draft with a toolbar
 
 On the web and Linux, a Markdown editor's `select` event tells a toolbar which formats are active and which commands cannot run. The parent keeps the draft and both lists. The toolbar receives the lists and sends back the command that a person chooses, so any editor can use it.
@@ -391,7 +420,7 @@ See [Events](contract-grammar.md#events) for the names in `formats` and the othe
 
 ### Choose the keyboard type
 
-Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. On iOS, an editable `type="number"` input without `inputmode` requests the decimal pad, with a minus key above it unless `min` is zero or more. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
 
 To edit a number, bind a text input with `inputmode="decimal"` to a state initialized with a number literal or declared as `number`. For a numeric field such as `bind=settings.speed`, initialize the record with its constructor or declare its type, as in `state settings: Settings = makeSettings()`.
 
@@ -782,9 +811,9 @@ Android's clock shows every minute and has no limits. When you confirm a time ou
 
 The iOS and macOS pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. `exact check` refuses any other step (`host.ios.time-step`, `host.macos.time-step`).
 
-On iOS, `input type="date" min="2026-12-07" step="7"` offers Mondays starting on December 7. The calendar counts days from `min`, or from 1970-01-01 without it. Use a literal whole number from 1 to 16,777,216 (`host.ios.date-step`).
+On iOS and macOS, `input type="date" min="2026-12-07" step="7"` accepts Mondays starting on December 7. The calendar counts days from `min`, or from 1970-01-01 without it. Use a literal whole number from 1 to 16,777,216 (`host.ios.date-step`, `host.macos.date-step`). On macOS, the calendar shows every day and enables Done only on a step. In a filled field, the up and down arrows on the day move by one step. Typing a date between steps leaves the bound value unchanged.
 
-The macOS and Android pickers offer every day. `exact check` refuses a date `step` other than `"1"` there (`host.macos.date-step`, `host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
+The Android picker offers every day. `exact check` refuses a date `step` other than `"1"` there (`host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
 
 A browser accepts a typed time between two steps, so check the value in the action there. The Linux picker lists every minute and every day, names the step above them, and lets a person apply only a time or a date on a step. It takes a date `step` in days, so `min="2026-12-07" step="7"` allows Mondays. Without a `min`, the days count from 1970-01-01.
 

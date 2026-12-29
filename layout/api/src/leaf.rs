@@ -10,7 +10,7 @@ mod simple;
 mod unread;
 pub use memo::measure_leaf_over;
 pub use unread::is_unread;
-pub(crate) use unread::{reads_baseline, GivenHeights, Role, Unread};
+pub(crate) use unread::{may_align_baselines, reads_baseline, GivenHeights, Role, Unread};
 mod metrics;
 use memo::*;
 pub use metrics::*;
@@ -717,8 +717,11 @@ fn answer(
         } else {
             None
         };
-    let LeafConstraints { min, max, known } =
-        LeafConstraints::new(style, space, edges, calc, intrinsic_query, content)?;
+    let LeafConstraints {
+        min,
+        max,
+        mut known,
+    } = LeafConstraints::new(style, space, edges, calc, intrinsic_query, content)?;
     let clamp = |a: usize, v: U| v.min(max[a]).max(min[a]);
     // Both sizes can be known and still not tell how far text reaches past them.
     let allow_definite_reuse = style.aspect_ratio.is_none()
@@ -728,6 +731,28 @@ fn answer(
         .filter(|_| !style.leaf_sizing.ratio_from_host());
     let replaced = style.leaf_sizing.is_replaced();
     let intrinsic_bounds = !space.ignore_own_bounds[0] && style.has_intrinsic_bounds(0);
+    let measures_text = !replaced
+        && style.aspect_ratio.is_none()
+        && !intrinsic_bounds
+        && !matches!(style.leaf_sizing, LeafSizing::Block { .. });
+    let text = source.filter(|s| measures_text && s.natural_block_is_final());
+    let mut keyword = style.size[0].is_intrinsic_keyword();
+    let mut measure_natural = |src: &dyn MeasureLeaf| {
+        // A frame resumed without the job's memos measures into a scratch table.
+        let mut scratch = Pages::default();
+        let memos = memos.as_deref_mut().unwrap_or(&mut scratch);
+        measure_leaf_natural(ctx.tree, ctx.node, src, space.env, memos).map_err(LayoutRefusal::Leaf)
+    };
+    if style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent)
+        && !space.ignore_own_size[0]
+        && known[0].is_none()
+    {
+        // The width of the text on one line, which is asked for alone, is the box's as a length is.
+        if let Some((_, width, ..)) = text.map(&mut measure_natural).transpose()?.flatten() {
+            known[0] = Some(clamp(0, width));
+            keyword = false;
+        }
+    }
     let probe = if replaced
         && ((!space.ignore_own_bounds[1] && style.has_intrinsic_bounds(1))
             || (!space.ignore_own_size[1] && style.size[1].is_intrinsic_keyword()))
@@ -755,22 +780,8 @@ fn answer(
         }
     };
     let mut natural = None;
-    if !reads_minimum
-        && probe == [None; 2]
-        && !replaced
-        && style.aspect_ratio.is_none()
-        && !style.is_scroll_container()
-        && !style.size[0].is_intrinsic_keyword()
-        && !intrinsic_bounds
-        && !matches!(style.leaf_sizing, LeafSizing::Block { .. })
-    {
-        if let Some(src) = source.filter(|s| s.natural_block_is_final()) {
-            // A frame resumed without the job's memos measures into a scratch table.
-            let mut scratch = Pages::default();
-            let memos = memos.as_deref_mut().unwrap_or(&mut scratch);
-            natural = measure_leaf_natural(ctx.tree, ctx.node, src, space.env, memos)
-                .map_err(LayoutRefusal::Leaf)?;
-        }
+    if !reads_minimum && probe == [None; 2] && !style.is_scroll_container() && !keyword {
+        natural = text.map(measure_natural).transpose()?.flatten();
     }
     if let (Some((_, max_w, _, _)), true) = (natural, intrinsic_query) {
         return Ok(FrameAnswer::Intrinsic(MinMaxSizes {
@@ -800,7 +811,7 @@ fn answer(
         && style.aspect_ratio.is_none()
         && answer.ratio.is_none()
         && !style.is_scroll_container()
-        && !style.size[0].is_intrinsic_keyword()
+        && !keyword
         && !intrinsic_bounds;
     if !simple {
         return answer_complex(

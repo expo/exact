@@ -105,6 +105,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "PictureActivity.class",
             "LaunchQueueActivity.class",
             "SharePicturesKt.class",
+            "PressOwner.class",
             "CaptureActivity.class",
             "CanvasCaptures.class",
             "PictureInsets.class",
@@ -176,9 +177,12 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
         assert_eq!(
-            activity.contains("extends exact.android.FileInputActivity"),
+            activity.contains("extends exact.android.images.SourcePictureActivity"),
             selected
         );
+        assert_eq!(host.join("images/SourcePictures.class").exists(), selected);
+        assert_eq!(activity.contains("SourcePictures"), selected);
+        assert!(!activity.contains("SourcePicturesStubKt."));
         assert!(!activity.contains("VideoPictureStubKt."));
         assert_eq!(activity.contains("Method bindAudio"), selected);
         assert!(!activity.contains("ExactAudioHostStubKt."));

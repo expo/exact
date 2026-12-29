@@ -686,70 +686,35 @@ fn region_repairs_distinguish_leaf_parents_from_paragraph_runs() {
     assert_eq!(repairs, [(8, false), (8, false), (8, false), (9, true)]);
 }
 
-/// A collection's session hears the person's languages on Linux, and on a Mac unless it signs in.
 #[test]
-fn a_translated_collection_is_warned_where_it_cannot_follow_the_person() {
+fn translated_collections_need_no_language_picker() {
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
-    let app = tempfile::tempdir().unwrap();
-    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
-    std::fs::create_dir(app.path().join("strings")).unwrap();
-    let said = |host: &str| {
-        let args = ["check".to_string(), host.to_string()];
-        let out = crate::run(&args, app.path());
-        assert_eq!(out.result["ok"], true, "{host}: {:?}", out.findings);
-        let findings = out.findings.into_iter().map(|f| {
-            let file = f.range.map(|range| range.file).unwrap_or_default();
-            format!("{file}: {}", f.message)
-        });
-        findings.collect::<Vec<_>>().join("\n")
-    };
-    // Each sample with the hosts that open it, and whether they warn about the second table.
-    for (sample, hosts) in [
-        ("fixtures/local", &[("macos", false), ("linux", false)][..]),
-        (
-            "release",
-            &[("ios", true), ("macos", true), ("linux", false)],
-        ),
-    ] {
+    for sample in ["fixtures/local", "release"] {
+        let app = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
         let read = |name: &str| std::fs::read_to_string(samples.join(sample).join(name)).unwrap();
-        let source = read("app.contract");
-        let title = |text: &str| {
-            let (before, view) = source.split_once("  view:\n    column gap=8:\n").unwrap();
-            format!("{before}{text}  view:\n    column gap=8:\n      text t(\"title\")\n{view}")
-        };
+        let source = read("app.contract")
+            .replace(
+                "input value=draft",
+                "input placeholder=\"New note\" value=draft",
+            )
+            .replacen(
+                "    column gap=8:",
+                "    column gap=8:\n      text t(\"title\")",
+                1,
+            );
         write("app.json", &read("app.json"));
-        write("app.contract", &title(""));
+        write("app.contract", &source);
+        std::fs::create_dir(app.path().join("strings")).unwrap();
         write("strings/en.json", r#"{"title":"Notes"}"#);
         write("strings/de.json", r#"{"title":"Notizen"}"#);
-        for (host, warned) in hosts {
-            let findings = said(host);
-            if *warned {
-                assert!(findings.starts_with("strings/"), "{sample}: {findings}");
-                assert!(findings.contains("`setLocale` works there"), "{findings}");
-                // The warning names a file that exists wherever the check runs.
-                let parent = app.path().parent().unwrap();
-                let path = app.path().join("app.contract").display().to_string();
-                let out = crate::run(&["check".into(), host.to_string(), path], parent);
-                let file = &out.findings[0].range.as_ref().unwrap().file;
-                assert!(parent.join(file).is_file(), "{file}");
-            } else {
-                assert_eq!(findings, "", "{sample} on {host}");
-            }
-        }
-        let picker = title("  action german:\n    setLocale(\"de\")\n");
-        let button = "      button \"Deutsch\" press=german\n";
-        let heading = "      text t(\"title\")\n";
-        write(
-            "app.contract",
-            &picker.replacen(heading, &format!("{heading}{button}"), 1),
-        );
-        for (host, _) in hosts {
-            assert_eq!(said(host), "", "{sample} with a picker on {host}");
-        }
-        write("app.contract", &title(""));
-        std::fs::remove_file(app.path().join("strings/de.json")).unwrap();
-        for (host, _) in hosts {
-            assert_eq!(said(host), "", "{sample} with one table on {host}");
+        for host in ["ios", "macos", "linux"] {
+            let out = crate::run(&["check".into(), host.into()], app.path());
+            assert!(
+                out.result["ok"] == true && out.findings.is_empty(),
+                "{sample} on {host}: {:?}",
+                out.findings
+            );
         }
     }
 }
@@ -787,7 +752,7 @@ fn a_saved_state_without_an_app_id_is_named_on_macos() {
 }
 
 #[test]
-fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
+fn every_host_can_forget_a_kept_value() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.contract"),
@@ -796,21 +761,12 @@ fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
     .unwrap();
     let app_json = json!({"app": {"id": "org.example.units", "name": "Units"}});
     std::fs::write(app.path().join("app.json"), app_json.to_string()).unwrap();
-    let refused = |host: &str| {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
         let argv = ["check", host].map(String::from);
         let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
-        let findings = (op.handler)(&request).findings;
-        let said = findings
-            .iter()
-            .find(|d| format!("{d:?}").contains("can remove a kept value."));
-        said.map(|d| d.range.as_ref().map(|at| at.line))
-    };
-    for host in ["ios", "macos", "android"] {
-        assert_eq!(refused(host), Some(Some(4)), "{host}");
-    }
-    assert!(refused("windows").is_some());
-    for host in ["web", "linux"] {
-        assert_eq!(refused(host), None, "{host}");
+        let mut findings = (op.handler)(&request).findings;
+        findings.retain(|d| d.severity == exact_diag::Severity::Error);
+        assert!(findings.is_empty(), "{host}: {findings:?}");
     }
 }
 
@@ -1160,4 +1116,325 @@ type NextProps = { set: string }
         "{:?}",
         result.findings
     );
+}
+
+#[test]
+fn native_hosts_accept_fixed_and_computed_touch_callout() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state on = false
+  view:
+    column -webkit-touch-callout="none":
+      text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    )
+    .unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+    }
+}
+
+#[test]
+fn restart_session_needs_a_presenter_that_can_replace_the_session() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.restart","name":"Restart"},"host":{"web":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  home "/" render=build
+  login "/login" render=build
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    for host in crate::operation("check").unwrap().hosts {
+        let out = crate::run(&["check".into(), host.to_string()], app.path());
+        if matches!(*host, "ios" | "macos") {
+            assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+            continue;
+        }
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        assert!(
+            issue.message.contains("restartSession"),
+            "{host}: {issue:?}"
+        );
+        assert!(
+            issue.message.contains("close and reopen"),
+            "{host}: {issue:?}"
+        );
+        assert!(!issue.message.contains("other hosts"), "{host}: {issue:?}");
+    }
+}
+
+#[test]
+fn web_jobs_reaches_each_admission_and_retry() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let mut source = String::from(
+        r#"font "Book":
+  400 = "assets/Regular.ttf"
+  500 = "assets/Medium.ttf"
+  700 = "assets/Bold.ttf"
+routes nav:
+  home "/" render=build
+"#,
+    );
+    for n in 0..20 {
+        source += &format!("  page{n} \"/p{n}\" render=build\n");
+    }
+    source += r#"  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text "Book" font-family="Book"
+"#;
+    let entry = root.join("app.contract");
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("assets")).unwrap();
+    let square = include_bytes!("../../../layout/corpus/data/flow-square.ttf");
+    for name in ["Regular", "Medium", "Bold"] {
+        std::fs::write(root.join(format!("assets/{name}.ttf")), square).unwrap();
+    }
+    let argv = ["check", "web", "app.contract", "--jobs", "2"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &argv, root).unwrap();
+    let check = |source: &str, expected: &[(&str, usize)]| {
+        std::fs::write(&entry, source).unwrap();
+        let counts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let jobs = exact_static_web::CheckJobs {
+            counts: Some(counts.clone()),
+            ..Default::default()
+        };
+        let findings = check_web(&request, &entry, &mut contract::CompileSession::new(), jobs);
+        assert!(findings.is_empty(), "{findings:?}");
+        assert_eq!(counts.lock().unwrap().as_slice(), expected);
+    };
+    // The small release retries without splitting and reuses its encoded faces.
+    let encode = ("encode", 2);
+    let project = ("project", 2);
+    check(&source, &[encode, project, project, encode]);
+
+    // With an omitted arm each pass checks the unpruned page too.
+    source += r#"      Notice(shown=false)
+component Notice(shown: bool):
+  view:
+    column:
+      text "N"
+      if shown:
+        text "Shown"
+"#;
+    check(&source, &[encode; 4]);
+}
+
+#[test]
+fn check_and_build_web_refuse_host_pack_and_unsupported_app_rs_features() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let manifest = r#"{"app":{"id":"dev.exact.checkapp","name":"CheckApp"}}"#;
+    let contract =
+        "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
+    let app_rs = r#"use exact_app::{Answering, App, Error, Table, Value};
+use std::rc::Rc;
+struct CheckApp;
+exact_app::export!(CheckApp: greeting);
+impl App for CheckApp {
+    fn open(_: bool) -> Self { CheckApp }
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            match (source.as_str(), &args[..]) {
+                ("greeting", []) => Ok(Value::Text("ok".into())),
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }
+        })
+    }
+}
+"#;
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    std::fs::write(root.join("app.contract"), contract).unwrap();
+    std::fs::write(root.join("app.rs"), app_rs).unwrap();
+
+    // Standalone app.rs passes `exact check web`.
+    let ok = crate::run(&["check".into(), "web".into()], root);
+    assert!(
+        ok.findings.is_empty(),
+        "check web failed: {:?}",
+        ok.findings
+    );
+
+    // `--host-pack` is refused on both `exact check web` and `exact build web`.
+    let pack = root.join("fake.pack");
+    std::fs::write(&pack, b"").unwrap();
+    for verb in ["check", "build"] {
+        let out = crate::run(
+            &[
+                verb.into(),
+                "web".into(),
+                "--host-pack".into(),
+                pack.to_string_lossy().into_owned(),
+            ],
+            root,
+        );
+        assert_ne!(out.exit_code, 0, "{verb} web --host-pack must fail");
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("host pack") && f.message.contains("omit --host-pack")),
+            "{verb}: {:?}",
+            out.findings
+        );
+    }
+
+    // `delivery.json` is refused by `exact check web`.
+    std::fs::write(root.join("delivery.json"), r#"{"version":1}"#).unwrap();
+    let del = crate::run(&["check".into(), "web".into()], root);
+    assert!(
+        del.findings
+            .iter()
+            .any(|f| f.message.contains("delivery.json")),
+        "{:?}",
+        del.findings
+    );
+    std::fs::remove_file(root.join("delivery.json")).unwrap();
+
+    // `dataActor` is refused by `exact check web`.
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.checkapp","name":"CheckApp"},"dataActor":{"sources":["greeting"]}}"#,
+    )
+    .unwrap();
+    let actor = crate::run(&["check".into(), "web".into()], root);
+    assert!(
+        actor
+            .findings
+            .iter()
+            .any(|f| f.message.contains("dataActor")),
+        "{:?}",
+        actor.findings
+    );
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+
+    // `collection` is refused by `exact check web`.
+    std::fs::write(
+        root.join("app.contract"),
+        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n",
+    )
+    .unwrap();
+    let coll = crate::run(&["check".into(), "web".into()], root);
+    assert!(
+        coll.findings
+            .iter()
+            .any(|f| f.message.contains("collection")),
+        "{:?}",
+        coll.findings
+    );
+}
+
+#[test]
+fn apple_bakes_only_still_shader_canvases_in_standalone_apps() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component Fog:
+  view:
+    canvas surface=shader(src="assets/fog.wgsl",renderScale=0.5) width=200 height=100 aria-hidden=true
+"#,
+    );
+    let fixture = "struct U { resolution: vec2f }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fog(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(p.xy/u.resolution,0,1); }";
+    let run = |args: &str| {
+        crate::run(
+            &args
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            app.path(),
+        )
+    };
+    write("assets/fog.wgsl", fixture);
+    let plan = run("build ios --plan --sdk simulator");
+    assert_eq!(
+        plan.result["build_mode"], "local-xcode",
+        "{:?}",
+        plan.findings
+    );
+    let refuses = |cmd: &str, reason: &str| {
+        let out = run(cmd);
+        assert_eq!(out.exit_code, 1, "{cmd}: {:?}", out.findings);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(reason)),
+            "{cmd}: {:?}",
+            out.findings
+        );
+    };
+    let pack = "host packs need a single Core archive";
+    refuses("build macos --plan --host-pack pack", pack);
+    if cfg!(target_os = "macos") {
+        refuses("build macos --host-pack pack", pack);
+    }
+    for host in ["ios", "macos"] {
+        let check = |file: &str| {
+            write("assets/fog.wgsl", file);
+            run(&format!("check {host}")).findings
+        };
+        let good = check(fixture);
+        assert!(good.is_empty(), "{host}: {good:?}");
+        for (name, why) in [("time", "still"), ("level", "level")] {
+            let file = fixture.replace("resolution: ", &format!("{name}: f32, resolution: "));
+            let findings = check(&file);
+            assert!(
+                findings.iter().any(|f| f.message.contains(why)),
+                "{host}: {findings:?}"
+            );
+        }
+    }
+    write("assets/fog.wgsl", fixture);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"],"grants":["fs.read app:/data"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component App:
+  action show:
+    showFile("app:/data/plan.pdf")
+  view:
+    column:
+      canvas surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+      button "Show" press=show
+"#,
+    );
+    for host in ["macos", "ios"] {
+        refuses(&format!("check {host}"), "`showFile`");
+        refuses(&format!("build {host} --plan"), "`showFile`");
+    }
+    if cfg!(target_os = "macos") {
+        refuses("build macos", "`showFile`");
+        refuses("build ios --sdk simulator", "`showFile`");
+    }
 }

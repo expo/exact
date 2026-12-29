@@ -1,7 +1,9 @@
 #if canImport(UIKit)
   import UIKit
+  private let taskHeight: CGFloat = 44
 #else
   import AppKit
+  private let taskHeight: CGFloat = 24
 #endif
 
 typealias MarkdownEdit = (span: NSRange, text: NSAttributedString, selections: [NSRange])
@@ -117,11 +119,15 @@ struct MarkdownTask: Sendable, Equatable {
   let prefix: NSRange
   let label: String
   let checked: Bool
+  let quoteLength: Int
+  var boxRange: NSRange {
+    NSRange(location: prefix.location + quoteLength, length: prefix.length - quoteLength)
+  }
 
   static func read(
     _ source: String, _ paragraphs: [[Int]], _ content: [Int], _ hidden: [[Int]], _ spans: [[Any]]
-  ) -> [Self] {
-    guard paragraphs.contains(where: { $0.count == 6 && $0[2] == 4 }) else { return [] }
+  ) -> ([Self], IndexSet) {
+    guard paragraphs.contains(where: { $0.count == 6 && $0[2] == 4 }) else { return ([], []) }
     // The active paragraph reveals the same delimiters as marker spans.
     var syntax = IndexSet()
     for pair in hidden where pair.count == 2 { syntax.insert(integersIn: pair[0]..<pair[1]) }
@@ -133,22 +139,34 @@ struct MarkdownTask: Sendable, Equatable {
       }
     }
     let text = source as NSString
-    return zip(paragraphs, content).compactMap { p, word in
+    let tasks: [Self] = zip(paragraphs, content).compactMap { p, word in
       guard p.count == 6, p[2] == 4, p[0] < word, word <= p[1], p[1] <= text.length
       else { return nil }
       var end = 0
       text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: word, length: 0))
       end = min(end, p[1])
-      var label = ""
-      var cursor = word
-      for marker in syntax.rangeView(of: word..<end) {
-        label += text.substring(with: NSRange(cursor..<marker.lowerBound))
-        cursor = marker.upperBound
+      let label = title(text, word, end, syntax)
+      var start = p[0]
+      if p[5] > 0 {
+        for offset in start..<word where text.character(at: offset) == 0x3E {
+          start = offset + 1
+        }
       }
-      label += text.substring(with: NSRange(cursor..<end))
       return Self(
-        prefix: NSRange(p[0]..<word), label: label.isEmpty ? "Task" : label, checked: p[3] == 1)
+        prefix: NSRange(p[0]..<word), label: label, checked: p[3] == 1, quoteLength: start - p[0])
     }
+    return (tasks, syntax)
+  }
+
+  static func title(_ text: NSString, _ word: Int, _ end: Int, _ syntax: IndexSet) -> String {
+    var label = ""
+    var cursor = word
+    for marker in syntax.rangeView(of: word..<end) {
+      label += text.substring(with: NSRange(cursor..<marker.lowerBound))
+      cursor = marker.upperBound
+    }
+    label += text.substring(with: NSRange(cursor..<end))
+    return label.isEmpty ? "Task" : label
   }
 
   func toggle(_ storage: NSAttributedString) -> MarkdownEdit? {
@@ -165,8 +183,8 @@ struct MarkdownTask: Sendable, Equatable {
     -> CGRect?
   {
     guard let content = layout.textContentManager,
-      let start = content.location(content.documentRange.location, offsetBy: prefix.location),
-      let end = content.location(start, offsetBy: prefix.length),
+      let start = content.location(content.documentRange.location, offsetBy: boxRange.location),
+      let end = content.location(start, offsetBy: boxRange.length),
       let range = NSTextRange(location: start, end: end)
     else { return nil }
     var first: CGRect?
@@ -176,6 +194,8 @@ struct MarkdownTask: Sendable, Equatable {
       return false
     }
     guard var box = first, !box.isEmpty else { return nil }
+    box.size.height = max(taskHeight, box.height)
+    if quoteLength > 0 { return box.offsetBy(dx: origin.x, dy: origin.y) }
     // Alignment alone cannot tell us which side the words are on.
     let line = layout.textLayoutFragment(for: start)?.textLineFragments.first
     let rtl =
@@ -187,15 +207,14 @@ struct MarkdownTask: Sendable, Equatable {
     } else {
       box = CGRect(x: 0, y: box.minY, width: box.maxX, height: box.height)
     }
-    box.size.height = max(24, box.height)
     return box.offsetBy(dx: origin.x, dy: origin.y)
   }
 }
 
 extension NSMutableParagraphStyle {
   func fitTask(_ prefix: NSAttributedString) {
-    minimumLineHeight = max(24, minimumLineHeight)
-    if maximumLineHeight > 0 { maximumLineHeight = max(24, maximumLineHeight) }
+    minimumLineHeight = max(taskHeight, minimumLineHeight)
+    if maximumLineHeight > 0 { maximumLineHeight = max(taskHeight, maximumLineHeight) }
     headIndent = firstLineHeadIndent + prefix.size().width
   }
 }

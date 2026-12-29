@@ -43,8 +43,14 @@ impl SwiftHooks {
         registry: &mut String,
     ) {
         let prefix = if companion { "exact_images_" } else { "exact_" };
+        if self.route_motion {
+            let changed = format!("{prefix}revision_route_motion_changed");
+            *header += &format!("_Bool {changed}(const void *);\n");
+            *registry += &format!("func routeMotionChanged(_ revision: Revision) -> Bool {{ {changed}(revision.raw) }}\n");
+        }
         for (selected, symbol, function) in [
             (self.list_rotors, "list_rotor", "listRotorName"),
+            (self.route_motion, "route_motion", "routeMotionWire"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
             (self.suggestions, "suggestion", "suggestion"),
         ] {
@@ -92,6 +98,7 @@ impl SwiftHooks {
         self.keyboard_context = self.field && enabled(selection::keyboard_context);
         config.uikit.keyboard_context = self.keyboard_context;
         config.uikit.keyboard_accessory = textarea && enabled(selection::keyboard_accessory);
+        config.uikit.number_field = self.field && enabled(selection::number_field);
         sources.swift(
             config.uikit.keyboard_accessory,
             "keyboard/TextAreaAccessory",

@@ -90,6 +90,8 @@ pub(crate) mod copies;
 mod incoming;
 #[cfg(feature = "player")]
 pub(super) mod playback;
+#[cfg(feature = "outside")]
+mod preview;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
 #[cfg(feature = "player")]
@@ -653,6 +655,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
+    #[cfg(feature = "clipboard-image")]
+    if hwnd == (*sender).hwnd
+        && (matches!(message, WM_KILLFOCUS | WM_CLOSE | WM_ENDSESSION)
+            || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
+    {
+        crate::clipboard::lost_focus(windows::Win32::Foundation::HWND(hwnd));
+    }
     #[cfg(feature = "hints")]
     if hwnd == (*sender).hwnd {
         hints::handle(&*sender, message);
@@ -818,7 +827,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             let outside = false;
             let output = pending.take();
             drop(pending);
-            match output.filter(|_| outside || foreground()) {
+            match output.and_then(|write| write.for_window(outside || foreground())) {
                 Some(copies::Output::Copy(text)) => {
                     let owner = windows::Win32::Foundation::HWND(hwnd);
                     let text = std::iter::once(text.as_str());
@@ -828,6 +837,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
                 #[cfg(feature = "outside")]
                 Some(copies::Output::Open(address)) => shell::browse(address),
+                #[cfg(feature = "outside")]
+                Some(copies::Output::Preview(launch)) => launch(),
                 None => (),
             }
             return 0;

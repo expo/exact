@@ -50,6 +50,8 @@ mod close_tests;
 mod gesture;
 mod ground;
 mod heif;
+#[cfg(feature = "reads")]
+pub(crate) use heif::decoded_size as heif_size;
 mod height;
 mod hint;
 mod inline;
@@ -74,6 +76,8 @@ mod scroll;
 mod text;
 #[cfg(feature = "tray")]
 mod tray;
+#[cfg(feature = "uniform")]
+mod uniform;
 #[cfg(feature = "signed-updates")]
 pub mod updates;
 mod vector;
@@ -177,6 +181,8 @@ struct WindowState {
     url: String,
     window: Window,
     ground: Ground,
+    #[cfg(feature = "uniform")]
+    stages: uniform::Stages,
     #[cfg(feature = "world-trial")]
     game_output: Option<world::Output>,
     fixed: Fixed,
@@ -296,6 +302,7 @@ impl WindowState {
             self.url = frame.url;
         }
         match frame.background {
+            _ if cfg!(feature = "uniform") => (),
             Some(Background::Fills(fills)) => {
                 let node = self.ground.fills(&fills, frame.size);
                 ground.node.replace(Some(node));
@@ -313,7 +320,9 @@ impl WindowState {
         }
         if frame.observed && !self.ground.imp().follows.replace(true) {
             scroll::follow_page(&self.body, &self.input);
+            self.layers.follow(&self.card, &self.input);
         }
+        self.card.shown.set(frame.dialog.as_ref().map(|d| d.target));
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -648,6 +657,21 @@ impl WindowState {
                 }
             }
         }
+        #[cfg(feature = "uniform")]
+        {
+            let shown = self.widgets.iter();
+            let ports = shown.filter_map(|(t, n)| Some((t.node, &n.scroll.as_ref()?.window)));
+            let modal = frame.dialog.as_ref().map(|modal| modal.target.node);
+            let around = |node: u32| match modal == Some(node) {
+                true => Some(self.card.popup().clone()),
+                false => {
+                    let mut shown = self.widgets.iter();
+                    let (_, native) = shown.find(|(target, _)| target.node == node)?;
+                    native.widget.clone().downcast().ok()
+                }
+            };
+            self.stages.present(frame.sheets, around, ports);
+        }
         details::relate(&mut self.details, frame.details, &self.widgets);
         let folded = frame.folded;
         // The focus in content that closes goes to the button that opens it again.
@@ -679,7 +703,7 @@ impl WindowState {
         }
         self.mounts.retire(&old, &self.widgets);
         if let Some(motion) = &self.motion {
-            motion.commit();
+            motion.commit(frame.receipt.revision);
         }
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
@@ -832,7 +856,16 @@ async fn session(
     overlay.add_overlay(&fixed);
     let scroll = gtk4::ScrolledWindow::builder().child(&overlay).build();
     let root = gtk4::Overlay::new();
+    #[cfg(not(feature = "uniform"))]
     root.set_child(Some(&scroll));
+    #[cfg(feature = "uniform")]
+    let stage = uniform::Stage::new(&name, window.upcast_ref(), &scroll);
+    #[cfg(feature = "uniform")]
+    {
+        root.set_child(Some(&stage));
+        root.add_overlay(&scroll);
+        root.set_measure_overlay(&scroll, true);
+    }
     #[cfg(feature = "origin")]
     ground
         .imp()
@@ -1058,7 +1091,10 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
-        motion: options.motion.map(|install| install(&window)),
+        motion: options.motion.map(|install| {
+            let ends = options.motion_ends.then(|| input.clone());
+            install(&window, ends)
+        }),
         reorder: options
             .reorder
             .then(|| reorder::install(&root, input.clone())),
@@ -1067,6 +1103,8 @@ async fn session(
         name,
         window: window.clone(),
         ground,
+        #[cfg(feature = "uniform")]
+        stages: uniform::Stages::new(stage),
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
@@ -1225,6 +1263,15 @@ async fn session(
                 _,
             )) => {
                 change.run();
+                continue;
+            }
+            event => event,
+        };
+        let event = match event {
+            Either::Right((Some(Ok(Frame { motions, .. })), _)) if !motions.is_empty() => {
+                if let Some(motion) = &state.motion {
+                    motion.follow(motions);
+                }
                 continue;
             }
             event => event,

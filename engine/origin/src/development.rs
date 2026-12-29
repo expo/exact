@@ -34,17 +34,14 @@ impl Collecting {
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;
         pub fn take_window_close(&mut self) -> bool;
+        #[cfg(feature = "motion-results")]
+        pub fn take_awaited_motions(&mut self) -> Vec<(u32, u32)>;
         pub fn take_selection_clear(&mut self) -> bool;
         /// The texts of `postMessage` for the canvases of the app's own surfaces, oldest first.
         pub fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage>;
         /// The next window that the app asked for, on a host that opens one.
         pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));
-        #[cfg(feature = "clipboard-order")]
-        pub fn take_ordered_clipboard_writes(
-            &mut self,
-            calls: &mut Vec<Call<Capability>>,
-        ) -> Vec<(Vec<Call<Capability>>, String)>;
         pub fn take_delivery_check(&mut self) -> bool;
         /// Drain committed feedback from the collection's current engine.
         pub fn take_haptics(&mut self, emit: impl FnMut(u8));
@@ -58,6 +55,11 @@ impl Collecting {
         pub fn native_decision(&self) -> exact_scene::NativeDecision;
         /// Install the compiler's site table for the plan with its collection window.
         pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String>;
+    }
+
+    #[cfg(feature = "clipboard-order")]
+    pub fn take_ordered_clipboard_writes(&mut self) -> Vec<exact_core_engine::ClipboardWrite> {
+        self.engine.take_ordered_clipboard_writes()
     }
 
     /// Show the value of a module's stream, as [`CoreEngine::publish_module_value`] does.
@@ -113,7 +115,12 @@ impl Collecting {
         }
     }
 
-    pub fn delivery_checked(&mut self, status: u8, seq: u64, staged: bool) -> Verdict {
+    pub fn delivery_checked(
+        &mut self,
+        status: exact_core_plan::host_facts::DeliveryStatus,
+        seq: u64,
+        staged: bool,
+    ) -> Verdict {
         self.dispatch(|engine| engine.delivery_checked(status, seq, staged))
     }
 
@@ -143,6 +150,13 @@ impl Collecting {
     #[cfg(feature = "development")]
     pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.dispatch(|engine| engine.test_preference(name, value))
+    }
+
+    /// Read the app's data source again as `CoreEngine::refresh_app_sources` does, then
+    /// publish what its turn left owed.
+    #[cfg(feature = "development")]
+    pub fn refresh_app_sources(&mut self) -> bool {
+        self.dispatch(|engine| engine.refresh_app_sources())
     }
 
     /// Dispatch a development carrier's text as `CoreEngine::type_from_host` does, then

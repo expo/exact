@@ -193,6 +193,21 @@ fn only_dispatchable_lifted_actions_need_their_own_bodies() {
 }
 
 #[test]
+fn equal_writes_stay_shared_after_unused_actions_are_dropped() {
+    let reset = "  action reset:\n    result = 0\n  view:\n    column:\n";
+    let source = NESTED.replacen("  view:\n    column:\n", reset, 1);
+    let plan = contract::compile_inline(&source).unwrap();
+    let names: Vec<_> = plan.actions.iter().map(|a| plan.str(a.name)).collect();
+    assert!(!names.iter().any(|name| name.starts_with("forward")));
+    assert_eq!(names[..2], ["accept", "reset"]);
+    let [accept, reset] = [0, 1].map(|i| plan.actions[i].writes);
+    assert_eq!(accept, reset);
+    let slots: Vec<_> = accept.iter().map(|id| plan.write(id).slot).collect();
+    assert_eq!(slots.len(), 1);
+    assert_eq!(plan.str(plan.slots[slots[0].0 as usize].name), "result");
+}
+
+#[test]
 fn forwarded_parameters_do_not_need_a_second_local() {
     let source = NESTED
         .replace(
@@ -652,5 +667,37 @@ component Card:
         };
         assert_eq!(engine.deliver(&work.capability, failed), Verdict::Accepted);
         assert_eq!(closed(&engine), Value::some(Value::Number(0.)));
+    }
+}
+
+#[test]
+fn restart_session_ends_the_expanded_action_on_each_branch() {
+    let source = r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  state ok = true
+  state chosen = some("A")
+  action signOut:
+    restartSession(path("login"))
+  action forward:
+    signOut()
+  action leave:
+    BODY
+  view:
+    button "Leave" press=leave
+"#;
+    for body in [
+        "signOut()",
+        "forward()",
+        "if ok:\n      restartSession(path(\"login\"))\n    else:\n      blur()",
+        "if ok:\n      forward()",
+        "match chosen:\n      some(name):\n        blur()\n      none:\n        restartSession(path(\"login\"))",
+        "match chosen:\n      some(name):\n        signOut()\n      none:\n        blur()",
+    ] {
+        contract::compile(&source.replace("BODY", body)).unwrap();
+        let invalid = source.replace("BODY", &format!("{body}\n    blur()"));
+        let error = contract::compile(&invalid).expect_err(body);
+        assert_eq!(error.id, "type-restart-session", "{error}");
     }
 }

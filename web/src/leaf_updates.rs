@@ -54,8 +54,7 @@ pub(crate) fn row_covers_value(
         return Ok(false);
     }
     let value = crate::derive::inputs(plan, binding.expr, scope)?;
-    let row = crate::bindings::node_inputs(plan, site).collect();
-    Ok(!value.is_empty() && value == crate::bindings::inputs(plan, row, scope)?)
+    Ok(!value.is_empty() && value == crate::bindings::row_plan(plan, site.0 as usize, scope)?.deps)
 }
 
 pub(crate) fn flat_controls(plan: &Plan) -> bool {
@@ -129,7 +128,7 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                 });
             let leaf = matches!(plan.children(Some(NodesId(id as u32)), node.arm), ([], []));
             let repeated = plan.repeated(node.arm);
-            for binding in crate::plan::bindings(plan, &node) {
+            for binding in crate::plan::bindings(plan, &node).filter(|b| !props::inert_binding(b)) {
                 let reads = active::access(plan, binding.expr, Opcode::LoadSlot);
                 if repeated {
                     observed.extend(reads.iter().copied());
@@ -199,7 +198,9 @@ fn row_slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         if plan.facts.tx_split && !left.is_empty() && !agree(plan) {
             let shared = plan.nodes.iter();
             for node in shared.filter(|node| crate::regions::one_page(plan, node.arm).is_none()) {
-                for binding in crate::plan::bindings(plan, &node) {
+                for binding in
+                    crate::plan::bindings(plan, &node).filter(|b| !props::inert_binding(b))
+                {
                     let read = active::access(plan, binding.expr, Opcode::LoadSlot);
                     left.retain(|slot| !read.contains(slot));
                 }

@@ -120,7 +120,7 @@ type AdmissionResult = Result<Admission, String>;
 #[cfg(all(exact_core_product, not(exact_core_no_std)))]
 pub(super) struct WindowProduct {
     pub(super) app: std::sync::Arc<exact_core_engine::ExactApp>,
-    admission: std::sync::Mutex<Option<(Option<i32>, AdmissionResult)>>,
+    admission: std::sync::Mutex<Option<(Option<exact_core_plan::UIKitRowInsets>, AdmissionResult)>>,
 }
 
 #[cfg(all(exact_core_product, not(exact_core_no_std)))]
@@ -136,7 +136,7 @@ impl WindowProduct {
     // the product, presenter and style column. Only UIKit's inset can vary.
     fn admitted(
         &self,
-        inset: Option<i32>,
+        inset: Option<exact_core_plan::UIKitRowInsets>,
         inspect: impl FnOnce() -> AdmissionResult,
     ) -> AdmissionResult {
         let mut cached = self
@@ -198,17 +198,27 @@ fn product(
             || exact_core_plan::presentation::has_grouped_rows(plan.plan())
         {
             unsafe extern "C" {
-                fn exact_uikit_grouped_insets(row: *mut f32, floor: *mut f32) -> bool;
+                fn exact_uikit_grouped_insets(
+                    row: *mut f32,
+                    margin: *mut f32,
+                    floor: *mut f32,
+                ) -> bool;
             }
-            // The host resolves both immutable metrics before starting a layout worker.
-            let (mut inset, mut floor) = (0., 0.);
-            if unsafe { exact_uikit_grouped_insets(&mut inset, &mut floor) } {
+            // The host resolves the immutable metrics before starting a layout worker.
+            let (mut inset, mut margin, mut floor) = (0., 0., 0.);
+            if unsafe { exact_uikit_grouped_insets(&mut inset, &mut margin, &mut floor) } {
                 card_floor = Some(floor);
             }
-            links.uikit_row_inset = Some(
-                exact_core::layout_seam::point_units(inset)
-                    .map_err(|_| "invalid UIKit grouped row inset")?,
-            );
+            let units = |value| {
+                exact_core::layout_seam::point_units(value)
+                    .ok()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .ok_or("invalid UIKit grouped row inset")
+            };
+            links.uikit_row_inset = Some(exact_core_plan::UIKitRowInsets {
+                inner: units(inset)?,
+                outer: units(margin)?,
+            });
         }
         (links, card_floor)
     };
@@ -513,7 +523,7 @@ pub fn wall_clock(
 
 #[cfg(any(
     all(exact_wall_clock, target_vendor = "apple"),
-    all(target_os = "macos", not(exact_core_product)),
+    all(target_vendor = "apple", not(exact_core_product)),
     all(test, unix)
 ))]
 #[path = "clock_place.rs"]

@@ -456,6 +456,13 @@ test('root serves exact.expo.dev OG tags while /docs and /docs/* serve Exact Doc
   ]).toEqual(['Run your first Exact app - Exact Docs', 'Exact Documentation', 'Run your first Exact app', 'Run your first Exact app', 'article']);
 });
 
+test('font preloads are in name order, so every build machine writes the same HTML', async () => {
+  const html = await (await fetch(`${origin}/docs/start`)).text();
+  const fonts = [...html.matchAll(/<link rel="preload" href="\/assets\/fonts\/([^"]+)"/g)].map(m => m[1]);
+  expect(fonts.length).toBeGreaterThan(1);
+  expect(fonts).toEqual([...fonts].sort());
+});
+
 test("content-named scripts and fonts are cached for a year, and unhashed files under /assets/ get the host's default", async () => {
   const files: string[] = Object.values((await Bun.file(resolve(site, 'dist.pages/routes.json')).json()).files);
   const cacheControlOf = async (path: string) => (await fetch(`${origin}/${path}`, { method: 'HEAD' })).headers.get('Cache-Control');

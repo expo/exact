@@ -218,7 +218,8 @@ const SEEDS = [
   { tag: "oauth-s256", file: "oauth/web/oauth.mjs", edits: [["return base64UrlEncode(new Uint8Array(digest));", "return base64UrlEncode(new Uint8Array(digest).reverse());"]], fails: "oauth: WebCrypto S256 challenge matches RFC 7636" },
   { tag: "auth-session-destroy", file: "auth-session/web/auth-session.mjs", edits: [['activeCleanup(makeError("SESSION_DESTROYED"', 'void (makeError("SESSION_DESTROYED"']], fails: "auth-session: destroy ends an open sheet" },
   { tag: "clipboard-photo", file: "clipboard/web/clipboard.mjs", edits: [["return new Uint8Array(await png.arrayBuffer());", "return PNG_SIGNATURE;"]], fails: "clipboard: a photo of the app reaches the clipboard" },
-  { tag: "clipboard-turned", file: "clipboard/web/clipboard.mjs", edits: [["if (isPng && !hasExif(bytes))", "if (isPng)"]], fails: "clipboard: a copied PNG is upright" },
+  { tag: "clipboard-turned", file: "clipboard/web/clipboard.mjs", edits: [["if (isPng && !chunksOf(bytes, 0x65584966).length)", "if (isPng)"]], fails: "clipboard: a copied PNG is upright" },
+  { tag: "clipboard-damaged", engine: "firefox", file: "clipboard/web/clipboard.mjs", edits: [['throw makeError("INVALID_IMAGE", "the pixels of the picture are damaged");', ""]], fails: "clipboard: a damaged PNG names its reason" },
   { tag: "clipboard-activation", file: "clipboard/web/clipboard.mjs", edits: [["if (needsActivation && call.userActivation !== true) {", "if (false) {"]], fails: "clipboard: a read without user activation is refused" },
   { tag: "device-listener", file: "device/web/device.mjs", edits: [['win.removeEventListener("online", onNetworkSignal);', ""]], fails: "device: destroy leaves no listener or interval" },
   { tag: "device-global", file: "device/web/device.mjs", edits: [['export const PACKAGE_ID = "@exact/device";', 'export const PACKAGE_ID = "@exact/device";\nglobalThis.exactDeviceLeak = 1;']], fails: "device: device.mjs loads with no global added" },
@@ -323,6 +324,75 @@ component App:
         }
       });
     }
+  } finally {
+    await browser.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
+
+test("a visible page hears that its reminder appeared, and a hidden one does not", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = mkdtempSync(join(tmpdir(), "exact-reminder-show-"));
+  // The headless shell denies notifications, and any need selects the full build. A Linux host can
+  // have no notification service, so Chromium shows the reminder itself.
+  const browser = await suiteBrowser("chromium", {needs: ["gpu"], args: ["--disable-features=SystemNotifications"]});
+  try {
+    writeFileSync(join(app, "app.contract"), `use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = "none"
+  state pending = ""
+  task later when pending != "":
+    after(10, post)
+  action remind(id: string):
+    pending = id
+  action post:
+    scheduleLocal(id=pending, title="Read", body="Chapter 3")
+    pending = ""
+  action arrived(e: NotificationEvent):
+    heard = e.id + ", " + e.title + ", " + e.body + e.action + e.reply + e.data
+  view:
+    column notificationshow=arrived:
+      text heard testId="heard"
+      button "First" press=remind("first")
+      button "Second" press=remind("second")
+`);
+    writeFileSync(join(app, "app.json"), JSON.stringify({
+      app: {id: "dev.exact.shows", name: "Shows"}, packages: ["@exact/notifications"], grants: ["notifications.deliver"],
+    }));
+    const site = join(app, "site");
+    const built = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(built.exitCode, built.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", built.stdout);
+    await withStaticHandler(site, async origin => {
+      const context = await browser.newContext();
+      try {
+        await context.grantPermissions(["notifications"], {origin: new URL(origin).origin});
+        const page = await context.newPage();
+        // Count each reminder that the browser shows, whether or not the app hears it.
+        await page.addInitScript(() => {
+          globalThis.appeared = 0;
+          globalThis.Notification = class extends Notification {
+            constructor(...args) {
+              super(...args);
+              this.addEventListener("show", () => setTimeout(() => globalThis.appeared++));
+            }
+          };
+        });
+        await page.goto(origin);
+        const press = name => page.getByRole("button", {name, exact: true}).click();
+        const shows = count => page.waitForFunction(count => globalThis.appeared === count, count, {timeout: 5000});
+        const heard = () => page.getByTestId("heard").textContent();
+        await press("First");
+        await shows(1);
+        expect(await heard()).toBe("first, Read, Chapter 3{}");
+        await page.evaluate(() => Object.defineProperty(document, "visibilityState", {value: "hidden"}));
+        await press("Second");
+        await shows(2);
+        expect(await heard()).toBe("first, Read, Chapter 3{}");
+      } finally {
+        await context.close();
+      }
+    });
   } finally {
     await browser.close();
     rmSync(app, {recursive: true, force: true});
@@ -1262,8 +1332,12 @@ test("the icon of an installed web app shows and clears its number", async () =>
       await refused.getByText("Twelve", {exact: true}).click();
       await refused.getByText("PermissionDenied").waitFor();
       const missing = await open(() => { delete Navigator.prototype.setAppBadge; });
+      const logged = [];
+      missing.on("console", message => logged.push(message.text()));
+      await missing.getByText("Three", {exact: true}).click();
       await missing.getByText("Twelve", {exact: true}).click();
       await missing.getByText("Unavailable").waitFor();
+      expect(logged).toEqual([]);
     });
   } finally {
     await browser.close();

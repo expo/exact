@@ -138,6 +138,24 @@ fn build_macos_notarization_requires_an_explicit_direct_release_identity() {
         let (refusal, _) = run(&cmd, app);
         assert_eq!(refusal.verdict, Verdict::Usage, "{cmd}");
     }
+    let base = "exact build macos --release --sign-identity Example --plan";
+    for (args, verdict) in [
+        ("--notary-key test.p8 --notary-key-id ID", Verdict::Pass),
+        (
+            "--notary-key test.p8 --notary-key-id ID --notary-issuer UUID",
+            Verdict::Pass,
+        ),
+        (
+            "--notary-profile Local --notary-key test.p8 --notary-key-id ID",
+            Verdict::Usage,
+        ),
+        ("--notary-key test.p8", Verdict::Usage),
+        ("--notary-issuer UUID", Verdict::Usage),
+    ] {
+        let (out, _) = run(&format!("{base} {args}"), app);
+        assert_eq!(out.verdict, verdict, "{args}");
+        assert!(!out.result.to_string().contains("test.p8"));
+    }
     let (preview, _) = run(
         "exact build macos --release --sign-identity Example --notary-profile Local --dmg --plan",
         app,
@@ -608,5 +626,18 @@ fn macos_icloud_plist_must_match_the_overridden_bundle_id_or_a_named_grant() {
         assert_eq!(outcome.verdict, Verdict::Findings, "{command}: {outcome:?}");
         let why = &outcome.findings[0].message;
         assert!(why.contains(refusal), "{command}: {why}");
+    }
+}
+
+#[test]
+fn macos_check_and_release_plan_admit_implicit_borders_and_role_shadows() {
+    let source = br#"component App:
+  view:
+    column border-top-style="solid" box-shadow="0 2px 4px CanvasText":
+      text "Tea"
+"#;
+    for command in ["exact build macos --release --plan", "exact check macos"] {
+        let (out, _) = run(command, &[("app.contract", source)]);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
 }

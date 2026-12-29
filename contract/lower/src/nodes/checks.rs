@@ -141,11 +141,23 @@ impl Lowerer<'_> {
                 sites.confirm_leave.get_or_insert(a.span);
             }
         }
-        search::check_results(tag, parent_tag, expanded)?;
+        search::check_header(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
         if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
             let mut words = Vec::new();
             crate::values::string_leaves(&attr.value, &mut words);
+            if words.iter().any(|(word, _)| *word == "menu") {
+                if !self.in_header || tag != "row" || !matches!(attr.value, Expr::Str(..)) {
+                    return Err(LowerError {
+                        id: "lower-attr-tag",
+                        message: r#"Write toolbarPlacement="menu" as a literal on a named header group or use a button that opens a menu."#.into(),
+                        span: attr.span,
+                    });
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.compact_group.get_or_insert(attr.span);
+                }
+            }
             if words.iter().any(|(word, _)| *word == "title") {
                 controls::check_title_editor(tag, parent_tag, expanded, attr)?;
                 if let Some(sites) = &mut self.sites {

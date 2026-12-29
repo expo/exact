@@ -119,7 +119,12 @@ pub(super) fn link_and_finalize(
     ));
     ctx.own
         .link_frameworks(ctx.canvas_product.is_some(), !reference, &mut args);
-    delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
+    delivery::link(
+        &mut args,
+        ctx.delivery_json.is_some(),
+        simulator,
+        ctx.own.config.uikit.update_refusals,
+    )?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
     let entitlements = ctx.own.packages.ios_entitlements(
         ctx.manifest,
@@ -131,7 +136,9 @@ pub(super) fn link_and_finalize(
         },
         development,
         // Kept secrets live in the app's private Keychain group, as account records do.
-        ctx.origin.is_some_and(|origin| origin.account.is_some()) || ctx.own.config.app_secrets,
+        ctx.origin.is_some_and(|origin| origin.account.is_some())
+            || ctx.own.config.app_secrets
+            || (ctx.own.config.queries.as_deref()).is_some_and(queries::Selection::keeps_secrets),
     );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     if let Some(archive) = &ctx.world_archive {
@@ -215,6 +222,7 @@ pub(super) fn link_and_finalize(
     }
     // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
+        ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "ShareCopies", "FilePreview", "FilePreviewCommand"];
         ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool"];
         ctx.own.activity_presses, "`press` in live_activities", "Press.swift and ActivityPress.swift" => ["ExactActivityPress", "pressActivity"];
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
@@ -223,6 +231,7 @@ pub(super) fn link_and_finalize(
         ctx.manifest.json.get("share_target").is_some(), "share_target", "the sources in apple/share" => ["ShareInbox", "receiveSharedText", "AccountShare"];
         hooks.shortcuts && hooks.pad_buttons, "a controller button in `aria-keyshortcuts`", "PadKeys.swift" => ["PadKeys"];
         ctx.own.packages.push_notifications(), "`subscribePush`", "PushPresentation.swift" => ["PushLocation", "quietPush"];
+        ctx.manifest.json.get("notification_actions").is_some(), "notification_actions", "PushAnswer.swift and apple/share/Send.swift" => ["PushAnswer", "SealedRequest"];
         ctx.own.packages.reminder_paths, "`tapUrl` or `subscribePush`", "ReminderTap.swift" => ["ReminderTap"];
         hooks.icon_rows, "a row in the menu of the app's icon", "IconMenu.swift" => ["IconMenu"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap"];
@@ -245,8 +254,8 @@ pub(super) fn link_and_finalize(
         hooks.date_suggestions, "date suggestions", "DateSuggestions.swift" => ["DateSuggestions"];
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
-        hooks.video, "video", "VideoView.swift" => ["SceneVideoView"];
-        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.video, "video", "VideoView.swift and VideoResolution.swift" => ["SceneVideoView", "VideoResolution", "videoResolution"];
+        hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.app_http && !hooks.background_tasks.is_empty(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
@@ -258,9 +267,11 @@ pub(super) fn link_and_finalize(
         hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
+        hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["MotionList", "boxListMatrix", "boxPoint"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost"];
+        hooks.route_motion, "route animations", "RouteMotion.swift" => ["RouteAnimator", "RouteMotion", "RouteSwipe", "exact_snapshot_route_motion"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost"];
         hooks.custom_fonts, "custom fonts", "FontsHost.swift" => ["CustomFontsHost"];

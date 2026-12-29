@@ -61,9 +61,12 @@ pub struct PlanBuilder {
     /// The first type row of each enum, by its members in order.
     enums_by: HashMap<Vec<StrId>, TypesId, BuildHasherDefault<BodyHasher>>,
     types_indexed: usize,
-    /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
+    /// Equal runs of each table share one span (see [`runs::Runs`]).
     args_by: runs::Runs,
     params_by: runs::Runs,
+    writes_by: runs::Runs,
+    source_params_by: runs::Runs,
+    mutation_refreshes_by: runs::Runs,
     /// The functions expanded in each code body that has any.
     pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
 }
@@ -118,6 +121,24 @@ impl BodyHasher {
 }
 
 impl Plan {
+    /// Give each page chain the identity of its expressions as they now stand. Distinct reads can
+    /// become one, or none, when their values are fixed.
+    pub fn rekey_pages(&mut self) -> Result<(), &'static str> {
+        for i in 0..self.resource_pages.len() {
+            let page = &self.resource_pages[i];
+            let key = crate::bytecode::page_query_key(self, page.resource, page.next_expr)?;
+            let key = key.finish();
+            if self.code(page.query_key_expr) != key {
+                self.resource_pages[i].query_key_expr = Code {
+                    offset: self.code_len() as u32,
+                    len: key.len() as u32,
+                };
+                self.code_mut().extend(key);
+            }
+        }
+        Ok(())
+    }
+
     /// Append a type without interning it. A zero maximum leaves the type unbounded.
     pub fn append_type(&mut self, row: TypesRow, maximum: u32) -> TypesId {
         let index = self.types.len();
@@ -179,6 +200,13 @@ impl PlanBuilder {
             interned,
             ..PlanBuilder::default()
         }
+    }
+
+    /// Redirect code references after rewriting expressions. Page keys depend
+    /// on the revised reads and must agree with them when the plan is validated.
+    pub fn rewrite_code(&mut self, rewrite: &mut dyn FnMut(&mut Code)) -> Result<(), &'static str> {
+        self.plan.each_code_mut(rewrite);
+        self.plan.rekey_pages()
     }
 
     /// Intern a string.
@@ -690,12 +718,13 @@ impl PlanBuilder {
 
     /// Bind refreshes after declaring the resources (LLP 1054.000.000 D1).
     pub fn mutation_refreshes(&mut self, mutation: MutationsId, resources: &[ResourcesId]) {
-        let start = self.plan.mutation_refreshes.len() as u32;
-        self.plan.mutation_refreshes.extend(
-            resources
-                .iter()
-                .map(|&resource| MutationRefreshesRow { resource }),
-        );
+        let run = resources
+            .iter()
+            .map(|&resource| MutationRefreshesRow { resource })
+            .collect();
+        let word = |r: &MutationRefreshesRow| u64::from(r.resource.0);
+        let rows = &mut self.plan.mutation_refreshes;
+        let start = self.mutation_refreshes_by.share(rows, run, word);
         self.plan.mutations[mutation.0 as usize].refreshes = MutationRefreshesRange {
             start,
             len: resources.len() as u32,
@@ -705,10 +734,10 @@ impl PlanBuilder {
     /// A data-source signature (LLP 1027 D2): the parameter types and the
     /// result type every `resource` and `send` naming `name` agree on.
     pub fn source(&mut self, name: &str, params: &[TypesId], ty: TypesId) -> SourcesId {
-        let start = self.plan.source_params.len() as u32;
-        for p in params {
-            self.plan.source_params.push(SourceParamsRow { ty: *p });
-        }
+        let run = params.iter().map(|&ty| SourceParamsRow { ty }).collect();
+        let word = |r: &SourceParamsRow| u64::from(r.ty.0);
+        let rows = &mut self.plan.source_params;
+        let start = self.source_params_by.share(rows, run, word);
         let name = self.str(name);
         self.plan.sources.push(SourcesRow {
             name,
@@ -912,10 +941,9 @@ impl PlanBuilder {
             .collect();
         let word = |r: &ParamsRow| u64::from(r.name.0) << 32 | u64::from(r.ty.0);
         let pstart = self.params_by.share(&mut self.plan.params, run, word);
-        let wstart = self.plan.writes.len() as u32;
-        for slot in writes {
-            self.plan.writes.push(WritesRow { slot: *slot });
-        }
+        let run = writes.iter().map(|&slot| WritesRow { slot }).collect();
+        let word = |r: &WritesRow| u64::from(r.slot.0);
+        let wstart = self.writes_by.share(&mut self.plan.writes, run, word);
         let name = self.str(name);
         self.plan.actions.push(ActionsRow {
             name,

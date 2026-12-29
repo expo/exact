@@ -23,13 +23,15 @@ fn links_whole_apps() -> bool {
 #[derive(Debug)]
 pub struct InteractivePreview {
     pub host: InteractiveHost,
-    pub omits_split: bool,
+    pub uses_split: bool,
+    pub reads_split: bool,
 }
 
 pub struct Resident;
 impl Resident {
     pub(crate) fn accepts_edits(plan: &exact_plan::Plan, bundle: &Path) -> bool {
-        !publication::supports_multiple_scenes(plan)
+        !super::has_shader(plan)
+            && !publication::supports_multiple_scenes(plan)
             && !bundle.join("canvas-drawers.json").exists()
             && !bundle.join("app.ibc").exists()
     }
@@ -86,10 +88,13 @@ impl Resident {
             }
             host => host?,
         };
-        // Both templates fix the window hooks before stamping (LLP 1212.000 D2).
-        let omits_split =
+        let uses_split =
             !plan.route_splits.is_empty() && !matches!(host, InteractiveHost::Standalone(_));
-        Ok(InteractivePreview { host, omits_split })
+        Ok(InteractivePreview {
+            host,
+            uses_split,
+            reads_split: plan.reads_split(),
+        })
     }
     fn prebuilt_host(
         app: &Path,
@@ -164,6 +169,11 @@ impl Resident {
         map: &contract::SourceMap,
         live: bool,
     ) -> Result<(bool, Admission)> {
+        if let Some((name, _)) = exact_surface_build::shader::shader_canvases(plan).next() {
+            return Err(Failure::check(format!(
+                "The resident host cannot draw {name}. Build a standalone app with exact build ios --sdk simulator."
+            )));
+        }
         haptics::Patterns::for_plan(app, &manifest.json, plan)?;
         let mut admission = Admission::default();
         let canvas = crate::selection::resident_canvas(plan, app, None)?;
@@ -253,7 +263,11 @@ fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) 
     })?;
     return_if!(admission.missing.is_empty() => Ok(()));
     let refusal = |key: &String| {
-        let message = format!("The iOS development host cannot run `{key}`.");
+        let message = if key == "command.restartSession" {
+            "The prebuilt iOS development host cannot run `restartSession` because its listener stays attached to the original view.".to_owned()
+        } else {
+            format!("The iOS development host cannot run `{key}`.")
+        };
         let build = ["exact", "build", "ios", "--sdk", "simulator"];
         let mut finding = Diagnostic::new(crate::failure::CHECK_FAILED, message)
             .lost("The app does not run in this host.")
@@ -428,6 +442,8 @@ pub(super) fn check_swift(
             });
         }
     }
+    reject_if!(exact_module_schema::local::requests_remote_notification(&manifest.json) =>
+        Failure::check("The resident host cannot provide remote-notification in host.ios.backgroundModes. Build a standalone app with notifications.push or remove the mode."));
     let unused = classify::unused_local_packages(app, manifest, &packages, map.used_elsewhere());
     reject_loose_swift(app, app, unused)?;
     check_link_fields(app, manifest)
@@ -569,6 +585,7 @@ fn inspect(
     }
     let checks = [
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
+        classify::unlinked_list_strip(plan),
         classify::unlinked_list_placement(plan),
         classify::unlinked_list_pins(plan),
         classify::unlinked_list_selection(plan),
@@ -580,12 +597,14 @@ fn inspect(
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_poster(plan),
         classify::unlinked_video_part(plan),
         classify::unlinked_video_picture(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
-        classify::unlinked_split_reader(plan),
+        classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
+        classify::unlinked_sidebar(plan),
         classify::unlinked_reader(plan),
     ];
     for (_, message) in checks.into_iter().flatten() {

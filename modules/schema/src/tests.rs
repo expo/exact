@@ -235,6 +235,7 @@ fn sample_media_schema() -> ModuleSchema {
             doc: "Normalized microphone meter.".into(),
         }],
         views: vec![ViewDecl {
+            slot: false,
             name: "viewfinder".into(),
             slice: "camera".into(),
             props: vec![],
@@ -303,6 +304,7 @@ fn sample_maps_schema() -> ModuleSchema {
         published_values: vec![],
         streams: vec![],
         views: vec![ViewDecl {
+            slot: false,
             name: "map".into(),
             slice: "core".into(),
             props: vec![],
@@ -859,6 +861,32 @@ fn swift_initializers_default_only_fields_the_schema_allows_callers_to_omit() {
     let types = &swift[0].content;
     assert!(types.contains("public init(items: [Inner], tag: LeftOnly? = nil)"));
     assert!(types.contains("public init(mode: Shared?)"));
+}
+
+#[test]
+fn swift_record_fields_require_and_copy_even_the_last_optional_field() {
+    let schema = two_slice_schema();
+    let records = BTreeMap::from([
+        ("LeftResult".into(), "os(iOS)".into()),
+        ("RightEvent".into(), String::new()),
+    ]);
+    let files =
+        codegen::generate_swift6_provider(&schema, &["left"], "ExactModules", &records).unwrap();
+    let types = &files[0].content;
+    let projection = "    #if os(iOS)
+    public protocol Fields {
+        var items: [Inner] { get }
+        var tag: LeftOnly? { get }
+    }
+    public init(_ fields: some Fields) {
+        self.items = fields.items
+        self.tag = fields.tag
+    }
+    #endif";
+    assert!(types.contains(projection), "{types}");
+    let missing = types.replace("        var tag: LeftOnly? { get }\n", "");
+    assert!(!missing.contains(projection));
+    assert_eq!(types.matches("public protocol Fields").count(), 1);
 }
 
 #[test]

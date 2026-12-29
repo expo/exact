@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "admission_tests/commands.rs"]
+mod commands;
 #[path = "admission_tests/scan.rs"]
 mod scan;
 use exact_plan::asm::Asm;
@@ -111,6 +113,8 @@ component App:
     for guard in [
         format!("{lookup} && editing"),
         format!("editing && {lookup}"),
+        format!(r#"{lookup} || (editing && {lookup})"#),
+        format!(r#"({either}) && {lookup}"#),
     ] {
         assert_eq!(ios(&guard, &whole), None);
         assert_eq!(ios(&guard, &choice("300", "120")), stops);
@@ -513,9 +517,7 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             let missing = missing(host, call);
             let reads = match key {
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
-                "command.scrollBy.page"
-                | "stdlib.elementFromPoint"
-                | "stdlib.elementsFromPoint" => page,
+                "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => page,
                 "command.showPicker" => {
                     apple
                         || host == AdmissionHost::Gtk
@@ -1379,22 +1381,25 @@ fn only_none_turns_off_the_spring_of_a_gesture() {
     }
 }
 
-/// The canvas refuses the bit on every other element.
+/// The canvas refuses the bit of `manipulation` on every other element.
 #[test]
-fn only_a_scroll_that_zooms_keeps_manipulation() {
-    let touches = |zoom: &str| {
+fn a_scroll_that_zooms_keeps_manipulation_and_its_pinch() {
+    let touches = |zoom: &str, action: &str| {
         let source = format!(
             r#"component App:
   view:
-    scroll height=200 {zoom} touch-action="manipulation":
-      button "Next" touch-action="manipulation"
+    scroll height=200 {zoom} touch-action="{action}":
+      button "Next" touch-action="{action}"
 "#
         );
         let plan = contract::compile(&source).unwrap();
-        let rows = presentation::resolve(&plan);
+        let rows = presentation::resolve_for(&plan, None, AdmissionHost::AndroidCanvas);
         rows.iter().map(|(_, row)| row.touch).sum::<u32>()
     };
-    assert_eq!([touches("-exact-max-zoom=4"), touches("")], [32, 0]);
+    let both = |action| [touches("-exact-max-zoom=4", action), touches("", action)];
+    assert_eq!(both("manipulation"), [32, 0]);
+    assert_eq!(both("pinch-zoom"), [66, 66]);
+    assert_eq!(both("none"), [2, 2]);
 }
 
 #[test]

@@ -131,6 +131,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Some((asked, source)) if asked != epoch => crate::carried::retired(&source),
             _ => reply,
         };
+        self.name_window_account(ticket, &reply);
         let mut saved = None;
         let landed = self
             .engine
@@ -145,8 +146,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Ok(verdict) => {
                 self.books.outstanding.remove(&ticket);
                 let reply = saved.expect("admitted reply has no journal record");
+                let answered = matches!(&reply, Reply::Called(Ok(_)));
                 self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));
                 self.record_test_failure(ticket, verdict);
+                if answered {
+                    self.post_reminder(ticket);
+                }
                 verdict
             }
         }
@@ -207,7 +212,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.work.push(work);
         }
         self.subscribe_asked(faults);
-        served | self.serve_stream(&mut faults.lock())
+        let mut table = faults.lock();
+        served | self.serve_stream(&mut table) | self.show_reminder(&mut table)
     }
 
     /// Start the schedules of the streams that the engine asked for, and leave other calls. An
@@ -440,6 +446,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     && !self.sends.holds(&self.books.held[t].1)
                     && !self.held_replies.holds(t)
             })
+    }
+
+    /// Whether the session still waits for a call. The carrier does not finish one that it no
+    /// longer waits for, so a reopen of a checkpoint that waits for it asks it again.
+    pub fn awaits(&mut self, epoch: u64, ticket: Ticket) -> bool {
+        let held = self.books.held.get(&ticket);
+        if held.is_none_or(|(_, seen)| seen.capability.generation != epoch) {
+            return false;
+        }
+        let live = self.books.outstanding.contains(&ticket);
+        if !live {
+            self.dispatched_calls.remove(&ticket);
+        }
+        live
     }
 
     /// Deliver only to the verified release the carrier was asked for.

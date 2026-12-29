@@ -112,7 +112,7 @@ pub struct Archive {
     pub text_language: bool,
     /// Hold the text of a subtree below a text size category.
     pub text_size_limit: bool,
-    /// Draw the lines of a text in a colour of their own.
+    /// Draw the lines of a text in a colour of their own, or its underline at a distance.
     pub decoration_ink: bool,
     /// Roll the digits of a numeric readout.
     pub numerals: bool,
@@ -122,12 +122,14 @@ pub struct Archive {
     pub theme_modes: bool,
     /// Compute the colours that follow a dial while the app runs.
     pub dials: bool,
+    /// List the visits that are not on screen.
+    pub visit_visible: bool,
     /// Whether a routed editor can defer a user move.
     pub confirm_leave: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 24] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 25] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -153,6 +155,7 @@ impl Archive {
             (&mut self.theme_modes, "+theme-modes"),
             (&mut self.dials, "+dials"),
             (&mut self.confirm_leave, "+confirm-leave"),
+            (&mut self.visit_visible, "+visit-visible"),
         ]
     }
 
@@ -189,6 +192,7 @@ impl Archive {
             ACCENT_ROLES => self.accent_roles,
             THEME_MODES => self.theme_modes || self.dials,
             CONFIRM_LEAVE => self.confirm_leave,
+            VISIT_VISIBLE => self.visit_visible,
             DIALS => self.dials,
             _ => true,
         }
@@ -245,6 +249,8 @@ pub const FAMILY_HEADINGS: &str = "// family headings\n";
 /// The engine's build input for a plan that sets `accent-color` and paints a colour role that
 /// follows it, on a host whose scene carries pairs of colours.
 pub const ACCENT_ROLES: &str = "// accent roles\n";
+/// The code of a `translate` that calculates with the window or the box.
+pub const TRANSLATE_MATH: &str = "translate_math::<Offsets>(";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";
@@ -274,12 +280,18 @@ pub const REQUEST_BODIES: &str = "// HTTP request bodies\n";
 /// The week's first day needs the regions' table and the person's setting.
 pub const FIRST_DAY: &str = "// first day of the week\n";
 
+/// A native container places roots supplied by Contract.
+pub const NATIVE_SLOTS: &str = "// native slots\n";
+
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
 
 /// Fixed products only read `font-variant-caps`, `-exact-symbol-variant` and
 /// `-exact-allows-tightening` when a style sets one of them.
 pub const FACE_OPTIONS: &str = "// face options\n";
+
+/// Named view timelines carry the subject’s axis and insets.
+pub const VIEW_TIMELINES: &str = "// named view timelines\n";
 
 /// Only a numeric readout needs a content transition.
 pub const NUMERALS: &str = "// numerals\n";
@@ -290,7 +302,8 @@ pub const TEXT_LANGUAGE: &str = "// text language\n";
 /// Fixed products only limit text sizes when a style sets `-exact-max-text-size`.
 pub const TEXT_SIZE_LIMIT: &str = "// text size limits\n";
 
-/// Fixed products only colour the lines of a text when a style sets `text-decoration-color`.
+/// Fixed products only give the lines of a text a look of their own when a style sets
+/// `text-decoration-color` or `text-underline-offset`.
 pub const DECORATION_INK: &str = "// decoration inks\n";
 
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
@@ -301,6 +314,9 @@ pub const THEME_MODES: &str = "// theme modes\n";
 
 /// Select the departure check for routed editors.
 pub const CONFIRM_LEAVE: &str = "// confirm leave\n";
+
+/// Only an app that calls `visitVisible()` lists the visits that are not on screen.
+pub const VISIT_VISIBLE: &str = "// visible visits\n";
 
 /// Fixed products only compute colours when the design has a dial that changes while the app
 /// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.

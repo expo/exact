@@ -1,6 +1,29 @@
+extension ExactWindow {
+  var overlayState: (floating: Bool, clickThrough: Bool, opacity: CGFloat) {
+    (level == .floating, ignoresMouseEvents, alphaValue)
+  }
+}
+
+// A fade occupies two adjacent words in one acknowledged batch.
+struct MacWindowFade {
+  private var duration: UInt32?
+
+  @MainActor mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool {
+    let ms = duration
+    duration = kind == 130 ? arg : nil
+    guard kind == 131 else { return kind == 130 }
+    if let ms, !host.retired {
+      applyMacWindowCommand(host, 7, arg, milliseconds: Float(bitPattern: ms))
+    }
+    return true
+  }
+}
+
 // Wire kinds come from host_command_wire. A command addresses the session that
 // issued it even if another window became key before the acknowledgement.
-@MainActor func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {
+@MainActor func applyMacWindowCommand(
+  _ host: SessionView, _ kind: UInt32, _ arg: UInt32, milliseconds: Float = 0
+) {
   if kind == 99, closeEmbeddedRoute(host) { return }
   guard let window = host.window as? ExactWindow, window.sessionView === host else { return }
   switch kind {
@@ -19,7 +42,21 @@
       host.presentRefusal("setWindowOpacity() requires an opacity from 0 to 1")
       return
     }
-    window.alphaValue = CGFloat(opacity)
+    guard milliseconds >= 0, milliseconds.isFinite else {
+      host.presentRefusal("setWindowOpacity() requires a nonnegative duration in milliseconds")
+      return
+    }
+    // Use the same animator for an immediate change so it cancels an outstanding fade.
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration =
+        milliseconds > 0 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ? Double(milliseconds) / 1000 : 0
+      window.animator().alphaValue = CGFloat(opacity)
+    }
+  case 116:
+    window.level = arg == 1 ? .floating : .normal
+  case 117:
+    window.ignoresMouseEvents = arg == 1
   case 74, 75:
     applyMacPageZoom(host, kind, arg)
   case 8:

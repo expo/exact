@@ -2,7 +2,7 @@
 use super::{finding, run, run_app};
 
 #[test]
-fn the_web_and_android_hear_a_pinch_and_the_other_hosts_name_it() {
+fn supported_hosts_hear_a_pinch_and_the_others_name_it() {
     let check = |host: &str, gesture: &str| {
         let source = format!(
             r#"component App:
@@ -29,20 +29,18 @@ fn the_web_and_android_hear_a_pinch_and_the_other_hosts_name_it() {
         )
         .0
     };
-    for host in ["web", "android"] {
+    for host in ["web", "android", "ios", "macos"] {
         let out = check(host, r#"gesture="pinch(min-delta=0.05)""#);
         assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }
-    for host in ["ios", "macos", "linux"] {
-        let out = check(host, r#"gesture="pinch(min-delta=0.05)""#);
-        for event in ["handlers.event.pinch", "handlers.event.pinchrelease"] {
-            let hint = finding(&out, event)
-                .unwrap_or_else(|| panic!("{host}: {:?}", out.findings))
-                .expected
-                .as_deref()
-                .unwrap();
-            assert!(hint.contains("buttons"), "{hint}");
-        }
+    let out = check("linux", r#"gesture="pinch(min-delta=0.05)""#);
+    for event in ["handlers.event.pinch", "handlers.event.pinchrelease"] {
+        let hint = finding(&out, event)
+            .unwrap_or_else(|| panic!("linux: {:?}", out.findings))
+            .expected
+            .as_deref()
+            .unwrap();
+        assert!(hint.contains("buttons"), "{hint}");
     }
     for gesture in ["", r#"gesture="tap(taps=2)""#] {
         let out = check("web", gesture);
@@ -290,11 +288,13 @@ fn scroll_drag_listeners_match_each_native_host() {
         );
     }
     let web = check("web", &list);
-    let text = format!("{:?}", web.findings);
-    assert!(
-        text.contains("`scrolldragstart`") && text.contains("Only Android"),
-        "{text}"
-    );
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for event in ["`scrolldragstart`", "`scrolldragend`"] {
+        let said = |d: &&exact_diag::Diagnostic| d.message.contains(event);
+        let note = web.findings.iter().find(said).unwrap();
+        assert!(note.message.contains("Only Android"), "{note:?}");
+        assert_eq!(note.range.as_ref().unwrap().line, 6, "{note:?}");
+    }
 }
 
 #[test]

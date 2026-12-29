@@ -24,7 +24,7 @@ pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydo
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `app.ts` or `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
 
 /// Whether an element handles a pointer event.
 pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
@@ -33,7 +33,7 @@ pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
 }
 
-pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with Rust modules or queries, live activities, signed updates, server regions or a game. The clipboard package counts as a Rust module, except in an app with a collection. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with Rust queries, live activities, signed updates, server regions or a game. Without a collection, it also cannot with reminders, or with `openWindow` beside native modules or the clipboard. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
 
 /// Whether an action hears what is selected in a paragraph, or clears it.
 pub(super) fn text_selection(plan: &Plan) -> bool {
@@ -96,7 +96,6 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "command.hideWindow" => Some(HIDE_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
-        "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
@@ -184,6 +183,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
     }
+    if plan.has_pictures() {
+        protocol.push_str("-pictures");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }
@@ -199,6 +201,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if shows_picker(plan) {
         protocol.push_str("-picker");
     }
+    if exact_core_plan::uses_motion_results(plan) {
+        protocol.push_str("-ends");
+    }
     if clock(app, plan) {
         protocol.push_str("-clock");
     }
@@ -212,13 +217,12 @@ pub fn reads_formats(plan: &Plan) -> bool {
 }
 
 /// Whether the presenter that an app builds for its modules or the clipboard links the window's
-/// commands and facts. One with app.ts, a collection or reminders has rules of its own.
+/// commands and facts. One with a collection or reminders has rules of its own.
 pub fn module_commands(app: &App, plan: &Plan) -> bool {
     #[cfg(feature = "providers")]
     if let Some(Payload::Providers(data)) = &app.payload {
         let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
         return data.collection.is_none()
-            && data.module.is_none()
             && !super::providers::reminders(plan)
             && !commands(plan).open_window
             && (interactions(plan, false).collection_commands
@@ -700,6 +704,8 @@ impl App {
         match &self.payload {
             #[cfg(feature = "providers")]
             Some(Payload::Providers(_)) => return Provider::Providers,
+            #[cfg(all(feature = "providers", feature = "account"))]
+            Some(Payload::Account(a)) if a.linked.is_some() => return Provider::Providers,
             #[cfg(feature = "activities")]
             Some(Payload::Activities(_)) => return Provider::Activities,
             #[cfg(feature = "drawing-activities")]
@@ -866,6 +872,32 @@ fn a_command_that_opens_a_picker_selects_the_window_that_runs_it() {
     let [(runs, protocol), (without, plain)] = windows;
     assert!(runs && protocol.contains("-picker"), "{protocol}");
     assert!(!without && !plain.contains("-picker"), "{plain}");
+}
+
+#[test]
+fn an_action_that_awaits_a_motion_requires_a_presenter_that_reports_its_end() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.deck","name":"Deck"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let [awaits, plain] = ["motion(\"card\", then=next)", "away = false"].map(|command| {
+        let source = format!(
+            r#"component App:
+  state away = false
+  action next:
+    away = false
+  action grade:
+    away = true
+    {command}
+  view:
+    button "Grade" id="card" press=grade opacity=(away ? 0 : 1) transition="opacity 200ms"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = crate::describe(root.path(), &plan, false).unwrap();
+        package_protocol(&app, &plan)
+    });
+    assert!(awaits.contains("-ends"), "{awaits}");
+    assert!(!plain.contains("-ends"), "{plain}");
 }
 
 #[test]

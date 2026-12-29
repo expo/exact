@@ -8,11 +8,10 @@ use contract_syntax::{Span, Step, TapForm, TestDecl};
 use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
-use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{not_saved, restore, save};
+use exact_plan::Plan;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::origin::verification_collection;
@@ -38,13 +37,13 @@ pub(crate) mod fetch;
 mod input;
 pub(crate) mod launch;
 pub(crate) mod layout;
-pub use launch::stored;
+pub use launch::{stored, Settings};
 mod request;
 pub(crate) mod secrets;
 pub(crate) mod unarranged;
 
-pub use calls::action_button;
 use calls::*;
+pub use calls::{action_button, ambiguous_action, disabled_action, unoffered_action};
 
 /// The source records kept by the hostless test session.
 #[derive(Clone, Copy)]
@@ -371,7 +370,8 @@ pub fn check_calls(
             }
             let modules = crate::test_faults::module_calls(plan);
             if let Some((span, why)) = undeclared_call(std::slice::from_ref(step), plan, modules) {
-                return Err(format!("{span}: {why}"));
+                let on = crate::test_faults::platforms_with_call(step, app);
+                return Err(format!("{span}: {why}{on}"));
             }
         }
     }
@@ -419,6 +419,17 @@ pub(crate) fn undeclared_call(
         let name = renamed.get(source.as_str()).copied().unwrap_or(source);
         if declared.iter().any(|known| known == name) {
             return None;
+        }
+        if let Step::AnswerCall { body, .. } = step {
+            if let Some(row) = crate::state::streams::local_streams(plan)
+                .find(|row| plan.str(row.source) == name)
+            {
+                let resource = plan.str(row.name);
+                return Some((
+                    step.span(),
+                    format!("{source:?} is a stream. Use `answer events {resource:?} with [at 0 {body}]`."),
+                ));
+            }
         }
         let exported = |name: &String| {
             let mut names = renamed.iter().filter(|(_, planned)| *planned == name);
@@ -537,31 +548,6 @@ pub fn run<T>(
         .map_err(|(_, why)| why)
 }
 
-// One store per authored test. A fresh engine reads it before dependent initializers run.
-#[derive(Default)]
-pub struct Settings(Mutex<std::collections::HashMap<String, String>>);
-
-impl exact_core_plan::RootSettings for Settings {
-    fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
-        let row = plan.slot(id);
-        let values = self.0.lock().unwrap();
-        restore(plan, row.ty, values.get(plan.str(row.name))?.as_bytes())
-    }
-
-    fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        let (row, mut kept) = (plan.slot(id), self.0.lock().unwrap());
-        let Some(text) = save(plan, row.ty, value) else {
-            return eprintln!("{}", not_saved(plan.str(row.name)));
-        };
-        kept.insert(plan.str(row.name).into(), text);
-    }
-
-    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
-        let name = plan.str(plan.slot(id).name);
-        self.0.lock().unwrap().remove(name);
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct Case {
     pub(super) faults: Faults,
@@ -571,7 +557,12 @@ pub(super) struct Case {
 }
 
 impl Case {
-    pub(super) fn prepare(mut self, app: &AppPlan, launch: &[Step]) -> Result<Self, String> {
+    pub(super) fn prepare(
+        self,
+        app: &AppPlan,
+        launch: &[Step],
+        platform: Option<&str>,
+    ) -> Result<Self, String> {
         let mut table = self.faults.lock();
         let plan = match app {
             AppPlan::Ordinary(plan, map) => {
@@ -601,8 +592,17 @@ impl Case {
                 return Err(format!("{at} is unsupported for collection apps"));
             };
             let text = stored(plan, name, value, &at)?;
-            let store = self.settings.get_or_insert_default();
-            store.0.lock().unwrap().insert(name.clone(), text);
+            let restored = launch::restored(plan, name);
+            if restored {
+                if let Some(why) = launch::starts_empty(plan, platform) {
+                    return Err(format!("{at} {why}"));
+                }
+            }
+            let store = self
+                .settings
+                .as_ref()
+                .expect("a stored step creates a store");
+            store.seed(name, text, restored.then_some(at));
         }
         table.active_step = opening;
         table.prepare_calls(plan)?;
@@ -635,9 +635,10 @@ fn run_case<T>(
         faults.lock().active_step = span;
         why
     };
+    let settings = reloads(test) || initial.iter().any(|s| matches!(s, Step::Stored { .. }));
     let mut case = Case {
         faults: faults.clone(),
-        settings: reloads(test).then(Arc::default),
+        settings: settings.then(|| Arc::new(Settings::new(mode.platform()))),
         clock: launch::time(initial).map_err(&at_line)?,
         locale: launch::locale(initial).map_err(&at_line)?,
     };

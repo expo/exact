@@ -9,8 +9,9 @@ import kotlin.math.roundToInt
 internal const val POPOVER_ANCHORS = true
 
 /**
- * Move each popover with a `position-anchor` to its box. While the box does not show, the popover
- * stands at its button, and in the middle of the window while neither shows.
+ * Move each popover with a `position-anchor` to its box. While the box does not show, and with a
+ * `position-area` alone, the popover stands at its button. It stands in the middle of the window
+ * while neither shows.
  */
 internal fun ExactDialogHost.placePopovers(insets: ExactWindowInsets) {
     for (record in presented.values) {
@@ -80,7 +81,7 @@ private fun WindowManager.LayoutParams.fillWindow() {
 private fun ExactDialogHost.shownBox(id: Int, whole: Rect): Rect? {
     val page = hostCanvas()
     val node = page.scene.nodes[id] ?: return null
-    val canvas = sheetCanvasFor(node) ?: page
+    val canvas = activity.canvasOf(node)
     val place = FieldPlacement(turns = true)
     if (!place.resolve(page.scene, node, canvas.renderRootOverride, canvas.density, canvas.gestures::transformFor)) return null
     val origin = IntArray(2).also(canvas::getLocationOnScreen)

@@ -10,12 +10,14 @@ use crate::Carries;
 mod between;
 mod layout;
 mod reads;
+mod reminders;
 mod replay;
 mod replies;
 #[path = "selection.rs"]
 mod selection;
 pub(crate) mod streams;
 mod style;
+mod window;
 use crate::abandoned::{Abandoned, AbandonedStore};
 use between::{Between, SourceEdit};
 use exact_engine_api::{
@@ -166,7 +168,9 @@ pub(super) struct MountKey {
 }
 
 fn step_between(count: &mut u64, digest: &mut u64, (at_turn, record): &(usize, Between)) {
-    if let Some(op) = record.call() {
+    if matches!(record, Between::Reread) {
+        *digest = crate::digest_fmt(*digest, format_args!("{at_turn} reread"));
+    } else if let Some(op) = record.call() {
         *count += u64::from(matches!(op, Op::Studio { .. }));
         *digest = crate::digest_fmt(*digest, format_args!("{:?}", (at_turn, op)));
     }
@@ -281,9 +285,12 @@ pub(crate) struct State<E: Engine> {
     /// Released and cancelled since an engine client's last take.
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
+    /// Where an authored test keeps the `restore` states between its launches.
+    pub(crate) test_window: Option<std::sync::Arc<crate::test_driver::Settings>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
     /// A test's time, and the subscriptions that started at it.
     stream_starts: (f64, u32),
+    reminders: Option<Box<reminders::Queue>>,
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     /// Calls that `app.ts` has not answered.
@@ -392,8 +399,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             authorization_counts: std::cell::Cell::new([0; 4]),
             work: vec![],
             test_work: None,
+            test_window: None,
             streams: BTreeMap::new(),
             stream_starts: (0., 0),
+            reminders: None,
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             scripted: BTreeSet::new(),
@@ -640,7 +649,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TakeRevision => {
                 Answer::Revision(self.engine.take_revision().map(|r| r.map(Box::new)))
             }
-            Op::Open(url) => Answer::Opened(self.engine.open(&url).map_err(Into::into)),
+            Op::Open(url) => {
+                let opened = self.engine.open(&url).map_err(Into::into);
+                if let Err(refused) = self.open_window() {
+                    self.absorb(None);
+                    return Err(refused);
+                }
+                Answer::Opened(opened)
+            }
             Op::Url => Answer::Url(self.engine.url()),
             Op::StyleTrace { target, property } => {
                 return Ok(Answer::StyleTrace(self.style_trace(&target, &property)));
@@ -674,12 +690,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             | Op::Wait { .. }
             | Op::StartOpen { .. }
             | Op::StartLiveOpen { .. }
+            | Op::Attach(_)
             | Op::WaitHandle { .. }
             | Op::Handles
             | Op::VerifierExecutable { .. }
             | Op::StartVerify(_)
             | Op::Close
             | Op::Host { .. }
+            | Op::RequestsBefore { .. }
             | Op::ReopenHost { .. }
             | Op::SetStyle { .. }
             | Op::EditStyle { .. }
@@ -714,6 +732,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.journal_call(op);
         }
         Ok(answer)
+    }
+
+    /// Read the data source again, in the journal's order so that a replay asks the same.
+    pub(super) fn reread(&mut self) {
+        if self.engine.reread() {
+            self.absorb(None);
+            self.between.push((self.journal.len(), Between::Reread));
+        }
     }
 
     pub(super) fn journal_call(&mut self, op: Op) {
@@ -899,6 +925,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if let Some(last) = moved.then(|| self.mounts.last_mut()).flatten() {
             let before = std::mem::replace(&mut self.shown, Self::scene_of(&self.engine));
             *last = delta(&before, &self.shown);
+        }
+        if moved {
+            self.save_window();
         }
     }
     /// The identity of every node of the engine's scene, sorted and deduplicated.

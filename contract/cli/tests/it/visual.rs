@@ -310,7 +310,7 @@ fn a_motion_end_handler_names_the_action_and_supported_hosts() {
         assert!(
             e.message.contains(r#"motion("card", then=advance)"#)
                 && e.message
-                    .contains("web and in standalone iOS and macOS apps")
+                    .contains("web, on Android, on Linux and in standalone iOS and macOS apps")
                 && !e.message.contains("after("),
             "{e}"
         );

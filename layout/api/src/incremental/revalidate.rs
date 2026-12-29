@@ -31,6 +31,7 @@ impl LayoutJob {
         Box::pin(async move {
             finished!(self, "txn_revalidate_roots", "turn");
             self.state.placed.get_mut().clear();
+            self.state.arena.expect(self.tree.most_boxes());
             self.state.txn.validating = true;
             let result = self.validate(roots, slices).await;
             self.state.txn.validating = false;
@@ -226,7 +227,10 @@ impl LayoutJob {
         self.state.txn.as_wide = AsWide::No;
         if !self.state.txn.other_dirty && self.state.txn.dirty.len() == 1 {
             let leaf = *self.state.txn.dirty.last_mut().expect("one");
-            self.keep_widths_beside(leaf);
+            // The turn may also have removed it.
+            if self.tree.contains(leaf) {
+                self.keep_widths_beside(leaf);
+            }
             if slices.unbounded() {
                 self.state.txn.as_wide = AsWide::Ask;
             }
@@ -408,7 +412,15 @@ impl LayoutJob {
                         || self.was_kept_at_its_height(node)
                         // The box may have to be laid out at each width that resizes have left on
                         // record. The parent asks anew, and only at the width it has now.
-                        || obs.asked_at_several_widths(&self.state.arena) && self.is_large(node);
+                        || self.state.any_widths
+                            && obs.asked_at_several_widths(&self.state.arena)
+                            && self.is_large(node)
+                        // Before a wrapping column has a width, the general solver only measures it
+                        // and leaves out what the height of an item gives its width. The column
+                        // counts as one such box itself.
+                        || wraps_as_column(self.tree.style(node))
+                            && self.tree.hints(node).intrinsic_depends_on_block > 1
+                            && obs.asked_before_its_width(&self.state.arena);
                     debug_assert!(
                         walked.is_none() || self.asked_by_accepted_layout(node, obs, true)
                     );

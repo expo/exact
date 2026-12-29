@@ -196,8 +196,14 @@ pub trait Resolved {
 pub trait Carries: Engine {
     /// Change one host fact for an authored test.
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict;
+    /// Read the app's data source again, after it woke. Whether any resource asked.
+    fn reread(&mut self) -> bool;
     /// Read `persist` state from `store` at the first open, as a relaunched app does.
     fn keep_settings(&mut self, _store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {}
+    /// The engine, if its window can keep `restore` states for an authored test.
+    fn windowed(&mut self) -> Option<&mut CoreEngine> {
+        None
+    }
     /// Drain the calls released since the last drain.
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>>;
     /// Dispatch a development carrier's typing and report the accepting field's policy.
@@ -291,6 +297,10 @@ impl Carries for CoreEngine {
         CoreEngine::test_preference(self, name, value)
     }
 
+    fn reread(&mut self) -> bool {
+        self.refresh_app_sources()
+    }
+
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict {
         self.resize_with_sample(sample)
     }
@@ -348,6 +358,10 @@ impl Carries for CoreEngine {
 
     fn keep_settings(&mut self, store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {
         self.set_root_settings(store)
+    }
+
+    fn windowed(&mut self) -> Option<&mut CoreEngine> {
+        Some(self)
     }
 
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
@@ -518,6 +532,7 @@ struct Begun {
     app: Option<PathBuf>,
     verifier: Option<Verifier>,
     test_faults: Option<test_faults::Faults>,
+    test_window: Option<Arc<test_driver::Settings>>,
     compile_mode: CompileMode,
     dir: PathBuf,
     hosts: Hosts,
@@ -559,6 +574,7 @@ impl Begun {
         if let Some(faults) = &self.test_faults {
             state.enable_test_work(&faults.lock());
         }
+        state.test_window.clone_from(&self.test_window);
         state.board_config = Some((self.dir.join("board"), self.hosts.clone()));
         Box::new(Local {
             state,
@@ -647,8 +663,12 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
             self.state.collected();
         } else if let Some(carried) = self.carried.as_mut() {
             carried.begin_pump(true);
-            for ((epoch, ticket), reply) in carried.receive(Duration::ZERO) {
+            let awaits = |&(epoch, ticket): &_| self.state.awaits(epoch, ticket);
+            for ((epoch, ticket), reply) in carried.receive(Duration::ZERO, awaits) {
                 self.state.called(epoch, ticket, reply);
+            }
+            if carried.take_woken() {
+                self.state.reread();
             }
             carried.arm(false);
         }
@@ -783,6 +803,7 @@ where
         app,
         verifier: None,
         test_faults: None,
+        test_window: None,
         compile_mode: CompileMode::Development,
         dir,
         hosts,
@@ -864,8 +885,9 @@ enum Msg {
     Close(Closing),
     #[cfg(unix)]
     Attach(usize, UnixStream),
+    /// A client has gone, and the owner of what it attached.
     #[cfg(unix)]
-    Detach(usize),
+    Detach(usize, Option<u32>),
     /// What the carrier of this generation said.
     Carried,
     /// The partition's writer queued an answer.
@@ -899,8 +921,14 @@ fn target_of(host: &str) -> Option<&'static str> {
     platform(host.split('#').next()?)
 }
 
-fn carry(starts: Result<Starts, String>, tell: mpsc::Sender<Msg>) -> carried::Hostless {
-    let carrier = carried::Hostless::new(starts, CarrierStarts::default());
+fn carry(
+    app: &Path,
+    starts: Result<Starts, String>,
+    tell: mpsc::Sender<Msg>,
+    faults: Option<&test_faults::Faults>,
+    mode: CompileMode,
+) -> carried::Hostless {
+    let carrier = carried::for_process(app, starts, faults, mode);
     carried::arm_session(&carrier, tell);
     carrier
 }

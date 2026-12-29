@@ -115,7 +115,9 @@ fn vector_sources(full_text: bool) -> String {
         if full_text {
             include_str!("../../../apple/swift/FittingWidth.swift")
         } else {
-            ""
+            text.lines()
+                .find(|line| line.contains("func macSelectionColour<"))
+                .unwrap()
         },
         if full_text {
             include_str!("../../../apple/fonts/FaceOptionsStub.swift")
@@ -133,10 +135,14 @@ fn vector_sources(full_text: bool) -> String {
 }
 
 #[cfg(target_os = "macos")]
+fn row_cache() -> &'static str {
+    let recycle = include_str!("../swift/RowRecycle.swift");
+    &recycle[recycle.find("struct MacTextImageKey").unwrap()..]
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
-    let recycle = include_str!("../swift/RowRecycle.swift");
-    let cache = &recycle[recycle.find("struct MacTextImageKey").unwrap()..];
     let plan = contract::compile(include_str!("mail/positions.contract")).unwrap();
     let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("rows"), true);
     assert!(selected.worker_engine);
@@ -148,7 +154,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         &stub[..stub.find("\n}").unwrap() + 2],
         include_str!("../swift/DeferredDisplays.swift"),
         include_str!("../swift/BitmapCache.swift"),
-        cache,
+        row_cache(),
         &base[..base.find("\n}").unwrap() + 2],
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
@@ -224,12 +230,19 @@ fn layer_parity(check: &str) {
         include_str!("../../../apple/fonts/NormalBox.swift"),
         include_str!("../swift/NormalLine.swift"),
         include_str!("../swift/GrowingEditor.swift"),
+        include_str!("../../../apple/fonts/EditorLines.swift"),
         include_str!("MixedLines.swift"),
+        include_str!("../../../apple/fonts/TextLineInk.swift"),
+        include_str!("../swift/BitmapCache.swift"),
+        // Controls.swift already supplies the sidebar fallback in this file.
+        row_cache().split_once("// An app whose tabs").unwrap().0,
         include_str!("IdleLayerParity.swift"),
         &format!("MainActor.assumeIsolated {{ {check} }}"),
     ]
     .join("\n");
-    run_swift_flags(&source, None, &exact_macos::build::swift_defines(&selected));
+    let mut flags = exact_macos::build::swift_defines(&selected);
+    flags.push(concat!(env!("CARGO_MANIFEST_DIR"), "/swift/InlineRuns.swift").into());
+    run_swift_flags(&source, None, &flags);
 }
 
 #[cfg(target_os = "macos")]
@@ -641,8 +654,7 @@ fn image_extension_links_only_for_authored_edges() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
+fn image_sources() -> String {
     let mut source = exact_apple_tool::build::image_loader_swift(true, true);
     source.push_str(concat!(
         include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
@@ -657,11 +669,32 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("../../../apple/image-pipeline/EdgeBands.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
-        include_str!("ImageEdges.swift"),
         include_str!("../../../apple/share-files/ShareCopies.swift"),
         include_str!("images/AppImageFiles.swift"),
+    ));
+    source
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
+    let source = image_sources()
+        + "final class SessionView: NSView {}\n"
+        + include_str!("../../../apple/image-pipeline/ImageArrival.swift")
+        + include_str!("ImageEdges.swift");
+    run_swift(&source, Some(exact_scene_images::C_HEADER));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn image_results_follow_the_upright_source() {
+    let mut source = image_sources();
+    source += exact_apple_tool::build::images::load_size_swift(true);
+    source.push_str(concat!(
         include_str!("../../../apple/swift/ImageLoad.swift"),
         include_str!("../swift/ImageEvents.swift"),
+        include_str!("../swift/ImageLoadSVG.swift"),
+        include_str!("../../../apple/tool/tests/images/LoadPhoto.swift"),
         include_str!("ImageResults.swift"),
     ));
     run_swift(&source, Some(exact_scene_images::C_HEADER));

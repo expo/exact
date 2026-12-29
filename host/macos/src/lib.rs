@@ -13,6 +13,7 @@ mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
+mod links_materials;
 mod links_menus;
 mod links_optional;
 mod links_router;
@@ -37,8 +38,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Minimum macOS deployment target when `app.json` omits `host.macos.minimumOS`.
+/// Default macOS deployment target when `app.json` omits `host.macos.minimumOS`.
 pub const DEFAULT_MIN_OS: &str = "14.0";
+const MINIMUM_OS_HELP: &str =
+    "The Mac host requires macOS 14.0 or later. Set host.macos.minimumOS to a version string such as \"14.0\" or omit the key.";
 
 /// Default window geometry when `app.json` omits `host.macos.window`.
 pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
@@ -49,6 +52,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     keep_running: false,
     compact_toolbar: false,
     hidden_title: false,
+    traffic_lights: true,
     background: None,
 };
 
@@ -66,6 +70,8 @@ pub struct WindowConfig {
     pub compact_toolbar: bool,
     #[serde(default)]
     pub hidden_title: bool,
+    #[serde(default = "enabled")]
+    pub traffic_lights: bool,
     /// Opaque sRGB colors for light and dark appearances, in that order.
     #[serde(default)]
     pub background: Option<[u32; 2]>,
@@ -134,7 +140,7 @@ pub struct MacosAppConfig {
     pub version: String,
     pub build_number: String,
     pub minimum_os: String,
-    /// The manifest's language, and the development region of the bundle.
+    /// The manifest's language, used as the development region when the bundle lists no languages.
     pub lang: String,
     pub start_url: String,
     pub window: WindowConfig,
@@ -151,8 +157,11 @@ pub struct MacosAppConfig {
     pub mcp_relay: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_package: Option<String>,
+    /// `app.rs` lies beside `app.contract`.
+    #[serde(default)]
+    pub app_code: bool,
     /// Allow the engine worker when the release plan supports it.
-    #[serde(default = "default_worker_engine")]
+    #[serde(default = "enabled")]
     pub worker_engine: bool,
     /// Include buttons and form controls in the Tab order and let Tab leave text areas.
     #[serde(default)]
@@ -205,7 +214,7 @@ fn launches_documents(manifest: &serde_json::Value) -> bool {
     false
 }
 
-fn default_worker_engine() -> bool {
+fn enabled() -> bool {
     true
 }
 
@@ -228,6 +237,15 @@ impl MacosAppConfig {
     }
 
     fn load_mapped(
+        app_dir: &Path,
+        map: Option<&contract::SourceMap>,
+    ) -> Result<Self, MacosAdmissionRefusal> {
+        let mut config = Self::load_manifest(app_dir, map)?;
+        config.app_code = exact_apple_tool::build::app_code::file(app_dir).is_some();
+        Ok(config)
+    }
+
+    fn load_manifest(
         app_dir: &Path,
         map: Option<&contract::SourceMap>,
     ) -> Result<Self, MacosAdmissionRefusal> {
@@ -293,12 +311,14 @@ impl MacosAppConfig {
             (field("id"), &mut config.bundle_id),
             (field("version"), &mut config.version),
             (build_number, &mut config.build_number),
-            (&macos["minimumOS"], &mut config.minimum_os),
             (&value["lang"], &mut config.lang),
         ] {
             if let Some(text) = source.as_str().filter(|s| !s.trim().is_empty()) {
                 *target = text.to_owned();
             }
+        }
+        if let Some(version) = macos.get("minimumOS") {
+            config.minimum_os = version.as_str().ok_or(MINIMUM_OS_HELP)?.to_owned();
         }
         if let Some(number) = build_number.as_u64() {
             config.build_number = number.to_string();
@@ -337,6 +357,7 @@ impl MacosAppConfig {
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
             ("/mcpRelay", &mut config.mcp_relay),
+            ("/window/trafficLights", &mut config.window.traffic_lights),
             ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
@@ -439,6 +460,7 @@ impl MacosAppConfig {
             store: false,
             mcp_relay: false,
             rust_package: None,
+            app_code: false,
             store_sources: Vec::new(),
             any_expression: false,
             transport_security: TransportSecurity::default(),
@@ -448,7 +470,7 @@ impl MacosAppConfig {
             workspace: None,
             documents: Vec::new(),
             viewers: BTreeMap::new(),
-            worker_engine: default_worker_engine(),
+            worker_engine: enabled(),
             uniform: false,
             keyboard_navigation: false,
             prewarm_reader: false,
@@ -471,7 +493,19 @@ impl MacosAppConfig {
         check_mac_containers(&manifest.json, &self.bundle_id)
     }
 
+    fn deployment_target(&self) -> Result<[u32; 3], String> {
+        let mut version = [0; 3];
+        for (i, part) in self.minimum_os.split('.').enumerate() {
+            reject_if!(!part.bytes().all(|c| c.is_ascii_digit()) => "{MINIMUM_OS_HELP}");
+            let slot = version.get_mut(i).ok_or(MINIMUM_OS_HELP)?;
+            *slot = part.parse().map_err(|_| MINIMUM_OS_HELP)?;
+        }
+        reject_if!(version[0] < 14 => "{MINIMUM_OS_HELP}");
+        Ok(version)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
+        self.deployment_target()?;
         reject_if!(self.name.trim().is_empty() =>
             "app name must be nonempty; set `name` in app.json");
         let valid = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
@@ -523,6 +557,7 @@ pub struct MacosBuildOptions {
     pub build_number_override: Option<String>,
     /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
     pub signing_identity: Option<String>,
+    pub provisioning_profile: Option<PathBuf>,
 }
 
 /// Output record of a completed macOS `.app` build.

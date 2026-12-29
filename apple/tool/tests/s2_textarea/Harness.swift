@@ -151,18 +151,21 @@ final class SessionView: UIView {
     _ = deliverText(shown, delivered, capture: capture)
   }
   @discardableResult func nativeInput(
-    _ target: NativeTarget, _ kind: SceneNativeEvent, request: UInt64, value: String
-  ) -> Bool {
-    if kind == .selectionchange { selections.append((target.target.node, request, value)) }
-    if kind == .compositionend { commits.append("\(request) \(value)") }
-    if kind == .markedinput { posts.append((target.target, value, .marked)) }
-    return true
-  }
-  func postNativeInput(
     _ target: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String,
-    reportError: Bool
+    reportError: Bool = true
   ) -> Bool {
-    edits.append(value)
+    if kind == .selectionchange && request == 0 {
+      edits.append(value)
+    } else if kind == .selectionchange {
+      selections.append((target.target.node, request, value))
+    }
+    if kind == .compositionend {
+      guard let hints = snapshot?.hints[target.target.node], hints.editor_events & 2 != 0 else {
+        return false
+      }
+      commits.append("\(request) \(value)")
+    }
+    if kind == .markedinput { posts.append((target.target, value, .marked)) }
     return true
   }
   func nativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent) {
@@ -917,8 +920,11 @@ struct TextAreaProbeMain {
     area.text = "B🌊c"
     area.selectedRange = NSRange(location: 1, length: 2)
     host.textViewDidChangeSelection(area)
+    host.textViewDidChange(area)
     settleSelection()
-    check(host.selections.isEmpty, "a textarea without selectionchange posted an event")
+    check(
+      host.selections.isEmpty && host.edits.isEmpty,
+      "a textarea without selectionchange posted an event")
     s.hints[2]!.editor_events = 1
     host.textViewDidChangeSelection(area)
     s.nodes[2]!.generation += 1
@@ -1130,6 +1136,7 @@ struct TextAreaProbeMain {
     check(sourceEditor.text == "A \n B", "Redo must remove both delimiters")
     host.settleFields()
     check(sourceEditor.resignFirstResponder(), "Markdown editor did not blur")
+    checkMarkdownStyle(sourceEditor)
     sourceEditor.removeFromSuperview()
   }
 

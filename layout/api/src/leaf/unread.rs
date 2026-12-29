@@ -46,6 +46,30 @@ impl Role {
         }
     }
 
+    /// Whether two styles are the same in all that [`Self::of`] reads, as after most edits. Styles
+    /// with block properties, which can establish columns, are never said to be.
+    #[inline(always)]
+    fn has_same_source(a: &BoxStyle, b: &BoxStyle) -> bool {
+        let grid = |s: &BoxStyle| (s.grid_container.align_items, s.grid_container.justify_items);
+        let own = |s: &BoxStyle| {
+            (
+                s.align_self,
+                s.grid_item.align_self,
+                s.grid_item.justify_self,
+            )
+        };
+        a.display == b.display
+            && a.position == b.position
+            && a.overflow == b.overflow
+            && a.flex_direction == b.flex_direction
+            && a.writing == b.writing
+            && a.align_items == b.align_items
+            && own(a) == own(b)
+            && grid(a) == grid(b)
+            && a.block.is_none()
+            && b.block.is_none()
+    }
+
     /// Whether as much is unread in the box as around it, as in most: it neither reads nor hides how
     /// far those in it reach, and is no containing block.
     #[inline(always)]
@@ -105,6 +129,12 @@ impl Role {
 #[inline(always)]
 pub(crate) fn reads_baseline(parent: &BoxStyle, child: &BoxStyle) -> bool {
     Role::kinds_of(child, Role::reads_of(parent)) != 0
+}
+
+/// Whether the style can place the box by its baseline, or those in it.
+pub(crate) fn may_align_baselines(style: &BoxStyle) -> bool {
+    Role::reads_of(style) == Role::ANY
+        || Role::kinds_of(style, Role::FLEX_ALIGNED | Role::GRID_ALIGNED) & !Role::ANY != 0
 }
 
 fn is_baseline(align: GridAlignment) -> bool {
@@ -247,36 +277,79 @@ impl SimpleTree {
         is_unread(self, node, self.style(node))
     }
 
+    /// Records a measured leaf and tells the walk whether to skip its children.
+    fn record_leaf(&self, node: NodeKey, found: &mut GivenHeights) -> bool {
+        if !self.has_measured_leaf(node) {
+            return false;
+        }
+        let style = self.style(node);
+        if style.size[1].is_nonneg_finite_px() || shares_height(style) {
+            found.0.push((node, self.is_unread_now(node)));
+        }
+        true
+    }
+
     /// Those in `node`, before it gets another parent.
     pub(crate) fn given_heights(&self, node: NodeKey) -> GivenHeights {
-        let mut found = Vec::new();
+        let mut found = GivenHeights::default();
         let mut stack = vec![node];
         while let Some(node) = stack.pop() {
-            if self.has_measured_leaf(node) {
-                let style = self.style(node);
-                if style.size[1].is_nonneg_finite_px() || shares_height(style) {
-                    found.push((node, self.is_unread_now(node)));
-                }
-            } else {
+            if !self.record_leaf(node, &mut found) {
                 stack.extend_from_slice(self.children(node));
             }
         }
-        GivenHeights(found)
+        found
     }
 
-    /// Those in the children of `node`, before it is removed and each becomes a root.
-    pub(crate) fn given_heights_below(&self, node: NodeKey) -> GivenHeights {
-        let below = self.children(node).iter();
-        GivenHeights(
-            below
-                .flat_map(|&child| self.given_heights(child).0)
-                .collect(),
-        )
+    /// Walks below the box while its children still see all their readers. Charge
+    /// the return edges too, so a deep branch can yield on its way back up.
+    pub(crate) fn given_heights_below(
+        &self,
+        root: NodeKey,
+        at: &mut NodeKey,
+        next: &mut usize,
+        found: &mut GivenHeights,
+    ) -> bool {
+        for _ in 0..64 {
+            if let Some(&child) = self.children(*at).get(*next) {
+                *next += 1;
+                if !self.record_leaf(child, found) && !self.children(child).is_empty() {
+                    *at = child;
+                    *next = 0;
+                }
+            } else if *at == root {
+                return true;
+            } else {
+                *next = self.child_index(*at).unwrap() + 1;
+                *at = self.parent(*at).unwrap();
+            }
+        }
+        false
+    }
+
+    pub(crate) fn recheck_orphans(
+        &self,
+        found: &mut GivenHeights,
+        mut changed: impl FnMut(NodeKey),
+    ) -> bool {
+        for _ in 0..64 {
+            let Some((node, by_size)) = found.0.pop() else {
+                break;
+            };
+            if self.is_unread_now(node) != by_size {
+                changed(node);
+            }
+        }
+        found.0.is_empty()
     }
 
     /// Whether `node` with this style reads its boxes, or is read, otherwise than now.
     pub(crate) fn reads_otherwise(&self, node: NodeKey, style: &BoxStyle) -> bool {
-        Role::of(self.style(node)) != Role::of(style)
+        let old = self.style(node);
+        let differ = || Role::of(old) != Role::of(style);
+        let same = Role::has_same_source(old, style);
+        debug_assert!(!same || !differ(), "a role reads more of a style");
+        !same && differ()
     }
 
     /// Reports the boxes that are now asked for more or for less than before the edit.

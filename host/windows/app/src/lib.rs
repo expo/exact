@@ -51,7 +51,7 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
 }
 
 /// Everything this program keeps for an app is under one folder.
-#[cfg(any(windows, feature = "script"))]
+#[cfg(any(windows, feature = "standard"))]
 pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
     let data = PathBuf::from(data);
@@ -208,6 +208,14 @@ impl Sources for Standard {
     #[cfg(feature = "standard")]
     const OUTSIDE: bool = true;
     #[cfg(feature = "standard")]
+    const FILE_VIEWER: bool = true;
+    #[cfg(feature = "standard")]
+    fn preview_files(&self) -> Option<(PathBuf, String)> {
+        let app = self.app.as_ref()?;
+        let grants: Vec<_> = app.preview_reads().collect();
+        Some((folder(app).ok()?, grants.join("\n")))
+    }
+    #[cfg(feature = "standard")]
     const TEXT_EXPORT: bool = true;
 
     #[cfg(feature = "standard")]
@@ -282,7 +290,7 @@ pub fn check_linked(
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]
-        artwork: match exact_windows::Artwork::needed(&plan) {
+        artwork: match exact_windows::Artwork::needed(&plan) || cfg!(feature = "clipboard-image") {
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),
@@ -342,10 +350,13 @@ fn web(
 
 /// The program's entry. On another system it can only explain itself.
 pub fn main(runner: Runner) {
-    start(runner, |_, _, _| Ok(()));
+    start(runner, |_, _, _, _| Ok(()));
 }
 
-fn start(runner: Runner, link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>) {
+fn start(
+    runner: Runner,
+    link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
+) {
     #[cfg(windows)]
     window::main(runner, link);
     #[cfg(not(windows))]

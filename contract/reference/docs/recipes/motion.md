@@ -53,10 +53,13 @@ component App:
 - On the web, use `transition="filter 200ms ease"` to animate a change from
   `blur(2px)` to `blur(6px)`. For a list, keep the functions in the same order
   at both ends. Native hosts do not animate filters.
-- On the web and Linux, `transform` animates a list of 2D functions, such as a shear:
-  `transform="skewX(-3deg) scaleY(1.06)"` in `keyframes`, or
-  `transition="transform 300ms ease"`. Each stop names the same functions in the
-  same order, or `none`. Other hosts refuse it; use `translate`, `rotate` and `scale`.
+- The web, iOS, macOS and Linux draw a 2D list such as
+  `transform="skewX(-3deg) scaleY(1.06)"` at rest and in `keyframes`. Give each
+  stop the same functions in the same order, or `none`. On iOS and macOS, animate
+  a separate `translate`, `rotate` or `scale` on a surrounding `box`. On macOS,
+  put the list on a `box` around a field, image, label or scroll view.
+  The web and Linux also play `transition="transform 300ms ease"`.
+  On other hosts, transition `translate`, `rotate` and `scale` by name.
 - **Spring:** `-exact-spring(stiffness, damping, mass)` is transition timing without
   duration; `animation` refuses it.
 - **Hover/focus scale:** `:hover` and `:focus-visible` accept `scale=1.08`. Set
@@ -81,7 +84,7 @@ component App:
 - **Stagger:** use delays. 
 - **After a motion:** `motion("card", then=advance)` in the action that starts it runs `advance`
   once, also when nothing plays, and never after another action turns the motion around. It works on
-  the web and in standalone iOS and macOS apps.
+  the web, on Android, on Linux and in standalone iOS and macOS apps.
 - **Reduced motion:** gate on `exactViewport()`; drive `prefer prefers-reduced-motion reduce`.
 - **Check:** `clock settle` ends it; `screenshot .exact/m.png over 600 every 50` films it.
 

@@ -519,7 +519,7 @@ impl CoreLeaf {
         } else {
             let measurer = self.measurer.borrow();
             let mut nat = self.unwrapped(&measurer, font)?;
-            let mut min = if runs.is_none() && self.is_one_word(&measurer, typography) {
+            let mut min = if runs.is_none() && self.never_wraps(&measurer, typography) {
                 nat
             } else {
                 self.asked.host.set(self.asked.host.get() + 1);
@@ -706,6 +706,11 @@ impl super::CoreLayoutDriver {
             !exact_core::style_ir::ANDROID_IMAGE_SIZES
                 || kind != LayoutKind::Image
                 || style.needs_image_size()
+        });
+        #[cfg(exact_native_slots)]
+        let natural = natural.or_else(|| {
+            let height = self.observations.as_ref()?.slot_heights.get(&id)?;
+            Some((0., height.raw() as f32 / 64.))
         });
         #[cfg(exact_date_metrics)]
         if kind == LayoutKind::Date {

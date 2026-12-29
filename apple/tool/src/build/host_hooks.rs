@@ -6,6 +6,7 @@ impl SwiftHooks {
         let reads = |record, name| reloadable || plan.optional_fields(record).any(|f| f == name);
         let caps = r#"getModifierState("CapsLock")"#;
         self.press_detail = reloadable || plan.reads_mouse_record();
+        self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
@@ -217,6 +218,8 @@ impl SwiftHooks {
         swift_sources! { out;
             self.back_display => [include_str!("../../../title/BackTitle.swift")]
                 else include_str!("../../../title/NoBackTitle.swift");
+            self.bar_groups || self.bar_placement => [include_str!("../../../panes/BarCommands.swift")];
+            self.bar_groups => [include_str!("../../../panes/BarGroups.swift")] else "";
             self.bar_placement => [include_str!("../../../panes/BarPlacement.swift")]
                 else "@inline(__always) var barPlacementMask: UInt32 { 0 }\n\
                 @MainActor @inline(__always) func installBarPlacements(_: UINavigationItem, _: [UIBarButtonItem], _: [UIBarButtonItem]) {}\n";

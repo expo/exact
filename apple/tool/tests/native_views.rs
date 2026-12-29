@@ -1,8 +1,8 @@
 //! Compilation, admission, and P9 isolation verification for app-owned Apple native views
 //! (`apple/native-views/NativeViewHost.swift` + app `modules/apple/*.swift`, `LLP 1024`).
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+#[cfg(target_os = "macos")]
+use std::{path::Path, process::Command};
 
 #[cfg(target_os = "macos")]
 #[path = "native_views/map.rs"]
@@ -12,6 +12,7 @@ mod map;
 #[path = "native_views/fields.rs"]
 mod fields;
 
+#[cfg(target_os = "macos")]
 fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1323,4 +1324,18 @@ fn projector() -> exact_apple_tool::Result<()> {
         }
     }
     device.delete()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "switches Swift stores in a simulator window"]
+fn restart_words() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "w2-restart-apple",
+        "native_views/restart/app.contract",
+        "testRestartWords",
+        &include_str!("native_views/streams/Observe.swift")
+            .replace("testTwoReadersShareAnObservation", "testRestartWords")
+            .replace("STEPS", include_str!("native_views/restart/steps.swift")),
+    )
 }

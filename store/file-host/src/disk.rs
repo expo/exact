@@ -480,6 +480,7 @@ pub(crate) enum Disk {
     Two(Rc<RefCell<Native>>),
 }
 impl Disk {
+    #[cfg(test)]
     pub fn open(dir: &Path) -> Result<Self, Refusal> {
         Self::open_by(dir, true)
     }

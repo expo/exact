@@ -2,6 +2,7 @@
 use super::{dev_cache, stamped_bundle_id};
 use crate::ops::release;
 use exact_apple_stamp::{
+    host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH},
     plist::declared_bundle_id,
     stamp::{assemble, StampRequest, StampedProduct, Tools},
     SdkTarget,
@@ -34,13 +35,35 @@ pub(super) fn bundle_id(app: &Path, host: &InteractiveHost) -> Option<String> {
     declared_bundle_id(&manifest).map(str::to_owned)
 }
 
+type InstalledPack = (PathBuf, Option<String>, Option<HostPartPin>);
+
 #[derive(Default)]
 pub(super) struct Modules {
+    pub(super) installed: Option<InstalledPack>,
     checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
 }
 
 impl Modules {
+    fn installed_pack(&mut self, app: &Path) -> Result<InstalledPack> {
+        if let Some(pack) = &self.installed {
+            return Ok(pack.clone());
+        }
+        let pack = release::installed_host_pack(app, SdkTarget::Simulator, |_| {})?;
+        self.installed = Some(pack.clone());
+        Ok(pack)
+    }
+
+    pub(super) fn split_presenter(&mut self, app: &Path) -> Result<bool> {
+        let (pack, _, _) = self.installed_pack(app)?;
+        let manifest = HostPackManifest::load_metadata_only(&pack.join(HOST_MANIFEST_REL_PATH))
+            .map_err(|e| e.to_string())?;
+        Ok(manifest
+            .select_template(SdkTarget::Simulator)
+            .map_err(|e| e.to_string())?
+            .split_presenter)
+    }
+
     /// The bundle for a host that is made for the app, and its identifier.
     pub fn build(
         &mut self,
@@ -62,7 +85,7 @@ impl Modules {
     fn stamp(&mut self, app: &Path, id: &str, out: &Path) -> Result<StampedProduct> {
         let sdk = SdkTarget::Simulator;
         let (pack, commit, pin) = if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
-            release::installed_host_pack(app, sdk, |_| {})?
+            self.installed_pack(app)?
         } else {
             // One run keeps its pack. Another run may take it away after an edit of the checkout.
             let kept = self.checkout_pack.take().filter(|pack| pack.is_dir());
@@ -161,8 +184,17 @@ pub(super) fn publish(
     if current.key != next.key || resources(current.path)? != resources(next.path)? {
         return Err("The host or its resources changed.".into());
     }
-    let bytes = std::fs::read(next.path.join("hello.plan"))?;
-    send_edit(dir, &bytes)?;
+    // The running app reads source positions and styles from the tables of its own plan.
+    let mut save = Vec::new();
+    for name in ["hello.plan", "hello.sites", "hello.selections"] {
+        let part = std::fs::read(next.path.join(name))?;
+        if name == "hello.plan" && part.len() > 2_097_152 {
+            return Err("The plan exceeds the 2 MiB live edit limit.".into());
+        }
+        save.extend((part.len() as u32).to_be_bytes());
+        save.extend(part);
+    }
+    send_edit(dir, &save)?;
     *running = built;
     Ok(())
 }
@@ -174,8 +206,9 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
         os::unix::net::UnixStream,
         time::Duration,
     };
-    if bytes.len() > 2_097_152 {
-        return Err("The plan exceeds the 2 MiB live edit limit.".into());
+    // The app tells a save from a command by its first byte, which is zero below this size.
+    if bytes.len() >= 1 << 24 {
+        return Err("The plan and its tables exceed the 16 MiB live edit limit.".into());
     }
     // simctl returns a PID before UIKit has opened the first scene.
     let until = std::time::Instant::now() + Duration::from_secs(10);
@@ -257,6 +290,8 @@ fn ios_publish_changes_the_running_build_only_after_a_complete_reply() {
         .unwrap_err()
         .to_string()
         .contains("2 MiB"));
+    fs::write(next.join("hello.sites"), "sites").unwrap();
+    fs::write(next.join("hello.selections"), "").unwrap();
     for (name, reply, success) in [
         ("second", "{\"applied\":true}", false),
         ("second", "{\"applied\":false}\n", false),
@@ -268,10 +303,15 @@ fn ios_publish_changes_the_running_build_only_after_a_complete_reply() {
         let result = std::thread::scope(|scope| {
             scope.spawn(|| {
                 let (mut client, _) = listener.accept().unwrap();
-                let mut frame = vec![0; 4 + name.len()];
+                let mut save = Vec::new();
+                for part in [name, "sites", ""] {
+                    save.extend((part.len() as u32).to_be_bytes());
+                    save.extend(part.as_bytes());
+                }
+                let mut frame = vec![0; 4 + save.len()];
                 client.read_exact(&mut frame).unwrap();
-                assert_eq!(frame[..4], (name.len() as u32).to_be_bytes());
-                assert_eq!(&frame[4..], name.as_bytes());
+                assert_eq!(frame[..4], (save.len() as u32).to_be_bytes());
+                assert_eq!(frame[4..], save);
                 client.write_all(reply.as_bytes()).unwrap();
             });
             save(&mut running, "core", name)

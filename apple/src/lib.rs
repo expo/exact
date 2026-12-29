@@ -73,16 +73,24 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_hover_look)]
+mod hover_look;
+#[cfg(exact_image_fade)]
+mod image_fade;
 #[cfg(exact_inset_clip)]
 mod inset_clip;
 #[cfg(all(exact_native, exact_keyboard_context))]
 mod keyboard_context;
+#[cfg(exact_text_line_ink)]
+mod line_ink;
 #[cfg(all(exact_native, exact_list_rotors))]
 mod list_rotors;
 #[cfg(exact_mac_meter)]
 mod meter;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion;
 #[cfg(exact_scroll_clip)]
 mod scroll_clip;
 #[cfg(exact_scroll_zoom)]
@@ -421,7 +429,13 @@ impl<E: Engine> SessionState<E> {
         })
     }
 
-    #[cfg(any(test, exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
+    #[cfg(any(
+        test,
+        exact_mac_store,
+        exact_live_queries,
+        exact_app_library,
+        feature = "ibex-carrier"
+    ))]
     fn ordinary_calls(&mut self) -> Result<Vec<Call<E::Capability>>, String>
     where
         E: Calls,
@@ -780,12 +794,14 @@ pub unsafe extern "C" fn exact_session_take_delivery_check(raw: *mut Session) ->
         .is_some_and(|s| s.engine.take_delivery_check())
 }
 
+pub use exact_core_plan::host_facts::DeliveryStatus;
+
 /// # Safety
 /// The session is live and exclusive for this call.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_delivery_checked(
     raw: *mut Session,
-    status: u8,
+    status: DeliveryStatus,
     seq: u64,
     staged: bool,
 ) -> bool {
@@ -1145,7 +1161,7 @@ pub mod display;
 use core_product as exact_engine_selected;
 #[cfg(all(target_vendor = "apple", exact_bundle_version))]
 pub use core_product::bundle_delivery;
-#[cfg(all(target_os = "macos", not(exact_core_product)))]
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 pub use core_product::clock_place::{collection_place, device as device_place};
 #[cfg(all(target_vendor = "apple", exact_wall_clock, not(exact_core_product)))]
 pub use core_product::wall_clock;
@@ -1224,6 +1240,39 @@ mod page;
 pub mod widget_values;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
+
+/// Returns the trackpad threshold, or a negative value for a gesture without a pinch.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(all(
+    exact_host_appkit,
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_pinch)
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_pinch_threshold(bytes: *const u8, len: usize) -> f64 {
+    read(bytes, len)
+        .ok()
+        .and_then(exact_core_plan::presentation::pinch_threshold)
+        .unwrap_or(-1.)
+}
+
+/// Whether a gesture row in a pinch app also tracks the primary mouse button.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(all(
+    exact_host_appkit,
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_pinch)
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -> bool {
+    read(bytes, len).is_ok_and(|spec| {
+        exact_core_plan::presentation::appkit_clauses(spec) != (false, false, false)
+    })
+}
 
 /// # Safety
 /// The caller owns the live AppKit session exclusively for this turn.
@@ -1386,13 +1435,20 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
+#[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
+pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
-#[cfg(any(exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
+#[cfg(any(
+    exact_mac_store,
+    exact_live_queries,
+    exact_app_library,
+    feature = "ibex-carrier"
+))]
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]
 mod share_handler;
@@ -1400,7 +1456,10 @@ mod share_handler;
 pub mod tier2_text;
 #[cfg(exact_update_script)]
 pub mod update_script;
-#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+#[cfg(any(
+    all(feature = "ibex-carrier", any(exact_app_http, test)),
+    all(exact_app_library, exact_app_http)
+))]
 mod url_session;
 #[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
 mod watch_queries;

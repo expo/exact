@@ -143,6 +143,8 @@ impl Backdrop {
 /// Where every row the map describes came from, in plan order.
 #[derive(Default, Debug, Clone)]
 pub struct Sites {
+    /// The compiler's checked design for source links, shared by copies of the map.
+    pub design: Option<std::sync::Arc<SiteDesign>>,
     pub(crate) capture_omissions: bool,
     pub(crate) capture_uses: bool,
     /// Checked argument types keyed by the plan's surface row index.
@@ -186,6 +188,7 @@ pub struct Sites {
     pub resources: Vec<Declared>,
     /// The plan's actions, a child's lifted `name#N` included.
     pub actions: Vec<Declared>,
+    /// Only root tasks have spans here. Component timers follow them in the plan.
     pub(crate) timers: Vec<Span>,
     pub(crate) sequences: Vec<Span>,
     /// Authored property and event tokens used by host diagnostics.
@@ -213,6 +216,10 @@ pub struct Sites {
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First task or request that asks whether its page is on screen.
+    pub visit_visible: Option<Span>,
+    /// First use of a component on a page that owns a task.
+    pub page_task: Option<Span>,
     /// First use of the choice to hide a split's pane, and its spelling.
     pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
@@ -226,6 +233,9 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// The path of each showFile call, with its value when literal.
+    pub shown_files:
+        std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Option<String>)>,
     /// A grip that offers both copy and move.
     pub reorder_copy: Option<Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
@@ -268,6 +278,8 @@ pub struct Sites {
     pub folder_input: Option<Span>,
     /// First file input whose `accept` the app computes.
     pub computed_accept: Option<Span>,
+    /// First named group that always opens a menu.
+    pub compact_group: Option<Span>,
     /// First editable navigation title.
     pub title_editor: Option<Span>,
     /// First button reserved for a navigation item’s trailing edge or overflow.
@@ -721,6 +733,7 @@ impl Sites {
     pub(crate) fn declared(
         file: &contract_syntax::File,
         ex: &Expanded,
+        page_task: Option<Span>,
         capture: CaptureSites,
     ) -> Sites {
         let root = &ex.root;
@@ -777,6 +790,8 @@ impl Sites {
             extents: file.names.extents.clone(),
             instances: ex.instances.clone(),
             region_tags: ex.region_instances.clone(),
+            visit_visible: ex.visit_visible,
+            page_task,
             timers: root.tasks.iter().map(|task| task.span).collect(),
             sequences: root
                 .sequences
@@ -865,3 +880,28 @@ pub(crate) fn style_rows(bindings: &[BindingsRow], origins: &[Origin]) -> Vec<(S
 #[cfg(test)]
 #[path = "sites/region_tests.rs"]
 mod region_tests;
+
+/// The app and package design that produced this plan's theme.
+#[derive(Debug)]
+pub struct SiteDesign {
+    /// Values and references from the fold that supplied the plan.
+    pub folded: exact_forma::Folding,
+    pub(crate) app: Option<u32>,
+    pub(crate) packages: Vec<u32>,
+}
+
+impl SiteDesign {
+    /// Translate a merged declaration line back to its design file.
+    pub fn location(&self, line: u32) -> Result<(usize, u32), String> {
+        if let Some(span) = crate::theme::packages::span(&self.packages, line, 1) {
+            return Ok((span.source_id as usize, span.line));
+        }
+        let source = self.app.ok_or("missing design source")?;
+        Ok((source as usize, line))
+    }
+
+    /// Inline entries, component defaults and synthetic expressions have no design line.
+    pub fn authored(&self, line: u32) -> bool {
+        line < crate::params::LINE && (self.app.is_some() || crate::package_line(line).is_some())
+    }
+}

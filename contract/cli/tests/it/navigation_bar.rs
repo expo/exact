@@ -749,3 +749,99 @@ fn let_and_style_blocks_keep_the_toolbar_and_dialog_as_siblings() {
         assert!(warnings[0].message.contains("Move the `dialog` above"));
     }
 }
+
+#[test]
+fn a_header_places_a_select_but_keeps_groups_in_the_page() {
+    let header = r#"header:
+            h2 "Style"
+            row role="group":
+              select value="system" aria-label="Appearance":
+                option "System" value="system""#;
+    let src = stack("", "", "").replace("column \n", &format!("{header}\n          column\n"));
+    let check = |s: &str| {
+        let (result, warnings) = contract::compile_warned(s);
+        result.unwrap();
+        warnings
+            .into_iter()
+            .filter(|w| w.id.starts_with("lower-header-"))
+            .collect::<Vec<_>>()
+    };
+    let warnings = check(&src);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let grouped = src.replace(
+        "option ",
+        "optgroup label=\"Modes\":\n                  option ",
+    );
+    let required =
+        |s: &str| contract::compile(&s.replace("header:", r#"header requires="navigation-bar":"#));
+    required(&src).unwrap();
+    let group = r#"row role="group":"#;
+    let matched = src.replace(
+        r#"row role="group":
+              select value="system" aria-label="Appearance":
+                option "System" value="system""#,
+        r#"match some(e.name):
+              none:
+                text "Other"
+              some(name):
+                select value="system" aria-label=name:
+                  optgroup label="Modes":
+                    option "System" value="system""#,
+    );
+    for app in [
+        grouped.replace(group, r#"if e.name == "home":"#),
+        grouped.replace(group, "for i in range(2) key=i:"),
+        matched,
+        grouped,
+    ] {
+        let warnings = check(&app);
+        assert_eq!(warnings.len(), 1, "{app}");
+        assert_eq!(warnings[0].id, "lower-header-no-bar");
+        assert!(warnings[0].message.contains("optgroup") && warnings[0].message.contains("page"));
+        assert!(required(&app).unwrap_err().message.contains("optgroup"));
+    }
+    let invalid = src.replace("select value", "select multiple=false value");
+    let (result, warnings) = contract::compile_warned(&invalid);
+    assert_eq!(result.unwrap_err().id, "lower-attr-value");
+    assert!(!warnings.iter().any(|w| w.id == "lower-header-no-bar"));
+}
+
+#[test]
+fn title_buttons_need_an_inline_heading() {
+    for level in ["aria-level=1", "aria-level=2", "aria-level=3", ""] {
+        let app = route(&format!(
+            r#"  row role="group" align-items="center"
+    button "Previous" press=go
+    text "Today" role="heading" {level}
+    button "Next" press=go"#
+        ));
+        let warnings = crate::warnings::warned(&app);
+        assert_eq!(
+            warnings.iter().any(|(id, _)| id == "lower-header-unplaced"),
+            !matches!(level, "" | "aria-level=2"),
+            "{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn only_title_buttons_need_level_two() {
+    for child in [
+        r#"button "Menu" popovertarget="more""#,
+        r#"button "Menu" press=go contextPopover="more""#,
+        r#"text "Subtitle""#,
+    ] {
+        let app = route(&format!("  row role=\"group\"\n    h3 \"Today\"\n    button \"Next\" press=go\n    {child}"))
+            + "          column popover=\"auto\" role=\"menu\" id=\"more\"\n            button \"Later\" press=go popovertarget=\"more\" popovertargetaction=\"hide\"\n";
+        let warnings = crate::warnings::warned(&app);
+        assert!(
+            !warnings.iter().any(|(id, _)| id == "lower-header-unplaced"),
+            "{child}: {warnings:?}"
+        );
+    }
+    let app = route("  row role=\"group\"\n    h3 \"Today\"\n    button \"Next\" press=go");
+    let (_, warnings) = contract::compile_warned(&app);
+    assert!(warnings
+        .iter()
+        .any(|w| w.id == "lower-header-unplaced" && !w.message.contains("large title")));
+}

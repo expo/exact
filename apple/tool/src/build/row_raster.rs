@@ -142,10 +142,11 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              }\n",
         );
     }
-    if hooks.image_cache_only {
+    if hooks.image_cache_only || hooks.image_fade {
+        out.push_str("func rowRasterNeedsImageView(_ view: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {\n");
+        out.when(hooks.image_fade, "  let (name, fade) = imageStandIn(scene, id)\n  if !name.isEmpty || fade > 0 { return true }\n");
         out.push_str(
-            r#"func rowRasterNeedsImageView(_ view: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
-  let source: ExactSceneImageSource? = scene.row(id, .imagesource)
+            r#"  let source: ExactSceneImageSource? = scene.row(id, .imagesource)
   return cacheOnlyImage(source?.kind ?? 0) || cacheOnlyImage((view.views[id] as? SceneImageView)?.loadedKind ?? 0)
 }
 "#,
@@ -233,6 +234,14 @@ impl SwiftHooks {
     ) {
         return_if!(!self.gestures);
         sources.swift(true, "motion/GestureEvents");
+        sources.swift(
+            true,
+            if reloadable || exact_core_plan::pinches(plan) {
+                "motion/PinchFrames"
+            } else {
+                "motion/NoPinchFrames"
+            },
+        );
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
             sources.swift(
@@ -309,7 +318,7 @@ impl SwiftHooks {
 }
 
 /// Emit `Links.swift` for a list app with or without off-main row raster (`LLP 1238.000` D4).
-pub fn emit_row_raster_list_links(row_raster: bool) -> String {
+pub fn emit_row_raster_list_links(row_raster: bool, appearance: bool) -> String {
     let mut out = super::launch_hooks(false, false, false, false, false);
     out += "func appLinks(_ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n";
     out += "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
@@ -317,6 +326,7 @@ pub fn emit_row_raster_list_links(row_raster: bool) -> String {
     let mut hooks = SwiftHooks {
         row_recycle: true,
         row_raster,
+        appearance,
         scroll: true,
         ..Default::default()
     };

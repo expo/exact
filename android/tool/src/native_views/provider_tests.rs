@@ -145,6 +145,16 @@ fn push_names_what_is_missing_in_the_firebase_settings() {
         std::fs::write(app.join("app.json"), config.to_string()).unwrap();
         assert_eq!(record(&good) != default, quiet);
     }
+    let rows = |url: &str| serde_json::json!({"swap": {"url": url}});
+    let mut records = vec![default];
+    for url in ["https://a.example", "https://b.example"] {
+        config["quiet_push_when_shown"] = false.into();
+        config["notification_actions"] = rows(url);
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        let next = record(&good);
+        assert!(!records.contains(&next), "{url}");
+        records.push(next);
+    }
 }
 
 #[test]
@@ -317,6 +327,7 @@ fn an_app_links_only_the_part_of_the_device_that_it_reads() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("exits");
     // The app explains no permission, which the calls of the network need.
+    assert!(!crate::command::shares_streams(&android_plan(&exits)));
     stage_package(&exits, &out);
     assert!(out.join("ExitReasons.kt").exists());
     for unused in ["ExactDevice.kt", "DeviceProvider.kt", "ModuleRuntime.kt"] {
@@ -325,6 +336,7 @@ fn an_app_links_only_the_part_of_the_device_that_it_reads() {
 
     let network = exits.with_file_name("reconnect");
     let out = dir.path().join("network");
+    assert!(crate::command::shares_streams(&android_plan(&network)));
     stage_package(&network, &out);
     assert!(!out.join("ExitReasons.kt").exists());
 
@@ -343,6 +355,7 @@ component App:
     )
     .unwrap();
     let out = dir.path().join("both");
+    assert!(crate::command::shares_streams(&android_plan(&both)));
     stage_package(&both, &out);
     let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
     assert!(calls

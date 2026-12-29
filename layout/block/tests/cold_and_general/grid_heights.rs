@@ -509,7 +509,9 @@ fn a_percentage_minimum_height_widens_a_grid_only_in_a_known_row() {
         } else {
             grid.size[1] = px(100.);
         }
-        for (height, minimum) in [(auto, full), (full, auto), (half, full)] {
+        // A length is known before any row, so the minimum over it counts.
+        let given = (px(30.), full);
+        for (height, minimum) in [(auto, full), (full, auto), (half, full), given] {
             let first = height == auto && !known_row;
             let width = if first { 40. } else { 200. };
             let mut picture = style(Display::Block);

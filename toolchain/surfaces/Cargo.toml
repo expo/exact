@@ -6,6 +6,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-shader-build = { path = "../shader" }
+serde_json = "1"
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-plan = { path = "../../plan" }
 exact-schema = { path = "../../kernel/schema" }

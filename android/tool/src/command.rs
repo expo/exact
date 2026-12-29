@@ -10,6 +10,16 @@ use std::process::ExitCode;
 
 const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
+pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
+    use exact_module_schema::local::{device, provider_interface};
+    plan.modules.iter().any(|module| {
+        // Android answers exit history once. Only Apple follows later reports.
+        exact_core_plan::shares_stream(plan, module)
+            && !(provider_interface(plan.str(module.package)) == device::PACKAGE_ID
+                && plan.str(module.declared) == device::EXIT_REASONS)
+    })
+}
+
 fn command(args: Vec<OsString>) -> Result<()> {
     match args.as_slice() {
         [command] if command == "preflight" => {
@@ -211,7 +221,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 exact_core_link::plan_uses_format_hours(&plan),
             );
             flag("lossless_changes", exact_core_plan::lossless_changes(&plan));
-            flag("shared_streams", exact_core_plan::shares_streams(&plan));
+            flag("shared_streams", shares_streams(&plan));
         }
         [command, app, stage, target, profile, features @ ..] if command == "build-queries" => {
             host::queries::build(

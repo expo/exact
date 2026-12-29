@@ -22,6 +22,7 @@ mod assets;
 mod car;
 mod channels;
 mod icons;
+mod push_answers;
 mod streams;
 mod television;
 pub use activities::{Activity, LiveUpdate};
@@ -219,14 +220,10 @@ impl Manifest {
         })
     }
 
-    /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
-    pub fn admit_data_actor(
-        &self,
-        standalone_apple: bool,
-        development: bool,
-    ) -> Result<(), String> {
-        if !self.data_actor().is_empty() && !(standalone_apple && development) {
-            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds refuse it. Remove dataActor for other products.".into());
+    /// Restrict retained realms to the web and standalone Apple development hosts (LLP 1192 D1).
+    pub fn admit_data_actor(&self, standalone: bool, development: bool) -> Result<(), String> {
+        if !self.data_actor().is_empty() && !(standalone && development) {
+            return Err("app.json/dataActor requires the web or a standalone development build. Run `exact build web`, or use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds for iOS and macOS refuse it. Remove dataActor for other products.".into());
         }
         Ok(())
     }
@@ -372,10 +369,10 @@ impl Manifest {
                 own.into_iter().chain(alternates).collect()
             }
             "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any")?),
-            // A stamped app and a site take every listed PNG that is there.
             "ios" | "web" => {
                 let alternates = self.json["alternate_icons"]
                     .as_array()
+                    .filter(|_| host == "ios")
                     .into_iter()
                     .flatten();
                 let sets = std::iter::once(&self.json).chain(alternates);

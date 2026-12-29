@@ -1,4 +1,4 @@
-// Compare the expression, math and day-label pages with the hostless engine on the
+// Compare the expression, math and day-label pages in Chromium with the hostless engine on the
 // same rows. EXACT_EXPR_RECORD=1 records only the original expression page's
 // hash and texts in web/tests/expr-chrome.json.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
@@ -93,6 +93,7 @@ test('published math matches the runner across the binary64 range', async () => 
     const batchDiff = await evaluate(`(${compare})(new Float64Array(Uint8Array.fromBase64('${encoded}').buffer), window.math)`);
     batchDiff.forEach((n, j) => differences[j] += n);
   }
+  // Chromium's own sine shows that the pairs tell the two apart. Firefox's sine agrees with the runner.
   expect(differences[0]).toBeGreaterThan(0);
   console.info(version, rows.length / 80, 'pairs matched, Math.sin, Math.cos and Math.cbrt differences', differences);
 }, 60000);
@@ -119,6 +120,18 @@ test('functions a page shares keep the runner’s values', async () => {
   expect(data.fns.generated).toHaveLength(200);
   expect(failures.slice(0, 1)).toEqual([]);
 }, 120000);
+
+test('a shared path builder rejects a separator and encodes a valid segment', async () => {
+  await show(data.fns.routes, ['url', 'seen']);
+  const open = async text => {
+    await evaluate("document.querySelector('input').select()");
+    await send('Input.insertText', {text});
+    return evaluate(`document.querySelector('button').click(); [location.pathname, ${texts}]`);
+  };
+  expect(await open('../x')).toEqual(['/', {url: '/', seen: '0'}]);
+  const path = '/books/%C3%85%2042';
+  expect(await open('Å 42')).toEqual([path, {url: path, seen: '2'}]);
+}, 60000);
 
 test('a colour module with shared functions follows its input', async () => {
   const type = async (html, typed) => {

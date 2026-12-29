@@ -55,6 +55,7 @@ export async function lookup():Promise<
         &app,
         source.as_bytes().to_vec(),
         &["lookup".into()],
+        None,
         &plan,
         &mut |p| p.canonicalize(),
         None,
@@ -67,6 +68,7 @@ export async function lookup():Promise<
         &app,
         source.as_bytes().to_vec(),
         &["lookup".into()],
+        None,
         &plan,
         &mut |p| p.canonicalize(),
         Some(&mut maps),
@@ -148,6 +150,7 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
         &app,
         wrong.into_bytes(),
         &["lookup".into()],
+        None,
         &plan,
         &mut |p| p.canonicalize(),
         None,
@@ -184,6 +187,7 @@ export async function lookup(): Promise<string> {
         &root.join("app.ts"),
         source.into(),
         &["lookup".into()],
+        None,
         &plan,
         &mut |p| p.canonicalize(),
         None,
@@ -233,6 +237,7 @@ export async function near():Promise<string> {
         &root.join("app.ts"),
         source.into(),
         &["near".into()],
+        None,
         &plan,
         &mut |p| p.canonicalize(),
         None,
@@ -292,7 +297,7 @@ fn a_top_level_const_can_read_the_consts_above_it() {
             .build(&parsed.program)
             .semantic;
         let link = |_: &str, _: Vec<String>| Ok("./m1.mjs".to_owned());
-        transpile_and_admit(&semantic, Default::default(), link, None).map(|m| m.0)
+        transpile_and_admit(&semantic, Default::default(), false, link, None).map(|m| m.0)
     };
     let source = "const A = 40;\nexport const B = 7500, C = A * B;\nexport const D = Object.freeze({c: C, d: `${A}`});";
     assert!(admit(source).unwrap().contains("C = A * B"));
@@ -322,7 +327,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         "component App:\n  resource at = now() as shape number\n  view:\n    text \"Demo\"\n",
     );
     let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let mut admit = |constants: &str| {
+    let admit = |constants: &str| {
         let source =
             format!("{constants}\nexport function now(): number {{ return Date.now(); }}\n");
         write("app.ts", &source);
@@ -331,6 +336,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
             &root.join("app.ts"),
             source.into(),
             &["now".into()],
+            None,
             &plan,
             &mut |p| p.canonicalize(),
             None,
@@ -362,4 +368,47 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         let refused = admit(constants).unwrap_err();
         assert!(refused.contains(reason), "{constants}: {refused}");
     }
+}
+
+#[test]
+fn unchanged_owned_read_skips_copying_its_list_but_forcing_still_copies() {
+    let compiled = contract::compile(
+        r#"component App:
+  state names = ["elm", "ash"]
+  resource label = describe(names) as shape string
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.app_module = AppModule::owned(vec!["describe".into()], None);
+    let source = resource_row(&plan, &plan.resources[0]).unwrap();
+    let check = r#"
+const forced=new Set(), names=['elm','ash'];
+let copies=0,s0=names;
+names.slice=function(){copies++;return [...this]};
+appEsmSync();
+$appPending[0][3][0].reverse();
+if(appEsmSync()||copies!==1)throw Error('copied a stable list '+copies);
+forced.add(0);
+appEsmSync();
+if($appPending[0][3][0][0]!=='elm'||copies!==2)throw Error('reused a call argument');
+forced.clear();
+s0=[...names];
+if(appEsmSync())throw Error('restarted an equal request');
+const prior={...resources[0]};
+s0=['oak'];
+if(!appEsmSync()||$appPending[0][3][0][0]!=='oak')throw Error('missed a new list');
+resources[0]=prior;
+if(!appEsmSync())throw Error('a refused turn poisoned the next read');
+resources[0].gate=()=>false;
+appEsmSync();
+resources[0].gate=()=>true;
+if(!appEsmSync())throw Error('lost the read after reopening');
+"#;
+    crate::tests::run_js(&format!(
+        "const r=new EventTarget(),resources=[{source}];{}{check}",
+        runtime(&plan)
+    ));
 }

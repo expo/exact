@@ -245,7 +245,12 @@ fn render(
         config.transport_security.allows_arbitrary_loads,
     );
     if languages.is_empty() {
-        string_entry(&mut xml, "CFBundleDevelopmentRegion", &config.lang);
+        let region = config
+            .info_keys
+            .get(exact_module_schema::local::LOCALIZATIONS)
+            .and_then(|tags| tags.as_array()?.first()?.as_str())
+            .unwrap_or(&config.lang);
+        string_entry(&mut xml, "CFBundleDevelopmentRegion", region);
     }
     write_info_keys(&mut xml, &language_keys(languages));
     write_info_keys(&mut xml, &config.info_keys);
@@ -255,6 +260,9 @@ fn render(
     flag(&mut xml, "keepRunning", window.keep_running, "    ");
     flag(&mut xml, "compactToolbar", window.compact_toolbar, "    ");
     flag(&mut xml, "hiddenTitle", window.hidden_title, "    ");
+    if !window.traffic_lights {
+        xml.push_str("    <key>trafficLights</key><false/>\n");
+    }
     if let Some([light, dark]) = window.background {
         writeln!(xml, "    <key>background</key>\n    <array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
     }

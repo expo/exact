@@ -118,6 +118,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// mounted canvas: 1 for left and right, plus 2 for up and down.
     #[cfg(not(exact_core_no_std))]
     pub fn surface_pans(&self, node: u32, generation: u32) -> Option<u32> {
+        let open = self.surface_pan_directions(node, generation)?;
+        if !cfg!(exact_android_canvas) && !matches!(open, 3 | 12 | 15) {
+            return None;
+        }
+        Some(u32::from(open & 3 != 0) | u32::from(open & 12 != 0) << 1)
+    }
+
+    /// Page directions allowed on this canvas, in the bit order of `presentation::open_pans`.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_pan_directions(&self, node: u32, generation: u32) -> Option<u32> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
         let bindings = self.plan.node(session.node_site(slot)?).bindings;
@@ -126,15 +136,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 && b.id == exact_core_plan::vocab::StyleId::TouchAction as u16
         })?;
         match exact_core_plan::literal_value(&self.plan, &action)?.as_str()? {
-            "auto" => Some(3),
-            "pan-x" => Some(1),
-            "pan-y" => Some(2),
-            // The canvas around the surface knows the direction.
-            action if cfg!(exact_android_canvas) => {
-                let open = exact_core_plan::presentation::open_pans(action)?;
-                Some(u32::from(open & 3 != 0) | u32::from(open & 12 != 0) << 1)
-            }
-            _ => None,
+            "auto" | "manipulation" => Some(15),
+            word => exact_core_plan::presentation::open_pans(word).filter(|&o| o != 0),
         }
     }
 
