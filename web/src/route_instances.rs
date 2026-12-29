@@ -6,6 +6,9 @@ use serde_json::json;
 
 use super::{commit_body, enabled, kept, select_template, InstanceSlots};
 
+#[path = "route_covered.rs"]
+pub(crate) mod covered;
+
 /// A task needs a mount that ends with its component. State that a visit keeps outlives it.
 const CLOCK_MOUNT: &str = "function clockMount(identity){(/*graph{*/routeSeen.locals??=new Set()/*}else{*/routeSeen/*}graph*/).add(identity);if(!routeLocals.has(identity))routeLocals.set(identity,{});return identity;}";
 
@@ -188,6 +191,6 @@ pub(crate) fn instances(
         }
         "new Set()"
     };
-    let covered = super::covered::before_view(plan);
+    let covered = covered::before_view(plan);
     Ok(format!("{{{covered}routeSeen={scope};return {view}}}"))
 }

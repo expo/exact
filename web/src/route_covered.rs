@@ -2,8 +2,11 @@
 //!
 //! The page keeps them in the slot that the compiler declares, and counts them again before it
 //! reads the gates of requests and tasks.
-use super::{expanded, select_template, split};
-use crate::{events::Template, plan::Plan};
+use crate::{
+    events::Template,
+    plan::Plan,
+    routes::{expanded, select_template, split},
+};
 
 /// Where a document that opens runs the check, before the tools it registers.
 const CHECK: &str = "coverCheck();";
