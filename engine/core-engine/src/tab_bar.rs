@@ -375,7 +375,14 @@ fn publish(tabbed: bool, rows: &TabRows<'_>, tables: &mut Tables, emit_covered: 
             u32::from(adaptive != 0),
         ),
     );
-    if adaptive != 0 && emit_covered && !cfg!(exact_host_appkit) {
+    if adaptive != 0
+        && emit_covered
+        && cfg!(any(
+            not(exact_host_appkit),
+            not(exact_core_product),
+            exact_mac_sidebar_sections
+        ))
+    {
         if let Some(parent) = tablist_parent {
             sidebar_sections(tablist_node, parent, rows, tables);
         }
@@ -695,7 +702,12 @@ fn sidebar_sections(bar: u32, parent: u32, rows: &TabRows<'_>, tables: &mut Tabl
         let Some((_, label)) = tables.sides.labels.get(&u64::from(section)) else {
             continue;
         };
-        let spec = encode_tab_spec(label, "", "");
+        let key = if cfg!(exact_host_appkit) {
+            _row.properties.owned(StringProperty::Id).ok().flatten()
+        } else {
+            None
+        };
+        let spec = encode_tab_spec(label, key.as_deref().unwrap_or_default(), "");
         let flags = 64 | (u32::from(placed(section, "sidebar-collapsed")) << 7);
         side(&mut tables.sides, Covered::new(section, 1));
         insert(

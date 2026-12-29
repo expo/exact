@@ -600,7 +600,23 @@ component App:
         assert_eq!(ios(), expected);
     }
     std::fs::write(&path, favorites).unwrap();
-    for host in ["macos", "android", "windows", "linux", "web"] {
+    let errors = check("macos").err().expect("iPad sidebar content");
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("supports sections only")));
+    let sections = r#"component App:
+  view:
+    column toolbarPlacement="sidebar":
+      section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
+        link "Birds" href="/deck/42"
+"#;
+    std::fs::write(&path, sections).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = check("macos").unwrap() else {
+        unreachable!()
+    };
+    assert!(positions(&plan).iter().any(|value| value == "absolute"));
+    std::fs::write(&path, favorites).unwrap();
+    for host in ["android", "windows", "linux", "web"] {
         let errors = check(host).err().expect("unsupported sections");
         assert!(
             errors.iter().any(|e| e.message.contains("requires iOS 18")),
