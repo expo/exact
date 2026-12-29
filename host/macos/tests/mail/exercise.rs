@@ -27,6 +27,14 @@ pub(in super::super) fn exercise_list_fixture(
         )
         .unwrap();
     }
+    if case == "SharedPhoto" {
+        fs::create_dir(dir.join("assets")).unwrap();
+        fs::write(
+            dir.join("assets/photo.png"),
+            include_bytes!("assets/photo.png"),
+        )
+        .unwrap();
+    }
     if case == "Comment" {
         fs::create_dir(dir.join("assets")).unwrap();
         for face in ["Regular", "Italic", "BoldItalic"] {

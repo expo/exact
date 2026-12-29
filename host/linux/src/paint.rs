@@ -419,13 +419,16 @@ pub struct View<'a> {
     pub size: (u32, u32),
 }
 
-/// The `::backdrop` colour of the dialog `id`, whose own palette is `own`. High contrast has none.
-pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette) -> Option<u32> {
+/// High contrast keeps the host's dimming and skips the filter.
+pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette, blur: impl FnOnce(f32)) -> Option<u32> {
     if own.contrast().is_some() {
         return None;
     }
     let dataset = view.companion.nodes.get(&id)?.dataset.as_deref()?;
     let backdrop = exact_core_plan::backdrops::backdrop(view.plan, dataset)?;
+    if backdrop.blur > 0. {
+        blur(backdrop.blur);
+    }
     Some(own.pick(backdrop.color?))
 }
 

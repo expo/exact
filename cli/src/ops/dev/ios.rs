@@ -8,7 +8,7 @@ use exact_apple_stamp::{
     SdkTarget,
 };
 use exact_apple_tool::{
-    build::{actor, dev_host, module_pack, resident::InteractiveHost},
+    build::{actor, app_code, dev_host, module_pack, resident::InteractiveHost},
     sign, Result,
 };
 use std::collections::BTreeSet;
@@ -73,9 +73,7 @@ impl Modules {
     ) -> Result<(PathBuf, String)> {
         let id = bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?;
         if matches!(host, InteractiveHost::Standalone(_)) {
-            // Unlike `out`, this folder stays. The next build reads its last link there.
-            let kept = dev_cache(app, "dev-ios").join("standalone");
-            let product = actor::link_interactive(app, &kept)?;
+            let product = actor::link_interactive(app, &standalone(app))?;
             return Ok((product.bundle, product.identifier));
         }
         let product = self.stamp(app, &id, out)?;
@@ -159,6 +157,7 @@ fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
     Ok(files)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Bundle<'a> {
     path: &'a Path,
     key: &'a str,
@@ -169,6 +168,95 @@ pub(super) fn bundle(p: &super::Publication) -> Option<Bundle<'_>> {
         path: &p.bundle,
         key: &p.build().publication.as_ref()?.cache_key,
     })
+}
+
+/// Whether `app.rs` or `app.ts` changed between two generations of the same host, so the running
+/// simulator process must restart instead of applying the screen plan in place.
+pub(super) fn needs_restart(current: Option<Bundle<'_>>, next: Option<Bundle<'_>>) -> bool {
+    let (Some(current), Some(next)) = (current, next) else {
+        return false;
+    };
+    if current.key != next.key {
+        return false;
+    }
+    [app_code::IOS_BUNDLED, "app.ibc"].iter().any(|name| {
+        std::fs::read(current.path.join(name)).ok() != std::fs::read(next.path.join(name)).ok()
+    })
+}
+
+/// What `app.rs` was compiled from in the last build, for the host that this run keeps or for an
+/// app that was linked `whole`.
+pub(super) fn code_files(app: &Path, run_root: &Path, whole: bool) -> Vec<PathBuf> {
+    let Some(manifest) = app_code::file(app).and_then(|_| contract::Manifest::read(app).ok())
+    else {
+        return Vec::new();
+    };
+    let work = if whole {
+        standalone(app)
+    } else {
+        run_root.to_owned()
+    };
+    let mut build = app_code::Build::for_simulator(app, &manifest.json, work.join("app-code"));
+    let minimum = exact_apple_stamp::plist::minimum_os(&manifest, Some(build.minimum));
+    let minimum = minimum.unwrap_or_default();
+    if whole {
+        build.minimum = &minimum;
+    }
+    build.files()
+}
+
+/// Unlike the folder of a run, this one stays. The next build reads its last link there.
+fn standalone(app: &Path) -> PathBuf {
+    dev_cache(app, "dev-ios").join("standalone")
+}
+
+/// Puts the library into an installed app. The running app keeps the file that it has open.
+pub(super) fn replace_dylib(compiled: &Path, bundle: &Path) -> Result<()> {
+    let target = bundle.join(app_code::IOS_BUNDLED);
+    let parent = target.parent().ok_or("missing Frameworks folder")?;
+    std::fs::create_dir_all(parent)?;
+    let staged = parent.join(format!("AppCode.dylib.tmp.{}", std::process::id()));
+    let replaced = std::fs::copy(compiled, &staged).and_then(|_| std::fs::rename(&staged, &target));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    Ok(replaced?)
+}
+
+/// Reads the running session's current URL from the edit socket before an `app.rs` restart.
+#[cfg(unix)]
+pub(super) fn current_url(dir: &Path) -> Option<String> {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixStream,
+        time::Duration,
+    };
+    let mut socket = UnixStream::connect(dir.join("edit")).ok()?;
+    let timeout = Some(Duration::from_secs(2));
+    socket.set_read_timeout(timeout).ok()?;
+    socket.set_write_timeout(timeout).ok()?;
+    socket.write_all(&0u32.to_be_bytes()).ok()?;
+    let mut reply = String::new();
+    BufReader::new(socket).read_line(&mut reply).ok()?;
+    let raw = serde_json::from_str::<serde_json::Value>(&reply).ok()?["url"]
+        .as_str()?
+        .trim()
+        .to_owned();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.starts_with('/') {
+        Some(format!("exact3://{raw}"))
+    } else if raw.contains("://") {
+        Some(raw)
+    } else {
+        Some(format!("exact3:///{raw}"))
+    }
+}
+
+#[cfg(not(unix))]
+pub(super) fn current_url(_: &Path) -> Option<String> {
+    None
 }
 
 pub(super) fn publish(
@@ -326,4 +414,63 @@ fn ios_publish_changes_the_running_build_only_after_a_complete_reply() {
             }
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::unix::net::{UnixListener, UnixStream},
+    };
+
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = temp.path();
+    let base = dir.join("base");
+    let next = dir.join("next");
+    fs::create_dir_all(base.join("Frameworks")).unwrap();
+    fs::create_dir_all(next.join("Frameworks")).unwrap();
+    fs::write(base.join(app_code::IOS_BUNDLED), b"v1").unwrap();
+    fs::write(next.join(app_code::IOS_BUNDLED), b"v1").unwrap();
+    let b = Bundle {
+        path: &base,
+        key: "core",
+    };
+    let n = Bundle {
+        path: &next,
+        key: "core",
+    };
+    assert!(!needs_restart(Some(b), Some(n)));
+    fs::write(next.join(app_code::IOS_BUNDLED), b"v2").unwrap();
+    assert!(needs_restart(Some(b), Some(n)));
+
+    let listener = UnixListener::bind(dir.join("edit")).unwrap();
+    let url = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut header = [0u8; 4];
+            client.read_exact(&mut header).unwrap();
+            assert_eq!(header, [0, 0, 0, 0]);
+            client
+                .write_all(b"{\"url\":\"/notes/42?from=https://a.example\"}\n")
+                .unwrap();
+        });
+        let url = current_url(dir);
+        // Lets `accept` return if the call above found no socket.
+        drop(UnixStream::connect(dir.join("edit")));
+        url
+    });
+    assert_eq!(
+        url.as_deref(),
+        Some("exact3:///notes/42?from=https://a.example")
+    );
+
+    let dylib = dir.join("compiled.dylib");
+    fs::write(&dylib, b"new-bytes").unwrap();
+    replace_dylib(&dylib, &base).unwrap();
+    assert_eq!(
+        fs::read(base.join(app_code::IOS_BUNDLED)).unwrap(),
+        b"new-bytes"
+    );
 }

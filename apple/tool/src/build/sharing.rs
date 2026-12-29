@@ -1,6 +1,7 @@
 use super::captured_inputs::CapturedInputs;
 use super::SwiftFiles;
 use exact_core_plan::open_url_required as uses_open_url;
+pub(super) use exact_core_plan::{share_required as uses_share, uses_show_picker};
 use exact_plan::Plan;
 use std::path::PathBuf;
 
@@ -19,14 +20,6 @@ pub fn share_files_required(plan: &Plan, host: &str) -> bool {
                 .collect();
             exact_plan_analysis::arguments::shares_files(plan, &ops, host)
         })
-}
-
-pub(super) fn uses_share(plan: &Plan) -> bool {
-    exact_core_plan::share_required(plan)
-}
-
-pub(super) fn uses_show_picker(plan: &Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, _| name == "showPicker")
 }
 
 pub(super) const SCROLL_DRAG_END_REFUSAL: &str =

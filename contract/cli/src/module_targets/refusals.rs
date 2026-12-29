@@ -420,7 +420,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a call on a host that answers other calls of its package or slice.
 pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_URL};
+    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
     if (package, operation, target)
         == (
             local::media::PACKAGE_ID,
@@ -441,13 +441,6 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
         return Some(local::clipboard_items_refusal(target));
-    }
-    if operation == WRITE_IMAGE {
-        let instead = match target {
-            "ios" | "macos" => "show the picture in an `image` with an `id` and copy it with `copyImage(\"#picture\")`",
-            _ => return None,
-        };
-        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux, Windows and the web. On `{target}`, {instead}."));
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
@@ -654,15 +647,6 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
-}
-
-/// `list_selection_refusal` already answers for a host whose lists have no selection.
-pub(crate) fn list_menu_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (can_select_rows(target) && target != "macos").then(|| name_error(
-        "lower-handler-type",
-        format!("On `{target}`, a menu cannot take the selection of a list. Put the `ListActionEvent` button into the keyed row, or pass the row key explicitly."),
-        span,
-    ))
 }
 
 /// Only the Apple hosts hide a split's pane and hear the system hide it.
