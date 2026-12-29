@@ -22,21 +22,36 @@ extension NSScreen {
   }
 }
 
-@MainActor private final class PanelAnchor: NSObject {
-  enum Anchor: String {
-    case left, right, top, bottom
-    case topLeft = "top-left"
-    case topRight = "top-right"
-    case bottomLeft = "bottom-left"
-    case bottomRight = "bottom-right"
-  }
+private final class RouteWindow: NSPanel {
+  private(set) var handlingDrag = false
 
-  let anchor: Anchor
+  override func sendEvent(_ event: NSEvent) {
+    // AppKit can start tracking the drag inside the mouse-down handler.
+    let previous = handlingDrag
+    handlingDrag = event.type == .leftMouseDown || event.type == .leftMouseDragged
+    defer { handlingDrag = previous }
+    super.sendEvent(event)
+  }
+}
+
+private final class PanelMount: NSView {
+  weak var initialPlacement: PanelAnchor?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard let screen = window?.screen else { return }
+    initialPlacement?.open(on: screen)
+    initialPlacement = nil
+  }
+}
+
+@MainActor private final class PanelAnchor: NSObject {
+  let anchor: PanelEdge
   let inset: CGFloat
-  private let panel: NSPanel
+  private let panel: RouteWindow
   private var display: CGDirectDisplayID?
 
-  init(_ panel: NSPanel, anchor: Anchor, inset: CGFloat) {
+  init(_ panel: RouteWindow, anchor: PanelEdge, inset: CGFloat) {
     self.panel = panel
     self.anchor = anchor
     self.inset = inset
@@ -53,41 +68,39 @@ extension NSScreen {
     reposition()
   }
 
+  deinit { NotificationCenter.default.removeObserver(self) }
+
   @objc private func releaseAnchor() {
+    guard panel.handlingDrag else { return }
+    active = false
     // Keep the last request so a route update cannot reattach a dragged panel.
     NotificationCenter.default.removeObserver(self)
   }
 
-  @objc private func reposition() {
-    let screens = NSScreen.screens
-    guard let target = screens.first(where: { $0.panelDisplayID == display }) ?? screens.first
+  private var active = true
+
+  func open(on screen: NSScreen) {
+    display = screen.panelDisplayID
+    reposition()
+  }
+
+  @objc func reposition() {
+    guard active else { return }
+    let screens = NSScreen.screens.map { PanelScreen(id: $0.panelDisplayID, work: $0.visibleFrame) }
+    guard
+      let target = anchor.place(on: screens, display: display, size: panel.frame.size, inset: inset)
     else { return }
-    display = target.panelDisplayID
-    let frame = panel.frame
-    let work = target.visibleFrame
-    let x: CGFloat
-    let y: CGFloat
-    switch anchor {
-    case .left, .topLeft, .bottomLeft: x = work.minX + inset
-    case .right, .topRight, .bottomRight: x = work.maxX - inset - frame.width
-    case .top, .bottom: x = work.midX - frame.width / 2
-    }
-    switch anchor {
-    case .top, .topLeft, .topRight: y = work.maxY - inset - frame.height
-    case .bottom, .bottomLeft, .bottomRight: y = work.minY + inset
-    case .left, .right: y = work.midY - frame.height / 2
-    }
-    let point = NSPoint(x: x.rounded(), y: y.rounded())
-    if point != frame.origin { panel.setFrameOrigin(point) }
+    display = target.display
+    if target.origin != panel.frame.origin { panel.setFrameOrigin(target.origin) }
   }
 }
 
 private final class RoutePanel: LocalDesktopWindow_RoutePanel {
   let owner: DesktopWindowModule
-  let mount = NSView()
+  let mount = PanelMount()
   let container = RouteContainer()
   var name: String?
-  var panel: NSPanel?
+  var panel: RouteWindow?
   var placement: PanelAnchor?
   override var view: NSView { mount }
 
@@ -103,7 +116,7 @@ private final class RoutePanel: LocalDesktopWindow_RoutePanel {
         domain: "route-panel", code: 3,
         userInfo: [NSLocalizedDescriptionKey: "Choose positive panelWidth and panelHeight values."])
     }
-    let anchor = props.anchor.flatMap(PanelAnchor.Anchor.init(rawValue:))
+    let anchor = props.anchor.flatMap(PanelEdge.init(rawValue:))
     let inset = CGFloat(props.anchorInset ?? 0)
     guard props.anchor == nil || props.anchor == "none" || anchor != nil,
       inset.isFinite, inset >= 0
@@ -137,9 +150,11 @@ private final class RoutePanel: LocalDesktopWindow_RoutePanel {
       ? [.borderless, .nonactivatingPanel] : [.titled, .utilityWindow, .nonactivatingPanel]
     let window =
       panel
-      ?? NSPanel(
+      ?? RouteWindow(
         contentRect: container.bounds, styleMask: style, backing: .buffered, defer: false)
-    if window.styleMask != style { window.styleMask = style }
+    let changedStyle = window.styleMask != style
+    let opening = panel == nil
+    if changedStyle { window.styleMask = style }
     window.title = props.panelName
     window.isOpaque = !clear
     window.backgroundColor = clear ? .clear : .windowBackgroundColor
@@ -148,16 +163,20 @@ private final class RoutePanel: LocalDesktopWindow_RoutePanel {
     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     window.hidesOnDeactivate = false
     window.isMovableByWindowBackground = true
-    if panel == nil {
+    let changedSize = container.bounds.size != size
+    if opening {
       panel = window
       window.isReleasedWhenClosed = false
       window.contentView = container
       window.center()
-    } else if container.bounds.size != size {
+    } else if changedSize {
       window.setContentSize(size)
     }
-    if placement?.anchor != anchor || placement?.inset != inset {
+    if placement?.anchor != anchor || (anchor != nil && placement?.inset != inset) {
       placement = anchor.map { PanelAnchor(window, anchor: $0, inset: inset) }
+      if opening { mount.initialPlacement = placement }
+    } else if changedStyle || changedSize {
+      placement?.reposition()
     }
     if !window.isVisible { window.orderFrontRegardless() }
   }

@@ -156,8 +156,9 @@ the capsule and its corners, then dismisses a second panel on a timer.
 The [panel example](../host/macos/tests/package/modules/desktop-window/README.md)
 keeps placement in the provider. An edge centers the outer frame on that
 side of the display’s visible frame. A corner applies the inset to both
-sides. A resize or screen change reapplies the anchor by display ID,
-falling back to the primary display when that ID disappears. A drag
+sides. Start on the owning window’s screen when available. A change in
+size, chrome or work area reapplies the anchor by display ID. If that
+display disappears, track the primary display from then on. A drag
 releases placement until the request changes so route updates preserve
 the drop position. `route_panels` checks a 12-point right inset as the
 width changes from 200 to 300 points and back.

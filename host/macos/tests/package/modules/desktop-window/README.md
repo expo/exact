@@ -14,12 +14,15 @@ if held:
   route-panel panelName="meter" route=path("hud", phase) chrome="clear" level="statusBar" anchor="right" anchorInset=12 panelWidth=(phase == "two" ? 300 : 200) panelHeight=48
 ```
 
-The content grows from 200 to 300 points wide in phase `"two"`. The
+The panel grows from 200 to 300 points wide in phase `"two"`. The
 optional `panelWidth` and `panelHeight` default to 200 and 48 points.
 The outer frame stays 12 points inside the visible right edge, centered
 vertically. AppKit supplies the work area left by the menu bar and Dock.
-The panel follows changes to its size and work area. If its display goes
-away, the panel keeps its anchor on the primary display.
+An anchored panel opens on the owning window’s display when available.
+Otherwise it uses the screen AppKit chose when centering the panel.
+The anchor follows changes to the panel’s size, chrome and work area.
+If the display disconnects, the panel keeps its anchor on the primary
+display and stays there when the original display reconnects.
 
 Use `left`, `right`, `top` or `bottom` to center on an edge. For a corner,
 use `top-left`, `top-right`, `bottom-left` or `bottom-right`. The same

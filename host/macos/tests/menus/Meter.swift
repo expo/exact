@@ -1,7 +1,41 @@
 import ExactAppModules
 
+private final class PanelDrag: NSView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) {}
+
+  override func mouseDragged(with event: NSEvent) {
+    NotificationCenter.default.post(name: NSWindow.willMoveNotification, object: window)
+  }
+}
+
+private func checkPanelPlacement() {
+  let primary = PanelScreen(id: 1, work: NSRect(x: 10, y: 0, width: 800, height: 600))
+  var second = PanelScreen(id: 2, work: NSRect(x: -900, y: -50, width: 900, height: 600))
+  let size = NSSize(width: 300, height: 48)
+  let targets: [(PanelEdge, CGFloat, CGFloat)] = [
+    (.left, -888, 226), (.right, -312, 226), (.top, -600, 490), (.bottom, -600, -38),
+    (.topLeft, -888, 490), (.topRight, -312, 490),
+    (.bottomLeft, -888, -38), (.bottomRight, -312, -38),
+  ]
+  for (edge, x, y) in targets {
+    let result = edge.place(on: [primary, second], display: 2, size: size, inset: 12)!
+    precondition(result.display == 2 && result.origin == NSPoint(x: x, y: y))
+  }
+  second.work.size.width -= 70
+  func right(_ screens: [PanelScreen], _ id: CGDirectDisplayID?) -> CGDirectDisplayID? {
+    let result = PanelEdge.right.place(on: screens, display: id, size: size, inset: 12)!
+    precondition(result.origin.x == (screens.count == 2 && id == 2 ? -382 : 498))
+    return result.display
+  }
+  let tracked = right([primary, second], 2)
+  let fallback = right([primary], tracked)
+  precondition(fallback == 1 && right([primary, second], fallback) == 1)
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    checkPanelPlacement()
     let previous = NSWorkspace.shared.frontmostApplication
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let host = sessionView, let window,
@@ -58,11 +92,16 @@ extension ExactMacAppDelegate {
       precondition(abs(work.midY - panel.frame.midY) <= 0.5)
     }
     checkSize(200)
-    let anchored = panel.frame
+    precondition(window.screen == nil || panel.screen == window.screen)
+    panel.setContentSize(NSSize(width: 300, height: 48))
+    checkSize(300)
+    NotificationCenter.default.post(name: NSWindow.willMoveNotification, object: panel)
     panel.setFrameOrigin(work.origin)
     NotificationCenter.default.post(
       name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
-    precondition(panel.frame == anchored)
+    checkSize(300)
+    panel.setContentSize(NSSize(width: 200, height: 48))
+    checkSize(200)
     let child = panel.contentView!.subviews.first as! SessionView
     precondition(panel.styleMask == [.nonactivatingPanel] && !panel.isOpaque)
     precondition(panel.backgroundColor.alphaComponent == 0 && panel.alphaValue == 1)
@@ -92,15 +131,28 @@ extension ExactMacAppDelegate {
     let other = try! second(ordinary.sessionView!)
     precondition(panels().count == 2)
     let utility = panels().first { $0 !== panel }!
-    func attach(_ edge: String, route: String = "/hud/one") throws {
+    func attach(_ edge: String, chrome: String = "utility", route: String = "/hud/one") throws {
       try other.setProps([
-        "panelName": "meter", "route": route, "anchor": edge, "anchorInset": "12",
+        "panelName": "meter", "route": route, "chrome": chrome, "anchor": edge, "anchorInset": "12",
       ])
     }
     let area = utility.screen!.visibleFrame
     try! attach("top-left")
     precondition(utility.frame.minX == area.minX + 12 && utility.frame.maxY == area.maxY - 12)
-    NotificationCenter.default.post(name: NSWindow.willMoveNotification, object: utility)
+    for chrome in ["clear", "utility"] {
+      try! attach("top-left", chrome: chrome)
+      precondition(utility.frame.maxY == area.maxY - 12)
+    }
+    let drag = PanelDrag(frame: utility.contentView!.bounds)
+    utility.contentView!.subviews.first!.addSubview(drag)
+    for type: NSEvent.EventType in [.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+      NSApp.sendEvent(
+        NSEvent.mouseEvent(
+          with: type, location: NSPoint(x: 30, y: 20), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: utility.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+    }
+    drag.removeFromSuperview()
     utility.setFrameOrigin(NSPoint(x: area.midX, y: area.midY.rounded()))
     let dropped = utility.frame.origin
     try! attach("top-left", route: "/hud/two")
