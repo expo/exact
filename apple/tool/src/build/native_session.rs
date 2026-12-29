@@ -483,10 +483,8 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
-        files.swift(
-            exact_core_plan::uses_display_corner(plan),
-            "display-corner/DisplayCorner",
-        );
+        let display_corner = exact_core_plan::uses_display_corner(plan);
+        files.swift(display_corner, "display-corner/DisplayCorner");
         if hooks.vectors {
             selected.select_vector_features(plan);
             let uikit = &selected.config.uikit;
@@ -545,7 +543,16 @@ impl Host {
         if hooks.scroll_zoom {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");
-            *swift += &super::moments::moments([include_str!("../../../scroll/ScrollZoom.swift")]);
+        }
+        if hooks.scroll_zoom || display_corner {
+            let sources = [
+                hooks
+                    .scroll_zoom
+                    .then_some(include_str!("../../../scroll/ScrollZoom.swift")),
+                display_corner
+                    .then_some(include_str!("../../../display-corner/DisplayCorner.swift")),
+            ];
+            *swift += &super::moments::moments(sources.into_iter().flatten());
         }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);

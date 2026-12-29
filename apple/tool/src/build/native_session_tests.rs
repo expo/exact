@@ -175,7 +175,13 @@ fn only_a_style_that_reads_the_display_corner_links_the_probe() {
         (r#"width="env(-exact-display-corner-radius, 9px)""#, true),
     ] {
         let plan = plan(&format!("column {style}"));
-        let files = host_without("").emit(&plan).unwrap().required_sources;
+        assert!(!crate::selection::fold_env(&plan), "{style}");
+        let bindings = host_without("fold_env").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.swift.contains("disposeDisplayCorner(host)"),
+            linked
+        );
+        let files = bindings.required_sources;
         assert_eq!(
             files.iter().any(|p| p.ends_with("DisplayCorner.swift")),
             linked,

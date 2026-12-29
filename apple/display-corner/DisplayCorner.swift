@@ -2,7 +2,7 @@ import UIKit
 
 @available(iOS 26.0, *)
 private final class DisplayCorner: UIView {
-  let readers = NSHashTable<SessionView>.weakObjects()
+  let readers = NSHashTable<CornerReader>.weakObjects()
   private(set) var radius: CGFloat?
 
   override func layoutSubviews() {
@@ -11,14 +11,30 @@ private final class DisplayCorner: UIView {
     let next = corners.map { effectiveRadius(corner: $0) }.max()
     guard next != radius else { return }
     radius = next
-    for host in readers.allObjects {
-      if host.window === window {
-        host.scheduleViewportUpdate()
-      } else {
-        readers.remove(host)
-      }
-    }
+    for reader in readers.allObjects { reader.host?.scheduleViewportUpdate() }
   }
+}
+
+// Follow a session across windows even when its size and safe area stay the same.
+@available(iOS 26.0, *)
+private final class CornerReader: UIView {
+  weak var probe: DisplayCorner?
+  weak var host: SessionView?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if let probe {
+      probe.readers.remove(self)
+      if probe.readers.allObjects.isEmpty { probe.removeFromSuperview() }
+      self.probe = nil
+    }
+    if window != nil { host?.scheduleViewportUpdate() }
+  }
+}
+
+@MainActor func disposeDisplayCorner(_ host: SessionView) {
+  guard #available(iOS 26.0, *) else { return }
+  host.subviews.first { $0 is CornerReader }?.removeFromSuperview()
 }
 
 @MainActor func reportDisplayCorner(_ host: SessionView, _ session: UnsafeMutableRawPointer)
@@ -37,7 +53,17 @@ private final class DisplayCorner: UIView {
     probe.setNeedsLayout()
   }
   probe.layoutIfNeeded()
-  probe.readers.add(host)
+  let reader: CornerReader
+  if let existing = host.subviews.first(where: { $0 is CornerReader }) as? CornerReader {
+    reader = existing
+  } else {
+    reader = CornerReader()
+    reader.isHidden = true
+    host.addSubview(reader)
+    reader.host = host
+  }
+  reader.probe = probe
+  probe.readers.add(reader)
   guard let radius = probe.radius else { return 0 }
   return exact_session_display_corner(session, Float(radius))
 }
