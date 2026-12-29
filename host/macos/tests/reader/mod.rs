@@ -315,3 +315,22 @@ component App
         );
     }
 }
+
+#[test]
+#[ignore = "chooses a WebKit context menu item on both AppKit session owners"]
+fn a_reader_action_reads_the_current_selection() {
+    let source = include_str!("selection.contract");
+    let rows = r#"      list virtualized=true width="100%" height=100
+        for i in range(200) key=`${i}`
+          row height=32
+            text `Chapter ${i}`
+"#;
+    for worker in [false, true] {
+        super::mail::exercise_list_fixture(
+            worker,
+            "ReaderSelection",
+            &[source, if worker { rows } else { "" }].concat(),
+            include_str!("SelectionWindow.swift"),
+        );
+    }
+}

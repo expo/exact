@@ -4143,10 +4143,12 @@ document opens, including when iOS reclaims its process and the reader opens
 it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
 and leaves the chapter in place.
 
-In a standalone iOS app, put a button immediately after the passive reader
-to add an action to the text selection menu. Name the frame with
-`aria-controls`. The button appears only in the menu. Several buttons appear
-in declaration order and can use `disabled`.
+In a standalone macOS or iOS app, put a button immediately after the reader
+and name the frame with `aria-controls`. The button appears only in the text
+selection menu. On macOS, select text and Control-click it. The actions
+follow Look Up when WebKit offers it. Several buttons appear in declaration
+order and can use `disabled`. This placement requires `sandbox=""` and is
+unavailable on Android, Linux, Windows and the web.
 
 ```contract
 component App:

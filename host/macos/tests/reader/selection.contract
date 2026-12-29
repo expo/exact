@@ -1,0 +1,22 @@
+component App:
+  state chapter = "data:text/html,<p>あの<b>本</b>を読む。</p><p>あの<b>本</b>を読む。</p>"
+  state marked = ""
+  state lines = 0
+  state loads = 0
+  action loaded:
+    loads = loads + 1
+  action mark(s: Selection):
+    marked = `${s.start}-${s.end}: ${s.text}`
+    lines = s.rects.length
+  action turn:
+    chapter = "data:text/html,<ruby>漢字<rt>かんじ</rt></ruby><p>あの<b>本</b>を読む。</p><p style='writing-mode:vertical-rl;height:4em'>あの<b>本</b>を読む。</p>"
+    marked = ""
+  view:
+    column width="100%":
+      iframe src=chapter id="chapter" sandbox="" width="100%" height=300 title="Chapter" load=loaded testId="chapter"
+      button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark testId="mark"
+      button "Save" aria-controls="chapter" -exact-menu="selection" press=mark disabled=true
+      text marked testId="marked"
+      text `${lines}` testId="lines"
+      text `${loads}` testId="loads"
+      button "Next" press=turn testId="next"

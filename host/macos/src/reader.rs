@@ -36,6 +36,10 @@ pub(crate) fn emit(selected: &crate::build::SelectedPlan, header: &mut String, s
     let scripted = !messages.is_empty();
     let links = selected.archive_plan.reader_links;
     let place = selected.archive_plan.reader_place;
+    swift_sources!(swift; selected.archive_plan.reader_selection => [
+        include_str!("../../../apple/reader/ReaderSelection.swift"),
+        include_str!("../swift/ReaderMenu.swift")
+    ]);
     swift_sources!(swift; links => [include_str!("../../../apple/reader/ReaderLinkGate.swift")]);
     swift_sources!(swift; place => [include_str!("../../../apple/reader/ReaderPlace.swift")]);
     swift_sources!(swift; selected.prewarm_reader => [
