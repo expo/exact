@@ -26,9 +26,15 @@ struct SurfaceBuild {
 }
 
 fn surfaces(map: &contract::SourceMap, plan: &Plan) -> Result<Option<Surfaces>, String> {
-    (!plan.surfaces.is_empty())
-        .then(|| Surfaces::new(map, plan))
-        .transpose()
+    if plan.surfaces.is_empty() {
+        return Ok(None);
+    }
+    let surfaces = Surfaces::new(map, plan)?;
+    if exact_core_plan::uses_canvas_capture(plan) {
+        let config = contract::Manifest::read(map.compiled_app_root())?;
+        exact_apple_tool::build::capture_folders(plan, &config.json, &surfaces.rows)?;
+    }
+    Ok(Some(surfaces))
 }
 
 const PACKAGE: &str = "app.exact";

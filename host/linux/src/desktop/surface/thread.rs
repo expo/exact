@@ -350,16 +350,7 @@ fn draw(
         if let Some(text) = session.take(Told::Description) {
             out.describe(text);
         }
-        while inbox.state().said < MESSAGES {
-            let Some(text) = session.take(Told::Message) else {
-                // The reason comes after every message.
-                if let Some(why) = session.take(Told::Error) {
-                    return Err(why);
-                }
-                break;
-            };
-            out.say(Said::Message(inbox.message(text)));
-        }
+        messages(inbox, |kind| session.take(kind), |said| out.say(said))?;
         #[cfg(feature = "surface-snapshots")]
         if let Some((size, picture)) = completed {
             inbox.complete(size, picture);
@@ -411,4 +402,42 @@ fn snapshot_waits_for_the_draw_after_arguments_even_with_a_picture_in_flight() {
         hidden.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     ));
+}
+
+fn messages(
+    inbox: &Arc<Inbox>,
+    mut take: impl FnMut(Told) -> Option<String>,
+    mut say: impl FnMut(Said),
+) -> Result<(), String> {
+    while inbox.state().said < MESSAGES {
+        let Some(text) = take(Told::Message) else {
+            break;
+        };
+        say(Said::Message(inbox.message(text)));
+    }
+    take(Told::Error).map_or(Ok(()), Err)
+}
+#[cfg(all(test, feature = "surface-snapshots"))]
+#[test]
+fn failed_draw_with_full_queue_cannot_reuse_pixels() {
+    let inbox = Arc::new(Inbox::default());
+    inbox.resize(([1, 1], 1.));
+    inbox.wait(None).unwrap();
+    inbox.complete([1, 1], Some([1, 2, 3, 255].into()));
+    let read = inbox.snapshot().unwrap();
+    inbox.wait(None).unwrap();
+    let _held: Vec<_> = (0..MESSAGES)
+        .map(|_| inbox.message("queued".into()))
+        .collect();
+    let result = messages(
+        &inbox,
+        |kind| matches!(kind, Told::Error).then(|| "failed".into()),
+        |_| panic!(),
+    );
+    if result.is_ok() {
+        inbox.complete([1, 1], None);
+    }
+    inbox.close();
+    assert!(read.try_recv().is_err());
+    assert_eq!(result.unwrap_err(), "failed");
 }

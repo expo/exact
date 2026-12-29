@@ -205,7 +205,7 @@ fn only_copy_sources_use_the_clipboard_limits() {
 }
 
 #[test]
-#[ignore = "builds two generated Windows programs with Cargo"]
+#[ignore = "builds generated Windows programs with Cargo"]
 fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     let source = contract::root::checkout();
     let root = source.join("modules/packages/clipboard/tests/image");
@@ -216,9 +216,9 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     for file in ["Cargo.lock", "rust-toolchain.toml"] {
         fs::copy(source.join(file), dir.join(file)).unwrap();
     }
-    for surface in [None, Some([1; 32])] {
+    for (surface, capture) in [(None, false), (Some([1; 32]), false), (Some([1; 32]), true)] {
         let (files, manifest) = super::program(
-            (&stage, false),
+            (&stage, false, capture),
             &source,
             package.runner,
             "picture",
@@ -228,6 +228,7 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
         .unwrap();
         assert!(manifest.contains("clipboard-image"));
         assert_eq!(manifest.contains("surfaces"), surface.is_some());
+        assert_eq!(manifest.contains("canvas-capture"), capture);
         fs::write(dir.join("Cargo.toml"), manifest).unwrap();
         for (path, bytes) in files.files {
             let file = dir.join(path);
@@ -249,7 +250,7 @@ fn app_icon_uses_the_desktop_provider() {
     let package = super::super::compile(&root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, _) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "icon",

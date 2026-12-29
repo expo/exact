@@ -180,6 +180,23 @@ impl Calls for Standard {
 }
 
 impl Sources for Standard {
+    #[cfg(feature = "canvas-capture")]
+    fn capture_files(&self) -> Option<([PathBuf; 3], String)> {
+        let app = self.app.as_ref()?;
+        let data = folder(app).ok()?;
+        // App ids contain a dot, so these siblings cannot be another app's data.
+        let cache = data.with_file_name("cache").join(&app.id);
+        let tmp = data.with_file_name("tmp").join(&app.id);
+        Some((
+            [data, cache, tmp],
+            app.grants
+                .iter()
+                .filter(|line| line.starts_with("fs.write"))
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ))
+    }
     #[cfg(feature = "surfaces")]
     fn surface_library(&self) -> Option<std::sync::Arc<std::fs::File>> {
         self.surface.clone()

@@ -669,6 +669,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         let pixels = if native { dest } else { host.size() };
         v.surfaces.sync(host, pixels)?;
         v.surfaces.post(host);
+        #[cfg(feature = "canvas-capture")]
+        v.surfaces.capture(host);
     }
     if let Some((a, _)) = animation {
         a.projected = revision;

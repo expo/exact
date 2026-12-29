@@ -20,6 +20,9 @@ fn enabled(name: &str) -> bool {
 }
 
 fn main() {
+    if cfg!(feature = "desktop-capture") {
+        println!("cargo:rustc-cfg=exact_canvas_capture");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");

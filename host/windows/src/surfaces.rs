@@ -136,15 +136,23 @@ pub(super) struct Canvases {
     library: Option<Arc<std::fs::File>>,
     minimized: bool,
     live: Vec<Live>,
+    #[cfg(feature = "canvas-capture")]
+    pub(super) writer: super::canvas_capture::Writer,
     wake: Wake,
 }
 
 impl Canvases {
-    pub fn new(wake: Wake, library: Option<Arc<std::fs::File>>) -> Self {
+    pub fn new(
+        wake: Wake,
+        library: Option<Arc<std::fs::File>>,
+        #[cfg(feature = "canvas-capture")] files: Option<([std::path::PathBuf; 3], String)>,
+    ) -> Self {
         Self {
             library,
             minimized: false,
             live: Vec::new(),
+            #[cfg(feature = "canvas-capture")]
+            writer: super::canvas_capture::Writer::new(files, wake.clone()),
             wake,
         }
     }
@@ -169,6 +177,8 @@ impl Canvases {
         host: &mut Host<C>,
         mut log: impl std::io::Write,
     ) -> Result<(), String> {
+        #[cfg(feature = "canvas-capture")]
+        self.writer.drain(host)?;
         for live in &mut self.live {
             let (node, generation) = (live.node, live.generation);
             if host
@@ -535,6 +545,60 @@ mod tests {
         assert!(page.read_canvas(node, generation).is_some());
         send(&mut page, Input::Size(0, 0));
         assert!(page.read_canvas(node, generation).is_none());
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    #[test]
+    fn capture_after_an_edit_returns_only_to_its_mount() {
+        let (mut page, outputs) = mount(
+            r#"component App:
+  state level = 0.4
+  state result = "waiting"
+  action save(text: string):
+    level = 0.75
+    captureScreenshot("meter", text, clip=DOMRect(x=10, y=0, width=20, height=20))
+  action saved(e: FrameCapture):
+    result = e.error == "" && e.width == 40 && e.height == 40 ? e.path : e.error
+  view:
+    column:
+      canvas id="meter" surface=meter(level=level) message=save capture=saved width=60 height=20 aria-label="Level"
+      text result id="result"
+"#,
+        );
+        let live = &page.view.surfaces.live[0];
+        let (node, generation) = (live.node, live.generation);
+        let message = live.inbox.message("app:/tmp/meter.png".into());
+        outputs[0].say(Said::Message(message));
+        let dir = tempfile::tempdir().unwrap();
+        let finish = page
+            .view
+            .surfaces
+            .writer
+            .intercept(dir.path().canonicalize().unwrap());
+        send(&mut page, Input::Tick);
+        let inputs = page.view.surfaces.live[0].inbox.inputs();
+        assert!(
+            matches!(inputs.as_slice(), [Pass::Args(before), Pass::Show(true), Pass::Args(after)] if before != after)
+        );
+        page.host
+            .surface_engine()
+            .surface_capture(node, generation.wrapping_add(1), "stale", [1, 1], "", "")
+            .unwrap();
+        page.host.settle().unwrap();
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("result").unwrap(), "waiting");
+        finish();
+        assert!(dir.path().join("tmp/meter.png").is_file());
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("result").unwrap(), "app:/tmp/meter.png");
+        let denied = page.view.surfaces.live[0]
+            .inbox
+            .message("app:/data/meter.png".into());
+        outputs[0].say(Said::Message(denied));
+        send(&mut page, Input::Tick);
+        finish();
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("result").unwrap(), "NotAllowedError");
     }
 
     #[test]

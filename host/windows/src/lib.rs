@@ -667,6 +667,8 @@ impl Program {
             ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             #[cfg(feature = "surfaces")]
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "canvas-capture")]
+            ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -1018,6 +1020,8 @@ impl<C: Sources> Display<C> {
         let surfaces = Box::new(surfaces::Canvases::new(
             wake.clone(),
             calls.surface_library(),
+            #[cfg(feature = "canvas-capture")]
+            calls.capture_files(),
         ));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();

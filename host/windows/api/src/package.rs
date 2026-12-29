@@ -352,6 +352,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
         || modules
         || plan.root_settings_required()
         || exact_core_plan::show_file_required(plan)
+        || exact_core_plan::uses_canvas_capture(plan)
         || writes(plan)
 }
 

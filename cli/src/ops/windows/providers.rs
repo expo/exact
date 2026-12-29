@@ -278,7 +278,7 @@ pub(super) fn link(
     }
     let uniform = uniform(root)?;
     let (stage, manifest) = program(
-        (stage, uniform),
+        (stage, uniform, exact_core_plan::uses_canvas_capture(plan)),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -306,7 +306,7 @@ pub(super) fn link(
 }
 
 fn program(
-    (stage, uniform): (&Stage, bool),
+    (stage, uniform, capture): (&Stage, bool, bool),
     source: &Path,
     runner: api::Runner,
     identity: &str,
@@ -325,6 +325,9 @@ fn program(
     if let Some(digest) = surface {
         extra_args = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
+        if capture {
+            feature.push_str(r#", "canvas-capture""#);
+        }
     }
     if uniform {
         feature.push_str(r#", "uniform""#);
