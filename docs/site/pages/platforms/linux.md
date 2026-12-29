@@ -264,6 +264,27 @@ Frames show boxes, text, images, buttons, boxes that scroll up and down, and dia
 
 The round corners of a box blend into your picture. When someone presses a link to another site, `frames.take_links()` gives your program its address to open. A link to one of the app's routes goes there in the frame.
 
+## Open an app's window from your own program
+
+A Rust program can open an app in a window of its own process, for example beside the local service that the app reads. It chooses the first size of the window and the folder of the app's fonts.
+
+```rust
+use exact_linux::desktop::{present_providers, Embedded, LaunchUrl};
+
+present_providers(Embedded {
+    bundle: include_bytes!(concat!(env!("OUT_DIR"), "/app.exact")),
+    identity: *include_bytes!(concat!(env!("OUT_DIR"), "/app.sha256")),
+    release: include_bytes!(concat!(env!("OUT_DIR"), "/release.json")),
+    packages: vec![],
+    factories: &[],
+    entry: LaunchUrl::default(),
+    folder: "/usr/share/notes".as_ref(),
+    size: Some((900, 640)),
+})?;
+```
+
+The call returns when the window closes. The app must use `copyText`, `writeText` or a native module, and can have web sources. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#open-an-apps-window-from-your-own-program) has the build script that packs the app and the features to select.
+
 ## Show large photos
 
 An `image` can show a JPEG straight from a phone or a camera, from the web, from the app's package or from a file that the person chose. Nothing needs to be set. Linux reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A file name such as `IMG_0001.JPG` can keep its case, and records that the camera appended to the photo do no harm.

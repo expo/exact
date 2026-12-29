@@ -1221,7 +1221,7 @@ mod page;
     target_vendor = "apple",
     any(exact_widget_values, all(test, not(exact_core_product)))
 ))]
-mod widget_values;
+pub mod widget_values;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
 

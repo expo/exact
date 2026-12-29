@@ -877,7 +877,10 @@ pub(super) fn markdown_pieces(text: &str, transform: u8) -> Vec<exact_markdown::
 }
 
 /// The size, weight, family and slant of a piece in a text that has these.
-#[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
+#[cfg(all(
+    any(exact_markdown_runs, feature = "markdown-pieces", target_os = "linux"),
+    not(any(exact_core_no_std, exact_no_markdown))
+))]
 pub(super) fn piece_face(
     piece: &exact_markdown::Piece,
     (size, weight, family, slant): (f32, u16, u16, u8),

@@ -446,6 +446,7 @@ selection_flags! {
         automatic_activation: true from config.automatic_activation,
         image_data: true,
         source_pictures: true from plan.has_pictures(),
+        live_reads: true from plan.has_live_sources(),
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
