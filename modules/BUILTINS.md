@@ -219,6 +219,9 @@ On iOS and macOS, these fields require a standalone app without collections.
 embedded UIKit view also refuses them. In those apps, compare `width` and
 `height` to tell whether the window is wide.
 
+An iOS update can use either field if the installed app already reads one
+of them. To add the first orientation read, ship a new binary.
+
 iOS reports the window scene’s interface orientation. As in Safari, on iPad
 the angles for landscape-primary, portrait-primary, landscape-secondary and
 portrait-secondary are 0, 90, 180 and 270 degrees respectively. On a phone

@@ -88,6 +88,15 @@ use own_simulator::{acquire_duo_or_ios_simulator, SimulatorLease};
 
 #[test]
 fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245() {
+    fold_host_probe(false);
+}
+
+#[test]
+fn screen_turns_match_safari_on_phone_and_pad() {
+    fold_host_probe(true);
+}
+
+fn fold_host_probe(turns: bool) {
     let root = repo_root();
     let app_src = fs::read_to_string(root.join("apple/swift/App.swift"))
         .unwrap()
@@ -178,9 +187,19 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     } else {
         ""
     };
+    let harness = if turns {
+        let probe = concat!(
+            include_str!("../../screen-turn/ScreenOrientation.swift"),
+            include_str!("../../screen-turn/SceneGeometry.swift"),
+            include_str!("navigation/ScreenTurnProbe.swift"),
+        );
+        FOLD_HOST_HARNESS.replacen("@main", probe, 1)
+    } else {
+        FOLD_HOST_HARNESS.to_owned()
+    };
     fs::write(
         &harness_path,
-        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
+        format!("{geometry}\n{harness}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
     let visibility = exact_apple_tool::build::wakelock::visibility_sources();
@@ -210,6 +229,9 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         );
     };
     compile(&fold_path, &bin);
+    if turns {
+        return run_preference_probe(&bin, "Screen turns passed");
+    }
     let harness = fs::read_to_string(&harness_path).unwrap();
     fs::write(&harness_path, harness.replace(&axis, &backing)).unwrap();
     let backing_bin = tmp.path().join("backing_axis");
@@ -578,17 +600,6 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
     );
 }
 
-#[test]
-fn screen_turns_match_safari_on_phone_and_pad() {
-    preference_probe(
-        &[
-            "screen-turn/ScreenOrientation.swift",
-            "tool/tests/navigation/ScreenTurnProbe.swift",
-        ],
-        "Screen turns passed",
-    );
-}
-
 fn preference_probe(files: &[&str], expected: &str) {
     let tmp = tempfile::tempdir().unwrap();
     let binary = tmp.path().join("PreferenceProbe");
@@ -606,6 +617,10 @@ fn preference_probe(files: &[&str], expected: &str) {
         "{}",
         String::from_utf8_lossy(&compiled.stderr)
     );
+    run_preference_probe(&binary, expected);
+}
+
+fn run_preference_probe(binary: &Path, expected: &str) {
     let owned;
     let id = match std::env::var("EXACT_TEST_BOOTED_SIMULATOR") {
         Ok(id) => id,

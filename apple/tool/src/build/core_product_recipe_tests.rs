@@ -1416,10 +1416,6 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
 
 #[test]
 fn resource_usage_links_for_its_field_or_reload() {
-    let fold = include_str!("../../../fold/FoldHost.swift");
-    assert!(fold.contains("preferences: screenOrientation(view) |"));
-    let scene = include_str!("../../../screen-turn/SceneGeometry.swift");
-    assert!(scene.contains("screen.sessions.forEach(resampleScreen)"));
     for (field, ty) in [
         ("prefersReducedResourceUsage", "bool"),
         ("prefersReducedMotion", "bool"),
