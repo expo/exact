@@ -1025,9 +1025,8 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
     }
     js.push_str("const hostStyleSchema={");
     let rows = entries.iter().filter(|(id, ..)| match id {
-        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd => {
-            bound.has(*id)
-        }
+        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd
+        | TouchCallout => bound.has(*id),
         _ => true,
     });
     for (idx, (id, val, css)) in rows.enumerate() {
