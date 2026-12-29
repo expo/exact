@@ -493,10 +493,8 @@
       ],
       "linkUnit": "exact_pkg_notifications_show",
       "targetRefusals": {
-        "android": "Only the web reports that a reminder appeared. On iOS, macOS, Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
-        "ios": "Only the web reports that a reminder appeared. On iOS, macOS, Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
-        "linux": "Only the web reports that a reminder appeared. On iOS, macOS, Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
-        "macos": "Only the web reports that a reminder appeared. On iOS, macOS, Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder."
+        "android": "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.",
+        "linux": "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder."
       }
     }
   },

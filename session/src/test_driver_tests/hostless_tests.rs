@@ -974,6 +974,77 @@ test "dialog":
     );
 }
 
+/// No scroll around the declaration of a dialog moves the elements in it.
+#[test]
+fn an_action_measures_a_dialog_where_it_stands_in_a_scrolled_box() {
+    let source = r#"component App:
+  state said = ""
+  action read:
+    let first = frame("first")
+    let row = frame("row")
+    said = `${first.x},${first.y} ${row.y}`
+  action ask:
+    showModal("ask")
+  view:
+    column width="100%" height="100%":
+      column testId="box" overflow="auto" width=100 height=100:
+        column height=500 flex-shrink=0:
+          view id="row" height=20
+          dialog id="ask" aria-label="Ask" width=200 height=100:
+            view id="first" height=20
+            button "Read" testId="inside" press=read
+      button "Ask" testId="ask" press=ask
+"#;
+    passes(
+        source,
+        r#"test "dialog":
+  tap "box" drag 0 -60
+  tap "ask"
+  tap "inside"
+  expect state said == "0,0 -60"
+"#,
+    );
+}
+
+/// `translate`, `rotate`, `scale` and `transform` move a box and what is in it, as in a browser.
+#[test]
+fn an_action_measures_and_finds_a_box_where_its_transform_shows_it() {
+    let source = r#"component App:
+  state said = ""
+  action look(id: string, x: number, y: number):
+    let at = frame(id)
+    said = `${round(at.x)},${round(at.y)} ${round(at.width)}x${round(at.height)} ${elementsFromPoint(x, y).join(" ")}`
+  view:
+    column width="100%" height="100%":
+      view position="absolute" top=0 left=0 id="moved" width=40 height=20 translate="100px 50%":
+        view id="inner" width=10 height=10
+      view position="absolute" top=100 left=0 id="turned" width=40 height=20 rotate="90deg"
+      view position="absolute" top=200 left=0 id="grown" width=40 height=20 scale=2 transform-origin="0 0"
+      view position="absolute" top=300 left=0 id="listed" width=40 height=20 transform="translate(30px, 0px) scale(0.5)"
+      column position="absolute" top=400 left=0:
+        button "Moved" testId="moved" press=look("inner", 105, 15)
+        button "Old" testId="old" press=look("moved", 5, 5)
+        button "Turned" testId="turned" press=look("turned", 20, 92)
+        button "Grown" testId="grown" press=look("grown", 75, 235)
+        button "Listed" testId="listed" press=look("listed", 45, 310)
+"#;
+    passes(
+        source,
+        r#"test "transforms":
+  tap "moved"
+  expect state said == "100,10 10x10 inner moved"
+  tap "old"
+  expect state said == "100,10 40x20 "
+  tap "turned"
+  expect state said == "10,90 20x40 turned"
+  tap "grown"
+  expect state said == "0,200 80x40 grown"
+  tap "listed"
+  expect state said == "40,305 20x10 listed"
+"#,
+    );
+}
+
 const TILE: &str = "  column width=200 height=300 flex-shrink=0";
 
 fn dragged(view: &str, by: &str) -> serde_json::Value {

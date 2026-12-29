@@ -44,7 +44,8 @@ const IDLE: usize = 4;
 /// After how many refreshes the window system has shown a frame, and no longer reads its textures. A
 /// window has at most four buffers, so one is free by then that a later frame has replaced.
 const READ: u64 = 6;
-const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
+/// The compiled shaders.
+pub const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
 
 unsafe extern "C" {
     // It takes any numbers. The last is how much later than others this thread runs.

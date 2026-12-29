@@ -70,6 +70,26 @@ pub(crate) fn dom_parent(
     at
 }
 
+/// Whether the node is a text among the runs of another one, also as the root of a component
+/// that a paragraph calls. A body has calls either in paragraphs alone or in boxes alone.
+pub(crate) fn run(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let text = |id: NodesId| plan.node(id).node_type == exact_kernel_style::NodeType::Text as u8;
+    if node.node_type != exact_kernel_style::NodeType::Text as u8 {
+        return false;
+    }
+    match parent(plan, node) {
+        Some(id) => text(id),
+        None if plan.component_uses.is_empty() => false,
+        None => {
+            let mut index = Default::default();
+            let mounts: exact_core_plan::Mounts<'_> =
+                exact_core_plan::Mounts::new(plan, &mut index);
+            let nearest = mounts.ancestors_until(None, node.arm, None, |_, _, _| true);
+            nearest.into_iter().any(text)
+        }
+    }
+}
+
 /// Walk plan parents, crossing an arm through its region's parent.
 pub(crate) fn ancestry<'a>(
     plan: &'a Plan,
@@ -463,8 +483,17 @@ pub(crate) fn leaf(
     census: &mut Census,
 ) -> Lowered<(Declaration, bool)> {
     let first_tuple = *tuples.first().expect("a style has a tuple");
-    let (style, names) = read(plan, b, value, first_tuple)?;
     let id = StyleId::from_bit(b.id as u32).expect("validated style");
+    if let Some(text) = styles::offset(id, value) {
+        let declaration = Declaration {
+            text: text?,
+            root_height: false,
+            opaque_background: false,
+            sides: Default::default(),
+        };
+        return Ok((declaration, false));
+    }
+    let (style, names) = read(plan, b, value, first_tuple)?;
     let follows = crate::dial::follows(plan, &names, tuples);
     let print = |tuple, names: &[Box<str>]| {
         crate::dial::print(plan, b, value, tuple, names, |style| {

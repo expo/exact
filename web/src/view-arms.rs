@@ -313,11 +313,16 @@ pub(super) fn emit(
             } else {
                 format!("'r{id}:'+key")
             };
+            let parent_key = choose(
+                joined && plan.facts.parent_keys.borrow().contains(&row),
+                "items.parentKey=parentKey;",
+                "",
+            );
             let arm = arm.as_deref().unwrap_or("[]");
             let mut row_function = |value: &str| {
                 census.view_functions.declare(
                     &format!("{pattern},key,[parentKey{layout}]"),
-                    &format!("const k={instance};{frames}return {value}"),
+                    &format!("const k={instance};{frames}{parent_key}return {value}"),
                 )
             };
             let row = row_function(arm);

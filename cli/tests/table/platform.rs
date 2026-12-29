@@ -1041,11 +1041,11 @@ fn show_file_checks_hosts_and_read_grants() {
     };
     let granted = r#""fs.read app:/data""#;
     let plan = r#""app:/data/plan.pdf", title="Plan.pdf""#;
-    for host in ["android", "web", "macos"] {
+    for host in ["android", "web", "ios", "macos", "windows"] {
         let out = check(host, plan, granted);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    for host in ["android", "macos"] {
+    for host in ["android", "macos", "ios", "windows"] {
         for (path, grants) in [
             (r#""app:/cache/plan.pdf""#, granted),
             (r#""app:/data/../plan.pdf""#, granted),
@@ -1053,26 +1053,78 @@ fn show_file_checks_hosts_and_read_grants() {
         ] {
             let out = check(host, path, grants);
             assert_eq!(
-                finding_sites(&out, "command.showFile"),
+                finding_sites(
+                    &out,
+                    if matches!(host, "ios" | "windows") {
+                        "[command.showFile]"
+                    } else {
+                        "command.showFile"
+                    }
+                ),
                 [("app.contract", 3)],
                 "{host}: {:?}",
                 out.findings
             );
         }
     }
-    for (host, says) in [
-        ("ios", "can open the file in Quick Look"),
-        ("linux", "show a `link` to the web address"),
-        ("windows", "show a `link` to the web address"),
-    ] {
-        let out = check(host, plan, granted);
-        let said = format!("{:?}", out.findings);
+    let collection = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  action show:
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view:
+    column:
+      button "Show" press=show
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          text note.title
+"#;
+    let files: Files = &[
+        ("app.contract", collection.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.plan","name":"Plan"},"grants":["fs.read app:/data"]}"#,
+        ),
+    ];
+    for host in ["ios", "macos"] {
+        let out = run(&format!("exact check {host}"), files).0;
         assert_ne!(out.exit_code, 0, "{host}");
-        assert!(
-            said.contains("showFile") && said.contains(says),
-            "{host}: {said}"
+        assert_eq!(
+            finding_sites(&out, "command.showFile"),
+            [("app.contract", 6)],
+            "{host}: {:?}",
+            out.findings
+        );
+        assert!(out
+            .findings
+            .iter()
+            .any(|f| f.message.contains("standalone") && f.message.contains("web link")));
+    }
+    let world = source.replace("PATH", plan).replace(
+        "    button",
+        "    column:\n      canvas surface=world() width=40 height=20\n      button",
+    );
+    let files: Files = &[
+        ("app.contract", world.as_bytes()),
+        ("app.json", br#"{"app":{"id":"org.example.plan","name":"Plan"},"worlds":{"world":"chronobounce"},"grants":["fs.read app:/data"]}"#),
+    ];
+    for host in ["ios", "macos"] {
+        let out = run(&format!("exact check {host}"), files).0;
+        assert_eq!(
+            finding_sites(&out, "command.showFile"),
+            [("app.contract", 3)],
+            "{host}: {:?}",
+            out.findings
         );
     }
+    let out = check("linux", plan, granted);
+    let said = format!("{:?}", out.findings);
+    assert_ne!(out.exit_code, 0);
+    assert!(
+        said.contains("showFile") && said.contains("show a `link` to the web address"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1329,6 +1381,37 @@ component Notes:
             "{host} {:?}",
             out.findings
         );
+    }
+}
+
+#[test]
+fn hides_navigation_bar_is_a_boolean_on_a_header_search_on_every_host() {
+    let view = r#"component App:
+  state hide = false
+  view:
+    column:
+      header:
+        input type="search" aria-label="Find" hidesNavigationBar=hide
+"#;
+    for invalid in [
+        view.replace("header:", "row:"),
+        view.replace("        input", "        row:\n          input"),
+        view.replace("\"search\"", "\"text\""),
+        view.replace("=hide", "=1"),
+    ] {
+        let out = run_app("exact check ios", &invalid);
+        assert_ne!(out.exit_code, 0);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("hidesNavigationBar")),
+            "{:?}",
+            out.findings
+        );
+    }
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let out = run_app(&format!("exact check {host}"), view);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 

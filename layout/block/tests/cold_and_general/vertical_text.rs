@@ -452,3 +452,55 @@ fn a_percentage_height_wraps_vertical_text_in_an_item() {
         }
     }
 }
+
+/// The content of a stretched box with a ratio is measured at the height that its row gives it. In
+/// that height of 40px the text needs 80px, which is the least width of the box unless it has a
+/// minimum of its own. The boxes are Chromium's.
+#[test]
+fn a_row_gives_vertical_text_in_a_box_with_a_ratio_its_height() {
+    type Change = fn(&mut BoxStyle);
+    let cases: [(f32, Change, [f32; 2], [f32; 2], [f32; 2]); 6] = [
+        (1., |_| {}, [80., 80.], [80., 80.], [48., 80.]),
+        (0.5, |_| {}, [80., 160.], [80., 160.], [32., 160.]),
+        (
+            1.,
+            |s| s.min_size[1] = px(0.),
+            [80., 80.],
+            [80., 80.],
+            [48., 80.],
+        ),
+        (
+            1.,
+            |s| s.min_size[0] = px(0.),
+            [40., 40.],
+            [40., 40.],
+            [80., 40.],
+        ),
+        (
+            1.,
+            |s| s.align_self = AlignSelf::Start,
+            [16., 40.],
+            [16., 40.],
+            [80., 40.],
+        ),
+        (
+            1.,
+            |s| s.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Start),
+            [80., 40.],
+            [40., 40.],
+            [80., 40.],
+        ),
+    ];
+    for (ratio, change, grid, tile, words) in cases {
+        let mut style_of = style(Display::Block);
+        style_of.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+        change(&mut style_of);
+        let item = node(style_of, vec![vertical(|_| {})]);
+        let page = node(
+            style(Display::Flex),
+            vec![node(style(Display::Grid), vec![item])],
+        );
+        let boxes = [[320., grid[1]], grid, tile, words].map(|[w, h]| [0., 0., w, h]);
+        assert_boxes(page, &boxes);
+    }
+}

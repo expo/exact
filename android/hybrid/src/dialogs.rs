@@ -933,6 +933,21 @@ impl crate::Session {
             && self.engine.update_owner(owner, Some(sample)) == Verdict::Accepted
     }
 
+    /// Take where the windows of the open sheets and popovers stand, from the back: a node, its
+    /// generation and its corner in the page for each.
+    #[cfg(any(exact_point_reads, not(exact_core_product)))]
+    pub fn show_layers(&mut self, rows: &[u8]) {
+        let layers = rows.chunks_exact(16).map(|row| {
+            let word = |i: usize| u32::from_le_bytes([row[i], row[i + 1], row[i + 2], row[i + 3]]);
+            exact_core_engine::ShownLayer {
+                node: word(0),
+                generation: word(4),
+                at: [word(8), word(12)].map(f32::from_bits),
+            }
+        });
+        crate::core_engine::core(&mut self.engine).show_layers(layers.collect());
+    }
+
     pub(crate) fn sync_presented_dialogs_to_engine(&mut self, closed: &[(u32, u32)]) {
         #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
         self.engine.interrupt_dialog_pan();

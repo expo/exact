@@ -342,6 +342,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(screen)
         .chain(controls)
+        .chain(exact_core_plan::show_file_required(plan).then(|| SHOW_FILE.to_owned()))
         .chain(
             exact_core_plan::host_facts::reads_delivery_refusal(plan)
                 .then(|| DELIVERY_REFUSALS.into()),
@@ -393,6 +394,8 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const SHOW_FILE: &str = "host.ios.v1.show_file";
+const SHARE_READS: &str = "file:ExactShareReads.json#";
 const DRAG_READS: &str = "file:ExactDragReads.json#";
 
 fn file_grants(
@@ -407,10 +410,7 @@ fn file_grants(
     }
     let share = bundle.join("ExactShareReads.json");
     if share.try_exists()? {
-        caps.insert(format!(
-            "{host}.file:ExactShareReads.json#{}",
-            digest(fs::read(share)?)
-        ));
+        caps.insert(format!("{host}.{SHARE_READS}{}", digest(fs::read(share)?)));
     }
     Ok(())
 }
@@ -476,12 +476,23 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
-    if needs_drag_reads(plan)
-        && !listed.iter().any(|name| {
+    let has_table = |prefix: &str| {
+        listed.iter().any(|name| {
             name.strip_prefix("host.ios.v1.")
-                .is_some_and(|file| file.starts_with(DRAG_READS))
+                .is_some_and(|file| file.starts_with(prefix))
         })
-    {
+    };
+    if needs.contains(SHOW_FILE) {
+        if !listed.contains(SHOW_FILE) {
+            return Err(format!("The update uses `showFile` without listing Quick Look. Ship a binary with `showFile`. {COPY}"));
+        }
+        if !has_table(SHARE_READS) {
+            return Err(format!(
+                "The update uses `showFile` but lists no digest for ExactShareReads.json. {COPY}"
+            ));
+        }
+    }
+    if needs_drag_reads(plan) && !has_table(DRAG_READS) {
         return Err(format!("The update needs the installed app’s readable folders for file drags but lists no digest for ExactDragReads.json. {COPY}"));
     }
     let vectors = needs
@@ -769,6 +780,7 @@ pub(super) struct AccountArchive<'a> {
     pub button_hints: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub focus_pairs: bool,
@@ -837,6 +849,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
+        (account.is_some_and(|a| a.route_motion), "-route-motion"),
         (
             account.is_some_and(|a| a.access_disabled),
             "-access-disabled",
@@ -961,6 +974,7 @@ fn archive_variant(
             (account.button_hints, "exact_advisory"),
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
+            (account.route_motion, "exact_route_motion"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
             (account.focus_pairs, "exact_focus_pairs"),

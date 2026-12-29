@@ -208,7 +208,7 @@ function read(k){{const items=[k];return {title}+{code};}}
 if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
 s0='used';
 if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
-if(deriveCache.size!==6)throw Error('expected two codes and one title per component');
+if(deriveCache.size!==3)throw Error('expected two codes and one title without forwarding entries');
 "#,
         runtime(false, false, false),
         prelude(&plan),
@@ -717,6 +717,7 @@ check(1, true);
 check(2, true);
 check(2, false);
 if (reads !== 3) throw Error("source reads " + reads);
+if (deriveCache.size) throw Error("cached a direct flag");
 "#,
         prelude(&plan),
         runtime(false, false, false)
@@ -814,6 +815,43 @@ if(before[1][0][1]!==0||after[1][0][1]!==1)process.exit(2);"#
     };
     assert!(check(for_page(&plan, false, false, false)));
     assert!(!check(runtime(false, false, false)));
+}
+
+#[test]
+fn sibling_rows_share_their_parents_prices() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for group, zone in [2, 3] key=group:
+        let prices = [group * 2 + zone, group * 3]
+        for row in [0, 1] key=row:
+          let price = prices.at(row) ?? 0
+          text price.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    scope.qualified_keys = true;
+    let prices = call(&plan, 0, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+function read(k, row, group, zone=0) {{
+    const items = [row, 0, group, zone];
+    items.parentKey = String(zone);
+    return {prices};
+}}
+const first = read('a', 0, 2);
+if (first[0] !== 4 || read('b', 1, 2) !== first) throw Error('computed twice');
+if (read('c', 1, 3, 1)[0] !== 7 || read('a', 0, 2) !== first) throw Error('lost group');
+if (read('b', 1, 4)[1] !== 12 || read('a', 0, 2)[0] !== 4) throw Error('stale group');
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
 }
 
 #[test]
@@ -964,4 +1002,88 @@ if($work.derives[0]!==2||$work.derives[1]!==3)throw Error(JSON.stringify($work))
         prelude(&plan),
         runtime(false, false, false)
     ));
+}
+
+#[test]
+fn a_published_constant_needs_no_cache_entry() {
+    let compiled = contract::compile(
+        r#"component App:
+  state n = 1
+  derive limit = 5
+  derive title = "Total"
+  derive over = n > limit
+  view:
+    text (over ? title : `${limit}`)
+"#,
+    )
+    .unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        for id in 0..3 {
+            define(&plan, id).unwrap();
+        }
+        let functions = plan.facts.derive_functions.borrow();
+        let cached = [0, 1, 2].map(|id| functions[&id].contains("derived("));
+        assert_eq!(cached, [development, development, true], "{functions:?}");
+        if !development {
+            assert_eq!(functions[&0], "function d0(k){return 5;}");
+            assert_eq!(functions[&1], r#"function d1(k){return "Total";}"#);
+        }
+    }
+}
+
+#[test]
+fn joined_rows_check_the_selected_number_and_cache_only_the_record() {
+    let compiled = contract::compile(
+        r#"type Row = { title: string, score: number }
+component App:
+  state factor = 1
+  action scale:
+    factor = factor + 1
+  view:
+    column:
+      button "Scale" press=scale
+      for row in ["A", "B"] key=row:
+        Card(row=Row(title="Label " + row, score=1 / factor))
+component Card(row: Row):
+  view:
+    column:
+      let title = row.title
+      let score = row.score
+      text title
+      text score.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    for id in [1, 2] {
+        define(&plan, id).unwrap();
+    }
+    let script = format!(
+        r#"{}{}
+let s0 = 1;
+function check(row) {{
+    const items = [row];
+    if (d1("key", items) !== "Label " + row || d2("key", items) !== 1/s0)
+        throw Error("stale projection");
+}}
+check("A");
+s0 = 2;
+check("B");
+if (deriveCache.size !== 1) throw Error("cached each field");
+s0 = 0;
+if (d1("key", ["A"]) !== "Label A") throw Error("unread field");
+let failure;
+try {{ d2("key", ["A"]); }} catch (e) {{ failure = e; }}
+if (!failure?.message.includes("NonFiniteValue")) throw Error("missing numeric check");
+s0 = 4;
+check("A");
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    );
+    crate::tests::run_js(&script);
 }

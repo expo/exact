@@ -1262,6 +1262,48 @@ fn a_self_moving_inset_warns_on_the_refused_turn() {
     let named = "turn CommitRefused. Action `show` refused because of layout.unstable-insets";
     assert!(warning.starts_with(named), "{warning}");
     assert!(warning.contains("inset") && warning.contains("padding"));
+    assert_eq!(session.take_error(), warning);
+}
+
+#[test]
+fn a_refused_press_leaves_its_reason_and_an_accepted_one_leaves_none() {
+    use exact_engine_api::{Answered, Engine, Question, SafeAreaInsets};
+    let source = r#"component App:
+  state count = 3
+  state part = 0
+  action divide:
+    count = count / part
+  action start:
+    part = 1
+  view:
+    column:
+      button "Divide" press=divide testId="divide"
+      button "Start" press=start testId="start"
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let window = Viewport {
+        width: 402.,
+        height: 874.,
+        font: 16.,
+    };
+    let bars = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan, 1, window, bars, crate::FixedMeasure).unwrap();
+    let mut press = |test_id: &str| {
+        let _ = session.take_and_acknowledge_delta();
+        let question = Question::Find {
+            test_id: test_id.into(),
+        };
+        let Answered::Node(Some(node)) = session.engine.sync(question).unwrap() else {
+            panic!("missing {test_id}");
+        };
+        let snapshot = session.snapshot();
+        let generation = snapshot.item(node).unwrap().node.generation;
+        session.press(snapshot.header.revision, node, generation, 0);
+        session.take_error()
+    };
+    assert_eq!(press("divide"), r#"NonFiniteValue { name: "count" }"#);
+    assert_eq!(press("start"), "");
+    assert_eq!(press("divide"), "");
 }
 
 #[test]
