@@ -366,9 +366,8 @@ impl<V: Clone + Default> Siblings<V> {
         self.renew_all()
     }
 
-    /// Reuse a row at its current index only when the complete key order
-    /// stands. A structural change replaces the entire site, including its
-    /// old frame addresses and any zero-width occurrences.
+    /// Appending preserves every old index. A removal or reorder replaces
+    /// the site so even frames that emitted no rows retire.
     pub fn occurrences(&mut self, paths: &[String], items: &[V], same: fn(&V, &V) -> bool) {
         if self.disabled {
             return;
@@ -376,9 +375,15 @@ impl<V: Clone + Default> Siblings<V> {
         if let Some(frame) = self.stack.last_mut() {
             frame.flat = true;
         }
-        let prior = self.parts.iter().map(|part| &*part.path);
-        if prior.ne(paths.iter().map(String::as_str)) {
-            self.parts = paths.iter().map(|path| Self::part(path)).collect();
+        let matched = self.parts.len() <= paths.len()
+            && self.parts.iter().zip(paths).all(|(p, key)| &*p.path == key);
+        if !matched {
+            self.parts.clear();
+        }
+        if self.parts.len() != paths.len() {
+            let tail = &paths[self.parts.len()..];
+            self.parts.reserve_exact(tail.len());
+            self.parts.extend(tail.iter().map(|path| Self::part(path)));
         }
         for (part, item) in self.parts.iter_mut().zip(items) {
             if !part.item.as_ref().is_some_and(|old| same(old, item)) {
@@ -388,6 +393,21 @@ impl<V: Clone + Default> Siblings<V> {
                 part.item = Some(item.clone());
                 part.volatile = true;
             }
+        }
+    }
+
+    /// A match can take the same arm with a different value. Even a handler
+    /// whose label is constant captures the value of its enclosing match.
+    pub fn bind_match(&mut self, index: usize, item: Option<&V>, same: fn(&V, &V) -> bool) {
+        let Some(frame) = self.stack.last_mut() else {
+            return;
+        };
+        let binding = &mut frame.parents[index].item;
+        if binding.is_some() != item.is_some()
+            || binding.as_ref().zip(item).is_some_and(|(a, b)| !same(a, b))
+        {
+            self.parts.clear();
+            *binding = item.cloned();
         }
     }
 

@@ -212,6 +212,9 @@ impl Host {
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
         }
+        if commands.restart {
+            return Err(Failure::check("command.restartSession requires the iOS product builder to replace the window session"));
+        }
         if commands.motion_results {
             return Err(Failure::check(
                 "command.motion.then requires the iOS product builder to link motion completion",
@@ -248,7 +251,10 @@ impl Host {
         need.images = selection::native(plan, "Image");
         need.hover = selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
-        need.viewport = selection::viewport(plan) || need.fold_env || owner.scroll_geometry;
+        need.viewport = exact_core_plan::uses_display_corner(plan)
+            || selection::viewport(plan)
+            || need.fold_env
+            || owner.scroll_geometry;
         need.visual_effects = selection::visual_effects(plan);
         need.test_identifiers = selection::test_identifiers(plan);
         need.row_recycle = selection::reports(plan);
@@ -477,6 +483,8 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        let display_corner = exact_core_plan::uses_display_corner(plan);
+        files.swift(display_corner, "display-corner/DisplayCorner");
         if hooks.vectors {
             selected.select_vector_features(plan);
             let uikit = &selected.config.uikit;
@@ -535,7 +543,16 @@ impl Host {
         if hooks.scroll_zoom {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");
-            *swift += &super::moments::moments([include_str!("../../../scroll/ScrollZoom.swift")]);
+        }
+        if hooks.scroll_zoom || display_corner {
+            let sources = [
+                hooks
+                    .scroll_zoom
+                    .then_some(include_str!("../../../scroll/ScrollZoom.swift")),
+                display_corner
+                    .then_some(include_str!("../../../display-corner/DisplayCorner.swift")),
+            ];
+            *swift += &super::moments::moments(sources.into_iter().flatten());
         }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);

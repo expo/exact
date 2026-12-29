@@ -234,17 +234,19 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                 return None;
             }
             let probe = prebuilt.take_if(|&mut (id, fixed_x, _)| {
-                let height = arena.with(id, |f| f.size.height);
+                let found = arena.with(id, |f| (f.size.height, f.proof));
                 can_reuse_prebuilt(
                     (self.ctx.tree, arena),
                     ch,
                     cinfo,
                     fixed_x,
                     &fgeo.space,
-                    height,
+                    found,
                 )
             });
             let (id, run, in_slot) = if let Some((id, _, run)) = probe {
+                #[cfg(debug_assertions)]
+                cold.assert_stands(self.ctx.tree, ch, &fgeo.space, id);
                 (id, run, false)
             } else {
                 if let Some((measured, _, run)) = prebuilt.filter(|_| cold.recording_obs()) {
