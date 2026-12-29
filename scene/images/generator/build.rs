@@ -633,6 +633,7 @@ fn main() {
         "inset_clip",
         "mac_meter",
         "shared_labels",
+        "route_motion",
         "box_edges",
         "scroll_clip",
         "hover_look",
@@ -719,6 +720,9 @@ fn main() {
     }
     if !optional::named("shared_labels") {
         omit(&mut table, &["tables"], "shared_labels");
+    }
+    if !optional::named("route_motion") {
+        omit(&mut table, &["tables"], "route_motion");
     }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");

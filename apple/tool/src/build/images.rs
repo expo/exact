@@ -147,18 +147,23 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
 }
 
 impl swift_hooks::SwiftHooks {
-    pub(super) fn needs_app_files(&self, audio: bool) -> bool {
+    pub(super) fn needs_app_files(&self, config: &CoreArchivePlan) -> bool {
         self.images
             || self.video
             || self.canvas_capture
-            || audio
+            || config.playback.audio
+            || config.uikit.show_file
             || self.app_upload
             || self.app_download
             || self.drag_files
     }
 
-    pub(super) fn attach_image_sources(&self, sources: &mut Vec<PathBuf>, audio: bool) {
-        sources.swift(self.needs_app_files(audio), "image-pipeline/ExactAppFiles");
+    pub(super) fn attach_image_sources(
+        &self,
+        sources: &mut Vec<PathBuf>,
+        config: &CoreArchivePlan,
+    ) {
+        sources.swift(self.needs_app_files(config), "image-pipeline/ExactAppFiles");
         if !self.images {
             return;
         }
@@ -178,6 +183,9 @@ impl swift_hooks::SwiftHooks {
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
+        if self.image_events.any() {
+            *registry += load_size_swift(config.load_sizes);
+        }
         if account_images {
             *header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
             *registry += core_product::CORE_IMAGE_SHIMS;
@@ -264,12 +272,36 @@ impl ImageEvents {
         self.load || self.error
     }
 
-    pub(super) fn emit(self, out: &mut String) {
+    pub fn emit(self, out: &mut String) {
         crate::swift_sources! {out;
             self.any() => [IMAGE_LOAD_HOOKS];
             self.load => [IMAGE_LOADED];
             self.error => [IMAGE_FAILED];
         }
+    }
+}
+
+/// Only a plan that reads the size stores it while a result waits for its turn.
+pub fn load_size_swift(enabled: bool) -> &'static str {
+    if enabled {
+        r#"struct ImageLoadResult {
+  let event: SceneNativeEvent
+  let size: CGSize?
+  init(_ event: SceneNativeEvent, _ size: CGSize?) {
+    self.event = event
+    self.size = size
+  }
+  var value: String { size.map { "\($0.width),\($0.height)" } ?? "" }
+}
+"#
+    } else {
+        r#"typealias ImageLoadResult = SceneNativeEvent
+extension SceneNativeEvent {
+  init(_ event: SceneNativeEvent, _: CGSize?) { self = event }
+  var event: SceneNativeEvent { self }
+  var value: String { "" }
+}
+"#
     }
 }
 
@@ -285,10 +317,10 @@ const IMAGE_LOAD_HOOKS: &str = "\
 @MainActor @inline(__always) func closeImageLoadHost(_ view: SessionView) { ImageLoadHost.detach(from: view) }
 ";
 const IMAGE_LOADED: &str = "\
-@MainActor @inline(__always) func notifyImageLoadedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .load) }
+@MainActor @inline(__always) func notifyImageLoadedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?, _ size: CGSize) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, result: ImageLoadResult(.load, size)) }
 ";
 const IMAGE_FAILED: &str = "\
-@MainActor @inline(__always) func notifyImageFailedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .imageerror) }
+@MainActor @inline(__always) func notifyImageFailedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, result: ImageLoadResult(.imageerror, nil)) }
 ";
 
 pub(super) fn refresh_assets(
@@ -306,7 +338,7 @@ pub(super) fn refresh_assets(
     if copy && app_dir.join("assets").is_dir() {
         copy_assets(&app_dir.join("assets"), &assets)?;
         contract::Manifest::read(app_dir)?.omit_assets(app_dir, "ios", bundle, plan)?;
-        exact_apple_stamp::stamp::bake_svg_images(bundle, map)
+        exact_apple_stamp::stamp::bake_svg_images(bundle, plan, map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
     Ok(())

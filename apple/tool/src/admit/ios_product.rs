@@ -112,6 +112,9 @@ pub fn check_ios_product(
             refusals.push(app_error(Some(key.into()), message.into(), None));
         }
     };
+    if has_world && exact_core_plan::show_file_required(plan) {
+        check(Some(build::sharing::SHOW_FILE));
+    }
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if selection::tab_targets(plan).any(|id| {
         last_prop(plan, &plan.node(id), PropId::DropAccept)
@@ -128,6 +131,9 @@ pub fn check_ios_product(
         check(classify::unlinked_list_placement(plan));
     }
     if canvas {
+        if let Err(message) = uikit_motion(plan, canvas) {
+            check(Some(("animation", message)));
+        }
         for refusal in selection::canvas_traits(plan) {
             check(Some(refusal));
         }

@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(crate) struct Locals {
     pub parsed: bool,
+    pub actor: bool,
     pub random_calls: HashSet<usize>,
     pub confined_reads: HashSet<usize>,
     data_properties: HashSet<usize>,
@@ -312,7 +313,10 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
             {
                 id.span
             }
-            AstKind::IdentifierReference(id) if super::is_host_global(&id.name) => {
+            AstKind::IdentifierReference(id)
+                if super::is_host_global(&id.name)
+                    || matches!(scope, Scope::Confined) && id.name == "fetch" =>
+            {
                 let read = id.reference_id.get().is_some_and(|r| {
                     let reference = scoping.get_reference(r);
                     reference.symbol_id().is_none() && reference.is_read() && !reference.is_write()
@@ -475,13 +479,23 @@ fn compiler_alias(sem: &Semantic<'_>, id: NodeId) -> Option<()> {
     .then_some(())
 }
 
-// Match only these guest data slots. A prefix could also grant access
+// Match only these guest slots and calls. A prefix could also grant access
 // to the carrier's private host functions.
 fn guest_slot(sem: &Semantic<'_>, id: NodeId) -> Option<()> {
     let nodes = sem.nodes();
     let slot = |key: &str| matches!(key, "__zod_globalConfig" | "__zod_globalRegistry");
     let mut parents = nodes.ancestor_kinds(id);
     let assign = match parents.next()? {
+        AstKind::StaticMemberExpression(m) if m.property.name == "Object" && !m.optional => {
+            let AstKind::StaticMemberExpression(method) = parents.next()? else {
+                return None;
+            };
+            return (!method.optional
+                && matches!(method.property.name.as_str(), "entries" | "fromEntries")
+                && matches!(parents.next()?, AstKind::CallExpression(call)
+                    if !call.optional && call.callee.node_id() == method.node_id.get()))
+            .then_some(());
+        }
         AstKind::StaticMemberExpression(m) if slot(&m.property.name) => {
             return matches!(
                 parents.next()?,

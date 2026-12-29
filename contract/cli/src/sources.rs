@@ -12,8 +12,8 @@ mod load;
 mod members;
 mod preflight;
 pub(crate) use entry_file::{read_entry_source, read_relative, EntrySource};
-use helpers::{builtin_types, compiler_call, declarations, described, unknown, use_error};
-pub(crate) use helpers::{name_error, unreadable_target};
+use helpers::{builtin_types, compiler_call, declarations, unknown, use_error};
+pub(crate) use helpers::{described, name_error, unreadable_target};
 pub(crate) use members::standalone_members;
 pub(crate) use preflight::{
     load_admitted, load_snapshot_entries, load_snapshot_entry, preflight_entries, preflight_saved,

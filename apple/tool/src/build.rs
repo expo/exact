@@ -289,7 +289,8 @@ fn build_at(
         )?;
         hooks.images = images;
         hooks.image_events = image_events;
-        stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
+        exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
+            .map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
@@ -341,7 +342,7 @@ fn build_at(
         own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
         flags.nav_chrome |= own.config.uikit.title_editor;
         sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
-        flags.nav_chrome |= header_controls.wordmark
+        flags.nav_chrome |= header_controls.custom_title()
             || (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
@@ -395,6 +396,9 @@ fn build_at(
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
+        if manifest.draws_in_rust() && exact_core_plan::show_file_required(&plan) {
+            return Err(Failure::check(sharing::SHOW_FILE.1));
+        }
         let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
         commands.restart &= !is_resident;
@@ -538,7 +542,13 @@ fn build_at(
         );
         let wordmark = flags.nav_chrome && images && (reloadable || header_controls.wordmark);
         sources.swift(wordmark, "title/Wordmark");
-        let title_view = wordmark || own.config.title_segments || own.config.uikit.leading_titles;
+        own.config.uikit.title_group =
+            flags.nav_chrome && (reloadable || header_controls.title_group);
+        sources.swift(own.config.uikit.title_group, "title/TitleGroup");
+        let title_view = own.config.uikit.title_group
+            || wordmark
+            || own.config.title_segments
+            || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;
@@ -952,7 +962,7 @@ fn build_at(
             images && development && matches!(app, "apple-images" | "apple-image-mount");
         sources.swift(hooks.image_acceptance, "tool/tests/images/ProductChecks");
         hooks.source_pictures = plan.has_pictures() || reloadable && transport;
-        hooks.attach_image_sources(&mut sources, own.config.playback.audio);
+        hooks.attach_image_sources(&mut sources, &own.config);
         let (measure_type, measure) = swift_hooks::measurement(text_styles);
         if !is_resident && captured && !worker_engine {
             header += &format!(
