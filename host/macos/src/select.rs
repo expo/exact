@@ -368,10 +368,12 @@ selection_flags! {
     swift(plan, config, release, local_views, app_modules) deriving_from base {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
+            || has_style(plan, StyleId::WritingMode)
             || exact_core_link::plan_uses_font_typography(plan),
         middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         line_room: true from selection::line_room(plan),
         numerals: true from selection::numerals(plan),
+        vertical_text: true from has_style(plan, StyleId::WritingMode),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
         text_labels: true from node_has(plan, NodeType::Text, PropId::AccessibilityLabel),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
@@ -1162,7 +1164,8 @@ pub(crate) fn select_with_modules(
         piece: piece.to_owned(),
         gestures: s.reorder || s.swipes,
         selection_events: selection_input,
-        host_requires_std: selection_input
+        host_requires_std: s.vertical_text
+            || selection_input
             || needs.standard_library
             || !s.route_dividers.is_empty(),
         mac_store: config.store.then(|| "store.rs".into()),

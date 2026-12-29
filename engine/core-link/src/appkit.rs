@@ -118,6 +118,36 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "selectionchange needs a text field or a selectable paragraph on macOS",
         "Set user-select to text on a passive paragraph.",
     );
+    for (style, name) in [
+        (StyleId::UserSelect, "user-select"),
+        (StyleId::TextDecorationLine, "text-decoration"),
+    ] {
+        let sites = plan
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.bindings.iter().any(|id| {
+                    let mode = plan.binding(id);
+                    mode.is_style(StyleId::WritingMode)
+                        && mode
+                            .direct_text(plan)
+                            .is_none_or(|word| word == "vertical-rl")
+                })
+            })
+            .flat_map(|node| node.bindings.iter())
+            .filter_map(|id| {
+                let binding = plan.binding(id);
+                (binding.is_style(style) && binding.direct_text(plan) != Some("none"))
+                    .then_some(AdmissionSite::Binding(id))
+            })
+            .collect();
+        report(
+            sites,
+            &format!("style.{}", style.name()),
+            &format!("macOS cannot apply `{name}` to vertical text"),
+            &format!("Remove `{name}` or omit `writing-mode` for horizontal text."),
+        );
+    }
     let pasted = exact_core_plan::native_tables::listeners(plan, EventKind::Paste);
     let (message, guidance) = if is_origin {
         (

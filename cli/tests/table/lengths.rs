@@ -264,7 +264,9 @@ component App:
     ];
     let (web, _) = run("exact check web", &files);
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in ["ios", "macos", "android", "linux", "windows"] {
+    let (mac, _) = run("exact check macos", &files);
+    assert_eq!(mac.exit_code, 0, "{:?}", mac.findings);
+    for host in ["ios", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         assert_eq!(out.exit_code, 1, "{host}");
         let sites: Vec<_> = out
@@ -280,6 +282,25 @@ component App:
             sites,
             [(2, vec![11, 12, 13]), (9, vec![]), (10, vec![])],
             "{host} {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn writing_mode_on_mac_refuses_selection_and_decoration() {
+    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
+        let source = format!(
+            r#"component Preview:
+  view:
+    text "今日" writing-mode="vertical-rl" {name}="{value}"
+"#
+        );
+        let (out, _) = run("exact check macos", &[("app.contract", source.as_bytes())]);
+        assert_eq!(out.exit_code, 1, "{name}");
+        assert!(
+            out.findings.iter().any(|d| d.message.contains(name)),
+            "{:?}",
             out.findings
         );
     }

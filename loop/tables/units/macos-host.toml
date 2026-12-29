@@ -197,6 +197,7 @@ paths = [
     "apple/selection/GlyphInks.swift",
     "apple/selection/GlyphLayout.swift",
     "modules/apple-runtime/ExactAppModules.swift",
+    "apple/vertical/VerticalText.swift",
     "apple/vectors/swift/VectorDashes.swift",
     "apple/vectors/swift/VectorLoops.swift",
     "vector/tests/dashes",

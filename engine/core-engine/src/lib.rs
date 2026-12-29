@@ -274,6 +274,15 @@ type Scene = Producer;
 #[cfg(not(exact_native))]
 type Scene = publisher::Publisher;
 
+/// A fixed product carries the paragraph mode only with its vertical presenter.
+pub const fn vertical_text_bit(mode: u8) -> u32 {
+    if cfg!(exact_vertical_text) {
+        (mode as u32) << 2
+    } else {
+        0
+    }
+}
+
 /// Whether a product's plan, by its links, can create, remove or move nodes after boot or
 /// change its route: the engine's `EDITS` selection.
 pub const fn edits(links: &Links) -> bool {
