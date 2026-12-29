@@ -394,8 +394,9 @@ impl Previews {
             listed.collect::<Vec<_>>().join(" ")
         };
         let origins = list(true);
-        let mut head =
-            format!(r#"<meta http-equiv="Content-Security-Policy" content="frame-src {origins}">"#);
+        let mut head = format!(
+            r#"<meta http-equiv="Content-Security-Policy" content="frame-src 'self' {origins}">"#
+        );
         let marker = crate::sanitize::escape_inline_style(&format!(
             "[data-{}]",
             contract_lower::dataset::FRAME_SIZING_KEY

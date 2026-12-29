@@ -26,17 +26,20 @@ function previewURL(source) {
 }
 
 function update(host) {
+  const raw = host.getAttribute('src') || '';
+  const relative = raw.startsWith('/') && !raw.startsWith('//');
   let source;
-  try { source = /*preview.document{*/previewURL/*}else{*/new URL/*}preview.document*/(host.getAttribute('src')); } catch {}
+  try { source = relative ? new URL(raw, location.origin) : /*preview.document{*/previewURL/*}else{*/new URL/*}preview.document*/(raw); } catch {}
   const sandbox = host.getAttribute('sandbox');
   const tokens = sandbox?.trim().split(/\s+/).filter(Boolean);
   const valid = tokens?.every(t => ['allow-scripts','allow-forms','allow-same-origin'].includes(t));
   const isolated = tokens?.includes('allow-same-origin');
   // CSP can upgrade an HTTP source to HTTPS. Use HTTP previews with an HTTP editor.
-  const sharedOrigin = source?.origin === location.origin ||
-    (source?.protocol === 'http:' && location.protocol !== 'http:');
-  if (!source || source.username || source.password || /*preview.document{*/!(source.protocol === 'data:' ?
-      !tokens?.length && (origins.has('data:') || host.dataset.exactPreview === 'data:') : origins.has(source.origin))/*}else{*/!origins.has(source.origin)/*}preview.document*/ ||
+  const sharedOrigin = !relative && (source?.origin === location.origin ||
+    (source?.protocol === 'http:' && location.protocol !== 'http:'));
+  const allowedOrigin = relative || /*preview.document{*/(source?.protocol === 'data:' ?
+      !tokens?.length && (origins.has('data:') || host.dataset.exactPreview === 'data:') : origins.has(source?.origin))/*}else{*/origins.has(source?.origin)/*}preview.document*/;
+  if (!source || source.username || source.password || !allowedOrigin ||
       !valid || (isolated && sharedOrigin)) {
     unmount(host);
     return;
