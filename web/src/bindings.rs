@@ -532,14 +532,14 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// A row that reads the selection only through equality with its own field
-// changes at the two ends of a move. Other reads still contribute their inputs.
+// Only the leading equality can stand in for a selection read. The rest of
+// the expression can depend on other inputs, including the selection itself.
 fn row_choice(
     plan: &Plan,
     scope: &Scope,
     derive: &exact_plan::DerivesRow,
     kind: Version,
-) -> Option<(String, Code)> {
+) -> Option<(String, String, Code)> {
     use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadItem, LoadSlot};
     if kind != Version::Full
         || plan.facts.development
@@ -588,7 +588,8 @@ fn row_choice(
     let row = owner.row_item(plan, item.args[0])?;
     let consumed = ops.next()?.pc as u32;
     Some((
-        format!("{row}[{}]==={value}", field.args[0]),
+        format!("{row}[{}]", field.args[0]),
+        value,
         Code {
             offset: derive.body.offset + consumed,
             len: derive.body.len - consumed,
@@ -608,6 +609,7 @@ fn version_inputs(
         values.insert("!!liveReader".to_owned());
     }
     let mut router = navigation && plan.router.is_some();
+    let mut choices = Vec::new();
     let mut pending = codes;
     let mut derives = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -624,10 +626,10 @@ fn version_inputs(
                 let body = plan.derives[id as usize].body;
                 let effects = crate::derive::effects(plan, body);
                 if !crate::derive::validates(plan, id) {
-                    if let Some((predicate, rest)) =
+                    if let Some((field, selection, rest)) =
                         row_choice(plan, scope, &plan.derives[id as usize], kind)
                     {
-                        values.insert(predicate);
+                        choices.push((field, selection));
                         pending.push(rest);
                     } else if effects.nonliteral {
                         pending.push(body);
@@ -673,6 +675,12 @@ fn version_inputs(
                 },
             };
             values.insert(value);
+        }
+    }
+    // A direct read anywhere in the subtree already invalidates the row on every move.
+    for (field, selection) in choices {
+        if !values.contains(&selection) {
+            values.insert(format!("{field}==={selection}"));
         }
     }
     if !scope.flat && kind != Version::Resource {

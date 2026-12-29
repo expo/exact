@@ -1022,6 +1022,9 @@ component App:
         })
         .unwrap();
     assert_eq!(inputs_for(vec![pressed.expr]), ["v[0]===s0"]);
-    let (all, _) = codes(&plan, None, arm);
-    assert_eq!(inputs_for(all), ["s0", "s1", "v[0]===d0('')", "v[0]===s0"]);
+    let (mut all, _) = codes(&plan, None, arm);
+    let expected = ["s0", "s1", "v[0]===d0('')"];
+    assert_eq!(inputs_for(all.clone()), expected);
+    all.reverse();
+    assert_eq!(inputs_for(all), expected);
 }
