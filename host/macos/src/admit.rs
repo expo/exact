@@ -775,6 +775,54 @@ pub(crate) fn check_build_plan(
     macos_checker(app_dir, Some(map), is_origin, account, false, release)(plan, true)
 }
 
+// Every named window mounts the app view. A strip inside a conditional only
+// suffices if the other branch has one too. A list can have no rows.
+fn has_drag_strip(plan: &Plan) -> bool {
+    use exact_core_plan::{literal_text, native_tables::literal_string, node_bindings};
+    use exact_plan::RegionKind;
+    use exact_schema::{NodeType, PropId, StyleId};
+
+    let visible = |parent| {
+        std::iter::successors(parent, |&id| plan.node(id).parent).all(|id| {
+            let node = plan.node(id);
+            node.surface.is_none()
+                && !node_bindings(plan, &node).any(|b| {
+                    b.is_style(StyleId::Display) && literal_string(plan, b.expr) == Some("none")
+                })
+        })
+    };
+    let mut strips = BTreeSet::new();
+    for (id, node) in plan.nodes.iter().enumerate() {
+        if node.node_type == NodeType::View as u8
+            && literal_text(plan, &node, PropId::AppRegion) == Some("drag")
+            && visible(Some(exact_plan::NodesId(id as u32)))
+        {
+            strips.insert(node.arm);
+        }
+    }
+    while !strips.contains(&None) {
+        let before = strips.len();
+        for call in &plan.component_uses {
+            if strips.contains(&Some(plan.component_def(call.def).arm)) && visible(call.parent) {
+                strips.insert(call.arm);
+            }
+        }
+        for region in &plan.regions {
+            if matches!(region.kind, RegionKind::When | RegionKind::Match)
+                && region.arms.len >= 2
+                && visible(region.parent)
+                && region.arms.iter().all(|arm| strips.contains(&Some(arm)))
+            {
+                strips.insert(region.arm);
+            }
+        }
+        if before == strips.len() {
+            return false;
+        }
+    }
+    true
+}
+
 // Scroll selection changes only node kinds. Reuse the manifest and preflight
 // for one plan, then check workspace roles and product links on each variant.
 fn macos_checker<'a>(
@@ -795,6 +843,11 @@ fn macos_checker<'a>(
         };
         let general = |message| vec![refusal(message, None)];
         let config = config.as_ref().map_err(|r| vec![r.clone()])?;
+        if !config.window.traffic_lights && !has_drag_strip(plan) {
+            return Err(general(
+                r#"With host.macos.window.trafficLights set to false, add app-region="drag" to a box in every window view so the window can move."#.into(),
+            ));
+        }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
             .admit_document(plan, !is_origin)
