@@ -744,7 +744,7 @@ fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
         ),
         (
             "old-index",
-            "currentItems.firstIndex { $0.node == nextItems[next].node }",
+            "currentItems.firstIndex { $0.sameDestination(as: nextItems[next]) }",
             "Optional(next)",
             "Stats took over the stack of another tab",
         ),
