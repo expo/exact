@@ -289,7 +289,9 @@ pub(crate) fn lookup_for(
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
         #[cfg(not(exact_core_product))]
-        "style.transform" if !apple && host != crate::AdmissionHost::Gtk => Some(Metadata),
+        "style.transform" if !apple && !canvas && host != crate::AdmissionHost::Gtk => {
+            Some(Metadata)
+        }
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),

@@ -207,7 +207,7 @@ pub(crate) fn emit_cold_boot(
     after: &str,
 ) {
     let (_, cold) = cold_values(first.guards);
-    if first.begin(js, "") {
+    if first.begin(js, "", controls) {
         js.push_str("turn(()=>{});}finally{coldPatch=false;}");
     } else if let Some(adopt) = first.apart(js) {
         let _ = write!(js, "{adopt}turn(()=>{{}});}}else{{coldPatch={cold};try{{turn(()=>{{}});}}finally{{coldPatch=false;}}}}");
