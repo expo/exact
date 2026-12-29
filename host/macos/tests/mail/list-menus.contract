@@ -34,6 +34,7 @@ component App:
         if !busy:
           button "Flag" press=archive aria-keyshortcuts="f"
       column id="note-menu" role="menu" popover="auto":
+        button "Copy Note" press=copyCards aria-keyshortcuts="Meta+C" disabled=(noted.join(",") == "Y")
         button "Remove" press=remove -exact-menu="edit" aria-keyshortcuts="Meta+E"
       list virtualized=true bind=chosen contextPopover="card-menu" keydown=pressed height=160 estimated-item-height=30 testId="cards":
         for id in cards key=id:
@@ -43,6 +44,8 @@ component App:
           button id height=30 testId=id
       dialog id="sheet" aria-label="Sheet" testId="sheet":
         column id="sheet-menu" role="menu" popover="auto":
+          button "Copy" press=copyCards aria-keyshortcuts="Meta+C"
+          button "Cut" press=take aria-keyshortcuts="Meta+X"
           button "Take" press=take aria-keyshortcuts="Meta+K"
         list virtualized=true bind=sheeted contextPopover="sheet-menu" width=300 height=90 estimated-item-height=30 testId="sheet-list":
           for id in ["M", "N"] key=id:

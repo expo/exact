@@ -5,28 +5,23 @@ extension FlippedDocumentView {
   // the same command as its context menu, without a second menu bar item.
   func offersListEdit(_ action: Selector) -> Bool? {
     switch action {
-    case #selector(NSText.copy(_:)): return listCommand("Meta+C") != nil
-    case #selector(NSText.cut(_:)): return listCommand("Meta+X") != nil
+    case #selector(NSText.copy(_:)): return listCommand(.copy)
+    case #selector(NSText.cut(_:)): return listCommand(.cut)
     default: return nil
     }
   }
 
-  private func listCommand(_ key: String) -> UInt32? {
-    guard let host = scrollOwner?.host, let scene = host.snapshot,
-      macInputWindow(host)?.firstResponder === self,
-      let menus = host.menuHostStorage as? MacMenuHost,
-      let chord = MacKeyChord.parse(key), let nodes = menus.shortcutIndex[chord]
-    else { return nil }
-    return macKeyOwners(host, nodes, scene).first {
-      takesListKeys(scene, $0) && macListAllows(menus, scene, $0)
+  @objc func copy(_ sender: Any?) { _ = listCommand(.copy, press: true) }
+  @objc func cut(_ sender: Any?) { _ = listCommand(.cut, press: true) }
+
+  private func listCommand(_ chord: MacKeyChord, press: Bool = false) -> Bool {
+    guard let host = scrollOwner?.host, macInputWindow(host)?.firstResponder === self,
+      let menus = host.menuHostStorage as? MacMenuHost
+    else { return false }
+    return menus.withShortcutOwner(chord) { host, scene, node in
+      guard takesListKeys(scene, node.node), selectedCommandList(host, scene, node.node) != nil
+      else { return false }
+      return !press || host.performAccessiblePress(node.node, shortcut: true)
     }
-  }
-
-  @objc func copy(_ sender: Any?) { pressListCommand("Meta+C") }
-  @objc func cut(_ sender: Any?) { pressListCommand("Meta+X") }
-
-  private func pressListCommand(_ key: String) {
-    guard let id = listCommand(key) else { return }
-    _ = scrollOwner?.host?.performAccessiblePress(id, shortcut: true)
   }
 }

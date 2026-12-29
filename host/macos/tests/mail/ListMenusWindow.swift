@@ -73,38 +73,51 @@ extension ExactMacAppDelegate {
 
     let copy = #selector(NSText.copy(_:))
     let cut = #selector(NSText.cut(_:))
-    func offers(_ action: Selector) -> Bool {
-      window.firstResponder?.responds(to: action) == true
+    let copyItem = edit.items.first { $0.action == copy }!
+    let cutItem = edit.items.first { $0.action == cut }!
+    func checkEdit(_ canCopy: Bool, _ canCut: Bool, _ label: String) {
+      // AppKit cannot resolve a nil target in an offscreen window.
+      let target = macInputWindow(host)?.firstResponder
+      copyItem.target = target
+      cutItem.target = target
+      edit.update()
+      copyItem.target = nil
+      cutItem.target = nil
+      check(copyItem.isEnabled == canCopy && cutItem.isEnabled == canCut, label)
+    }
+    func editCommand(_ item: NSMenuItem) {
+      check(
+        macInputWindow(host)!.firstResponder!.tryToPerform(item.action!, with: item), item.title)
     }
 
     // Without a focused list, and then without a selection in it.
     check(!menus.validateMenuItem(archive) && !menus.validateMenuItem(remove), "no focused list")
     check(!host.performAccessiblePress(find("archive")!), "a press without a list")
     click("A", "A//")
+    open()
+    checkEdit(true, true, "Edit with a selection")
     check(host.performAccessiblePress(find("clear")!), "clear")
     until("no selection") { text("selected") == "//" }
-    check(!offers(copy) && !offers(cut), "clipboard without selection")
+    checkEdit(false, false, "selection cleared while Edit was open")
+    check(menus.validateMenuItem(archive), "Archive keeps the opening selection")
+    close()
     open()
     check(!archive.isEnabled && !remove.isEnabled, "enabled without a selection")
     choose(archive)
     shortcut()
     quiet("a command without a selection")
 
-    // The keys of an opening end with it.
+    // Standard Edit commands take the current keys even when Archive captured different ones.
     click("A", "A//")
     open()
     check(archive.isEnabled && !remove.isEnabled, "the menu of the focused list")
-    close()
+    checkEdit(true, true, "standard Edit commands")
     click("B", "B//")
     click("C", "B,C//", .command)
-    check(offers(copy) && offers(cut), "standard Edit commands")
-    func editCommand(_ action: Selector) {
-      let item = edit.items.first { $0.action == action }!
-      check(window.firstResponder!.tryToPerform(action, with: item), item.title)
-    }
-    editCommand(copy)
+    close()
+    editCommand(copyItem)
     expect(" copy B+C", "copy the selection")
-    editCommand(cut)
+    editCommand(cutItem)
     expect(" take B+C", "cut by menu")
     _ = window.performKeyEquivalent(with: key("x", 7, .command, in: window))
     expect(" take B+C", "cut the selection")
@@ -135,7 +148,7 @@ extension ExactMacAppDelegate {
 
     // Two lists put a command into one menu and share its shortcut.
     click("Y", "A/Y/")
-    check(!offers(copy) && !offers(cut), "wrong list")
+    checkEdit(false, false, "disabled Copy and no Cut on the second list")
     open()
     check(!archive.isEnabled && remove.isEnabled, "the menu of the second list")
     choose(remove)
@@ -159,7 +172,14 @@ extension ExactMacAppDelegate {
     more.delegate!.menuDidClose!(more)
     NSApp.sendAction(below.action!, to: below.target, from: below)
     expect(" remove Y", "the choice of an open submenu")
+    checkEdit(true, false, "enabled Copy in a submenu")
+    let note = more.item(withTitle: "Copy Note")!
+    let index = more.index(of: note)
+    more.removeItem(note)
+    checkEdit(false, false, "detached submenu command")
+    more.insertItem(note, at: index)
     click("Y", "B/Y/")
+    checkEdit(false, false, "Copy disabled again")
     click("B", "B/Y/")
 
     // The letter of a closed popover belongs to the list.
@@ -197,5 +217,10 @@ extension ExactMacAppDelegate {
     click("N", "/Y/N")
     _ = dispatchAppMenuKeyEquivalent(host, key("k", 40, .command, in: sheet))
     expect(" take N", "a list in a sheet")
+    checkEdit(true, true, "Edit in a sheet")
+    editCommand(copyItem)
+    expect(" copy N", "copy in a sheet")
+    editCommand(cutItem)
+    expect(" take N", "cut in a sheet")
   }
 }
