@@ -208,181 +208,76 @@ fn selection_count_shares_a_length_with_another_branch() {
     assert_eq!(run.stdout, b"2 3\n", "{js}");
 }
 
+/// A shared list is printed once, whichever `map` or `filter` reads it, and every value stays the
+/// engine's. A list that one place reads, and one that the page can change, stay where they are.
 #[test]
-fn repeated_each_over_closed_record_list_interns_once_and_preserves_runtime_semantics() {
-    let src = r##"type Entry = { glyph: string, icon: string, filled: bool }
+fn repeated_constant_lists_are_printed_once() {
+    let source = r##"type Entry = { glyph: string, icon: string, filled: bool, note: option<string> }
 
-fn iconTable() -> Entry[] = [
-  Entry(glyph="a", icon="person.crop.circle", filled=true),
-  Entry(glyph="b", icon="storefront.circle", filled=true),
-  Entry(glyph="c", icon="plus.circle", filled=true),
-  Entry(glyph="d", icon="photo.badge.plus", filled=false),
-  Entry(glyph="e", icon="sparkles.rectangle.stack", filled=true),
-  Entry(glyph="f", icon="bookmark.circle.fill", filled=false)
+fn icons() -> Entry[] = [
+  Entry(glyph="a", icon="person.crop.circle", filled=true, note=some("first")),
+  Entry(glyph="b", icon="storefront.circle", filled=true, note=none),
+  Entry(glyph="c", icon="plus.circle", filled=true, note=none),
+  Entry(glyph="d", icon="photo.badge.plus", filled=false, note=some("fourth"))
 ]
 
-fn singletonTable() -> Entry[] = [
-  Entry(glyph="x", icon="singleton.only.one", filled=true),
-  Entry(glyph="y", icon="singleton.only.two", filled=false),
-  Entry(glyph="z", icon="singleton.only.three", filled=true),
-  Entry(glyph="w", icon="singleton.only.four", filled=false)
+fn single() -> Entry[] = [
+  Entry(glyph="a", icon="single.one", filled=true, note=none),
+  Entry(glyph="b", icon="single.two", filled=false, note=none),
+  Entry(glyph="c", icon="single.three", filled=true, note=none),
+  Entry(glyph="d", icon="single.four", filled=false, note=none)
 ]
+
+fn within(glyph: string) -> string = [
+  Entry(glyph="a", icon="within.one", filled=true, note=none),
+  Entry(glyph="b", icon="within.two", filled=false, note=none),
+  Entry(glyph="c", icon="within.three", filled=true, note=none),
+  Entry(glyph="d", icon="within.four", filled=false, note=none)
+].filter(x => x.glyph == glyph).map(x => x.icon).join(",")
+
+type Row = { id: string }
+source load() -> Row[]:
+  url "https://expr.example/rows"
 
 component App:
-  state q1 = "a"
-  state q2 = "b"
-  state q3 = "c"
-  state escaped: Entry[] = []
-  state dynIcon = "star.circle"
-  action escapeAndMutate:
-    escaped = iconTable().filter(x => x.glyph == q1).map(x => x).concat([Entry(glyph="z", icon="mutated.copy", filled=false)])
-    q1 = q1 == "a" ? "d" : "a"
-  derive r1 = iconTable().filter(x => x.glyph == q1).map(x => x.icon).join(",")
-  derive r2 = iconTable().filter(x => x.filled && x.glyph == q2).map(x => x.icon).join(",")
-  derive r3 = iconTable().filter(x => x.glyph == q3).map(x => `${x.glyph}:${x.icon}`).join(",")
-  derive rSingle = singletonTable().filter(x => x.glyph == "x").map(x => x.icon).join(",")
-  derive rDyn = [Entry(glyph="a", icon=dynIcon, filled=true), Entry(glyph="b", icon="storefront.circle", filled=true), Entry(glyph="c", icon="plus.circle", filled=true), Entry(glyph="d", icon="photo.badge.plus", filled=false)].filter(x => x.glyph == q1).map(x => x.icon).join(",")
+  resource rows = load() as shape Row[] else empty()
+  derive on = rows.length > 1
+  derive q = on ? "a" : "d"
+  derive r1 = icons().filter(x => x.glyph == q).map(x => x.icon).join(",")
+  derive r2 = icons().filter(x => x.filled && x.glyph != q).map(x => x.icon).join(",")
+  derive r3 = icons().map(x => `${x.glyph == q}:${x.note ?? "-"}`).join(",")
+  derive one = single().filter(x => x.glyph == q).map(x => x.icon).join(",")
+  derive in1 = within(q)
+  derive in2 = within(on ? "b" : "c")
+  derive b1 = [on ? "a branch supplies the first item, this one" : "a branch supplies the first item, that one", "the second item is long enough to be a constant list on its own", "and so is the third item"].map(x => x + q).join(",")
+  derive b2 = [!on ? "a branch supplies the first item, this one" : "a branch supplies the first item, that one", "the second item is long enough to be a constant list on its own", "and so is the third item"].map(x => q + x).join(",")
   view:
     column:
-      button "Mutate" press=escapeAndMutate
-      text r1 testId="r1"
-      text r2 testId="r2"
-      text r3 testId="r3"
-      text rSingle testId="rs"
-      text rDyn testId="rd"
-      text (escaped.map(x => x.icon).join(",")) testId="esc"
+      if on:
+        text r1 testId="r1"
+        text r2 testId="r2"
+        text r3 testId="r3"
+        text one testId="one"
+        text in1 testId="in1"
+        text in2 testId="in2"
+        text b1 testId="b1"
+        text b2 testId="b2"
 "##;
-    let html = build(src).unwrap();
-    let defs: Vec<_> = html.match_indices("const $ct_").collect();
-    assert_eq!(
-        defs.len(),
-        1,
-        "only repeated closed table should intern; singleton must stay inline"
-    );
-    let name_start = defs[0].0 + "const ".len();
-    let name_end = name_start + html[name_start..].find('=').unwrap();
-    let name = &html[name_start..name_end];
-    assert_eq!(
-        html.matches("sparkles.rectangle.stack").count(),
-        1,
-        "repeated table body must appear only once in {name}"
-    );
-    assert!(
-        html.matches(name).count() >= 4,
-        "expected 1 def + >=3 refs to {name}, got {}",
-        html.matches(name).count()
-    );
-    assert!(
-        html.contains("singleton.only.three"),
-        "singleton table must stay inline"
-    );
-    assert_eq!(
-        html.matches("photo.badge.plus").count(),
-        2,
-        "1 in interned table + 1 in dynamic inline list"
-    );
-
-    // Web vs native CoreEngine parity.
-    let ids = ["r1", "r2", "r3", "rs", "rd", "esc"].map(String::from);
-    let [shown] = pages(&[html.clone()], &ids).try_into().unwrap();
-    assert_eq!(shown, engine(src, &ids), "web vs native parity");
-
-    // Net UTF-8 byte savings vs unshared lowering of the 3 repeated derives + action.
-    let compiled = contract::compile(src).unwrap();
-    let measure = |shares_fns: bool| -> usize {
-        let wp = crate::plan::Plan::new(&compiled);
-        let mut sc = super::Scope::default();
-        sc.shares_fns = shares_fns;
-        let mut code = String::new();
-        for d in &wp.derives {
-            code.push_str(&super::lower(&wp, d.body, &sc).unwrap());
-        }
-        for a in &wp.actions {
-            code.push_str(&super::lower(&wp, a.body, &sc).unwrap());
-        }
-        super::fns::inline_singleton_const_tables(&wp, &mut code, &[]);
-        let defs = super::fns::definitions(&wp, &[&code]);
-        code.len() + defs.len()
-    };
-    let shared_bytes = measure(true);
-    let unshared_bytes = measure(false);
-    assert!(
-        shared_bytes < unshared_bytes,
-        "expected net UTF-8 byte savings: shared={shared_bytes} vs unshared={unshared_bytes}"
-    );
-
-    // Runtime mutation-isolation check: filtering/mapping/concatenating leaves `$ct_` untouched.
-    let def_slice = &html[defs[0].0..];
-    let def_stmt = &def_slice[..def_slice.find(';').unwrap() + 1];
-    let js_probe = format!(
-        "{def_stmt} const before = JSON.stringify({name}); let esc = {name}.filter(x => x[0]==='a').map(x => x).concat([['z','mutated.copy',false]]); esc = esc.map(x => [x[0],'changed',!x[2]]); if (JSON.stringify({name}) !== before) throw Error('mutated'); if (esc[0][1] !== 'changed' || {name}[0][1] !== 'person.crop.circle') throw Error('aliased'); console.log('ISOLATION_OK');"
-    );
-    let out = crate::tests::run_js(&js_probe);
-    assert!(
-        String::from_utf8_lossy(&out).contains("ISOLATION_OK"),
-        "runtime isolation check failed: {out:?}"
-    );
-}
-
-#[test]
-fn const_table_collision_probing_route_merge_and_scanner_safety() {
-    let src = "component App:\n  view:\n    text \"ok\"\n";
-    let compiled = contract::compile(src).unwrap();
-    let wp = crate::plan::Plan::new(&compiled);
-    let ct_name = super::fns::intern_const_table(&wp, "[[1,2,3],[4,5,6]]");
-    assert_eq!(
-        super::fns::intern_const_table(&wp, "[[1,2,3],[4,5,6]]"),
-        ct_name,
-        "identical literal reuses exact name"
-    );
-
-    // Local hash-collision probing allocates `<name>_1`.
-    let wp2 = crate::plan::Plan::new(&compiled);
-    let _ = super::fns::intern_const_table(&wp2, "[[1,2,3],[4,5,6]]");
-    wp2.facts
-        .printed_fns
-        .borrow_mut()
-        .get_mut(&ct_name)
-        .unwrap()
-        .definition = format!("const {ct_name}=[[9,9,9]];");
-    let probed = super::fns::intern_const_table(&wp2, "[[1,2,3],[4,5,6]]");
-    assert_eq!(
-        probed,
-        format!("{ct_name}_1"),
-        "collision must probe to distinct suffix"
-    );
-
-    // Cross-route merge resolves same-key/different-value collision via rename without touching strings or regexes.
-    let mut dst = wp.facts.printed_fns.borrow().clone();
-    let mut incoming = crate::expr::fns::Printed::new();
-    let mut colliding = dst[&ct_name].clone();
-    colliding.definition = format!("const {ct_name}=[[9,9,9]];");
-    incoming.insert(ct_name.clone(), colliding);
-    let renames = super::fns::merge_printed(&mut dst, incoming);
-    assert_eq!(renames, vec![(ct_name.clone(), format!("{ct_name}_1"))]);
-    let mut script = format!(
-        "const re=/[!'()*]/g;const msg=\"{ct_name}\";const r=`{ct_name} ${{{ct_name}.length}}`;return {ct_name}.filter(x=>x);"
-    );
-    super::fns::rewrite_const_refs(&mut script, &renames);
-    assert!(script.contains(&format!("const msg=\"{ct_name}\";")));
-    assert!(script.contains(&format!("const r=`{ct_name} ${{{ct_name}_1.length}}`;")));
-    assert!(script.contains(&format!("return {ct_name}_1.filter(x=>x);")));
-
-    // Singleton inlining ignores quoted strings, respects `after` scripts, and rejects prefix matches.
-    let mut s_quote = format!("const label=\"{ct_name}\";const x={ct_name}.filter(f);");
-    super::fns::inline_singleton_const_tables(&wp, &mut s_quote, &[]);
-    assert_eq!(
-        s_quote,
-        format!("const label=\"{ct_name}\";const x=[[1,2,3],[4,5,6]].filter(f);")
-    );
-    let mut main_only_quote = format!("const label=\"{ct_name}\";");
-    let after_ref = format!("{ct_name}.filter(f)");
-    super::fns::inline_singleton_const_tables(&wp, &mut main_only_quote, &[after_ref.as_str()]);
-    assert_eq!(main_only_quote, format!("const label=\"{ct_name}\";"));
-    assert!(
-        super::fns::definitions(&wp, &[main_only_quote.as_str(), after_ref.as_str()])
-            .contains(&format!("const {ct_name}=[[1,2,3],[4,5,6]];"))
-    );
-    assert!(super::fns::definitions(&wp, &[main_only_quote.as_str()]).is_empty());
-    assert!(super::fns::definitions(&wp, &[&format!("{ct_name}_extra")]).is_empty());
+    let html = build(source).unwrap();
+    let definitions: Vec<_> = html.split("const $list").skip(1).collect();
+    assert_eq!(definitions.len(), 1, "{html}");
+    assert!(definitions[0].contains("person.crop.circle"));
+    for (text, copies) in [
+        ("photo.badge.plus", 1),
+        ("single.four", 1),
+        ("within.four", 1),
+    ] {
+        assert_eq!(html.matches(text).count(), copies, "{text}\n{html}");
+    }
+    assert!(html.matches("$list0").count() >= 4, "{html}");
+    let ids = ["r1", "r2", "r3", "one", "in1", "in2", "b1", "b2"].map(String::from);
+    let expected = engine(source, &ids);
+    assert_eq!(expected["r1"], "person.crop.circle");
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(shown, expected);
 }

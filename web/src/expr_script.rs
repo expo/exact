@@ -51,7 +51,6 @@ pub(crate) fn script(
         )?);
     }
     definitions.push_str(crate::routes::encoder(plan, encodes));
-    super::fns::inline_singleton_const_tables(plan, &mut script, after);
     let scripts = [&[script.as_str()], after].concat();
     definitions.push_str(&super::fns::definitions(plan, &scripts));
     script.insert_str(SCRIPT_START.len(), &definitions);

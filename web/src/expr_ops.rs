@@ -684,7 +684,6 @@ pub(super) fn lower_ops(
                 Opcode::None => Some(Entry {
                     option: true,
                     option_tag: Some(false),
-                    const_literal: true,
                     value: (scope.finite_items
                         || scope.optional_style
                         || scope.authored_data.enabled())
@@ -726,7 +725,9 @@ pub(super) fn lower_ops(
                         projected_record = true;
                         return Ok(Some(field));
                     }
-                    let mut list = fns::list_entry(plan, scope, i.op, ops.get(at + 1), &values);
+                    let items: Vec<_> = values.iter().map(|v| v.js.as_str()).collect();
+                    let js = format!("[{}]", items.join(","));
+                    let mut list = entry(fns::shared_list(plan, scope, ops, at, js), false);
                     list.style_type = values.iter().find_map(|v| v.style_type);
                     list.empty = i.op == Opcode::List && n == 0;
                     list.picture = values.iter().find_map(|v| {
