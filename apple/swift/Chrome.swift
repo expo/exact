@@ -7,6 +7,8 @@ let chromeSegmentFlag: UInt32 = 1 << 17
 /// A tap opens the item's menu, so the item has no action of its own.
 let barMenuTap: UInt32 = 1 << 30
 
+@MainActor private func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
+
 // A module can install a menu anywhere in the navigation item. Replace
 // only the buttons created here, in UIKit order from the outside edge.
 class ProjectedBarButton: UIBarButtonItem {
@@ -587,6 +589,7 @@ extension SessionView {
     guard !nav.isNavigationBarHidden else { return nil }
     let bar = controller.navigationItem
     return barPlacementMask != 0 && bar.pinnedTrailingGroup?.barButtonItems.contains(item) == true
+      || barPlacementMask != 0 && projectedOverflow(bar).contains(item)
       || bar.leftBarButtonItems?.contains(item) == true
       || bar.rightBarButtonItems?.contains(item) == true ? (controller, item) : nil
   }

@@ -162,10 +162,16 @@ impl Check<'_> {
         };
         for attr in attrs.iter().filter(|a| bar_preference(a)) {
             let name = &attr.name;
-            if parent == Items::None || !header_bar::action(node, self.styles) {
+            let placement = name == "toolbarPlacement";
+            if parent == Items::None
+                || placement && parent != Items::Header
+                || !header_bar::action(node, self.styles)
+            {
                 self.out.push(LowerError {
                     id: "lower-route-bar",
-                    message: format!("Use `{name}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere."),
+                    message: if placement {
+                        "Use `toolbarPlacement` for pinned or overflow actions only in the route's first native header. Elsewhere use a button that opens a menu.".into()
+                    } else { format!("Use `{name}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere.") },
                     span: attr.span,
                 });
             }

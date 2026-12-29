@@ -75,7 +75,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
             ) == Some("bottom"))
         }),
         site: |sites| sites.bottom_priority,
-        message: "cannot prioritize bottom toolbar buttons. Remove `-exact-visibility-priority` or move the button into a native header on macOS",
+        message: "cannot prioritize bottom toolbar buttons. Remove `-exact-visibility-priority` and use an explicit menu for less frequent commands",
     },
     AppleOnly {
         hosts: APPLE,

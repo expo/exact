@@ -176,6 +176,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "missing confirmation prominence",
         ),
         (
+            "applyBarPriority(barButton, item.flags)",
+            "",
+            "incorrect toolbar priorities",
+        ),
+        (
+            "installBarPlacements(bar, placed(1), placed(2))",
+            "",
+            "lost reserved navigation commands",
+        ),
+        (
             "applyBarAxis(barButton, item.flags)",
             "",
             "stale bar axis",

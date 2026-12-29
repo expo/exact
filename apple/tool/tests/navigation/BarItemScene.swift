@@ -348,8 +348,8 @@ struct ChromeBarItemsMain {
     session.snapshot = snap
 
     #if BUTTON
+      if #available(iOS 27, *) { print("CHROME_PRIORITY") }
       checkBarItems(session, snap)
-      checkPlacement()
     #else
       checkConfirmation(session, snap)
       print("CONFIRMATION_PASSED")
@@ -520,6 +520,17 @@ struct ChromeBarItemsMain {
       check(session.pressed.map { $0.0 } == [25], "Share must fire once")
       session.pressed.removeAll()
     }
+    let archive = session.projectedBarItems[24]!
+    check(
+      session.sharingBarItem(24, in: window)?.1 === archive,
+      "overflow command lost its menu owner")
+    check(barPopoverSource(archive) === nav.navigationBar, "overflow must anchor on the bar")
+    archive.isEnabled = true
+    archive.menu = UIMenu(children: [UIAction(title: "Move") { _ in }])
+    let submenu = overflowCommands([archive]).first as? UIMenu
+    check(submenu?.children.last?.title == "Move", "lost overflow submenu")
+    archive.menu = nil
+    archive.isEnabled = false
     UIView.performWithoutAnimation { search.isActive = false }
     window.isHidden = true
     window.rootViewController = nil
@@ -551,6 +562,11 @@ struct ChromeBarItemsMain {
     check(
       navigation.pinnedTrailingGroup == nil && navigation.additionalOverflowItems == nil,
       "retired commands still occupy the navigation bar")
+    let module = UIDeferredMenuElement.uncached { $0([]) }
+    navigation.additionalOverflowItems = module
+    snap.chromeItems[22]?.flags = 1
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(navigation.additionalOverflowItems === module, "lost module overflow commands")
   }
 
   static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {
@@ -1138,6 +1154,11 @@ struct ChromeBarItemsMain {
         return detailVC.toolbarItems?.last
       }
     }
+    if #available(iOS 27, *) {
+      snap.chromeItems[42]?.flags = 1 << 6 | 2 << 21
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(detailVC.toolbarItems?.last?.visibilityPriority == .high, "lost bottom priority")
+    }
     let bottomItems = detailVC.toolbarItems ?? []
     check(
       !nav.isToolbarHidden && bottomItems.count == 2 && bottomItems.last?.title == "Press"
@@ -1227,6 +1248,7 @@ struct ChromeBarItemsMain {
         scroll.subviews == original, "navigation raised the document above native scroll chrome")
     }
 
+    checkPlacement()
     print("CHROME_BAR_ITEMS_PASSED")
     exit(0)
   }

@@ -1053,11 +1053,33 @@ component App:
     check("ios").unwrap();
     assert!(check("macos").is_err());
     assert!(contract::check_plan_target(&plan, "macos", None, &path).is_err());
+    for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+        let errors = check(host).err().expect("unsupported bottom priority");
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert!(!errors[0].message.contains("macOS"), "{host}: {errors:?}");
+    }
     for placement in ["pinned-trailing", "overflow"] {
         let source = view.replace(
             r#"-exact-visibility-priority="high""#,
             &format!(r#"toolbarPlacement="{placement}""#),
         );
+        for invalid in [
+            source.replace("header:", "column:"),
+            source.replace(
+                "header:\n            h2 \"Edit\"",
+                r#"row role="toolbar" toolbarPlacement="bottom":"#,
+            ),
+        ] {
+            std::fs::write(&path, invalid).unwrap();
+            let errors = check("ios").err().expect("misplaced command");
+            assert!(
+                errors
+                    .iter()
+                    .all(|e| e.message.contains("first native header")
+                        && !e.message.contains("bottom")),
+                "{errors:?}"
+            );
+        }
         std::fs::write(&path, source).unwrap();
         check("ios").unwrap();
         for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
@@ -1068,6 +1090,14 @@ component App:
             );
         }
     }
+    let menu = view.replace(
+        r#"-exact-visibility-priority="high" press=undo"#,
+        r#"toolbarPlacement="overflow" popovertarget="actions"
+          column id="actions" popover="auto" role="menu":
+            button "Restore" press=undo"#,
+    );
+    std::fs::write(&path, menu).unwrap();
+    check("ios").unwrap();
     for invalid in [
         view.replace("high", "urgent"),
         view.replace("header:", "column:"),

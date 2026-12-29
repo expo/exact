@@ -145,14 +145,10 @@ impl Lowerer<'_> {
                 .iter()
                 .any(|(word, _)| matches!(*word, "pinned-trailing" | "overflow"))
             {
-                if !self.in_header
-                    || tag != "button"
-                    || !matches!(attr.value, Expr::Str(..))
-                    || !expanded.iter().any(|a| a.name == "press")
-                {
+                if !self.in_header || tag != "button" || !matches!(attr.value, Expr::Str(..)) {
                     return Err(LowerError {
                         id: "lower-attr-tag",
-                        message: r#"Write toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow" as a literal on a header button with a press action. Elsewhere use a button that opens a menu."#.into(),
+                        message: r#"Write toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow" as a literal on an action button in the route's first native header. Elsewhere use a button that opens a menu."#.into(),
                         span: attr.span,
                     });
                 }
@@ -168,8 +164,9 @@ impl Lowerer<'_> {
             if let Some(sites) = &mut self.sites {
                 if self.in_bottom_toolbar {
                     sites.bottom_priority.get_or_insert(priority.span);
+                } else {
+                    sites.visibility_priority.get_or_insert(priority.span);
                 }
-                sites.visibility_priority.get_or_insert(priority.span);
             }
             if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {
                 return Err(LowerError {

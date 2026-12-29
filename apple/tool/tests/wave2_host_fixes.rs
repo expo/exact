@@ -630,6 +630,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    if !stdout.contains("CHROME_PRIORITY") {
+        seeds.retain(|(from, _, _)| !from.starts_with("applyBarPriority"));
+    }
     seeds.push(if stdout.contains("CHROME_AUTOMATIC_CLOCK") {
         (
             "if #available(iOS 27, *) { return inherited }",
