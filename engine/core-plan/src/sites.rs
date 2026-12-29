@@ -928,6 +928,15 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     })
 }
 
+/// The box of a control. Only a date input for one day shows the button that the host measures.
+pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
+    let kind = form_control(p, n)?;
+    let days = cfg!(exact_date_metrics)
+        && kind == LayoutKind::Date
+        && node_bindings(p, n).any(|b| b.is_prop(PropId::Multiple));
+    Some(if days { LayoutKind::Dates } else { kind })
+}
+
 fn color_input(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::TextInput as u8 && literal_text(p, n, PropId::Type) == Some("color")
 }
@@ -1313,7 +1322,7 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
         Some(NodeType::Control) => button(p, n)
             .then_some(LayoutKind::Button)
             .or_else(|| progress(p, n))
-            .or_else(|| form_control(p, n)),
+            .or_else(|| control_box(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
         Some(NodeType::View) => view_kind(p, n),
         Some(NodeType::TextInput) => form_control(p, n),

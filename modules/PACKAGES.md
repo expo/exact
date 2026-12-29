@@ -101,7 +101,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
-| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on Android | Refused |
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
@@ -331,9 +331,9 @@ Each row includes the grants of the part of the package it belongs to.
 
 ### `@exact/app-icon`
 
-Let a person choose the app's icon on Android. Use a standalone app without
-collections. `exact check` refuses the package on every other host. An iOS
-build packages `alternate_icons`, but the app cannot change its icon there.
+Let a person choose the app's icon on iOS or Android. Use a standalone app
+without collections. Build iOS alternate icons with Xcode. `exact check`
+refuses the package on every other host.
 
 List the icons in `app.json`. Each needs a PNG:
 
@@ -372,12 +372,15 @@ component Settings:
 
 `AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
 `none` for the app's own icon, and `icons` has the names from `app.json`.
-`available` is `false` for an app without `alternate_icons`.
+Without `alternate_icons`, `available` is `false` unless iOS still has a retired
+icon selected. In that case the person can restore the original.
 
-Call `setAppIcon` from a press. The app stays open, and the launcher shows the
-new icon after a few seconds. Recents keeps the app's own icon. The compiler
-refuses a literal name that `app.json` does not list. If the app computes the
-name, the call checks it at runtime.
+Call `setAppIcon` from a press. iOS shows an alert after the change.
+While iOS is changing the icon, a second call fails with `busy` for `app-icon`.
+On Android the launcher can take a few seconds to show the new icon and
+Recents keeps the app's own icon. The compiler refuses a literal name that
+`app.json` does not list. If the app computes the name, the call checks it
+at runtime.
 
 #### Keep the icons of a release
 
@@ -1589,7 +1592,7 @@ no explanation there.
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string` | `LocalAuthResult` | `local-auth` |
+| `authenticate` | `reason: string`, `secret?: string` | `LocalAuthResult` | `local-auth` |
 
 Call `authenticate` from a press. The system shows `reason`, which can take up
 to 256 bytes. If the person cannot use biometry, the system offers the device
@@ -1627,6 +1630,33 @@ systems do not say which one the person used, so it is absent there. A call
 fails if the reason is blank, no press started it or a prompt is already open.
 On iOS and Android, a prompt closes when the screen with the pressed button
 goes away. The call then has no answer, so nothing unlocks.
+
+In a standalone iOS app without an account collection, pass `secret` to
+unlock a protected name declared in `app.ts`, such as
+`secret.keep vault.key biometry-current-set`. The prompt follows that policy.
+For example, `biometry-current-set` requires enrolled biometry and
+does not accept the passcode. A successful prompt allows one `read`, `write`
+or `remove` on that name in the same session within 10 seconds. Another
+prompt for the name or the end of the module session cancels an unused unlock.
+Android and macOS refuse `secret`, as does iOS for an unprotected name.
+
+The mutation's `then` action also runs after cancellation. Check the status
+before sending the operation that uses the unlock.
+
+```contract
+use authenticate, LocalAuthResult from "@exact/local-auth"
+component App:
+  mutation unlocked as shape LocalAuthResult then save
+  mutation saved as shape string
+  derive status = match unlocked { case some(r) => r.status, case none => "locked" }
+  action unlock:
+    send unlocked = authenticate(reason="Save the vault key", secret="vault.key")
+  action save:
+    if status == "authenticated":
+      send saved = saveVaultKey()
+  view:
+    button "Save" press=unlock
+```
 
 `LocalAuthCapabilities` is
 `{ available: bool, biometry: string, biometryType?: string }`.

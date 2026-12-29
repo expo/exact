@@ -2093,13 +2093,13 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 [[operation]]
 verb = "test"
 summary = "Run Contract tests in fresh sessions."
-description = "Reports failures, replies and checkpoints."
+description = "iOS needs a Mac with Xcode."
 handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
-hosts = ["web"]
+hosts = ["web", "ios"]
 without_host = "runs hostless"
 args = [
-    { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Run as ios, macos, tvos, android, web, linux or windows. Repeatable." },
+    { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Hostless. Repeat for ios, macos, tvos, android, web, linux or windows." },
 ]
 side_effects = ["writes-files", "spawns"]
 progress = "none"
@@ -2879,8 +2879,8 @@ Linux process
 Mac desktop-accessibility, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
-Android/web microphone
-iOS/Android/web audio, midi
+Apple/Android/web audio, microphone
+iOS/Android/web midi
 Apple/web gamepad, reading-text
 Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants."""

@@ -126,6 +126,45 @@ Windows that are hidden or minimized come after the visible ones.
 
 This applies to an app that can open more than one window: it calls `openWindow`, has a link that opens a window, or sets `window=` to `reuse`, `single` or `new` on a route. Any other app, and any app with a collection, opens the link in its first window.
 
+### Web links on Android
+
+`host.android.appLinks` lists the web addresses that open the installed app. On iOS, use `host.ios.associatedDomains`.
+
+```json
+"host": {
+  "android": {
+    "appLinks": [
+      { "host": "www.example.com", "pathPrefixes": ["/items/"], "paths": ["/about"] }
+    ]
+  }
+}
+```
+
+A prefix starts and ends with a slash. `/items/` covers `/items/42` but not `/items` or `/items-old`. An entry without `pathPrefixes` and `paths` covers every address of its host. A library's activity, such as one that ends a sign-in, cannot handle the same host. The app opens at the path and query of the link, so declare a route for each path. When no route takes the address, a closed app opens at `/` and a running app stays where it is.
+
+A link opens the app when its host confirms the app. Serve this file at `https://www.example.com/.well-known/assetlinks.json`, without a redirect:
+
+```json
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.example.myapp",
+      "sha256_cert_fingerprints": ["<SHA-256 of the certificate that signs the app>"]
+    }
+  }
+]
+```
+
+Google Play signs an app with a key of its own. Copy the fingerprint of that key from the Play Console. Without the file, a link opens the browser, or Android 11 and earlier ask which app to use.
+
+To try the links before the site serves the file, confirm the host by hand on Android 12 or later:
+
+```sh
+adb shell pm set-app-links --package com.example.myapp 2 www.example.com
+```
+
 ### Recording control on iOS
 
 Set `host.ios.minimumOS` to `"18.0"` or later and include `"audio"` in `host.ios.backgroundModes`. Give the button a stable kind, a title and an SF Symbol. The intent requests no unlock. iOS shows no microphone prompt for a control, so a press before the person has allowed the microphone starts a Live Activity that says to open the app, and the app asks. If the person refused before, the app offers to open Settings.
@@ -184,7 +223,7 @@ The component can use `column`, `row`, `view`, `text`, `time`, `image`, `progres
 
 `refresh` names a `derive`, `state` or `resource` of the root component. Its type is `{ date: number, props: NextTrainProps }[]`. The widget shows each entry from its `date`, in Unix milliseconds, until the date of the next one, also while the app is closed. To compute the entries in TypeScript, name a resource that a function of `app.ts` answers: `resource nextTrains = upcoming(station) as shape NextTrainEntry[]`.
 
-The app saves the value when it leaves the front, and after each change in the background. It saves nothing until every resource that the value reads has answered, so without a network the widget keeps its last values. An empty list clears the widget. A value holds at most 100 entries and 256 KiB. An app with a collection or with canvas drawers cannot give its widgets values yet.
+The app saves the value when it leaves the front, and after each change in the background. It saves nothing until every resource that the value reads has answered, so without a network the widget keeps its last values. An empty list clears the widget. A value holds at most 100 entries and 256 KiB. On iOS, an app with a local collection or canvas drawers can save values this way. Keep collection reads in the app and pass the result as props. An account collection cannot publish widget values.
 
 A [signed update](../../toolchain/guides/app.md) can change the values of a widget, and not the widget itself, because iOS keeps the widgets of the installed binary. The installed app and `exact push --check` refuse an update in which a widget differs, and name its `kind`. A widget differs when its entry in `app.json`, what its component draws, or a resource that the `refresh` value reads is another one, or when it is new or gone. Ship a new binary for it. A picture that an update replaces under the same name stays the old one in the widget.
 
@@ -374,6 +413,10 @@ Both targets `import ShelfKit` to use the same Codable type and App Group store.
 The folder supplies one `@main` entry point. Exact compiles the Swift files together in Swift 5 mode and uses the app's minimum iOS version. Set `minimumOS` to at least `"17.0"` to use `containerBackground` without an availability check. Exact builds one widget extension, so omit `widgets`, `live_activities` and `controls` when you supply the bundle.
 
 Exact compiles asset catalogs and copies plain resources to the extension root, preserving the contents of `.lproj` and `.bundle` folders. Keep resource names unique. Exact generates `Info.plist` and entitlements from `app.json` and skips the project's copies. Keep the widget source folder free of symbolic links, Swift packages, string catalogs, Metal, C, Objective-C and storyboards.
+
+On macOS, set `host.macos.widgetBundle` to the source folder, for example `"Widgets"`. Put shared Swift types in that folder with the views. The product form above is specific to iOS. Use `host.macos.appGroups` for the groups shared by the app and extension. A link such as `.widgetURL(URL(string: "exact3:///books/dune"))` opens `/books/dune` even when the app has stopped. Leave the `exact3` scheme out of `protocol_handlers` and authentication callbacks. Build without a host pack. Development also uses a dedicated app.
+
+Run `exact build macos` without a host pack. For a group starting with `group.`, use `--release --unsigned` and embed a matching profile in each bundle. Sign `Contents/PlugIns/ExactWidgets.appex` first with its `Contents/Resources/ExactWidgets.entitlements`, then sign the app with the plist beside it.
 
 Share data through an App Group. Shelf's [Swift module](../../apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/Shelf.swift) writes a snapshot to the group's container, then asks WidgetKit to reload just the book widget.
 
@@ -580,14 +623,22 @@ component Workout:
         text "Done"
 ```
 
-- The watch app draws `column`, `row`, `text`, and `button` with one `text`. `if`, `match` and
-  `for` work. It scrolls the whole view.
+- The watch app draws `column`, `row`, `text`, and `button` with one `text`. A plain `list` scrolls
+  with the whole view. Use `if`, `match` and `for` to choose its rows.
 - A `button` shows the platform's button. Choose between its texts with `if`. Set its size,
   `margin` and `padding`, and put other layout on a `column` around it.
-- Set `font-size` on `text`. Lay out boxes with sizes, `padding`, `margin`, `gap`, flex and grid.
-  Colours and other styles follow the system.
-- `exact check ios` refuses anything else at its line and names what to write. For `list`, write
-  a `column` and a `for`. For `progress`, show the value as text.
+- Set `font-size`, `font-weight` and `color` on `text`. Lay out boxes with sizes, `padding`, `margin`,
+  `gap`, flex and grid.
+- Show a system symbol with a literal name and a progress bar with a value. For example, with
+  `step` counting completed sets and `total` counting all sets, write
+
+  ```contract
+  list gap=4:
+    text "Sets" font-weight=700 color="#ff7700"
+    image "symbol:heart.fill" alt="Heart" width=20 height=20
+    progress value=step max=total height=10
+  ```
+
 - Mark a root state `persist` to keep it when the app closes. A value whose JSON text is over
   256 KiB is not saved.
 - watchOS draws a button up to 56 points high, centred in its box. Leave at least 16 points
@@ -639,22 +690,24 @@ exact build ios --sdk simulator
 
 `Watch/<Name>.app` in the iPhone app then has the bundle id `<id>.watchkitapp`, the iPhone app's
 name and versions, and `<id>` as its companion. It runs on watchOS 26 or later on an arm64 watch.
+For a watch icon, include a 1024 by 1024 PNG in `icons` with `"sizes": "1024x1024"`.
+The embedded watch app gets its own catalog compiled from the primary artwork.
+
 Install the iPhone app on a simulator and its `Watch/<Name>.app` on the paired watch simulator with
 `xcrun simctl install`. `exact open ios` runs the iPhone app without the watch app.
 
 From a checkout, `exact dev ios` also starts the watch app if the iPhone simulator is paired with a
 booted watch simulator. Pair them once with `xcrun simctl pair <watch udid> <iPhone udid>`, and
 start the watch with `xcrun simctl boot <watch udid>`. After an edit of the watch app, a save
-builds and starts it again. The prebuilt development host does not exchange `watch.sync` state, so the watch
-app then shows its own initial values.
+builds and starts it again. With `watch.sync`, the checkout builds the phone app with its
+own bundle ID so the two apps can exchange saved state. This takes longer on the first build.
 
 For a watch, run `rustup target add aarch64-apple-watchos` and
 `exact build ios --sdk device --unsigned`. `<id>.watchkitapp` needs a provisioning profile of its
 own. Sign `Watch/<Name>.app` with that profile and `watch-entitlements.plist`, then sign the iPhone
 app with `entitlements.plist`. Both files are beside the iPhone app. For the App Store, build with
 `mobile_worker.py ios-payload` or your own archive, sign it, and import it with
-[`ios-archive`](../../toolchain/guides/store.md#prepare-on-a-mac). The build gives the watch app no
-icon of its own.
+[`ios-archive`](../../toolchain/guides/store.md#prepare-on-a-mac).
 
 ### Tool metadata on iOS
 
@@ -763,7 +816,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `ipc.listen` | `@exact/local-server` | `bindUnixSocket` |
 | `local-auth` | `@exact/local-auth` | `authenticate` and `canAuthenticate` |
 | `media.camera` | `@exact/barcode-scanner`, `@exact/media` | The `barcode-scanner` view, `takePhoto`, the `Viewfinder` view and all three video recording operations |
-| `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
+| `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
 | `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web) and the `actions` stream (unavailable in Contract) |
@@ -861,18 +914,13 @@ No host supports the built-in MIDI commands. For the notes of a keyboard on stan
 
 ### Require user presence
 
-The built-in stores on iOS, macOS and Android do not enforce presence policies. A grant that passes `exact check` does not make the device ask before a read.
+In a standalone iOS app without an account collection, [`exact:secrets`](../../docs/site/pages/typescript.md#keep-a-secret) can require authentication for each use. Add one policy after the name, as in `secret.keep vault.key biometry-current-set`. Choose `user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`.
 
-A `secret.keep` line can name one presence policy after the secret's name, as in `secret.keep session user-presence`. Choose `user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`.
+On a press, call [`authenticate` from `@exact/local-auth`](../../modules/PACKAGES.md#exactlocal-auth) with `secret` set to the name. In the mutation’s `then` action, check that the status is `"authenticated"` before sending the operation. Success unlocks one `read`, `write` or `remove` on that name in the same session within 10 seconds. Without an unlock the operation fails with `PresenceRequired` and shows no prompt.
 
-The word `optional` after the policy leaves the choice of protection to the user. List any platform options last.
+By default the Keychain item is available on this device after the first unlock. To change when it is available, append `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`. Each combination of policy and accessibility setting has separate storage. Switching back can restore access to an earlier value.
 
-- On Apple platforms, `apple.accessible=whenPasscodeSetThisDeviceOnly` or `apple.accessible=whenUnlockedThisDeviceOnly`, `apple.orWatch` and `apple.orCompanion`.
-- On Android, `android.strongBox`.
-
-If `app.ts` uses [`exact:secrets`](../../docs/site/pages/typescript.md#keep-a-secret), `exact check` and `exact build` for iOS, macOS and Android refuse a policy on any secret the import can read. For a secret that needs no prompt, write the name alone, as in `secret.keep totp.entries`.
-
-To ask for biometry or the device passcode before an action, call `authenticate` from [`@exact/local-auth`](../../modules/PACKAGES.md#exactlocal-auth) on a press. Code that skips that call can still read the value. To require authentication on every read, use an [app-owned module](../../modules/AUTHORING.md) that protects the [Keychain item](https://developer.apple.com/documentation/localauthentication/accessing-keychain-items-with-face-id-or-touch-id) or the [Android Keystore key](https://developer.android.com/privacy-and-security/keystore) used to encrypt the value.
+For names the import can use, `exact check` and `exact build` on iOS refuse `optional`, `apple.orWatch` and `apple.orCompanion`. An iOS app with an account collection, a macOS app or an Android app cannot use any presence policy on these names. Android also refuses `android.strongBox`. To keep a secret without a prompt, write just the name, as in `secret.keep totp.entries`.
 
 ## Device grants
 
@@ -984,7 +1032,7 @@ An update is late if its final Core Animation commit finishes past UIKit’s dea
 
 In `auth`, set `issuer`, `authorizationEndpoint`, `tokenEndpoint`, `clientId`, `scopes`, `callback` and the name of the kept `secret`. See [Configure sign-in](../../docs/site/pages/sign-in.md#configure-sign-in).
 
-On Linux, set `kind` to `"password"` to [sign in with a user name and password](../../docs/site/pages/sign-in.md#sign-in-with-a-password-on-linux). It takes `issuer`, `tokenEndpoint`, `clientId`, `secret` and optional `scopes`. For a service that takes JSON, extra headers or other field names, add [`tokenRequest`](../../docs/site/pages/sign-in.md#match-the-services-token-request).
+On iOS, macOS and Linux, set `kind` to `"password"` to [sign in with a user name and password](../../docs/site/pages/sign-in.md#sign-in-with-a-password). It takes `issuer`, `tokenEndpoint`, `clientId`, `secret` and optional `scopes`. For a service that takes JSON, extra headers or other field names, add [`tokenRequest`](../../docs/site/pages/sign-in.md#match-the-services-token-request).
 
 Public clients on iOS, macOS, Android and the web can also set `resource`, `authorizationParameters` and `userInfoEndpoint`. Android and public browser clients require `userInfoEndpoint`. A Linux account collection refuses `userInfoEndpoint`, `resource` and non-empty `authorizationParameters`.
 
@@ -1012,7 +1060,7 @@ Per-platform host settings, how people install the app and where its updates com
 
 | Key | Value | What it does |
 |---|---|---|
-| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. Use [`host.web.head`](#add-tags-to-every-page) for site-wide `meta`, `link`, `script` and `style` tags. Add exact origins to the policy with `host.web.csp`. Set `host.web.offline` to `true` for a site that [opens without a connection](../../web/REFERENCE.md#open-without-a-connection), or to `{ "except": [...] }` to leave large files out of the first download. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion` and `buildNumber`. `host.ios` also takes `extendedVirtualAddressing` (request a larger virtual address space) and `increasedMemoryLimit` (request a higher memory limit). Set either or both to `true` for the iOS device app and enable the matching capabilities in its profile. Both default to `false` and have no effect on the Simulator or extensions. Other iOS settings include `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage` (iOS builds do not draw it yet), `appClip`, `associatedDomains`, [`keychainGroups`](#share-keychain-items-on-ios), [`appGroups`](#share-files-between-ios-apps), [`mailClient`](#be-the-default-mail-app-on-ios), [`widgetBundle`](#your-own-widgetkit-extension), `backgroundModes` (only `"audio"`, for [playback in the background](../../modules/AUTHORING.md#continue-audio-playback-on-ios); [`background_tasks`](#background-tasks-on-ios) and grants add the other modes), `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` lifts the iOS block on plain HTTP to local hosts and `allowsArbitraryLoads` to any host; `exact:http` has [its own rule](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network) and needs neither); `host.ios.infoPlist` takes [literal keys that a native SDK asks for](../../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for), and raw `host.ios.entitlements` and `host.macos.entitlements` are refused (use typed fields and grants). `host.macos` takes [`appGroups`](#share-files-between-ios-apps), `resources`, `infoPlist` and `appTransportSecurity` (as on iOS), `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `mcpHttp`, `workspace`, `document`, `prewarmReader`, `workerEngine` and `keyboardNavigation`. Set `keyboardNavigation` to `true` to include buttons and form controls in the Tab order and let Tab leave a text area. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. Set `mcpHttp` to a URL such as `"http://localhost:7391/mcp"` alongside `store` to let `store.rs` [serve local MCP clients over HTTP](../../docs/site/pages/agents.md#serve-an-open-mac-app-over-http) with `LocalMcpHttp`, reached through the same kind of library. Every other host refuses `mcpHttp`. `host.windows` takes `window` ([sizes](../../docs/site/pages/platforms/windows.md#set-the-window) or `"kind": "overlay"` to [cover every display](../../docs/site/pages/platforms/windows.md#cover-every-display), and [`keepRunning`](../../docs/site/pages/platforms/windows.md#keep-running-without-a-window) with either) and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. |
+| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. Use [`host.web.head`](#add-tags-to-every-page) for site-wide `meta`, `link`, `script` and `style` tags. Add exact origins to the policy with `host.web.csp`. Set `host.web.offline` to `true` for a site that [opens without a connection](../../web/REFERENCE.md#open-without-a-connection), or to `{ "except": [...] }` to leave large files out of the first download. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion`, `buildNumber` and [`appLinks`](#web-links-on-android). `host.ios` also takes `extendedVirtualAddressing` (request a larger virtual address space) and `increasedMemoryLimit` (request a higher memory limit). Set either or both to `true` for the iOS device app and enable the matching capabilities in its profile. Both default to `false` and have no effect on the Simulator or extensions. Other iOS settings include `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage` (iOS builds do not draw it yet), `appClip`, `associatedDomains`, [`keychainGroups`](#share-keychain-items-on-ios), [`appGroups`](#share-files-between-ios-apps), [`mailClient`](#be-the-default-mail-app-on-ios), [`widgetBundle`](#your-own-widgetkit-extension), `backgroundModes` (only `"audio"`, for [playback in the background](../../modules/AUTHORING.md#continue-audio-playback-on-ios); [`background_tasks`](#background-tasks-on-ios) and grants add the other modes), `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` lifts the iOS block on plain HTTP to local hosts and `allowsArbitraryLoads` to any host; `exact:http` has [its own rule](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network) and needs neither); `host.ios.infoPlist` takes [literal keys that a native SDK asks for](../../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for), and raw `host.ios.entitlements` and `host.macos.entitlements` are refused (use typed fields and grants). `host.macos` takes [`widgetBundle`](#your-own-widgetkit-extension), [`appGroups`](#share-files-between-ios-apps), `resources`, `infoPlist` and `appTransportSecurity` (as on iOS), `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `mcpHttp`, `workspace`, `document`, `prewarmReader`, `workerEngine` and `keyboardNavigation`. Set `keyboardNavigation` to `true` to include buttons and form controls in the Tab order and let Tab leave a text area. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. Set `mcpHttp` to a URL such as `"http://localhost:7391/mcp"` alongside `store` to let `store.rs` [serve local MCP clients over HTTP](../../docs/site/pages/agents.md#serve-an-open-mac-app-over-http) with `LocalMcpHttp`, reached through the same kind of library. Every other host refuses `mcpHttp`. `host.windows` takes `window` ([sizes](../../docs/site/pages/platforms/windows.md#set-the-window) or `"kind": "overlay"` to [cover every display](../../docs/site/pages/platforms/windows.md#cover-every-display), and [`keepRunning`](../../docs/site/pages/platforms/windows.md#keep-running-without-a-window) with either) and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. |
 | `install` | object | How people install the app, under `web`, `ios` and `macos`: `methods` (each a `kind`, such as `browser`, `testflight`, `app-store`, `download` or `terminal`, and a `url`), an optional `recommended` method and further `urls`. |
 | `deploy` | object | Where the app's updates come from and how they apply: `channel`, `channels`, `signing` (`keys`, `key`), `activate` (`next-launch`, `app-decides` or `immediate`) and per-platform `store`. It is policy, never identity. |
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |
@@ -1196,7 +1244,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 |---|---|---|
 | `web` | `{ url_states, snapshots }` | The finite URL states a static build publishes and their snapshots; see [URL snapshots](../../web/REFERENCE.md#url-snapshots). |
 | `web_host` | `patterns` or `exact-path` | Whether the host that serves the build routes by pattern (`patterns`, default) or only by exact path (`exact-path`). A single client shell needs `patterns`. |
-| `web_routes` | object | `client_shell` publishes one document for all routes, none of which can use `render=build`. With it, set `transition` to `"fade"` to [cross-fade every page change](../../web/REFERENCE.md#fade-between-pages-in-one-document). In a web app with one stack, `"slide"` [slides between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document). Other hosts ignore `transition`. For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, the literals of a table without typed parameters and redirects can have characters other than lowercase ASCII letters, digits and `-` on the web. [Overlapping routes](../../web/REFERENCE.md#overlapping-routes) need no option. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. `separate` names routes that must load on their own; see [routes that load separately](#routes-that-load-separately). |
+| `web_routes` | object | `client_shell` publishes one document for all routes, none of which can use `render=build`. With it, set `transition` to `"fade"` to [cross-fade every page change](../../web/REFERENCE.md#fade-between-pages-in-one-document). In a web app with one stack, `"slide"` [slides between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document). Other hosts ignore `transition`. For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, the literals of a table without typed parameters and redirects can have characters other than lowercase ASCII letters, digits and `-` on the web. [Overlapping routes](../../web/REFERENCE.md#overlapping-routes) need no option. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. `separate` names routes that must load on their own; see [routes that load separately](#routes-that-load-separately). Set `report_visible_visits` to true to let the browser [report each visible pane](../../web/INTERACTIONS.md#find-the-width-of-a-visible-pane) through `exact.navigation`. Leave it off when the linked module supplies that record. |
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |

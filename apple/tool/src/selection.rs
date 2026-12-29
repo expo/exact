@@ -502,6 +502,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
+        || exact_core_plan::presentation::has_section_disclosures(plan)
         // The placement table is native (LLP 1172.002.001).
         || list_placement && exact_core_plan::lists::places(plan)
         || exact_core_plan::lists::has_scroll_from_end(plan)
@@ -1349,11 +1350,25 @@ pub(crate) fn size_classes(plan: &Plan) -> bool {
         .any(|row| exact_core_plan::geometry_size_classes(plan, row))
 }
 
-pub(crate) fn canvas_size_classes(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    size_classes(plan).then_some((
-        "resource.exactGeometry.sizeClasses",
-        "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",
-    ))
+pub(crate) fn accessory_environment(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::geometry_tab_accessory(plan, row))
+}
+
+pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        accessory_environment(plan).then_some((
+            "resource.exactGeometry.tabAccessoryEnvironment",
+            "The iOS Canvas host cannot read `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.",
+        )),
+        size_classes(plan).then_some((
+            "resource.exactGeometry.sizeClasses",
+            "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",
+        )),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {

@@ -238,7 +238,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   func sync(on session: SessionView) {
     let wasActive = tabController != nil
     let wasHidden = hidden
-    let hadAccessory = accessoryNode != 0
+    let previousAccessory = accessoryNode
     guard let snapshot = session.snapshot, let bar = findTabBar(in: snapshot) else {
       teardown(restoringSession: session)
       if wasActive { notifyViewportIfNeeded(on: session) }
@@ -369,7 +369,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     }
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
-    if !wasActive || wasHidden != hidden || hadAccessory != (accessoryNode != 0) {
+    if !wasActive || wasHidden != hidden || previousAccessory != accessoryNode {
       notifyViewportIfNeeded(on: session)
     }
   }
@@ -417,7 +417,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     underKeyboard = target === session ? keyboardCover(session) : 0
     targetBounds.size.height += underKeyboard
     if let holder = tbc.view.superview, holder !== target {
-      targetBounds = holder.convert(targetBounds, from: target)
+      (targetBounds, underKeyboard) = tabFrame(
+        targetBounds, from: target, in: holder, keyboard: underKeyboard)
     }
     if tbc.view.frame != targetBounds {
       tbc.view.frame = targetBounds
@@ -825,7 +826,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           if let ancestor = session.views[UInt32(at)] {
             if barParent.isDescendant(of: ancestor) { break }
             if let parent = ancestor.superview, barParent.isDescendant(of: parent) {
-              if canPlaceTabs(in: parent, over: outletParent) {
+              if parent.isDescendant(of: outletParent) {
                 routeSibling = ancestor
               }
               break

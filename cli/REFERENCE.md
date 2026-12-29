@@ -1313,8 +1313,8 @@ Linux process
 Mac desktop-accessibility, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
-Android/web microphone
-iOS/Android/web audio, midi
+Apple/Android/web audio, microphone
+iOS/Android/web midi
 Apple/web gamepad, reading-text
 Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants.
@@ -4915,12 +4915,12 @@ exact test: Run Contract tests in fresh sessions.
 
 Usage: exact test [host] [file]... [--target <string>]...
 
-Reports failures, replies and checkpoints.
+iOS needs a Mac with Xcode.
 
-Hosts: web; optional (with none, runs hostless).
+Hosts: web, ios; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
 Arguments:
-  --target <string>  optional. Run as ios, macos, tvos, android, web, linux or windows. Repeatable.
+  --target <string>  optional. Hostless. Repeat for ios, macos, tvos, android, web, linux or windows.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.

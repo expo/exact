@@ -3,6 +3,7 @@ use super::calls::{at_class, swift_errors};
 use super::library::Library;
 use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
+pub use crate::build::widgets::own::Files as WidgetFiles;
 use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
@@ -69,6 +70,7 @@ pub struct Packages {
     live_activities: bool,
     /// A server starts a Live Activity of the app by push.
     push_start: bool,
+    pub mac_widgets: Option<Box<WidgetFiles>>,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -302,6 +304,25 @@ pub(crate) fn check_with_requests(
         reminder_paths: local::routed_reminders(plan),
         ..Packages::default()
     };
+    if target == Target::Macos {
+        // The macOS host accepts an app.json without an `app` and reports one it cannot parse.
+        let json = fs::read(app.join("app.json")).ok();
+        let json = json.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        if let Some(value) = json
+            .as_ref()
+            .and_then(|j| j.pointer("/host/macos/widgetBundle"))
+        {
+            let name = value.as_str().ok_or_else(|| {
+                general("Set host.macos.widgetBundle to the Swift source folder.".into())
+            })?;
+            if result.routes.contains_key("exact3") {
+                return Err(general("host.macos.widgetBundle uses exact3. Choose another scheme in protocol_handlers.".into()));
+            }
+            let files = crate::build::widgets::own::sources(app, name, "macos")
+                .map_err(|e| general(e.to_string()))?;
+            result.mac_widgets = Some(Box::new(files));
+        }
+    }
     if !uses.is_empty() || !reachable_hatches.is_empty() {
         let legacy = super::discover_swift_sources(app).map_err(general)?;
         if !legacy.is_empty() {
@@ -329,7 +350,16 @@ pub(crate) fn check_with_requests(
                 .collect());
         }
     }
-    resolve_packages(plan, app, target, result).map_err(|error| vec![error])
+    let result = resolve_packages(plan, app, target, result).map_err(|error| vec![error])?;
+    if result.mac_widgets.is_some()
+        && result
+            .callbacks
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case("exact3"))
+    {
+        return Err(general("host.macos.widgetBundle uses exact3. Choose another callback scheme in host.macos.urlSchemes.".into()));
+    }
+    Ok(result)
 }
 
 // Collection plans keep the public package ID because they have no Swift call provider.
@@ -782,9 +812,21 @@ impl Packages {
         !self.launch.is_empty()
     }
 
+    pub(in crate::build) fn local_auth(&self) -> bool {
+        self.providers
+            .iter()
+            .any(|p| p.package == local::local_auth::PACKAGE_ID)
+    }
+
     fn reads_hinge(&self) -> bool {
         let mut packages = self.providers.iter().map(|p| p.package.as_str());
         packages.any(|name| name == local::sensors::PACKAGE_ID)
+    }
+
+    pub fn rust_streams(&self) -> bool {
+        self.providers
+            .iter()
+            .any(|provider| provider.library.as_ref().is_some_and(Library::has_streams))
     }
 
     pub fn local_views(&self) -> bool {
@@ -909,7 +951,7 @@ impl Packages {
     }
 
     fn can_register(&self) -> bool {
-        !self.temporary_files
+        self.mac_widgets.is_none() && !self.temporary_files
             && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
@@ -1291,6 +1333,9 @@ impl Packages {
             let mac = ctx.sdk_name == "macosx";
             if self.reads_hinge() || self.installed_abi && !mac {
                 runtime.push(sdk.join("ExactHinge.swift"));
+            }
+            if !mac && (self.local_auth() || self.installed_abi) {
+                runtime.push(sdk.join("ExactSecrets.swift"));
             }
             if self.playback_level {
                 runtime.push(sdk.join("ExactPlayback.swift"));

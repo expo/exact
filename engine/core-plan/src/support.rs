@@ -97,8 +97,9 @@ pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
 pub(crate) const SHOW_ROWS: bool = HOST_TOOL || cfg!(exact_show_file);
 pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
-/// No native host answers `motion("id", then=action)` yet, so no host tool admits it.
-pub(crate) const MOTION_RESULTS: bool = cfg!(exact_motion_results);
+pub(crate) const fn motion_results(apple: bool) -> bool {
+    cfg!(exact_motion_results) || HOST_TOOL && apple
+}
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const VERTICAL_INPUT: bool = HOST_TOOL || cfg!(exact_vertical_input);
@@ -122,6 +123,17 @@ const _: () = {
         at += 1;
     }
 };
+// A selected archive must be able to name the condition even on a shared mobile host.
+const _: () = {
+    let mut found = false;
+    let mut at = 0;
+    while at < crate::catalog::PROPS.len() {
+        found |= crate::catalog::PROPS[at].0 == crate::vocab::PropId::ConfirmLeave as u16;
+        at += 1;
+    }
+    assert!(found == cfg!(exact_confirm_leave));
+};
+
 pub(crate) const KEYBOARD_ACCESSORY: bool =
     cfg!(any(not(exact_core_product), exact_keyboard_accessory));
 /// Whether a field can turn off inline predictions and Writing Tools.
@@ -156,6 +168,10 @@ pub(crate) fn screen(host: crate::AdmissionHost, key: &str, mask: u32) -> Option
 
 /// Host-specific columns have a storage kind even when another host refuses the key.
 pub(crate) fn held_kind(prop: u16) -> Option<K> {
+    #[cfg(exact_confirm_leave)]
+    if prop == crate::vocab::PropId::ConfirmLeave as u16 {
+        return Some(K::Bool);
+    }
     if WINDOW_REQUESTS && prop == crate::vocab::PropId::Screenbrightness as u16 {
         return Some(K::Float);
     }
@@ -167,6 +183,8 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
             || (WAKE_ROWS && prop == crate::vocab::PropId::Wakelock as u16)
             || (ORIENTATION_ROWS && prop == crate::vocab::PropId::Orientationlock as u16)
             || (WINDOW_REQUESTS && prop == crate::vocab::PropId::Screencapture as u16)
+            || (cfg!(any(not(exact_core_product), exact_host_appkit))
+                && prop == crate::vocab::PropId::ScrollerStyle as u16)
             || (cfg!(any(not(exact_core_product), exact_mac_type_select))
                 && prop == crate::vocab::PropId::TypeSelect as u16)
             || (KEYBOARD_CONTEXT && prop == crate::vocab::PropId::KeyboardContext as u16)
@@ -202,6 +220,14 @@ pub(crate) fn lookup_for(
     let canvas = host == crate::AdmissionHost::AndroidCanvas;
     let apple_canvas = apple || canvas;
     match key {
+        #[cfg(exact_confirm_leave)]
+        "prop.confirmLeave" if (apple || host == crate::AdmissionHost::Portable) => {
+            Some(Column(crate::vocab::PropId::ConfirmLeave as u16, K::Bool))
+        }
+        #[cfg(any(not(exact_core_product), exact_host_appkit))]
+        "prop.scrollerStyle" if appkit => {
+            Some(Column(crate::vocab::PropId::ScrollerStyle as u16, K::Str))
+        }
         #[cfg(any(not(exact_core_product), exact_mac_type_select))]
         "prop.typeSelect" if appkit => {
             Some(Column(crate::vocab::PropId::TypeSelect as u16, K::Str))
@@ -368,6 +394,7 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
 }
 
 pub(crate) const SCROLL_PHASE: &str = "resource.exactGeometry.scroll.phase";
+pub(crate) const TAB_ACCESSORY: &str = "resource.exactGeometry.tabAccessoryEnvironment";
 pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 
 /// What an action asks of a point, which a host that shows the engine's own layout answers.

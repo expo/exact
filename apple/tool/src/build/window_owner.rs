@@ -23,6 +23,7 @@ pub(crate) struct OwnerPolicy {
     pub bar_guide: bool,
     pub view_geometry: bool,
     pub size_classes: bool,
+    pub accessory_environment: bool,
     pub document_regions: bool,
     pub inspector: bool,
     pub search_detail: bool,
@@ -126,6 +127,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         bar_guide: exact_core_plan::geometry_bar_guide(plan),
         vertical_bar,
         sidebar,
+        accessory_environment: selection::accessory_environment(plan),
         size_classes: selection::size_classes(plan),
         view_geometry: exact_core_plan::geometry_view(plan)
             || selection::view_region_styles(plan)

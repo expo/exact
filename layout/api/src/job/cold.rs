@@ -67,6 +67,24 @@ impl SolverRegistry {
     }
 }
 
+/// How a parent read the height of a child's content beside its layout.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum ContentHeight {
+    /// Not at all.
+    #[default]
+    Unread,
+    /// It measured the child with an unconstrained block axis, for a child without its own size.
+    /// The recorded layout also answers that for a leaf. For a box with children the pass notes
+    /// the layout that does (`ColdContext::note_measured`).
+    Asked,
+    /// As `Asked`, and the pass kept another layout of a box without children for that answer
+    /// (`ColdContext::keep_layout`).
+    Kept,
+    /// As `Asked`, but it added up the recorded layout of a box with children. Where the pass has
+    /// no other layout for the answer, only this height is missing from the box's record.
+    Shown,
+}
+
 /// One child answer observed by a parent during a synchronous cold-inline run under `TX`.
 /// Holds no arena refcounts during the run.
 #[derive(Clone, Copy)]
@@ -83,13 +101,8 @@ pub struct ColdObs {
     pub fragment: FragmentId,
     /// True if the parent depended on child content beyond that question.
     pub ineligible: bool,
-    /// Whether the parent also measured the child with an unconstrained block axis, for a leaf
-    /// of a flex container without its own size. `fragment` also answers that for a leaf. For a
-    /// box with children the pass notes the layout that does (`ColdContext::note_measured`).
-    pub measure_unconstrained_block: bool,
-    /// Whether the pass kept another layout of a box without children for that answer
-    /// (`ColdContext::keep_layout`).
-    pub content_kept: bool,
+    /// How the parent read the height of the child's content.
+    pub content_height: ContentHeight,
     /// Intrinsic widths used to size the child along the main axis of a row
     /// or the cross axis of a column.
     pub intrinsic_sizes: Option<MinMaxSizes>,
@@ -848,7 +861,8 @@ impl<'a> ColdContext<'a> {
     /// Whether the child's observation from the container's last run records all that `obs`
     /// does. Both name the same layout, which the container may now read more of.
     pub fn observed(&self, obs: &ColdObs) -> bool {
-        if !obs.ineligible && obs.intrinsic_sizes.is_none() && !obs.measure_unconstrained_block {
+        let height = obs.content_height != ContentHeight::Unread;
+        if !obs.ineligible && obs.intrinsic_sizes.is_none() && !height {
             return true;
         }
         self.state.written(obs.child).is_some_and(|o| {
@@ -859,22 +873,44 @@ impl<'a> ColdContext<'a> {
             let asked = |found: fn(&ObservedEntry, &ColdObs) -> bool| {
                 o.questions.iter().any(|q| found(q, obs))
             };
-            o.missed != Missed::Nothing
-                || !obs.ineligible
-                    && (!obs.measure_unconstrained_block
-                        || asked(|q, _| matches!(q, ObservedEntry::Box(CacheKind::Measure, ..))))
-                    && (obs.intrinsic_sizes.is_none()
-                        || asked(|q, obs| match q {
-                            ObservedEntry::Intrinsic(_, a) => {
-                                obs.max_content_only || !a.input().max_content_only
-                            }
-                            ObservedEntry::Allows(_, a) => {
-                                let limits = obs.intrinsic_sizes.filter(|_| obs.allows);
-                                limits.is_some_and(|limits| within(a.sizes, limits))
-                            }
-                            ObservedEntry::Box(..) => false,
-                        }))
+            let widths = || {
+                obs.intrinsic_sizes.is_none()
+                    || asked(|q, obs| match q {
+                        ObservedEntry::Intrinsic(_, a) => {
+                            obs.max_content_only || !a.input().max_content_only
+                        }
+                        ObservedEntry::Allows(_, a) => {
+                            let limits = obs.intrinsic_sizes.filter(|_| obs.allows);
+                            limits.is_some_and(|limits| within(a.sizes, limits))
+                        }
+                        ObservedEntry::Box(..) => false,
+                    })
+            };
+            // Of a record that lacks more, no edit inside the box makes use.
+            if !o.missed.nothing_but_height() {
+                return true;
+            }
+            !obs.ineligible
+                && (!height
+                    || o.missed == Missed::Height
+                    || asked(|q, _| matches!(q, ObservedEntry::Box(CacheKind::Measure, ..))))
+                && widths()
         })
+    }
+
+    /// Whether the record of `node` shows that its parent read the height of its content.
+    pub fn records_content_height(&self, node: NodeKey) -> bool {
+        let mut records = self.work.cold_obs.records.iter().rev();
+        if let Some(rec) = records.find(|rec| rec.child == node) {
+            return rec.ineligible || rec.content_height != ContentHeight::Unread;
+        }
+        let asked = |q: &ObservedEntry| {
+            let space = q.space(&self.state.arena);
+            space.is_some_and(|space| space.fixed[1].is_none())
+        };
+        let recorded =
+            |o: &ObservedNode| o.missed != Missed::Nothing || o.questions.iter().any(asked);
+        self.state.written(node).is_some_and(recorded)
     }
 
     /// True iff this cold-inline pass has any cached node entries to probe.

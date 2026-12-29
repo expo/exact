@@ -175,6 +175,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "obs_mark",
             "last_serial",
             "observed",
+            "records_content_height",
             "prev_serial",
             "has_caches",
             "has_cache",
@@ -264,6 +265,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         &[
             "view_regions",
             "scroll_padding",
+            "scroll_gutters",
             "pane_size",
             "glyph_lines",
             "glyph_lines_styled",
@@ -302,6 +304,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "set_insets",
             "set_env",
             "set_covered",
+            "set_scroll_gutters",
             "set_aside",
             "constrain_root",
         ],

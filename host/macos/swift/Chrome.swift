@@ -13,10 +13,10 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let toolTip: String?
     let symbolName: String?
     let nodeId: UInt32
-    let enabled: Bool
+    var enabled: Bool
     let leading: Bool
     var flags: UInt32 = 0
-    var searchFlags: UInt32 { flags & ~macHeaderDefaultFlag }
+    var searchFlags: UInt32 { flags & ~(macHeaderDefaultFlag | macPriorityMask) }
     var scopeContents: String?
     var hasMenu = false
   }
@@ -24,7 +24,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   struct Action: Equatable {
     let route: UInt32
     let ordinal: UInt32
-    let item: ItemSpec
+    var item: ItemSpec
     var field = false
   }
 
@@ -158,6 +158,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     else { return macSidebarDivider(self, itemIdentifier) }
     // Always mint a fresh `NSToolbarItem` per toolbar (`Exact2 Trap 29`).
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+    macApplyPriority(item, spec.flags)
     item.label = spec.title
     item.isNavigational = spec.leading
     item.toolTip = spec.toolTip ?? spec.title
@@ -173,7 +174,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let press = #selector(handleItem(_:))
     let menuButton = spec.hasMenu ? toolbarMenuButton(spec.title, self, press) : nil
     let busy = isMacToolbarSpinner(spec.symbolName)
-    if let icon, spec.flags == 0, !MacShare.anchorsItems, menuButton == nil {
+    if let icon, spec.flags & ~macPriorityMask == 0, !MacShare.anchorsItems, menuButton == nil {
       item.image = icon
     } else {
       let btn = menuButton ?? NSButton(title: spec.title, target: self, action: press)

@@ -592,16 +592,12 @@ fn with_one_window(ready: impl FnOnce(), operate: impl FnOnce(&mut Panel) + Send
     };
     with_panel(operate, || {
         ready();
-        start::show_providers(
-            app,
-            plan,
-            LaunchUrl::default(),
-            false,
-            &release,
-            vec![],
-            &[],
-        )
-        .unwrap();
+        let linked = start::Linked {
+            release: &release,
+            packages: vec![],
+            factories: &[],
+        };
+        start::show_providers(app, plan, linked, start::Launch::default()).unwrap();
         ended.send(()).unwrap();
     });
 }

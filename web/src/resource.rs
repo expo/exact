@@ -354,7 +354,7 @@ impl<'a> NodeContext<'a> {
         if crate::css_sheet::anchor_scope(plan, node_id) {
             attrs.push("'data-exact-anchor-row':''".into());
         }
-        let mut scroll_frame = String::new();
+        let mut route_frame = String::new();
         let fixed = crate::css_sheet::fixed_context(plan, NodesId(id as u32));
         if !fixed.is_empty() {
             style_parts.static_css.push(quote(fixed));
@@ -597,7 +597,7 @@ impl<'a> NodeContext<'a> {
                         attrs.push(crate::head::attribute(plan, census, field, &value));
                     } else if inert_key {
                         if let Some(index) = crate::route_scroll::frame(plan, b.expr, scope) {
-                            scroll_frame = format!(",scrollFrame:items[{index}][0]");
+                            route_frame = format!(",scrollFrame:items[{index}][0]");
                         }
                         let value = keep(census, value)?;
                         let declared = sheets
@@ -622,16 +622,30 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
-                        if crate::routes::slide::names_page(plan, node_site)
-                            || split::asks_over_loops(plan, node_site)
-                                && (!split || plan.route_splits.is_empty())
-                        {
-                            // The key can be another text than the visit's id, such as its URL.
-                            let entry = split::visit_entry(plan, scope, node.arm);
-                            let id = entry.map_or_else(|| key.into(), |item| format!("{item}[0]"));
-                            attrs.push(format!("'data-exact-visit':{id}"));
-                        }
                         let covered = format!("{key}!=={top}");
+                        let report = plan.facts.worlds.reports_navigation();
+                        let names_visit = crate::routes::slide::names_page(plan, node_site)
+                            || split::asks_over_loops(plan, node_site)
+                                && (!split || plan.route_splits.is_empty());
+                        if report || names_visit {
+                            // The key can be another text than the visit's id, such as its URL.
+                            let entry = split::visit_entry(plan, scope, node.arm)
+                                .map(|item| format!("{item}[0]"));
+                            let marked = names_visit || split && !plan.route_splits.is_empty();
+                            if report && (entry.is_none() || !marked) {
+                                // Outside the stack's loop, the pane whose key is the outlet's
+                                // shows the top visit.
+                                let id = match &entry {
+                                    Some(id) => id.clone(),
+                                    None => format!("{covered}?{key}:routeTop()[0]"),
+                                };
+                                route_frame.push_str(&format!(",allocation:{id}"));
+                            }
+                            if names_visit {
+                                let id = entry.as_deref().unwrap_or(key);
+                                attrs.push(format!("'data-exact-visit':{id}"));
+                            }
+                        }
                         inert = format!(",inert:{covered}");
                         always_shown = outlet_literal
                             .is_some_and(|key| split::literal_value(plan, b.expr) == Some(key));
@@ -1159,7 +1173,7 @@ impl<'a> NodeContext<'a> {
                 props::artwork::namespace(namespace, &node, census.defer_art)
             });
             let row = format!(
-                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{split_ask}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
+                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{split_ask}{route_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
                 ["", ",control:1", ",control:2"][control as usize]
             );
             let row = props::artwork::wrap(plan, &node, row);
@@ -1284,6 +1298,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let mut js = crate::expr::SCRIPT_START.to_owned();
     let root = crate::embed_build::script_root(census.fragment.as_deref());
     js.push_str(&format!("const r={root};"));
+    if census.embed.is_none() {
+        js.extend(crate::press_keys::held(plan, false));
+    }
     let extended = sources::extended(plan);
     let maximum_start = js.len();
     for (id, index) in slots(plan).iter().enumerate() {

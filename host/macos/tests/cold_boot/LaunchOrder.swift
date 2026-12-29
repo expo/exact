@@ -20,6 +20,7 @@ func CTFontDrawGlyphs(
 }
 
 // Exercises the launch order in `App.swift`.
+let macScrollerFlags: [String] = []
 let macAccessory = false
 let macAutomatic = false
 extension ExactMacAppDelegate {
@@ -196,6 +197,7 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
   paste.keyEquivalentModifierMask = [.command, .option]
 }
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
+@MainActor func finishMacStreams() {}
 @MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
   -> NSApplication.TerminateReply
 { .terminateNow }
