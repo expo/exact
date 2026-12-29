@@ -399,7 +399,7 @@ let s0 = [0, 0], s1 = 0, calls = 0;
 const threshold = d0;
 d0 = (...args) => {{ calls++; return threshold(...args) }};
 function check(k, bin, expected, count) {{
-    const items = [bin], indices = [0];
+    const items = [bin];
     calls = 0;
     if ({read}.join() !== expected || calls !== count) throw Error('reads ' + calls);
 }}
