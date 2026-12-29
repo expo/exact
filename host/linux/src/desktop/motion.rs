@@ -21,7 +21,7 @@ pub(super) struct Motion {
     translate: Value,
     calculation: Calculation,
     scale: Value,
-    rotate: Value,
+    degrees: f64,
     visible: bool,
     /// `None` where neither the box nor its keyframes have a `transform`.
     list: Option<TransformList>,
@@ -164,7 +164,7 @@ impl Motion {
             translate: Value::four(x, y, across, down),
             calculation: style.calculation,
             scale: Value::new(wide, high),
-            rotate: Value::scalar(style.degrees.into()),
+            degrees: style.degrees.into(),
             visible: style.visible != Some(false),
             transitions: transitions
                 .transpose()
@@ -876,7 +876,7 @@ impl Player {
             opacity,
             motion.translate,
             motion.scale,
-            motion.rotate,
+            Value::scalar(motion.degrees),
             colour(paint.background_light),
             ink.unwrap_or(Value::ZERO),
             Value::scalar(f64::from(motion.visible)),

@@ -20,7 +20,7 @@ pub struct MotionStyle {
     pub visible: Option<bool>,
     /// The text of its `transform` list, `"none"` while the declaration has no value, and
     /// `None` when the node declares none.
-    pub list: Option<String>,
+    pub list: Option<Box<str>>,
     /// From the center to the `transform-origin`: pixels across and down, then percentages.
     pub origin: [f32; 4],
     /// `None` when the node declares none.
@@ -59,7 +59,8 @@ impl MotionStyle {
             || self.translate != [0.; 4]
             || self.degrees != 0.
             || self.visible.is_some()
-            || [&self.list, &self.transition, &self.animation, &self.exit]
+            || self.list.is_some()
+            || [&self.transition, &self.animation, &self.exit]
                 .iter()
                 .any(|text| text.is_some())
     }
