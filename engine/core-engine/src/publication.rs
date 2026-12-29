@@ -504,7 +504,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         // A menu stacks the two texts of a row unless its author wrote a horizontal direction.
         // The image placement cannot say so: a block with a trailing symbol has one too.
         #[cfg(exact_native)]
-        if self.dialogs
+        if self.has_dialogs()
             && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
             && matches!(kind, Kind::Button | Kind::Pressable)
             && computed_style.as_deref().is_some_and(helpers::written_row)
@@ -787,6 +787,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                     fc.flags |= (u32::from(cancel) << 6)
                         | (u32::from(switch_press) << 7)
                         | (u32::from(file_error) << 8);
+                    #[cfg(any(not(exact_core_product), exact_file_photos))]
+                    if kind == Kind::File
+                        && exact_core_plan::photo_input(
+                            &self.plan,
+                            &self.plan.node(exact_plan::NodesId(site.declaration)),
+                        )
+                    {
+                        fc.flags |= 1 << 10;
+                    }
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {

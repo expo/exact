@@ -785,3 +785,41 @@ component Glyph({inputs}):
         assert_eq!(framed, inline, "{src}");
     }
 }
+
+/// `Icon` reads its size from a record, so it has no shared body of its own. `Card` holds a copy.
+#[test]
+fn a_shared_body_copies_an_svg_that_omits_its_defaulted_tint() {
+    let omitted = r##"type Box = { w: number }
+component App:
+  view:
+    column:
+      Card(box=Box(w=24))
+      Card(box=Box(w=16))
+component Card(box: Box):
+  view:
+    row:
+      Icon(box=box)
+      text "card"
+component Icon(box: Box, tint: string = "currentColor"):
+  view:
+    svg viewBox="0 0 24 24" width=box.w height=24 color=tint aria-hidden=true:
+      path d="M0 0 L24 24" stroke="currentColor" fill="none"
+"##;
+    let (framed, inline) = lower_frames_and_inline(omitted, None);
+    let (framed, inline) = (framed.unwrap(), inline.unwrap());
+    assert_eq!(framed.component_uses.len(), 2);
+    assert_eq!(
+        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
+        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
+    );
+    let supplied = omitted.replace("Icon(box=box)", r#"Icon(box=box, tint="currentColor")"#);
+    let (supplied, _) = lower_frames_and_inline(&supplied, None);
+    assert_eq!(framed.encode(), supplied.unwrap().encode());
+
+    // A default that is not one color is refused where the expanded page refuses it.
+    for bad in ["#111 #222", "-#111"] {
+        let src = omitted.replace(r#"= "currentColor""#, &format!("= \"{bad}\""));
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        assert_eq!(framed.expect_err(bad), inline.expect_err(bad));
+    }
+}

@@ -8,8 +8,11 @@ final class UniformTests: XCTestCase {
     let text = app.staticTexts[label]
     XCTAssertTrue(text.waitForExistence(timeout: 10), "\(label): \(app.debugDescription)")
     let screen = XCUIScreen.main.screenshot().image
+    return try colour(at: CGPoint(x: text.frame.maxX + 12, y: text.frame.midY), of: screen)
+  }
+
+  func colour(at: CGPoint, of screen: UIImage) throws -> String {
     let image = try XCTUnwrap(screen.cgImage)
-    let at = CGPoint(x: text.frame.maxX + 12, y: text.frame.midY)
     var pixel = [UInt8](repeating: 0, count: 4)
     let context = try XCTUnwrap(
       CGContext(
@@ -33,6 +36,26 @@ final class UniformTests: XCTestCase {
     XCTFail("beside \(label) \(when) is \(seen), not \(wanted)")
   }
 
+  /// A pressed button has its colour for that under what it holds.
+  func holds() throws {
+    try expect("Hold", "ffa500", "at rest")
+    let label = app.staticTexts["Hold"].frame
+    let taken = expectation(description: "a picture of the press")
+    nonisolated(unsafe) var pressed: UIImage?
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+      pressed = XCUIScreen.main.screenshot().image
+      taken.fulfill()
+    }
+    app.staticTexts["Hold"].press(forDuration: 3)
+    wait(for: [taken], timeout: 10)
+    let screen = try XCTUnwrap(pressed)
+    XCTAssertEqual(
+      try colour(at: CGPoint(x: label.maxX + 12, y: label.midY), of: screen), "008080")
+    XCTAssertEqual(
+      try colour(at: CGPoint(x: label.minX - 10, y: label.midY), of: screen), "ff00ff")
+    try expect("Hold", "ffa500", "after the press")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
@@ -45,6 +68,7 @@ final class UniformTests: XCTestCase {
     from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
     try expect("Green", "00ff00", "after a scroll")
     try expect("Yellow", "ffff00", "after a scroll")
+    try holds()
     app.buttons["ask-button"].tap()
     try expect("Cyan", "00ffff", "in the dialog")
     app.buttons["done"].tap()

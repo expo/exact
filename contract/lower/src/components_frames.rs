@@ -232,6 +232,9 @@ pub(crate) fn framed_candidate<'a>(
                 if tag == "text" && holds() {
                     return Err("paragraph-children");
                 }
+                if strict && crate::attrs::sizing::sets_size(tag, attrs, styles) && holds() {
+                    return Err("styled-children");
+                }
                 // A `scroll` among the children needs the values that the caller gives the box.
                 if strict && crate::scroll_bounds::sized_by_call(c, attrs) && holds() {
                     return Err("sized-children");
@@ -897,7 +900,9 @@ pub(crate) fn prune_nested_dag(
                     has_children_slot(c)
                         || !inlineable_pure_child(target)
                         || by_name.get(target.as_str()).is_some_and(|child| {
-                            crate::components_svg_tint::has_inline_unproved_svg_tint(child, args)
+                            crate::components_svg_tint::has_inline_unproved_svg_tint(
+                                file, child, args,
+                            )
                         })
                 }
                 _ => false,

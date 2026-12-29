@@ -1516,6 +1516,16 @@ To snap to cards outside the window on iOS and Android, use `scroll-snap-type="x
 
 macOS, Linux and Windows refuse a sideways list with `virtualized=true`. Without it, the list builds every item there.
 
+iOS and Android refuse it too, with `list.window-axis`, if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
+
+- A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
+- A `direction` on any element that can be something other than `"ltr"`.
+- A `flex-wrap` on any element that can be `"wrap-reverse"`.
+
+On the list itself, every host refuses a literal `direction="rtl"` or any `flex-wrap` other than `"nowrap"` (`lower-collection-flow`).
+
+To build such an app for iOS or Android, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
+
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 
 ```contract

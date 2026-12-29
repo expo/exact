@@ -1,5 +1,5 @@
 //! Hourly real browser leg: the CLI exits during launch, then waits for the same answer.
-mod support;
+use crate::support;
 #[cfg(unix)]
 #[path = "support/web_cases.rs"]
 mod web_cases;

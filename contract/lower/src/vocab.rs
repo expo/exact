@@ -88,10 +88,10 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web, Linux and Windows mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. Linux and Windows show no marks while two would be closer than 8 px, and the browser decides for itself. On the web, iOS and macOS, text and search fields offer suggestions while a person types and accept other text too. On iOS and macOS, each row shows the option text with its `title` beneath it. Choosing a row enters its `value`. On iOS a date picker marks each suggested day with a dot. See `-exact-list-only` to limit selection to those days. The browser's picker of a date, time, `datetime-local` or colour field offers them as well. The other targets refuse `list`.",
         ),
         "accept" => Some(
-            "The web and Linux also take an expression, as in `accept=kinds`, and read it each time the picker opens. iOS and macOS take only a list that is known when the app compiles.",
+            "The web, Linux, iOS and macOS also take an expression, as in `accept=kinds`, and read it each time the picker opens. Android takes only a list that is known when the app compiles.",
         ),
         "webkitdirectory" => Some(
-            r#"On the web and Linux, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it that `accept` takes, and `relativePath` in each `Picked` is its path from that folder. On iOS and macOS, use `multiple` to choose the files."#,
+            r#"On the web, Linux, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every file in it that `accept` takes, and `relativePath` in each `Picked` is its path from that folder. On Android, use `multiple` to choose the files."#,
         ),
         "-exact-list-only" => Some(
             r#"On iOS, `input type="date" list="days" -exact-list-only=true` lets a person choose only marked days. Each enabled option in the datalist supplies a local `YYYY-MM-DD` within the field's bounds. The default is false."#,
@@ -195,6 +195,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         accepts: r#"the literal "grapheme""#,
         only: "a text input or textarea with `maxlength` on iOS and macOS",
         note: "Cut inserted text at a whole grapheme. The limit still counts UTF-16 units. Without this attribute the cut can fall between Unicode scalars in one grapheme.",
+    },
+    CompileAttr {
+        name: crate::dataset::EDITOR_FIND,
+        accepts: "a literal `true` or `false`",
+        only: "a `textarea` on macOS",
+        note: "Command-F searches the focused text area. Off by default.",
     },
     CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,
@@ -667,7 +673,7 @@ pub fn transition_properties() -> Vec<&'static str> {
     names.extend(
         Property::ALL
             .into_iter()
-            .chain([Property::D])
+            .chain([Property::D, Property::Visibility])
             .filter(|p| *p != Property::ShadowColor)
             .map(|p| p.name()),
     );

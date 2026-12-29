@@ -10,6 +10,7 @@ func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
 }
 
 // The system fonts have no line gap. Apps with other fonts link the concrete overloads.
+@inline(__always) private func isSectionLabel<T>(_: T) -> Bool { false }
 @inline(__always) func normalLineHeight(_: @autoclosure () -> some UIFont) -> CGFloat? { nil }
 @inline(__always) func normalLineHeight(_: some UIFont, _: String?) -> CGFloat? { nil }
 @inline(__always) func normalLineHeight(
@@ -40,7 +41,8 @@ func wholeLines(_ total: CGFloat, _ line: CGFloat, _ gap: CGFloat) -> CGFloat {
 func lineAttributes(
   _ font: UIFont, _ height: CGFloat?, _ alignment: NSTextAlignment,
   _ mode: NSLineBreakMode = .byWordWrapping, _ spacing: CGFloat = 0,
-  _ direction: NSWritingDirection = .natural, hyphenate: Bool = false, tightening: Bool = false
+  _ direction: NSWritingDirection = .natural, hyphenate: Bool = false, tightening: Bool = false,
+  section: Bool = false
 ) -> [NSAttributedString.Key: Any] {
   let (p, tab) = (NSMutableParagraphStyle(), (" " as NSString).size(withAttributes: [.font: font]))
   (p.alignment, p.lineBreakMode, p.baseWritingDirection, p.tabStops, p.defaultTabInterval) = (
@@ -56,7 +58,7 @@ func lineAttributes(
     // UIKit places the baseline one unrounded descent above the line bottom.
     attributes[.baselineOffset] = height + font.descender - typographyBaseline(font, height)
   }
-  p.lineBreakStrategy = []
+  p.lineBreakStrategy = section ? .standard : []
   if hyphenate { p.hyphenationFactor = 1 }
   // A zero kern disables the font's own kerning; normal leaves that attribute absent.
   if spacing != 0 { attributes[.kern] = spacing }
@@ -415,11 +417,12 @@ extension SessionView {
       return
     }
     let tightening = tightens(row?.numeric ?? 0) ?? false
+    let section = isSectionLabel(row)
     let packed =
       UInt64(label.textAlignment.rawValue & 0xff) | (UInt64(mode.rawValue & 0xff) << 8)
       | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)
       | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)
-      | (tightening ? 1 << 59 : 0)
+      | (section ? 1 << 58 : 0) | (tightening ? 1 << 59 : 0)
     let cache = typoCache
     var key = TypographyAttrKey(
       font: label.font, height: Double(authored ?? 0).bitPattern,
@@ -436,8 +439,8 @@ extension SessionView {
     if spacing != 0 { typo?.hadTracking = true }
     typo?.skipKernScan = true
     defer { typo?.skipKernScan = false }
-    let line = height ?? normalLineHeight(label.font, text)
-    let platform = line == nil && normalLineHeight(label.font) == nil
+    let line = height ?? (section ? nil : normalLineHeight(label.font, text))
+    let platform = line == nil && (section || normalLineHeight(label.font) == nil)
     if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural
       && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)
@@ -452,7 +455,7 @@ extension SessionView {
     if attributes == nil {
       attributes = lineAttributes(
         label.font, line, label.textAlignment, mode, spacing, dir, hyphenate: hyphenate,
-        tightening: tightening)
+        tightening: tightening, section: section)
       attributes?.merge(textDecoration(dec)) { _, new in new }
       if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }
       cache.attrs[key] = attributes
@@ -460,7 +463,7 @@ extension SessionView {
     markLineInk(&attributes, self, id)
     markLanguage(&attributes, self, id)
     var content = NSAttributedString(string: text, attributes: attributes)
-    if line == nil { content = strutted(content, label.font, white) }
+    if line == nil && !section { content = strutted(content, label.font, white) }
     label.attributedText = spaceLines(paragraphText(content, white), gap)
   }
   func resetRecycledTypography(_ view: UIView) {

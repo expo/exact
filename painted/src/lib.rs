@@ -193,6 +193,9 @@ pub struct Part<'a> {
     pub apart: &'a [u32],
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
+    /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
+    /// they are opaque now.
+    pub varied: &'a [u32],
     /// Decodes the lines of a node's text in place of the scene's own decoder. A caller that reads scene
     /// after scene can keep them.
     pub lines: Option<&'a Lines<'a>>,
@@ -208,12 +211,6 @@ impl Part<'_> {
         })
         .skip(1)
     }
-
-    /// Whether another entry of the navigation covers the node. The view that shows a part of a
-    /// page moves away with it.
-    fn covers(self, s: &Snapshot, node: u32) -> bool {
-        self.top.is_none() && s.navigation_covered(node)
-    }
 }
 
 /// What a node's children are in.
@@ -225,6 +222,9 @@ struct Inside {
     clipper: Option<u32>,
     /// The control that draws the children's text as its own.
     control: Option<u32>,
+    /// Whether another entry of the navigation or a native bar covers it. The view that shows a part
+    /// of a page moves away with it, so what is in a part has none.
+    covered: bool,
 }
 
 impl Inside {
@@ -328,7 +328,9 @@ impl Accum<'_> {
         let item = s.item(node).ok_or("missing node; publish the node")?;
         let kind = Kind::of(item.node.kind).ok_or("missing kind; publish its scene kind")?;
         let mut inside = within.of(s, &item.node);
-        if self.part.covers(s, node) {
+        inside.covered |= self.part.top.is_none() && s.starts_cover(node);
+        debug_assert!(self.part.top.is_some() || inside.covered == s.navigation_covered(node));
+        if inside.covered {
             self.covered.push(node);
         } else if let Some(control) = within.control {
             self.owned.push((node, control));
@@ -552,7 +554,7 @@ fn layered(_: &Snapshot, _: u32) -> bool {
 
 /// The nearest node whose opacity is less than 1, this one or around it, and that opacity.
 fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
-    if part.faded.is_empty() && !fades(s) {
+    if part.faded.is_empty() && part.varied.is_empty() && !fades(s) {
         return None;
     }
     let mut around = std::iter::once(node).chain(part.around(s, node));
@@ -563,7 +565,11 @@ fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
         }
         let known = part.faded.binary_search_by_key(&node, |(node, _)| *node);
         let known = known.map_or_else(|_| opacity(s, node), |at| Some(part.faded[at].1));
-        known.filter(|by| *by < 1.).map(|by| (node, by))
+        let known = match part.varied.binary_search(&node) {
+            Ok(_) => Some(known.unwrap_or(1.)),
+            Err(_) => known.filter(|by| *by < 1.),
+        };
+        known.map(|by| (node, by))
     })
 }
 

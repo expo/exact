@@ -1,6 +1,6 @@
 //! Negative fixtures for what a session computes: its state is its own, a second start
 //! attaches, and a closed session refuses by id instead of hanging.
-mod support;
+use crate::support;
 
 use exact_engine_api::Engine;
 use exact_session::api::{Answer, Code, Op};
