@@ -1234,7 +1234,7 @@ fn window_resize_finishes_without_another_size() {
 
 #[test]
 fn seeded_focused_text_needs_both_grants_and_a_mac() {
-    check_mac_shortcut(
+    check_mac_module(
         "desktop-accessibility",
         "focusedTextContext",
         include_str!(
@@ -1245,8 +1245,18 @@ fn seeded_focused_text_needs_both_grants_and_a_mac() {
 }
 
 #[test]
+fn seeded_global_pointer_needs_a_mac_and_its_own_grant() {
+    check_mac_module(
+        "global-pointer",
+        "presses",
+        include_str!("../../../modules/schema/src/local/install/global-pointer/example.contract"),
+        &["device.global-pointer"],
+    );
+}
+
+#[test]
 fn seeded_shortcut_holds_need_a_mac_and_a_grant() {
-    check_mac_shortcut(
+    check_mac_module(
         "shortcut-holds",
         "shortcutHolds",
         include_str!("../../../modules/schema/src/local/install/shortcut-holds/example.contract"),
@@ -1254,7 +1264,7 @@ fn seeded_shortcut_holds_need_a_mac_and_a_grant() {
     );
 }
 
-fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) {
+fn check_mac_module(name: &str, operation: &str, page: &str, grants: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let manifest = app.join("app.json");
@@ -1287,6 +1297,14 @@ fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) 
         let out = check(host);
         let why = format!("{:?}", out.findings);
         assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        if name == "global-pointer" {
+            let reason = match host {
+                "linux" => "Wayland",
+                "windows" => "no Windows provider",
+                _ => "outside the app",
+            };
+            assert!(why.contains(reason), "{host}: {why}");
+        }
         assert!(
             why.contains(operation) && why.contains("macos"),
             "{host}: {why}"
