@@ -153,6 +153,15 @@ Protected system windows can still cover the panel. The `route_panels`
 check sends a key press and release with the main window hidden, samples
 the capsule and its corners, then dismisses a second panel on a timer.
 
+The [panel example](../host/macos/tests/package/modules/desktop-window/README.md)
+keeps placement in the provider. An edge centers the outer frame on that
+side of the display’s visible frame. A corner applies the inset to both
+sides. A resize or screen change reapplies the anchor by display ID,
+falling back to the primary display when that ID disappears. A drag
+releases placement until the request changes so route updates preserve
+the drop position. `route_panels` checks a 12-point right inset as the
+width changes from 200 to 300 points and back.
+
 The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer directory
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.

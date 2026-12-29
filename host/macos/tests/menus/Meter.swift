@@ -51,6 +51,18 @@ extension ExactMacAppDelegate {
     key(.keyDown)
     until("show") { panels().count == 1 }
     let panel = panels()[0]
+    let work = panel.screen!.visibleFrame
+    func checkSize(_ width: CGFloat) {
+      precondition(panel.frame.size == NSSize(width: width, height: 48))
+      precondition(work.maxX - panel.frame.maxX == 12, "right inset at \(width)")
+      precondition(abs(work.midY - panel.frame.midY) <= 0.5)
+    }
+    checkSize(200)
+    let anchored = panel.frame
+    panel.setFrameOrigin(work.origin)
+    NotificationCenter.default.post(
+      name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+    precondition(panel.frame == anchored)
     let child = panel.contentView!.subviews.first as! SessionView
     precondition(panel.styleMask == [.nonactivatingPanel] && !panel.isOpaque)
     precondition(panel.backgroundColor.alphaComponent == 0 && panel.alphaValue == 1)
@@ -79,6 +91,33 @@ extension ExactMacAppDelegate {
     }
     let other = try! second(ordinary.sessionView!)
     precondition(panels().count == 2)
+    let utility = panels().first { $0 !== panel }!
+    func attach(_ edge: String, route: String = "/hud/one") throws {
+      try other.setProps([
+        "panelName": "meter", "route": route, "anchor": edge, "anchorInset": "12",
+      ])
+    }
+    let area = utility.screen!.visibleFrame
+    try! attach("top-left")
+    precondition(utility.frame.minX == area.minX + 12 && utility.frame.maxY == area.maxY - 12)
+    NotificationCenter.default.post(name: NSWindow.willMoveNotification, object: utility)
+    utility.setFrameOrigin(NSPoint(x: area.midX, y: area.midY.rounded()))
+    let dropped = utility.frame.origin
+    try! attach("top-left", route: "/hud/two")
+    utility.setContentSize(NSSize(width: 300, height: 48))
+    precondition(utility.frame.origin == dropped)
+    try! attach("none")
+    precondition(utility.frame.origin == dropped)
+    try! attach("top-left")
+    precondition(utility.frame.minX == area.minX + 12 && utility.frame.maxY == area.maxY - 12)
+    try! attach("bottom-right")
+    precondition(utility.frame.maxX == area.maxX - 12 && utility.frame.minY == area.minY + 12)
+    do {
+      try attach("middle")
+      preconditionFailure("unknown anchor")
+    } catch {
+      precondition((error as NSError).domain == "route-panel")
+    }
     precondition(
       checkEmbeddedRoutes(ordinary.sessionView!, epoch: exact_app_auth_epoch(appHandle) + 1))
     precondition(panels() == [panel])
@@ -112,6 +151,7 @@ extension ExactMacAppDelegate {
     press("change")
     until("update") { stringBytes { exact_session_url(child.session, $0) } == "/hud/two" }
     precondition(panels() == [panel])
+    checkSize(300)
     child.layoutSubtreeIfNeeded()
     let bitmap = child.bitmapImageRepForCachingDisplay(in: child.bounds)!
     child.cacheDisplay(in: child.bounds, to: bitmap)
@@ -124,6 +164,7 @@ extension ExactMacAppDelegate {
     precondition(panel.contentView!.subviews.isEmpty)
     press("change")
     until("show again") { panels() == [panel] }
+    checkSize(200)
     let replacement = panel.contentView!.subviews.first as! SessionView
     precondition(replacement !== child && !replacement.retired)
     key(.keyUp)
