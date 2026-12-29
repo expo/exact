@@ -785,6 +785,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-flex",
  "exact-layout-grid",
+ "exact-library-build",
  "exact-module-schema",
  "exact-motion",
  "exact-num",
@@ -1497,6 +1498,7 @@ dependencies = [
  "base64",
  "contract",
  "contract-types",
+ "exact-app",
  "exact-collection-door",
  "exact-core",
  "exact-core-engine",
@@ -1513,6 +1515,8 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-value",
  "exact-layout",
+ "exact-library-abi",
+ "exact-library-session",
  "exact-loader",
  "exact-markdown",
  "exact-motion",
@@ -1612,6 +1616,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-symbols"
+version = "0.1.0"
+dependencies = [
+ "contract-lower",
+ "exact-scene",
+ "exact-schema",
+ "exact-svg-parse",
+]
+
+[[package]]
 name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
@@ -1623,6 +1637,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-library-build",
  "exact-loader",
  "exact-module-schema",
  "exact-native-cache",
@@ -1874,7 +1889,7 @@ dependencies = [
  "exact-js-value",
  "exact-kernel-style",
  "exact-layout",
- "exact-library-carrier",
+ "exact-library-session",
  "exact-loader",
  "exact-location",
  "exact-markdown",
@@ -1973,6 +1988,7 @@ dependencies = [
  "exact-engine-slice",
  "exact-grants",
  "exact-image-api",
+ "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
@@ -3256,6 +3272,8 @@ version = "0.1.0"
 name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
+ "exact-grants",
+ "serde_json",
  "tempfile",
  "toml",
 ]
@@ -3281,6 +3299,50 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "exact-app",
+]
+
+[[package]]
+name = "exact-library-kotlin-fixture"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
+ "libc",
+]
+
+[[package]]
+name = "exact-library-session"
+version = "0.1.0"
+dependencies = [
+ "exact-engine-api",
+ "exact-grants",
+ "exact-js-ibex",
+ "exact-library-carrier",
+]
+
+[[package]]
+name = "exact-library-swift-fixture"
+version = "0.1.0"
+dependencies = [
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
 ]
 
 [[package]]

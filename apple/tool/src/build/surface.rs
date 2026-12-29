@@ -37,15 +37,7 @@ pub fn apple_shaders(
             return Err(format!("{name}: {}", exact_shader_build::ONE_PLACE));
         }
     }
-    Shaders::read(plan, app, |name, canvas| {
-        if canvas.shader.members.iter().any(|m| m.name == "time") {
-            return Err(format!(
-                "{name}: iOS and macOS draw still shaders only. Remove the time uniform from {} or use a still image.",
-                canvas.src
-            ));
-        }
-        Ok(())
-    })
+    Shaders::read(plan, app, |_, _| Ok(()))
 }
 
 impl Given {
@@ -60,6 +52,7 @@ impl Given {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.shaders = apple_shaders(plan, app, standalone)?;
+        self.shaders.bind_clock(&mut self.calls);
         Ok(())
     }
 }
@@ -157,9 +150,34 @@ pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world_surface.h")
 }
 
+pub(super) const TRAITS: &str = r#"
+extension SurfaceView {
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard traitCollection.hasDifferentColorAppearance(comparedTo: previous) else { return }
+    // UIKit can finish applying an inherited scheme after the session's turn.
+    DispatchQueue.main.async { [weak self] in self?.turned() }
+  }
+}
+"#;
+
+/// The callback reads the view synchronously while the session binds its arguments.
+pub fn surface_args_header(prefix: &str) -> String {
+    format!("const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *, void *, uint64_t (*)(void *, uint32_t));\n")
+}
+
 /// Members of `SessionView` that `SurfaceView.swift` needs. `ready` says when the session takes
 /// an event, and `post` sends one.
-pub fn swift_hooks(base: &str, shaders: bool, events: bool, ready: &str, post: &str) -> String {
+pub fn swift_hooks(
+    base: &str,
+    shaders: bool,
+    events: bool,
+    colours: bool,
+    scopes: bool,
+    ready: &str,
+    post: &str,
+) -> String {
+    let palette = surface_palette(base == "MacWorldView", colours, scopes);
     let picture = if shaders {
         format!(
             "static let shaderPrefix = {:?}\n{}",
@@ -170,6 +188,7 @@ pub fn swift_hooks(base: &str, shaders: bool, events: bool, ready: &str, post: &
         r#"struct ShaderPicture {
     var scale: CGFloat { 1 }
     static func matches(_: String) -> Bool { false }
+    func lifecycle() {}
     func bind(_: SurfaceView, _: UnsafePointer<UInt8>, _: Int) {}
     func failed(_: SurfaceView, _: String) {}
   }"#
@@ -183,6 +202,7 @@ pub fn swift_hooks(base: &str, shaders: bool, events: bool, ready: &str, post: &
     format!(
         "  typealias SurfaceBase = {base}
   {picture}
+  {palette}
   var takesSurfaceEvents: Bool {{ {ready} }}
   func postSurfaceEvent(_ id: UInt32, _ value: String, failed: Bool = false) {{{post}}}
 "
@@ -248,6 +268,117 @@ fn sources(record: &str) -> impl Iterator<Item = PathBuf> + '_ {
         .into_iter()
         .filter(|f| !f.is_empty())
         .map(PathBuf::from)
+}
+
+fn surface_palette(mac: bool, enabled: bool, scopes: bool) -> String {
+    let signature =
+        "func surfaceColour(_ view: SurfaceView, _ node: UInt32, _ role: UInt32) -> UInt64";
+    if !enabled {
+        return format!("{signature} {{ .max }}");
+    }
+    let scope = if scopes {
+        r#"// A surface can bind before its ancestors have installed their appearance.
+    var scheme: Bool?
+    var accent: ExactSceneColourScope?
+    var current: UInt32? = node
+    while let id = current, let snapshot {
+      if let row: ExactSceneColourScope = snapshot.row(id, .colourscope) {
+        if scheme == nil, row.scheme & 3 != 0 {
+          scheme = row.scheme & 3 == SceneScopeScheme.dark.rawValue
+        }
+        if accent == nil, row.accent != SceneScopeAccent.inherit.rawValue { accent = row }
+        if scheme != nil && (role == 0 || accent != nil) { break }
+      }
+      current = UInt32(exactly: snapshot.parent(id))
+    }"#
+    } else {
+        "let scheme: Bool? = nil"
+    };
+    let local = if scopes {
+        r#"if role == .max && accent == nil { return .max }
+    let rgba = accent.flatMap { row -> UInt64? in
+      guard row.accent == SceneScopeAccent.rgba.rawValue else { return nil }
+      return UInt64(dark ? row.dark : row.light)
+    }"#
+    } else {
+        "if role == .max { return .max }\n    let rgba: UInt64? = nil"
+    };
+    let (appearance, native, tint, resolve) = if mac {
+        (
+            r#"var drawing = macViewAppearance(view)
+    if let scheme, macAppearanceIsDark(drawing) != scheme {
+      drawing = NSAppearance(named: scheme ? .darkAqua : .aqua)!
+    }
+    let dark = macAppearanceIsDark(drawing)"#,
+            "NSColor",
+            ".controlAccentColor",
+            r#"var resolved: NSColor?
+    drawing.performAsCurrentDrawingAppearance {
+      resolved = colour.usingColorSpace(.sRGB)
+    }
+    guard let rgb = resolved else { return .max }
+    let channels = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent]"#,
+        )
+    } else {
+        (
+            r#"var traits = view.traitCollection
+    if let scheme {
+      let style: UIUserInterfaceStyle = scheme ? .dark : .light
+      if traits.userInterfaceStyle != style {
+        traits = UITraitCollection(traitsFrom: [traits, UITraitCollection(userInterfaceStyle: style)])
+      }
+    }
+    let dark = traits.userInterfaceStyle == .dark"#,
+            "UIColor",
+            "view.window?.tintColor ?? .systemBlue",
+            r#"let resolved = colour.resolvedColor(with: traits)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let channels = resolved.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+      channels.count == 4 else { return .max }"#,
+        )
+    };
+    let mut out = format!(
+        r#"{signature} {{
+    {scope}
+    {appearance}
+    if role == 0 {{ return dark ? 1 : 0 }}
+    {local}
+    let colour: {native}
+    switch role {{
+"#
+    );
+    let mut tinted = String::from(".max");
+    for (index, role) in exact_schema::COLOR_ROLES.iter().enumerate() {
+        let property = if mac { role.macos } else { role.ios };
+        let value = match property {
+            "@fallback" => continue,
+            "@tint" => {
+                write!(tinted, ", {}", index + 1).unwrap();
+                continue;
+            }
+            "@tint/0.2" => {
+                writeln!(out, "    case {}:", index + 1).unwrap();
+                out += "      if let rgba { return (rgba & 0xffffff00) | 0x33 }\n";
+                writeln!(out, "      colour = ({tint}).withAlphaComponent(0.2)").unwrap();
+                continue;
+            }
+            name if !mac || name.starts_with("system") || name.ends_with("SystemFillColor") => {
+                format!(".{}", name.strip_suffix("Color").unwrap())
+            }
+            name => format!(".{name}"),
+        };
+        writeln!(out, "    case {}: colour = {value}", index + 1).unwrap();
+    }
+    out + &format!(
+        r#"    case {tinted}:
+      if let rgba {{ return rgba }}
+      colour = {tint}
+    default: return .max
+    }}
+    {resolve}
+    return channels.reduce(0) {{ ($0 << 8) | UInt64((min(1, max(0, $1)) * 255).rounded()) }}
+  }}"#
+    )
 }
 
 #[cfg(test)]

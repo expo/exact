@@ -27,7 +27,7 @@ a host that cannot link these providers.
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. The same Android and Linux apps, and Windows
+  with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
   apps, can copy a picture with `writeImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
@@ -79,6 +79,7 @@ with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebv
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
+In other iOS apps, `exact check ios` names the line of each such view.
 
 On the web and in standalone Android apps without collections, MapLibre
 draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
@@ -142,17 +143,19 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the `shader` surface from `@exact/shader` on the web and Android
-and for still pictures on iOS and macOS, the
+`@exact/pencil`, the `shader` surface from `@exact/shader` on the web, Android,
+iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and
-`playbackLevel` streams from `@exact/media`, the `networkChanges` stream from
-`@exact/device`, the `hingeChanges` stream from `@exact/sensors`, the `state`,
+`playbackLevel` streams from `@exact/media`, the `networkChanges` stream and
+the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
+`hingeChanges` stream from `@exact/sensors`, the `state`,
 `scan` and `notifications` streams from `@exact/bluetooth`, the iOS
 `callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
-the iOS, macOS and Android `promptStreaming` stream from
-`@exact/language-model` and, on Android and the web, the `pushEvents` stream
-from `@exact/notifications`.
+the macOS `loginItem` stream from `@exact/login-item`, the iOS, macOS and
+Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
+and web `notificationshow` stream from `@exact/notifications` and, on Android
+and the web, the `pushEvents` stream from the same package.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -175,9 +178,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -291,6 +294,13 @@ component App:
 
 - The comparison is `==` or `!=` with a platform's name. `&&`, `||` and `!`
   can join it to other conditions.
+- A function can make the comparison, also one imported from another file. With
+  `fn onApple(p: Page) -> bool = p.platform == "ios" || p.platform == "macos"`,
+  write `if onApple(page):`. Write the platform names in the function, and pass
+  it the page. Any other argument must be a literal, such as `true`. If an
+  argument reads state, `exact check` judges the call for every platform, even
+  if the function ignores that argument. Put a condition that reads state
+  beside the call, as in `if onApple(page) && on:`.
 - An action that only such a condition starts is left out with it.
 - Call the package from Contract. A build includes each package that `app.ts`
   imports, whatever condition a function there tests.
@@ -737,9 +747,8 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-Android, Linux, Windows and the web support `writeImage`.
-On the other hosts, `exact check` refuses each of these calls and says what
-to use instead. On iOS and Android, an app with collections can use
+All six hosts support `writeImage`. iOS and macOS also support `readImage`.
+When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
 [clipboard limits by host](#clipboard-limits-by-host).
@@ -747,6 +756,7 @@ be present and it has no effect. For other restrictions, see
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
+| `readImage` | none | `ClipboardImage` | `clipboard.read` |
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
@@ -754,6 +764,14 @@ be present and it has no effect. For other restrictions, see
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writeImage` | `source: string` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
+
+On iOS and macOS, import `readImage` and `ClipboardImage` and declare
+`mutation pasted as shape ClipboardImage`. In a Paste button action, use
+`send pasted = readImage()`. The first picture becomes a temporary PNG
+under `app:/tmp/picked/`. Its `path` lasts until the session closes.
+The result gives its `type` (`image/png`), `width` and `height` in pixels
+after rotation. All four fields are absent when there is no picture.
+The same limits as for `writeImage` apply.
 
 On iOS and macOS, import `writeItems` and `ClipboardItem` from
 `"@exact/clipboard"` and declare `mutation copied as shape bool`. In a
@@ -824,7 +842,7 @@ To copy a mounted element on iOS or macOS, use the built-in
 [`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
 The host takes the picture and writes the PNG.
 
-To copy a picture by its address on Android, Linux, Windows or the web, use
+To copy a picture by its address, use
 [`writeImage`](#copy-a-picture-by-its-address).
 
 All six targets refuse a Contract import of `writePng` with
@@ -853,7 +871,7 @@ then keeps what it had.
 
 #### Copy a picture by its address
 
-On Android, Linux, Windows and the web, `writeImage` copies a picture file of the app:
+`writeImage` copies a picture file of the app.
 
 ```contract
 use writeImage from "@exact/clipboard"
@@ -869,7 +887,7 @@ component App:
 
 | Host | What `source` can name |
 |---|---|
-| Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
+| iOS, macOS, Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
 | Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
 | Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, or one below `app:/data/` |
 | Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
@@ -891,11 +909,10 @@ package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
 link and names it in a warning. It stops if Contract names the picture. A Windows package can hold 64 MiB
 of pictures used only for copying. A picture shown on the page must also
-meet the display limits. On Windows, leaving the window or copying something
-else while a picture loads cancels the copy.
+meet the display limits. On iOS, macOS and Windows, the copy is canceled if the app is in the background when the picture finishes loading or the clipboard has changed.
 
 `writeImage` has no reply in Contract. On Windows, call it only from a
-Contract action. On Android and the web, `await` it in `app.ts` to learn
+Contract action. On iOS, macOS, Android and the web, `await` it in `app.ts` to learn
 whether the copy failed. A failed copy leaves the clipboard unchanged
 and reports one of these values in the error's `code`.
 
@@ -960,7 +977,7 @@ window.
 |---|---|---|---|---|
 | `expiresIn: number?` | The system removes the copy after this many milliseconds | Refused | Refused | Refused |
 | `localOnly: boolean?` | The copy stays off the person's other devices | The same | No effect | No effect |
-| `sensitive: boolean?` | Refused | Refused | The system hides the content in its preview | No effect |
+| `sensitive: boolean?` | The copy stays on this device | Marks the copy as concealed for clipboard managers | The system hides the content in its preview | No effect |
 
 `exact check` refuses an option where the table says so. Use
 [a platform condition](#call-a-package-on-some-platforms-only) in an app for
@@ -974,11 +991,9 @@ component App:
   resource page = exactPage() as shape Page
   action copy:
     if page.platform == "ios":
-      writeText(text="314159", expiresIn=60000, localOnly=true)
-    elif page.platform == "android":
-      writeText(text="314159", sensitive=true)
+      writeText(text="314159", expiresIn=60000, sensitive=true)
     else:
-      writeText(text="314159", localOnly=true)
+      writeText(text="314159", sensitive=true, localOnly=true)
   view:
     button "Copy the code" press=copy
 ```
@@ -993,11 +1008,14 @@ remove what the person copied since.
 Linux and the web have no such setting, and a keyboard or clipboard manager
 there may still copy the text elsewhere.
 
-Pass `sensitive=true` when a person copies a password or code in a
-standalone Android app without collections. Android 13 and later
+Pass `sensitive=true` when a person copies a password or code.
+On iOS this turns on `localOnly` even if the call sets it to false.
+On macOS it adds `org.nspasteboard.ConcealedType` to the item. Clipboard
+managers can ignore this hint. Also set `localOnly=true` to keep the
+copy on this Mac. Android 13 and later
 [hide the content in the copy preview](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent).
-Other apps can still read it and a keyboard may keep it. Earlier versions
-have no system preview.
+Earlier versions have no system preview. Other apps can still paste
+a sensitive copy and a keyboard may keep it.
 
 Android limits the text and HTML together to 1,000,000 bytes per copy. On
 Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
@@ -1076,7 +1094,8 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `writeItems`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
+  `readText`, `readImage`, `writeItems`, `writeHtml`, `writeImage`, `writePng`,
+  `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a
@@ -3026,6 +3045,10 @@ and use a matching provisioning profile. On Android, add Firebase, and on the
 web, set the public key, as described below. Request registration from a button
 press.
 
+Each `subscribePush()` call answers once. To receive replacement tokens and
+registration failures during the session, a [local iOS module](AUTHORING.md#ask-for-access)
+can declare `requires notifications.push`.
+
 In a standalone iOS app that calls `subscribePush`, a visible push requests a
 banner, list entry, sound and badge even while the app is open. The system
 applies the person's notification settings. To open a conversation on a tap,
@@ -3596,17 +3619,27 @@ and app ID.
 
 Enable
 [Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
-for the app ID. The iOS build writes `webcredentials:example.com` into the
-app's entitlements. Changing `passkeys.rpId` needs a new build.
+for the app ID. The iOS and macOS builds write `webcredentials:example.com`
+into the app's entitlements. Changing `passkeys.rpId` needs a new build.
 
 Try `create` and `get` in an app signed by your team. The file names an app
 by its team, which a Simulator build does not have, so the Simulator answers
 `"refused"`.
 
-A Mac app needs a provisioning profile for this entitlement. Run
-`exact build macos --unsigned`, embed the profile and sign with the
-entitlements file that the build writes beside the app. Without the
-entitlement, as in `exact dev macos`, `isSupported` answers false and
+A Mac app needs a provisioning profile that allows its app ID and Associated
+Domains. For a direct release, the profile must also include the certificate
+that `--sign-identity` names. Exact checks the profile, embeds it and signs the
+app:
+
+```sh
+exact build macos --release --profile direct \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+To sign externally, run `exact build macos --unsigned`, embed the profile and
+sign with the entitlements file that the build writes beside the app. Without
+the entitlement, as in `exact dev macos`, `isSupported` answers false and
 `create` and `get` answer `"unsupported"`.
 
 For Android, serve this file at
@@ -3901,8 +3934,8 @@ split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 
-`shader` draws one WGSL fragment shader in a `canvas` on the web and Android.
-Standalone iOS and macOS builds also draw shaders without a `time` uniform.
+`shader` draws one WGSL fragment shader in a `canvas` on the web, Android
+and in standalone iOS and macOS builds without signed updates.
 Other targets refuse the package by name. It needs no grant. The
 [shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
 app, the uniforms and what each argument accepts.

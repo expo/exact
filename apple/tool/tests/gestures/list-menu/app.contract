@@ -1,0 +1,14 @@
+component App:
+  state selected: string[] = ["C", "A", "B"]
+  state saved = "-"
+  action archive(e: ListActionEvent):
+    saved = e.keys.slice(0, 4).join(",")
+  view:
+    column padding=24:
+      text `Archived [${saved}]`
+      column id="actions" role="menu" popover="auto":
+        button "Archive" press=archive -exact-menu="edit" popovertarget="actions" popovertargetaction="hide"
+      list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
+        for card in ["A", "B", "C", "D"] key=card:
+          row height=56 testId=card:
+            text card

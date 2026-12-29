@@ -15,7 +15,10 @@ final class SceneVideoView: UIView {
   private(set) var player: AVQueuePlayer?
   private(set) var controls: UIViewController?
   private var wantsControls = false
-  private var looper: AVPlayerLooper?
+  private(set) var resolution = VideoResolution()
+  private var looper: AVPlayerLooper? {
+    didSet { if looper == nil { resolution.template = nil } }
+  }
   private var foregroundObserver: NSObjectProtocol?
   private var currentItemObserver: NSKeyValueObservation?
   private var presentationSizeObserver: NSKeyValueObservation?
@@ -95,12 +98,18 @@ final class SceneVideoView: UIView {
     if window != nil { updateVideoLayout() }
   }
 
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if previous?.displayScale != traitCollection.displayScale { updateResolution() }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     updateVideoLayout()
   }
 
   deinit {
+    cancelVideoStart(player)
     if let obs = foregroundObserver {
       NotificationCenter.default.removeObserver(obs)
       foregroundObserver = nil
@@ -123,8 +132,10 @@ final class SceneVideoView: UIView {
   /// A new `position` seeks to that second. -1 leaves the playhead alone.
   func configure(
     source: String, flags: UInt32, fit: UInt32, label: String, volume: Float = 1, rate: Float = 1,
-    position: Float = -1
+    position: Float = -1, viewport: (CGSize, CGFloat)? = nil
   ) {
+    resolution.snapshot = viewport
+    defer { resolution.snapshot = nil }
     let source = story.source(takePart(self, source, flags), flags)
     let paused = (flags & (1 << 0)) != 0
     let loop = (flags & (1 << 1)) != 0 && !playsPart(self)
@@ -142,7 +153,7 @@ final class SceneVideoView: UIView {
     let sourceChanged = !self.source.utf8.elementsEqual(source.utf8) || self.isBundled != bundled
     let loopChanged = self.isLooping != loop
     let finishPass = loopChanged && playsPart(self) && player?.currentItem != nil
-    let relooped = loopChanged && !finishPass
+    let relooped = loopChanged && !finishPass && !preparingVideo(player)
     if !sourceChanged && finishPass {
       looper?.disableLooping()
       looper = nil
@@ -172,11 +183,11 @@ final class SceneVideoView: UIView {
       forgetPoster(self)
       self.source = source
       self.isBundled = bundled
-      rebuildPlayer(seekTo: position > 0 ? requested : nil, notify: position > 0)
+      rebuildPlayer(flags: flags, seekTo: position > 0 ? requested : nil, notify: position > 0)
       if position > 0 { movePoster(self) }
     } else if relooped && !source.isEmpty && (player == nil || playsPart(self)) {
       rebuildPlayer(
-        seekTo: seeks ? requested : resumeAt,
+        flags: flags, seekTo: seeks ? requested : resumeAt,
         notify: positioned || (!seeks && resumeAt != nil && pendingSeek?.notify == true))
     } else if let player {
       let atEnd = isAtEnd()
@@ -309,6 +320,7 @@ final class SceneVideoView: UIView {
   func resetRecycledVideo() {
     frame = .zero
     stop()
+    resolution = VideoResolution()
     forgetPart(self)
     source = ""
     isBundled = false
@@ -331,6 +343,7 @@ final class SceneVideoView: UIView {
   }
 
   private func unload(keepingDisplay: Bool = false) {
+    cancelVideoStart(player)
     story.follow(nil)
     transportObservers = []
     if let obs = foregroundObserver {
@@ -436,7 +449,9 @@ final class SceneVideoView: UIView {
   func updateVideoLayout() {
     // A window can stay open while its view has no place.
     if videoFloats(self) && superview == nil { return }
-    let intrinsic = player?.currentItem?.presentationSize ?? .zero
+    let item = player?.currentItem
+    let intrinsic = item?.presentationSize ?? .zero
+    if let item { setResolution(item, picture: intrinsic) }
     let layout = Self.videoLayerLayout(fit: fit, bounds: bounds, presentationSize: intrinsic)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -494,10 +509,10 @@ final class SceneVideoView: UIView {
     }
   }
 
-  private func rebuildPlayer(seekTo: CMTime?, notify: Bool) {
+  private func rebuildPlayer(flags: UInt32, seekTo: CMTime?, notify: Bool) {
     unload()
     guard let url = resolveURL() else { return watchVideo(self, nil, source, nil) }
-    installPlayer(url, seekTo: seekTo, notify: notify)
+    installPlayer(url, flags: flags, seekTo: seekTo, notify: notify)
   }
 
   /// A finished item is exactly at its end. An unknown duration compares as not a number.
@@ -507,11 +522,13 @@ final class SceneVideoView: UIView {
     return item.duration.seconds > 0 && item.currentTime().seconds >= item.duration.seconds - slack
   }
 
-  private func seek(_ player: AVQueuePlayer, to time: CMTime, notify: Bool = false) {
+  private func seek(
+    _ player: AVQueuePlayer, to time: CMTime, notify: Bool = false, deferUntilReady: Bool = false
+  ) {
     let time = withinPart(self, time)
     seekID &+= 1
     let item = player.currentItem
-    let waiting = notify && item?.status != .readyToPlay
+    let waiting = (notify || deferUntilReady) && item?.status != .readyToPlay
     pendingSeek = (time, waiting ? nil : item, notify)
     videoMoves(self, arrived: false, seeked: false)
     guard let item, !waiting else { return }
@@ -539,11 +556,36 @@ final class SceneVideoView: UIView {
     }
   }
 
-  private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
-    let item = AVPlayerItem(url: url)
+  var fullScreen = false { didSet { updateResolution() } }
+  var floating = false { didSet { updateResolution() } }
+
+  func updateResolution() {
+    guard let item = player?.currentItem else { return }
+    setResolution(item, picture: item.presentationSize)
+  }
+
+  private func setResolution(_ item: AVPlayerItem, picture: CGSize) {
+    resolution.update(
+      item, box: bounds.size, scale: traitCollection.displayScale,
+      fit: fit, picture: picture, inline: !fullScreen && !floating, looper: looper)
+  }
+
+  func resumeOrdinaryVideo() {
+    if let player { requeue(player, keepTime: true) }
+  }
+
+  func finishVideoStart(_ queue: AVQueuePlayer, _ item: AVPlayerItem) {
+    fillQueue(queue, item)
+    watchVideo(self, queue, source, looper)
+    ensurePlaybackAudioSessionIfAudible()
+  }
+
+  private func fillQueue(_ queuePlayer: AVQueuePlayer, _ item: AVPlayerItem) {
+    setResolution(item, picture: .zero)
     // Keep a finished item available for replay and let the system transport show Play.
     queuePlayer.actionAtItemEnd = isLooping ? .advance : .pause
     if isLooping {
+      resolution.template = item
       looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
     } else {
       queuePlayer.insert(item, after: nil)
@@ -560,9 +602,9 @@ final class SceneVideoView: UIView {
     looper?.disableLooping()
     looper = nil
     player.removeAllItems()
-    fillQueue(player, url)
+    fillQueue(player, AVPlayerItem(url: url))
     watchVideo(self, player, source, looper)
-    if keepTime && time.isNumeric { seek(player, to: time, notify: notify) }
+    if keepTime && time.isNumeric { seek(player, to: time, notify: notify, deferUntilReady: true) }
     // The end of the last seek went with its item.
     if playsAfterSeek {
       playsAfterSeek = false
@@ -570,9 +612,10 @@ final class SceneVideoView: UIView {
     }
   }
 
-  private func installPlayer(_ url: URL, seekTo: CMTime?, notify: Bool = false) {
-    let queuePlayer = AVQueuePlayer()
-    fillQueue(queuePlayer, url)
+  private func installPlayer(_ url: URL, flags: UInt32 = 0, seekTo: CMTime?, notify: Bool = false) {
+    let pending = startVideo(self, url, flags)
+    let queuePlayer = pending ?? AVQueuePlayer()
+    if pending == nil { fillQueue(queuePlayer, AVPlayerItem(url: url)) }
     queuePlayer.isMuted = isMuted
     queuePlayer.volume = volume
     // `play()` starts at this speed.
@@ -670,7 +713,8 @@ extension SessionView {
       label: snapshot.name(id),
       volume: row?.volume ?? 1,
       rate: row?.rate ?? 1,
-      position: row?.position ?? -1)
+      position: row?.position ?? -1,
+      viewport: (snapshot.node(id)?.frame.size ?? .zero, traitCollection.displayScale))
     syncPoster(view, id, row?.fit ?? 0)
     view.ensurePlaybackAudioSessionIfAudible()
   }

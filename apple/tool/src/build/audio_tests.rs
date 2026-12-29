@@ -483,6 +483,9 @@ fn only_audio_products_link_the_audio_row_and_player() {
         contract::compile("component App\n  view\n    audio \"assets/song.mp3\"\n").unwrap();
     let video =
         contract::compile("component App\n  view\n    video \"assets/demo.mp4\"\n").unwrap();
+    let best = contract::compile(
+        "component App\n  view\n    video \"https://example.com/master.m3u8\" -exact-video-start=\"best\"\n",
+    ).unwrap();
     let poster = contract::compile(
         r#"component App
   view
@@ -519,6 +522,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         (&timed_audio, true, false, true),
         (&measured, true, false, false),
         (&video, false, true, false),
+        (&best, false, true, false),
         (&poster, false, true, false),
         (&sought, false, true, false),
         (&part, false, true, false),
@@ -553,13 +557,15 @@ fn only_audio_products_link_the_audio_row_and_player() {
         let unlinked = core_archive_recipe("out", &archive, None).is_err();
         let cut = std::ptr::eq(plan, &part) || std::ptr::eq(plan, &mixed_part);
         let covered = std::ptr::eq(plan, &poster);
-        assert_eq!(unlinked, sound || drives || cut || covered);
+        let start = std::ptr::eq(plan, &best);
+        assert_eq!(unlinked, sound || drives || cut || covered || start);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("'exact_audio'")), sound);
         assert_eq!(
             args.iter().any(|a| a.contains("exact_video_poster")),
             covered
         );
+        assert_eq!(args.iter().any(|a| a.contains("exact_video_start")), start);
         let sentence = std::ptr::eq(plan, &timed_audio);
         assert_eq!(
             args.iter().any(|a| a.contains("'exact_video_part'")),
@@ -580,6 +586,8 @@ fn only_audio_products_link_the_audio_row_and_player() {
             ("Audio", sound),
             ("AudioReports", events),
             ("AudioLevel", level),
+            ("VideoResolution", picture),
+            ("VideoStart", start),
             ("VideoSeek", playback.video_seek),
             ("VideoPart", cut),
             ("VideoPoster", covered),

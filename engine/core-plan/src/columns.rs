@@ -46,12 +46,22 @@ pub struct ColumnLink {
     /// An authored test ignores what only a host shows or performs.
     #[cfg(not(exact_core_product))]
     pub authored: bool,
+    /// Every node carries the `visibility` that it declares.
+    #[cfg(not(exact_core_product))]
+    pub visibility: bool,
 }
 
 impl ColumnLink {
     pub(crate) fn authored(&self) -> bool {
         #[cfg(not(exact_core_product))]
         return self.authored;
+        #[cfg(exact_core_product)]
+        false
+    }
+
+    pub(crate) fn visibility(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.visibility;
         #[cfg(exact_core_product)]
         false
     }
@@ -84,6 +94,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     lenient: false,
     #[cfg(not(exact_core_product))]
     authored: false,
+    #[cfg(not(exact_core_product))]
+    visibility: false,
     kind: if cfg!(exact_confirm_leave)
         || support::FIELD_PAINT
         || support::INLINE_ATOMS
@@ -469,7 +481,7 @@ fn authored_columns(p: &Plan) -> bool {
 pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
     match (b.kind, columns) {
         #[cfg(not(exact_core_product))]
-        (BindingKind::Style, Some(c)) if c.authored && crate::visibility::declaration(b) => {
+        (BindingKind::Style, Some(c)) if c.visibility && crate::visibility::declaration(b) => {
             Some(crate::authored::VISIBILITY)
         }
         (BindingKind::Prop, Some(c)) => (c.kind)(b.id).map(|kind| Lower::Column(b.id, kind)),
@@ -525,6 +537,15 @@ impl ColumnLink {
     pub const fn with_status_items(self) -> Self {
         Self {
             publish: publish_status,
+            ..self
+        }
+    }
+
+    /// This link for a host that hides any element by its `visibility`.
+    #[cfg(not(exact_core_product))]
+    pub const fn with_visibility(self) -> Self {
+        Self {
+            visibility: true,
             ..self
         }
     }

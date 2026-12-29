@@ -128,8 +128,6 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
         }
-        let menu = sites.list_menu;
-        errors.extend(menu.and_then(|at| crate::module_targets::list_menu_refusal(target, at)));
         for only in crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
@@ -327,18 +325,15 @@ impl SourceMap {
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
-        if let Some((span, name, font)) = sites.decoration_font.as_ref().filter(|_| target != "web")
+        if let Some((span, name, font)) = sites
+            .decoration_font
+            .as_ref()
+            .filter(|_| !matches!(target, "web" | "ios" | "macos" | "android"))
         {
-            let keep = match target {
-                "ios" | "macos" | "android" => {
-                    format!("`{font}` from the declaration to keep its colours")
-                }
-                _ => "`decorations` to keep the plain field".into(),
-            };
             errors.push(refusal(
                 "lower-decoration-style",
                 *span,
-                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove {keep}, or target web."),
+                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS or Android."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {

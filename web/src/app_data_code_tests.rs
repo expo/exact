@@ -938,3 +938,169 @@ console.log('ALL_OK');
     let output = crate::tests::run_js(&script);
     assert_eq!(String::from_utf8_lossy(&output).trim(), "ALL_OK");
 }
+
+#[test]
+fn generated_module_sends_headers_reads_reply_headers_and_refuses_forbidden_headers() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let manifest = json!({
+        "app": { "id": "dev.exact.headers", "name": "Headers" },
+        "grants": ["net.fetch http://allowed.test"]
+    })
+    .to_string();
+    let contract = r#"type Sent = { status: number, body: string, etag: string, location: string }
+
+component App:
+  mutation putItem as shape Sent
+  action go:
+    send putItem = put("PUT", "Authorization", "Bearer tok", "payload")
+  view:
+    text "ok"
+"#;
+    let app_rs = r#"use exact_app::{http, Answering, App, Error, Table, Value};
+use std::rc::Rc;
+
+struct HeadersApp;
+
+exact_app::export!(HeadersApp: put);
+
+impl App for HeadersApp {
+    fn open(_: bool) -> Self {
+        HeadersApp
+    }
+
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            match (source.as_str(), &args[..]) {
+                (
+                    "put",
+                    [Value::Text(method), Value::Text(name), Value::Text(value), Value::Text(body)],
+                ) => {
+                    let reply = http::request(method.as_str(), "http://allowed.test/item")
+                        .header(name.as_str(), value.as_str())
+                        .header("X-Tag", "a")
+                        .header("X-Tag", "b")
+                        .body(body.as_str())
+                        .send()
+                        .await?;
+                    let etag = reply.header("ETAG").unwrap_or("").to_owned();
+                    let location = reply.header("location").unwrap_or("").to_owned();
+                    let body = String::from_utf8_lossy(&reply.body).into_owned();
+                    Ok(Value::Record(vec![
+                        Value::Number(f64::from(reply.status)),
+                        Value::Text(body),
+                        Value::Text(etag),
+                        Value::Text(location),
+                    ]))
+                }
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }
+        })
+    }
+}
+"#;
+    write_app(&app, &manifest, contract, Some(app_rs), None);
+
+    let out = temp.path().join("out");
+    let env = crate::build(&Build {
+        app: app.clone(),
+        out: out.clone(),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(env.verdict, Verdict::Pass, "{env:?}");
+
+    let assets = out.join("assets");
+    let entry = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name.starts_with("app.") && name.ends_with(".mjs")
+        })
+        .unwrap();
+    let wasm = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+
+    let script = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+
+const wasmBytes = readFileSync({wasm_path});
+const seen = [];
+
+globalThis.fetch = async (input, init = {{}}) => {{
+  const url = String(input);
+  if (url.endsWith('.wasm')) {{
+    return new Response(wasmBytes, {{
+      status: 200,
+      headers: {{ 'Content-Type': 'application/wasm' }},
+    }});
+  }}
+  const h = new Headers(init.headers);
+  seen.push({{
+    url,
+    method: init.method,
+    auth: h.get('authorization'),
+    xTag: h.get('x-tag'),
+    body: init.body ? new TextDecoder().decode(init.body) : '',
+  }});
+  return new Response('saved', {{
+    status: 200,
+    headers: {{ ETag: '"rev-3"', Location: '/item/3', 'Content-Type': 'text/plain' }},
+  }});
+}};
+
+const mod = await import(pathToFileURL({entry_path}).href);
+
+const ok = await mod.put('PUT', 'Authorization', 'Bearer tok', 'payload');
+if (JSON.stringify(ok) !== JSON.stringify({{ status: 200, body: 'saved', etag: '"rev-3"', location: '/item/3' }})) {{
+  throw new Error('unexpected ok reply: ' + JSON.stringify(ok));
+}}
+if (seen.length !== 1 || seen[0].method !== 'PUT' || seen[0].auth !== 'Bearer tok' || seen[0].xTag !== 'a, b' || seen[0].body !== 'payload') {{
+  throw new Error('unexpected fetch call: ' + JSON.stringify(seen));
+}}
+
+const refused = [
+  ['PUT', 'Host', 'evil.test', 'Host'],
+  ['PUT', 'Content-Length', '7', 'Content-Length'],
+  ['PUT', 'Transfer-Encoding', 'chunked', 'Transfer-Encoding'],
+  ['PUT', 'Cookie', 'a=1', 'Cookie'],
+  ['PUT', 'Origin', 'https://other.test', 'Origin'],
+  ['PUT', 'Sec-Fetch-Site', 'same-origin', 'Sec-Fetch-Site'],
+  ['PUT', 'Proxy-Authorization', 'Basic x', 'Proxy-Authorization'],
+  ['PUT', 'X-HTTP-Method-Override', 'TRACE', 'X-HTTP-Method-Override'],
+  ['PUT', 'Bad Name', '1', 'Bad Name'],
+  ['PUT', 'X-Line', 'a\r\nb', 'X-Line'],
+  ['PUT', 'X-End', 'a\r\n', 'X-End'],
+  ['PUT', 'X-Bell', 'a\x07b', 'X-Bell'],
+  ['TRACE', 'Authorization', 'Bearer tok', 'TRACE'],
+];
+
+for (const [method, name, value, needle] of refused) {{
+  let err = null;
+  try {{
+    await mod.put(method, name, value, 'payload');
+  }} catch (e) {{
+    err = e;
+  }}
+  if (!err || err.code !== 'E_NETWORK' || !String(err.message).includes(needle)) {{
+    throw new Error('expected E_NETWORK naming ' + needle + ', got ' + JSON.stringify({{ code: err?.code, msg: err?.message }}));
+  }}
+}}
+if (seen.length !== 1) {{
+  throw new Error('refused header/method still called fetch: ' + JSON.stringify(seen));
+}}
+console.log('HEADERS_OK');
+"#,
+        wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
+        entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+    );
+    let output = crate::tests::run_js(&script);
+    assert_eq!(String::from_utf8_lossy(&output).trim(), "HEADERS_OK");
+}

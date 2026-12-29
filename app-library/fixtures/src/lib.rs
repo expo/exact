@@ -18,8 +18,9 @@ const NOTES: &str = "https://notes.test/notes";
 /// The types of every export, in place of the digest that the build will compute.
 pub const TYPES: &str = "notes-1";
 
-pub const SOURCES: [&str; 8] = [
+pub const SOURCES: [&str; 9] = [
     "addNote",
+    "putNote",
     "readNotes",
     "count",
     "sum",
@@ -71,6 +72,9 @@ impl App for Notes {
         Box::pin(async move {
             match (source.as_str(), &args[..], &tables[..]) {
                 ("addNote", [Value::Text(title)], []) => add(title).await,
+                ("putNote", [Value::Text(title), Value::Text(token)], []) => {
+                    put(title, token).await
+                }
                 ("readNotes", [], []) => answer(http::get(NOTES).send().await?),
                 ("count", [], []) => Ok(self.count()),
                 ("sum", [Value::Number(rounds)], [table]) => {
@@ -110,7 +114,35 @@ async fn add(title: &str) -> Result<Value, Error> {
     if title.is_empty() {
         return Err(Error::code("E_EMPTY", "A title is required"));
     }
-    answer(http::post(NOTES, title).send().await?)
+    answer(
+        http::post(NOTES, title)
+            .header("Content-Type", "text/plain")
+            .send()
+            .await?,
+    )
+}
+
+async fn put(title: &str, token: &str) -> Result<Value, Error> {
+    let reply = http::request("PUT", NOTES)
+        .header("Authorization", token)
+        .header("X-Tag", "a")
+        .header("X-Tag", "b")
+        .body(title)
+        .send()
+        .await?;
+    let etag = reply.header("etag").unwrap_or("").to_owned();
+    let body = String::from_utf8(reply.body).map_err(|_| Error::code("E_TEXT", "not text"))?;
+    let headers = reply
+        .headers
+        .into_iter()
+        .map(|(name, value)| Value::List(vec![Value::Text(name), Value::Text(value)]))
+        .collect();
+    Ok(Value::Record(vec![
+        Value::Number(f64::from(reply.status)),
+        Value::Text(body),
+        Value::Text(etag),
+        Value::List(headers),
+    ]))
 }
 
 fn answer(reply: http::Reply) -> Result<Value, Error> {

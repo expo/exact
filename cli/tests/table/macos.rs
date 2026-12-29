@@ -107,6 +107,16 @@ component App:
             );
         }
     }
+    let (store, _) = run(
+        "exact build macos --release --plan --profile app-store",
+        files,
+    );
+    assert_eq!(store.result["state"], "blocked");
+    let blockers = store.result["blockers"].to_string();
+    assert!(
+        blockers.contains("--installer-identity") && !blockers.contains("--unsigned"),
+        "{blockers}"
+    );
     let (plan, _) = run("exact build macos --release --plan --sign-identity Example --provisioning-profile Probe.provisionprofile", files);
     assert_eq!(plan.result["state"], "prepared", "{plan:?}");
     assert!(plan.result["entitlements"]
@@ -317,7 +327,7 @@ fn readers_size_local_documents_with_scripts_off() {
 }
 
 #[test]
-fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
+fn ios_and_macos_keep_a_document_clear_of_a_bar_over_it() {
     let source = r#"component App:
   state bar = 80
   action collapse:
@@ -331,7 +341,7 @@ fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
     let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
     for (host, source, exit) in [
         ("macos --strict", source, 0),
-        ("ios", source, 1),
+        ("ios", source, 0),
         ("android", source, 1),
         ("linux", source, 1),
         ("windows", source, 1),
@@ -441,7 +451,7 @@ fn check_says_what_each_host_leaves_out_of_a_backdrop() {
     ];
     for (host, line) in [
         ("linux", Some(6)),
-        ("windows", Some(6)),
+        ("windows", None),
         ("ios", Some(5)),
         ("macos", Some(5)),
         ("android", None),

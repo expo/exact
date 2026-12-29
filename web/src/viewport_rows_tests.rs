@@ -178,6 +178,7 @@ fn a_page_answers_its_name_and_refuses_a_field_by_what_it_answers() {
     assert!(page("name", "string", "page.name")
         .unwrap()
         .contains("window.name"));
+    assert!(page("screenCaptured", "bool", "(page.screenCaptured ? 1 : 0)").is_ok());
     let refused = page("persisted", "bool", "(page.persisted ? 1 : 0)").unwrap_err();
     assert!(refused.contains("exactPage().persisted"), "{refused}");
     assert!(refused.contains("It answers platform, "), "{refused}");

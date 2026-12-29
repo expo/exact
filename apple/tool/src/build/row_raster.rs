@@ -65,11 +65,13 @@ impl SwiftHooks {
         core && self.text_styles
             && (self.row_recycle || button_metrics || animated)
             && !self.window_host
+            && !self.state_only_scene
             && !unsupported_hints
             && !self.field
             && !self.owner.view_geometry
             && !self.owner.scroll_geometry
             && !self.ibex_carrier
+            && !self.app_code
             && !self.rust_queries
             && !self.tier2_text
             && !self.worlds
@@ -234,6 +236,14 @@ impl SwiftHooks {
     ) {
         return_if!(!self.gestures);
         sources.swift(true, "motion/GestureEvents");
+        sources.swift(
+            true,
+            if reloadable || exact_core_plan::pinches(plan) {
+                "motion/PinchFrames"
+            } else {
+                "motion/NoPinchFrames"
+            },
+        );
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
             sources.swift(
@@ -262,13 +272,13 @@ impl SwiftHooks {
             sources.swift(self.native_views, "transform/TouchOwner");
             pan.companions(sources);
         }
+        let worker = self.ibex_carrier || self.rust_queries || self.app_code;
+        let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
-        header.when(self.ibex_carrier || self.rust_queries, APP_WORKER_HEADER);
-        sources.swift(
-            self.ibex_carrier || self.rust_queries,
-            "native-views/AppWorker",
-        );
-        sources.swift(self.rust_queries, "queries/Queries");
+        header.when(worker, APP_WORKER_HEADER);
+        header.when(self.app_code, super::super::app_code::HEADER);
+        sources.swift(worker, "native-views/AppWorker");
+        sources.swift(queries, "queries/Queries");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
         header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, const void **);\n\
             bool exact_secret_set(const void *, const uint8_t *, size_t, const void *, void (*)(const void *), const void **);\n");

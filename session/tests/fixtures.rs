@@ -4,7 +4,7 @@
 //! steps. Every command but the last passes; the last
 //! gives exactly the fixture's record, from a verb whose row lists it. Run with
 //! `EXACT_BLESS=1` to write the records `exact` now produces.
-mod support;
+use crate::support;
 
 use exact_diag::catalog::{Entry, ENTRIES};
 use serde_json::{json, Value};

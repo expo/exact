@@ -33,6 +33,9 @@ pub(super) fn android_queries(
     pack: bool,
     origin: bool,
 ) -> Result<bool, String> {
+    if exact_android_tool::app_code::present(ctx.map.compiled_app_root()) {
+        return Ok(false);
+    }
     if let Some((manifest, _)) = ctx.map.admitted_manifest() {
         let standalone = !pack
             && request.flags.get("export-host-pack") != Some(&true)
@@ -79,6 +82,9 @@ pub(super) fn release_inputs(
             message
         }
         "android" if !android_queries => {
+            if exact_android_tool::app_code::present(root) {
+                return None;
+            }
             // The APK stage gets app.ibc only from compiling app.ts.
             let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
             format!("Android app sources require nonempty assets/app.ibc. Export {sources} from app.ts beside app.contract.")
@@ -148,6 +154,10 @@ pub(super) fn app_module(
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
     let release = request.flags.get("release") == Some(&true);
+    if ctx.host == "android" && exact_android_tool::app_code::sources(root).is_err() {
+        // `app_code::check_android` already reports the malformed export line.
+        return None;
+    }
     let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
@@ -266,6 +276,9 @@ pub(super) fn linux_findings(
                 }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                if key == "command.openURL" {
+                    return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
                 }
                 if key == DROP_ACCEPT {
                     return Some(linux::DROP_REPAIR.into());
@@ -408,7 +421,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Android, Linux and Windows do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "The web, standalone iOS apps, macOS and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
-        "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
+        "handlers.event.pinch" | "handlers.event.pinchrelease" => "The web, Android, iOS and macOS report a pinch. Here, put buttons beside it that run the same action.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web, Android and Linux answer what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
@@ -420,10 +433,12 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.content_transition" => "Omit `-exact-content-transition` here. Use `font-variant-numeric=\"tabular-nums\"` for a readout that updates in place.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
+        "style.symbol_scale" => "Omit `-exact-symbol-scale` here. Only iOS and macOS draw a symbol at another scale of its font.",
+        "value.style.symbol_scale" => "Set `-exact-symbol-scale` on each image, not on a box around it.",
         "style.symbol_value" => "Omit `-exact-symbol-value` here. Only iOS and macOS draw variable system symbols.",
         "value.style.symbol_value" => "Set `-exact-symbol-value` on an image to a number from 0 to 1 or `none`.",
         "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
-        "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
+        "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, iOS, macOS, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
         "style.text_underline_offset" => "Omit `text-underline-offset` in this entry. The web and Android draw an underline at a distance. Here it is where the font puts it.",
         "value.style.text_underline_offset" => "Give `text-underline-offset` a length such as `4px`, `0.2em` or `1vw`, a percentage of the font size, `auto`, or a `calc()`, `min()`, `max()` or `clamp()` of px, rem, viewport units and percentages. It cannot read `env()`.",
         "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",

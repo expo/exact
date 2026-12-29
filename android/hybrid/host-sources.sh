@@ -13,6 +13,13 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/url/ShowFile.kt"
     fi
     case "$base" in
+        AppCodeStub.kt)
+            if [ "$has_app_code" = 1 ]; then
+                set -- "$@" "$host_dir/appcode/AppCodeNative.kt"
+                f="$host_dir/appcode/AppCode.kt"
+                [ "$app_code_dev" = 0 ] || f="$host_dir/appcode/AppCodeDev.kt"
+            fi
+            ;;
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt"
@@ -89,6 +96,7 @@ for f in "$host_dir"/*.kt; do
         LayerPlacesStub.kt) [ "$has_dialogs$has_point_reads" != 11 ] || f="$host_dir/dialogs/LayerPlaces.kt" ;;
         FullSizeSheetsStub.kt) [ "$has_full_size_sheets" = 0 ] || f="$host_dir/dialogs/FullSizeSheets.kt" ;;
         SheetStopsStub.kt) [ "$has_sheet_stops" = 0 ] || f="$host_dir/dialogs/SheetStops.kt" ;;
+        NativeSlotsStub.kt) [ "$has_native_slots" = 0 ] || f="$host_dir/slots/NativeSlots.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         ExitMotionStub.kt)

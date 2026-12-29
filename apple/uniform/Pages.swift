@@ -28,11 +28,15 @@ typealias UniformFont =
   /// The most views that move with a drawing of their own, and the points that each goes beyond its box.
   private static let mostMoving = 32
   private static let overflow: CGFloat = 48
+  /// How long after a state the host may still scale the view back.
+  private static let landing: CFTimeInterval = 1
 
   private let view: UnsafeMutableRawPointer
   /// The parts by the node that each shows, or 0 for what is in no page and no sheet.
   private var parts: [UInt32: Part]
   private var carried: [UInt32: (PlatformView, NSObjectProtocol?)] = [:]
+  /// The elements that a state scales, and until when each has a drawing of its own for that state.
+  private var lifted: [UInt32: [UniformState: CFTimeInterval]] = [:]
   private(set) weak var host: SessionView?
   private var link: CADisplayLink?
   private var left = 0
@@ -40,8 +44,8 @@ typealias UniformFont =
   private var last: UniformLook?
   /// Whether the views hold a scene that is not laid out yet. They scroll while it is applied.
   private var applying = false
-  /// When a scroll last refreshed the pages.
-  private var scrolledAt: CFTimeInterval = 0
+  /// When a scroll last refreshed the pages, and when the display link last stepped.
+  private var (scrolledAt, steppedAt) = (0 as CFTimeInterval, 0 as CFTimeInterval)
   /// What this went into the background with, until that is back or gone. Nothing may draw there.
   private weak var away: AnyObject?
   /// Whether memory is to be given back soon.
@@ -149,6 +153,7 @@ typealias UniformFont =
   }
 
   @objc private func step() {
+    steppedAt = CACurrentMediaTime()
     guard left > 0 else {
       // A scroll has shown this frame already.
       if scrolledAt <= link?.timestamp ?? .infinity { refresh() }
@@ -173,7 +178,10 @@ typealias UniformFont =
       $1 = exact_uniform_moving(self.view, $0.baseAddress, $0.count)
     }
     var moving: Set<UInt32> = []
-    for node in nodes where shown[node] == nil {
+    let now = CACurrentMediaTime()
+    lifted = lifted.compactMapValues { $0.contains { $1 > now } ? $0 : nil }
+      .filter { host.views[$0.key] != nil }
+    for node in nodes + lifted.keys.sorted() where shown[node] == nil {
       guard let view = host.views[node], uniformMoved(view) == nil else { continue }
       shown[node] = view
       moving.insert(node)
@@ -181,14 +189,15 @@ typealias UniformFont =
     for (top, part) in parts
     where shown[top] !== part.view || moving.contains(top) != (part.beyond > 0) {
       part.root.removeFromSuperlayer()
-      exact_uniform_part(view, top, nil)
+      exact_uniform_part(view, top, nil, false)
       parts[top] = nil
     }
     for (top, view) in shown {
       if parts[top] == nil {
-        let part = Part(view, beyond: moving.contains(top) ? Self.overflow : 0)
+        let moves = moving.contains(top)
+        let part = Part(view, beyond: moves ? Self.overflow : 0)
         parts[top] = part
-        exact_uniform_part(self.view, top, Unmanaged.passUnretained(part.root).toOpaque())
+        exact_uniform_part(self.view, top, Unmanaged.passUnretained(part.root).toOpaque(), moves)
       }
       guard let part = parts[top] else { continue }
       let (home, corner) =
@@ -223,10 +232,34 @@ typealias UniformFont =
     }
   }
 
+  /// Says whether a node is under the pointer or pressed. Its colours are the renderer's. The host
+  /// scales the node's view, if the state `scales` it.
+  func state(_ state: UniformState, _ node: UInt32, _ on: Bool, scales: Bool) {
+    let changes = exact_uniform_state(view, state.rawValue, node, on)
+    let isLifted = lifted[node]?[state] == .infinity
+    let lifts = on && scales && !isLifted
+    if lifts {
+      lifted[node, default: [:]][state] = .infinity
+    } else if isLifted, !(on && scales) {
+      lifted[node]?[state] = CACurrentMediaTime() + Self.landing
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.landing + 0.1) { [weak self] in
+        if let self, !applying { settle() }
+      }
+    }
+    guard !applying else { return }
+    if lifts { settle() } else if changes { refresh() }
+  }
+
+  /// Whether the display link steps, and shows the next frame.
+  private var steps: Bool {
+    guard let link, !link.isPaused else { return false }
+    return uniformLinkIsSteady || CACurrentMediaTime() - steppedAt < link.duration * 2.5
+  }
+
   func scrolled(_ id: UInt32, view: PlatformView) {
     guard let (_, to) = uniformMoved(view) else { return }
     let changes = exact_uniform_scroll(self.view, id, Float(to.x), Float(to.y))
-    guard changes, !applying, link?.isPaused == true || !uniformLinkIsSteady else { return }
+    guard changes, !applying, !steps else { return }
     refresh()
     scrolledAt = CACurrentMediaTime()
   }
@@ -262,6 +295,7 @@ typealias UniformFont =
       more = more || again == 1
       later = later || again == 2
     }
+    exact_uniform_draw(view)
     if later, !more { tidy() }
     let rests = !more && left == 0
     if link?.isPaused != rests { link?.isPaused = rests }
@@ -277,6 +311,12 @@ typealias UniformFont =
       if exact_uniform_tidy(view) { tidy() }
     }
   }
+}
+
+/// A state of an element, as `exact_uniform_state` numbers it.
+enum UniformState: UInt32 {
+  case over = 0
+  case held = 2
 }
 
 /// How the view that holds a drawing shows it. `ground` is the colour behind it, or 0 where that is

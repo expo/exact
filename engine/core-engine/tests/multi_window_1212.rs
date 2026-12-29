@@ -386,7 +386,8 @@ fn check_presented_split(presentation: &str, empty: bool) {
     let before = sorted_entries(&live);
     let columns = engine.column_rects();
     assert_eq!(before.len(), 1 + usize::from(empty));
-    assert_eq!(columns.len(), 2);
+    let widths: Vec<_> = columns.iter().map(|c| c.width_px).collect();
+    assert_eq!(widths, if empty { &[240, 784][..] } else { &[1024] });
     let node = find_node(&mut engine, "open-modal");
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);

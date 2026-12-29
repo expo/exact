@@ -13,6 +13,8 @@ fn hook<'a>(links: &'a str, name: &str) -> &'a str {
 fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     let mut plan = SelectedPlan::default();
     (plan.worlds, plan.surfaces, plan.shaders) = (true, true, true);
+    plan.surface_colours = true;
+    plan.scene_admission = true;
     let links = emit_links(&plan).1;
     let (_, members) = links
         .split_once("typealias SurfaceBase = MacWorldView")
@@ -31,18 +33,18 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "  override var acceptsFirstResponder",
             "  override func makeBackingLayer",
         ),
-        between(
-            "  private func drawablePixels",
-            "  private var windowVisible",
-        ),
+        between("  private func drawablePixels", "  var windowVisible"),
         between("  var pictureScale", "  override func viewDidHide"),
         between(
-            "  private func wakeAfterDisplayChange",
+            "  var shaderVisible",
             "  private func removeLifecycleObservers",
         ),
     ]
     .concat();
+    let start = links.find("extension SurfaceView {").unwrap();
+    let appearance_hook = &links[start..][..links[start..].find("\n}\n").unwrap() + 3];
     let source = [
+        appearance_hook,
         include_str!("../../../apple/surface/swift/SurfaceView.swift"),
         include_str!("../../../apple/surface/swift/MouseReader.swift"),
         &hooks.map(|name| hook(&links, name)).concat(),
@@ -53,10 +55,27 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     ]
     .join("\n")
     .replace("  // World view methods", &methods)
-    .replace("NSAccessibility.post(", "note(");
+    .replace("NSAccessibility.post(", "note(")
+    .replace("CACurrentMediaTime()", "heard.now")
+    .replace("NSApp.isActive", "heard.active")
+    .replace(
+        "NSWorkspace.shared.accessibilityDisplayShouldReduceMotion",
+        "heard.reduced",
+    );
     // Each is the source with one fault, under names of its own.
     let variants = [
         ("Whole", "", ""),
+        ("NoAppearance", appearance_hook, ""),
+        (
+            "LightOnly",
+            "let dark = macAppearanceIsDark(drawing)",
+            "let dark = false",
+        ),
+        (
+            "NoAccent",
+            "return UInt64(dark ? row.dark : row.light)",
+            "return nil",
+        ),
         (
             "Once",
             "reader.rows = rows",
@@ -82,18 +101,38 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "running < Self.most",
             "running < Self.most + 1",
         ),
+        (
+            "UIKitClipping",
+            "view.bounds.intersects(view.visibleRect)",
+            "true",
+        ),
+        (
+            "DrawOutside",
+            "rect = rect.intersection(parent.bounds)",
+            "break",
+        ),
+        ("ResetOnStyle", "if picture == nil", "if true"),
+        ("RunSuspended", "visible && !suspended", "visible"),
+        ("RunInactive", "shown && active", "shown"),
+        ("IgnoreMotion", "&& !reduced", ""),
+        ("IgnoreAlpha", "watch(\\.alphaValue)", ""),
+        ("JumpAtBind", "(now - at) * rate", "(now - at) * next"),
         ("FullSize", "scale = max", "scale = 1 + 0 * max"),
         (
             "FullSizeOnWake",
             "if visible { updateDrawable(force: true) }",
-            "if visible { exact_world_resize(handle, 200, 100, 1) }",
+            "if visible, let handle { exact_world_resize(handle, 200, 100, 1) }",
         ),
         (
             "ReadTwice",
             "if isShader { bindArguments() }",
             "bindArguments()",
         ),
-        ("TrackPictures", "if !isShader { listen() }", "listen()"),
+        (
+            "TrackPictures",
+            "picture = SessionView.ShaderPicture()",
+            "picture = SessionView.ShaderPicture(); listen()",
+        ),
         (
             "InterceptWheel",
             "isShader && hit === self ? nil : hit",
@@ -118,6 +157,10 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     for (name, from, to) in variants {
         assert!(source.contains(from), "{from}");
         let mut seeded = source.replacen(from, to, 1);
+        // UIKit relies on ancestor clipping alone. Exercise it without AppKit's visibleRect.
+        if name == "DrawOutside" {
+            seeded = seeded.replace("view.bounds.intersects(view.visibleRect)", "true");
+        }
         let own = [
             "SurfaceView",
             "SurfaceInput",
@@ -129,10 +172,16 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             seeded = seeded.replace(word, &format!("{word}{name}"));
         }
         add(name, &seeded);
-        let right = name == "Whole";
+        let right = matches!(name, "Whole" | "UIKitClipping");
         runs += &format!("  precondition(panesAreApart{name}() == {right}, \"{name}\")\n");
     }
-    add("SurfacePanesC", include_str!("SurfacePanesC.swift"));
+    let drawing = include_str!("../swift/Text.swift");
+    let appearance = &drawing[drawing.find("func macViewAppearance(").unwrap()
+        ..drawing.find("class SceneDrawingView:").unwrap()];
+    add(
+        "SurfacePanesC",
+        &format!("{}\n{appearance}", include_str!("SurfacePanesC.swift")),
+    );
     add("main", &(runs + "}\n"));
     let binary = dir.path().join("panes");
     assert!(compiler.arg("-o").arg(&binary).status().unwrap().success());
@@ -162,4 +211,80 @@ fn canvas_png_keeps_alpha_and_answers_in_command_order() {
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+#[ignore = "links four standalone Apple apps with Xcode"]
+fn surface_colour_without_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{
+      "app":{"id":"org.example.board","name":"Board"},
+      "host":{"ios":{},"macos":{}},
+      "surfaces":{"board":"board_view::Board"}
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r##"component BoardApp:
+  view:
+    canvas surface=board(background=color("#123456")) width=48 height=48
+"##,
+    )
+    .unwrap();
+    let surface = exact_apple_tool::root().join("gpu/surface");
+    fs::write(
+        app.join("Cargo.toml"),
+        format!(
+            r#"[workspace]
+[package]
+name = "board-view"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+exact-gpu-surface = {{ path = {surface:?} }}
+"#
+        ),
+    )
+    .unwrap();
+    fs::create_dir(app.join("src")).unwrap();
+    fs::write(
+        app.join("src/lib.rs"),
+        r#"use exact_gpu_surface::*;
+pub struct Board([f32; 4]);
+impl Surface for Board {
+    const ARGS: &'static [Arg] = &[Arg::color("background")];
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(_: &mut Cx) -> Result<Self, Refusal> { Ok(Self([0.; 4])) }
+    fn device(&mut self, _: &mut Gpu<'_>) -> Result<(), Refusal> { Ok(()) }
+    fn args(&mut self, args: &Args, _: &mut Cx) -> Result<(), Refusal> {
+        self.0 = args.color("background")?.map(|v| f32::from(v) / 255.);
+        Ok(())
+    }
+    fn draw(&mut self, _: &View, gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        gpu.pass(self.0, |_| {})?;
+        Ok(Next::Rest)
+    }
+}
+"#,
+    )
+    .unwrap();
+    for release in [false, true] {
+        let mac = exact_macos::MacosBuildOptions {
+            release,
+            unsigned: true,
+            ..Default::default()
+        };
+        exact_macos::build::build_app(app, &mac).unwrap();
+        let ios = exact_apple_tool::build::Options {
+            simulator: true,
+            development: !release,
+            reference: false,
+        };
+        exact_apple_tool::build::build_app_from(ios, "surface-colour", &app.join("app.contract"))
+            .unwrap();
+    }
 }

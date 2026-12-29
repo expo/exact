@@ -1314,17 +1314,23 @@ component App:
 }
 
 #[test]
-fn translate_filter_and_transform_transitions_print_as_css() {
+fn translate_filter_transform_and_visibility_transitions_print_as_css() {
     let html = crate::expr_tests::build(
-        r#"component App:
+        r#"keyframes blink:
+  from visibility="hidden"
+
+component App:
   view:
     column translate="10px 0px" transition="translate 200ms ease":
       text "Hi" filter="blur(4px)" transition="filter 200ms ease"
       box transform="skewX(-3deg) scaleY(1.06)" transition="transform 300ms ease"
+      box visibility="hidden" transition="visibility 0s 600ms" animation="blink 1s"
 "#,
     )
     .unwrap();
     for css in [
+        "0%{visibility:hidden;}",
+        "transition:visibility 0s ease 0.6s;",
         "translate:10px 0px;",
         "transition:translate 0.2s ease 0s;",
         "filter:blur(4px);",

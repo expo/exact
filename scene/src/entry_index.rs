@@ -163,7 +163,7 @@ impl CompactKeys {
                 Ok(_) => {}
                 Err(pos) if v.len() < SMALL_KEYS_MAX => v.insert(pos, key),
                 Err(_) => {
-                    let mut tree: BTreeSet<Key> = v.iter().copied().collect();
+                    let mut tree = exact_sort::small_set(v.iter().copied());
                     tree.insert(key);
                     *self = Self::Tree(tree);
                 }

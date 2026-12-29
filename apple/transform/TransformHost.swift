@@ -231,7 +231,7 @@ final class TransformHost {
         CGFloat(row.axis_z))
     }
     matrix = CATransform3DScale(matrix, CGFloat(row.scale), CGFloat(row.scale_y), 1)
-    setTransform(matrix, to: id, on: session)
+    setTransform(boxListMatrix(row, matrix), to: id, on: session)
     // The first frame must commit the model and its transform animations together.
     if row.transitions & (5 | 32 | 128) != 0 {
       policies[id]?.finish(in: session, transformsOnly: true)
@@ -375,6 +375,7 @@ extension SessionView {
   }
 
   func retireTransform(_ id: UInt32, keepingDisplay: Bool = false) {
+    if let layer = views[id]?.layer { stopLabel(layer) }
     TransformHost.attached(to: self)?.retire(id, on: self, keepingDisplay: keepingDisplay)
   }
 
@@ -700,3 +701,7 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 { layers.last }
 
 @inline(__always) private func watchMotion(_: some UIView, _: UInt32, _: CAAnimation) {}
+
+@inline(__always) private func boxListMatrix<T>(_: T, _ base: CATransform3D) -> CATransform3D {
+  base
+}

@@ -489,6 +489,12 @@ fn launches(app: &Path, schema: &ModuleSchema, library: Option<&Library>) -> Res
     Ok(launches)
 }
 
+/// Whether Android can reach a view of this package. An app's own module needs no Kotlin for the
+/// views that the app shows only on other platforms.
+pub(crate) fn shows_views(plan: &exact_plan::Plan, id: &str) -> bool {
+    !local::app_owned(id) || plan.views.iter().any(|v| plan.str(v.package) == id)
+}
+
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     crate::world_table::check_world(app, plan)?;
@@ -579,14 +585,25 @@ pub fn stage_hybrid(
     stage_or_check(plan, app, Some(out), module, false)
 }
 
-/// Without an output directory, check whether the resource linker can build the
-/// manifest on its own. It can set supportsRtl but cannot generate providers.
 pub(crate) fn stage_or_check(
     plan: &exact_plan::Plan,
     app: &Path,
     out: Option<&Path>,
     module: Option<&[u8]>,
     offline: bool,
+) -> Result<(usize, u32)> {
+    stage_or_check_with_cleartext(plan, app, out, module, offline, false)
+}
+
+/// Without an output directory, check whether the resource linker can build the
+/// manifest on its own. It can set supportsRtl but cannot generate providers.
+pub(crate) fn stage_or_check_with_cleartext(
+    plan: &exact_plan::Plan,
+    app: &Path,
+    out: Option<&Path>,
+    module: Option<&[u8]>,
+    offline: bool,
+    allow_cleartext: bool,
 ) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
     let icons = app_icon::read(app, &config)?;
@@ -618,10 +635,13 @@ pub(crate) fn stage_or_check(
     let tabs = webkit::used(plan);
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
+    let app_code_present = crate::app_code::present(app);
+    let app_code_sends = crate::app_code::sends_http(app, &config);
     if offline {
-        network::check_offline(plan, module)?;
+        network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
     }
-    let plain_http = network::sends(module)?;
+    let plain_http =
+        network::sends(module)? || (!allow_cleartext && crate::app_code::plain_http(app, &config)?);
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
@@ -1054,14 +1074,15 @@ pub(crate) fn stage_or_check(
             schema.package_id != bluetooth::PACKAGE_ID
                 || !bluetooth::LEGACY.contains(&name.as_str())
         }));
-        for view in &schema.views {
+        let shown = shows_views(plan, id);
+        for view in schema.views.iter().filter(|_| shown) {
             let tag = local::view_tag(id, &view.name);
             views.push_str(&format!(
                 "            \"{tag}\" to ExactNativeFactory.bind(m{idx}, \"{}\"),\n",
                 view.name
             ));
         }
-        if !schema.views.is_empty() {
+        if shown && !schema.views.is_empty() {
             providers.push_str(&format!(
                 "        private val m{idx} = lazy<ExactModule> {{ {pkg}.exactModule(context) }}\n"
             ));
