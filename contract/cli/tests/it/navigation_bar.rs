@@ -805,3 +805,21 @@ fn a_header_places_a_select_but_keeps_groups_in_the_page() {
     assert_eq!(result.unwrap_err().id, "lower-attr-value");
     assert!(!warnings.iter().any(|w| w.id == "lower-header-no-bar"));
 }
+
+#[test]
+fn title_buttons_need_an_inline_heading() {
+    for level in [1, 2, 3] {
+        let app = route(&format!(
+            r#"  row role="group" align-items="center"
+    button "Previous" press=go
+    text "Today" role="heading" aria-level={level}
+    button "Next" press=go"#
+        ));
+        let warnings = crate::warnings::warned(&app);
+        assert_eq!(
+            warnings.iter().any(|(id, _)| id == "lower-header-unplaced"),
+            level != 2,
+            "{warnings:?}"
+        );
+    }
+}

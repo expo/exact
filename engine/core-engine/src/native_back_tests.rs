@@ -896,3 +896,34 @@ component App:
         assert_eq!(host.scene.row::<ChromeItem>(small).unwrap().0.flags & 2, 0);
     }
 }
+
+#[test]
+fn title_buttons_follow_the_heading_in_the_native_bar() {
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  state day = "Today"
+  action next:
+    day = "Tomorrow"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            row role="group" align-items="center":
+              text day role="heading" aria-level=2
+              button press=next testId="next" aria-label="Next":
+                image "symbol:sf/chevron.right"
+"#,
+    );
+    let arrow = host.node("next");
+    let item = host.scene.row::<ChromeItem>(arrow).unwrap().0;
+    assert_ne!(item.flags & (1 << 26), 0);
+    assert_eq!(host.apply(&Op::Press("next")), "(Queued, Accepted)");
+    host.apply(&Op::Present);
+    assert_eq!(
+        host.scene.row::<Chrome>(item.route).unwrap().1.as_str(),
+        "Tomorrow"
+    );
+}

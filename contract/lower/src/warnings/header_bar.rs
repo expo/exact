@@ -414,6 +414,43 @@ pub(super) fn route_header<'a>(
         });
         return;
     }
+    for group in kids(header) {
+        let Node::Element { attrs, .. } = group else {
+            continue;
+        };
+        if literal(attrs, "role") != Some("group")
+            || has_press(group)
+            || matches!(part(group, styles), Part::Hidden)
+            || !kids(group)
+                .iter()
+                .any(|child| matches!(part(child, styles), Part::Pressable))
+        {
+            continue;
+        }
+        for child in kids(group) {
+            let Node::Element { tag, attrs, .. } = child else {
+                continue;
+            };
+            if matches!(part(child, styles), Part::Heading)
+                && tag != "h2"
+                && !matches!(
+                    attrs
+                        .iter()
+                        .rev()
+                        .find(|a| a.name == "aria-level")
+                        .map(|a| &a.value),
+                    Some(Expr::Number(2.0, _))
+                )
+                && literal(attrs, "aria-level") != Some("2")
+            {
+                out.push(LowerError {
+                    id: "lower-header-unplaced",
+                    message: "On iOS, buttons in a title group need an inline heading. Set `aria-level=2` or use `h2`. A large title leaves the buttons at the edges of the bar.".into(),
+                    span: child.span(),
+                });
+            }
+        }
+    }
     let mut bar = Bar::default();
     walk(header, &mut bar, styles);
     if bar.headings != 1 && !bar.untitled() {

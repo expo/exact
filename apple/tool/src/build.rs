@@ -342,6 +342,7 @@ fn build_at(
         flags.nav_chrome |= own.config.uikit.title_editor;
         sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
         flags.nav_chrome |= header_controls.wordmark
+            || header_controls.title_group
             || (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
@@ -537,7 +538,10 @@ fn build_at(
         );
         let wordmark = flags.nav_chrome && images && (reloadable || header_controls.wordmark);
         sources.swift(wordmark, "title/Wordmark");
-        let title_view = wordmark || own.config.title_segments || own.config.uikit.leading_titles;
+        let title_group = flags.nav_chrome && (reloadable || header_controls.title_group);
+        sources.swift(title_group, "title/TitleGroup");
+        let title_view =
+            title_group || wordmark || own.config.title_segments || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;

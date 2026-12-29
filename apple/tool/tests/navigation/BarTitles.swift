@@ -654,6 +654,81 @@ extension ChromeBarItemsMain {
       "centered title did not return")
   }
 
+  static func checkTitleGroup(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let kids = snap.kids[21]
+    let key = UInt64(SceneTable.chrome.rawValue) << 32 | 20
+    let left = item.leftBarButtonItems
+    let right = item.rightBarButtonItems
+    snap.kids[21] = [22, 64, 23, 24]
+    snap.kids[64] = [61, 66, 63]
+    snap.groups.insert(64)
+    for (id, spec): (UInt32, String) in [
+      (61, "0:12:chevron.left8:Previous"), (63, "0:13:chevron.right4:Next"),
+    ] {
+      snap.chromeItems[id] = ExactSceneChromeItem(
+        node: id, route: 20, header: 21, ordinal: 0, flags: 1 << 26)
+      snap.store.texts[UInt64(SceneTable.chromeitem.rawValue) << 32 | UInt64(id)] = spec
+    }
+    snap.store.texts[key] = "Today"
+    session.applyNavigationChrome(changed: true, coverage: [])
+    guard let view = item.titleView, view.subviews.count == 3,
+      let prev = view.subviews.first as? UIButton, let next = view.subviews.last as? UIButton,
+      let label = view.subviews[1] as? UILabel
+    else { return check(false, "missing title group") }
+    check(
+      item.leftBarButtonItems == left && item.rightBarButtonItems == right, "title buttons escaped")
+    check(
+      prev.currentImage != nil && next.accessibilityLabel == "Next", "lost title symbol or name")
+    // A navigation item without a window has no bar to constrain its title.
+    let slot = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 44))
+    slot.addSubview(view)
+    NSLayoutConstraint.activate([
+      view.widthAnchor.constraint(lessThanOrEqualTo: slot.widthAnchor),
+      view.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+      view.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
+    ])
+    slot.layoutIfNeeded()
+    let width = view.bounds.width
+    snap.store.texts[key] = "Wednesday, May 12"
+    session.applyNavigationChrome(changed: true, coverage: [])
+    slot.layoutIfNeeded()
+    check(view === item.titleView && view.bounds.width > width, "stale title width")
+    for room: CGFloat in [130, 360] {
+      slot.frame.size.width = room
+      slot.layoutIfNeeded()
+      check(
+        view.bounds.width <= room && view.bounds.height <= 44 && prev.frame.maxX <= label.frame.minX
+          && label.frame.maxX <= next.frame.minX && next.frame.maxX <= room,
+        "overlapping title buttons")
+      if room == 360 {
+        check(label.bounds.width >= label.intrinsicContentSize.width, "date clipped")
+      }
+    }
+    view.removeFromSuperview()
+    session.pressed.removeAll()
+    for button in [prev, next] {
+      for target in button.allTargets {
+        for action in button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
+          _ = (target.base as? NSObject)?.perform(NSSelectorFromString(action), with: button)
+        }
+      }
+    }
+    check(session.pressed.map(\.0) == [61, 63], "title press lost")
+    let nav = session.navigation[1]!
+    nav.pushViewController(UIViewController(), animated: false)
+    nav.popViewController(animated: false)
+    check(item.titleView === view && item.title == "Wednesday, May 12", "lost title after Back")
+    snap.kids[21] = kids
+    snap.kids[64] = nil
+    snap.groups.remove(64)
+    snap.chromeItems[61] = nil
+    snap.chromeItems[63] = nil
+    snap.store.texts[key] = "Detail"
+    session.pressed.removeAll()
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(item.titleView == nil, "removed title group still mounted")
+  }
+
   static func checkTitleSegments(
     _ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem
   ) {
@@ -1106,6 +1181,7 @@ extension ChromeBarItemsMain {
     checkLeadingTitle(session, snap, item)
     checkRename(session, snap, item)
     checkTitleSegments(session, snap, item)
+    checkTitleGroup(session, snap, item)
   }
 }
 

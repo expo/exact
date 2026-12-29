@@ -78,6 +78,8 @@ pub struct Controls {
     pub segments: bool,
     /// A decorative bundled image beside the heading.
     pub wordmark: bool,
+    /// A heading and buttons in one group.
+    pub title_group: bool,
 }
 
 /// The controls that the engine can take out of a page with its header, by the rule of
@@ -159,8 +161,15 @@ pub fn controls(plan: &Plan) -> Controls {
         }
     });
     let mut wordmark = false;
+    let mut title_group = false;
     mounts.visit_child_sites(|id, parent, _| {
         let node = plan.node(id);
+        title_group |= groups.contains(&parent)
+            && pairs.contains(&parent)
+            && last_prop(plan, &plan.node(parent), PropId::AccessibilityRole)
+                .is_some_and(|b| names_role(plan, b.expr, &["group"]))
+            && bar_action(plan, &node, false)
+            && !never(&node);
         wordmark |= groups.contains(&parent)
             && pairs.contains(&parent)
             && node.node_type == NodeType::Image as u8
@@ -176,6 +185,7 @@ pub fn controls(plan: &Plan) -> Controls {
     let mut nodes = (0..).map(NodesId).zip(plan.nodes.iter());
     Controls {
         wordmark,
+        title_group,
         action: nodes.any(|(id, node)| {
             if keeps(id) {
                 return false;

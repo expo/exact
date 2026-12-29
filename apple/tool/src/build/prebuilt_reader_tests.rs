@@ -659,3 +659,50 @@ fn only_motion_actions_override_vector_timing_after_creation() {
         assert_eq!(linked.links.contains(reader), !policy.is_empty());
     }
 }
+
+#[test]
+fn title_buttons_link_only_for_a_group_with_an_inline_heading() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (role, heading, selected) in [
+        (r#"role="group""#, "h2", true),
+        ("", "h2", false),
+        (r#"role="group""#, "h1", false),
+    ] {
+        fs::write(
+            &source,
+            format!(
+                r#"routes nav:
+  home "/"
+component App:
+  state date = "Today"
+  action next:
+    date = "Tomorrow"
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            row {role}:
+              {heading} date
+              button "Next" press=next
+"#
+            ),
+        )
+        .unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            &Included::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            linked.names.contains("apple/title/TitleGroup.swift"),
+            selected
+        );
+        if selected {
+            assert!(linked.names.contains("apple/title/TitleView.swift"));
+        }
+    }
+}

@@ -3,6 +3,7 @@ import UIKit
 
 let chromeReadoutFlag: UInt32 = 1 << 5
 /// A tab of the header’s tab list. The title view shows it.
+let chromeTitleButton: UInt32 = 1 << 26
 let chromeSegmentFlag: UInt32 = 1 << 17
 /// A tap opens the item's menu, so the item has no action of its own.
 let barMenuTap: UInt32 = 1 << 30
@@ -754,6 +755,7 @@ extension SessionView {
     let toolbar = bottomToolbar(routeNode, chrome, in: s)
     let projecting = hasHeader || backKey != nil || toolbar != nil
     var rows: [(UInt32, ChromeBarItemKey)] = []
+    var titleGroup: UInt32?
     var segments: [UInt32] = []
     func collect(_ root: UInt32) {
       var stack = s.children(root).reversed().map { ($0, UInt32?.none) }
@@ -766,6 +768,10 @@ extension SessionView {
           if root == toolbar { continue }
           let enclosing = s.role(id) == .group ? id : group
           for child in s.children(id).reversed() { stack.append((child, enclosing)) }
+          continue
+        }
+        if row.flags & chromeTitleButton != 0, let group {
+          titleGroup = group
           continue
         }
         if row.flags & chromeSegmentFlag != 0 { segments.append(id) }
@@ -787,6 +793,7 @@ extension SessionView {
     if let toolbar { collect(toolbar) }
     projectTitleSegments(self, controller, segments, in: s)
     projectWordmark(self, controller, chrome)
+    projectTitleGroup(self, bar, titleGroup, s)
     projectTitleEditor(self, controller, routeNode, hasHeader ? chrome?.header : nil, in: s)
     rows.sort { $0.0 < $1.0 }
     let bottom: UInt32 = 1 << 6
@@ -1218,6 +1225,9 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
   projectWordmark(host, c, host.chrome(node))
 }
 
+@MainActor private func projectTitleGroup(
+  _: some UIView, _: UINavigationItem, _: UInt32?, _: Snapshot
+) {}
 @MainActor private func refreshWordmarks(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 
 @MainActor private func projectWordmark(_: some UIView, _: UIViewController, _: ExactSceneChrome?) {
