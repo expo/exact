@@ -159,6 +159,23 @@ fn a_media_rule_can_drop_the_viewport_and_keep_the_row_index() {
 }
 
 #[test]
+fn a_split_list_can_read_its_visit_from_a_slice() {
+    let source = include_str!("../tests/routes/declared-split.contract")
+        .replace(
+            r#"tab home "/" "#,
+            r#"tab home "/" split width=280 minWidth=600 "#,
+        )
+        .replace(" navigationSplit=280", "")
+        .replace("in stack(nav)", "in stack(nav).slice(0)");
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // The reader must call its visibility test in addition to defining it.
+    assert!(html.matches("routeSplitVisible(").count() > 1);
+}
+
+#[test]
 fn split_navigation_omits_the_row_index_only_when_active() {
     let source = include_str!("../tests/routes/declared-split.contract")
         .replace(
