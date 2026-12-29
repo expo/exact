@@ -745,10 +745,7 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
     let a = host.node("a");
     let b = host.node("b");
     let check = |h: &Host, node, unique| {
-        let target = h
-            .engine
-            .command_target("field", &[], &OnceCell::new())
-            .unwrap();
+        let target = h.engine.command_target("field", &[], None).unwrap();
         assert_eq!((target.node, target.unique), (node, unique));
         let target = &h.engine.command_targets()["field"];
         assert_eq!((target.node, target.unique), (node, unique));
