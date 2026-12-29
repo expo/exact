@@ -262,6 +262,7 @@ pub(super) fn link_and_finalize(
         hooks.app_socket, "a WebSocket in `dataActor`", "ActorSocket.swift" => ["ActorSocket", "exact_actor_socket_install"];
         hooks.reader.is_some(), "an iframe", "ExactWebView.swift and ReaderHost.swift" => ["ExactWebViewReader", "syncReaderFace"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
+        hooks.widget_back, "a native bar with navigationBack and widget history", "WidgetBack.swift" => ["WidgetBack"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];

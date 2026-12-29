@@ -490,6 +490,10 @@ pub(super) fn select_opt_in_hosts(
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         native_controllers: own.packages.may_embed_controller(),
+        widget_back: !canvas
+            && (resident || exact_core_plan::back_guards_required(plan))
+            && own.packages.may_supply_history()
+            && (resident || selection::uikit_navigation_chrome(plan)),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -518,11 +522,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
-    sources.swift(
-        (reloadable || exact_core_plan::back_guards_required(plan))
-            && own.packages.may_supply_history(),
-        "native-views/WidgetBack",
-    );
+    sources.swift(hooks.widget_back, "native-views/WidgetBack");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     hooks.select_push =
