@@ -902,6 +902,10 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.shared_labels),
             "-shared-labels",
         ),
+        (
+            account.is_some_and(|a| a.archive.text_line_ink),
+            "-line-ink",
+        ),
         (account.is_some_and(|a| a.archive.inset_clip), "-inset-clip"),
         (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
         (account.is_some_and(|a| a.archive.image_fade), "-image-fade"),
@@ -1009,6 +1013,7 @@ fn archive_variant(
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.button_subtitles, "exact_button_subtitles"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
+            (account.archive.text_line_ink, "exact_text_line_ink"),
             (
                 account.archive.conditional_pan || development,
                 "exact_layout_pan",

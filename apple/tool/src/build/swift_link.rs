@@ -454,6 +454,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
@@ -633,6 +634,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.face_options = reloadable || selection::face_options(plan);
     hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
+    hooks.text_line_ink = reloadable || exact_core_plan::decoration_ink(plan);
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
@@ -644,6 +646,7 @@ pub(super) fn select_opt_in_hosts(
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
+    sources.swift(hooks.text_line_ink, "fonts/TextLineInk");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
