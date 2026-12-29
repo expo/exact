@@ -6,6 +6,10 @@ import UIKit
   return GroupedLines.pageColour
 }
 
+@MainActor func groupedPageColour(_: SessionView) -> UIColor {
+  GroupedLines.pageColour
+}
+
 // An inspector or sidebar can hand its ground back to the controller.
 @MainActor func groupedColours(_ host: SessionView, _ id: UInt32, _ paint: ExactScenePaint) -> (
   UIColor?, UIColor?
@@ -15,7 +19,9 @@ import UIKit
   if paint.background_light == 0 && paint.background_dark == 0 {
     fill = nil
   } else if site.grouped_edges & 32 != 0 {
-    fill = host.entryByNode[id] == nil ? .systemGroupedBackground : GroupedLines.pageColour
+    fill =
+      (host.entryByNode[id]?.modal_group ?? 0) == 0
+      ? .systemGroupedBackground : GroupedLines.pageColour
   } else {
     fill = site.grouped_edges & 64 != 0 ? .secondarySystemGroupedBackground : nil
   }

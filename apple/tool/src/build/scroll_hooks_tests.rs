@@ -728,17 +728,57 @@ fn grouped_metrics_and_named_roles_request_uikit_colours() {
     let card = r#" background-color="-exact-secondary-grouped-background""#;
     let clear = r#" background-color="transparent""#;
     let pair = r##" background-color="light-dark(#f2f2f7, #000000)""##;
-    for (style, page, ground, section, card, expected) in [
-        ("grouped", "", "", "", "", vec![32, 32, 192]),
-        ("inset-grouped", "", "", "", "", vec![32, 32, 64]),
-        ("plain", "", "", "", "", vec![]),
-        ("none", page, "", "", card, vec![]),
-        ("inset-grouped", page, "", "", card, vec![32, 32, 64, 64]),
-        ("grouped", "", pair, "", "", vec![32, 192]),
-        ("inset-grouped", "", "", clear, "", vec![32, 32]),
+    let theme_page = "theme\n  grouped-background = \"red\"\n";
+    let theme_card = "theme\n  secondary-grouped-background = \"red\"\n";
+    let class = "style Ground:\n  background-color=\"-exact-grouped-background\"\n";
+    let red = r#" class=Ground background-color="red""#;
+    for (prefix, style, page, ground, section, card, expected) in [
+        ("", "grouped", "", "", "", "", vec![32, 32, 192]),
+        ("", "inset-grouped", "", "", "", "", vec![32, 32, 64]),
+        ("", "plain", "", "", "", "", vec![]),
+        ("", "none", page, "", "", card, vec![]),
+        (
+            "",
+            "inset-grouped",
+            page,
+            "",
+            "",
+            card,
+            vec![32, 32, 64, 64],
+        ),
+        ("", "grouped", "", pair, "", "", vec![32, 192]),
+        ("", "inset-grouped", "", "", clear, "", vec![32, 32]),
+        (
+            theme_page,
+            "inset-grouped",
+            page,
+            "",
+            "",
+            card,
+            vec![32, 64, 64],
+        ),
+        (
+            theme_card,
+            "inset-grouped",
+            page,
+            "",
+            "",
+            card,
+            vec![32, 32, 64],
+        ),
+        (
+            class,
+            "inset-grouped",
+            " class=Ground",
+            "",
+            "",
+            card,
+            vec![32, 32, 64, 64],
+        ),
+        (class, "inset-grouped", red, "", "", card, vec![32, 64, 64]),
     ] {
         let source = format!(
-            r#"routes nav:
+            r#"{prefix}routes nav:
   home "/"
 component App:
   view:

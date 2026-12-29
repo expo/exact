@@ -721,10 +721,10 @@ pub const GROUPED_TITLE: u32 = 1 << 31;
 pub const GROUPED_ASKED: u32 = 28;
 
 fn grouped_background(plan: &Plan, binding: &BindingsRow) -> Option<u32> {
-    let role = binding.direct_text(plan)?.strip_prefix("-exact-")?;
+    let role = binding.direct_text(plan)?;
     let flag = match role {
-        "grouped-background" => 32,
-        "secondary-grouped-background" => 64,
+        "-exact-grouped-background" => 32,
+        "-exact-secondary-grouped-background" => 64,
         _ => return None,
     };
     let overridden = plan
