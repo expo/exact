@@ -1,0 +1,229 @@
+// Runs the Rust and C WebAssembly library modules through `carrier.mjs` in real Chrome.
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { join } from 'node:path';
+import { cdpBrowser } from '../../../tools/browser/launch.mjs';
+import { ROOT, buildFixtures } from './support.mjs';
+
+let fixtures;
+let server;
+let browser;
+
+beforeAll(async () => {
+  fixtures = await buildFixtures();
+  const carrierFile = join(ROOT, 'app-library/web/carrier.mjs');
+  const html = `<!doctype html><meta charset="utf-8"><title>app-library web</title>
+<script type="module">
+import { start, LibraryFailure } from '/carrier.mjs';
+
+const ENC = new TextEncoder();
+const DEC = new TextDecoder('utf-8', { fatal: true });
+
+function encodeValue(v) {
+  const parts = [];
+  const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
+  const write = (val) => {
+    if (val.tag === 0) { const b = new Uint8Array(9); b[0] = 0; new DataView(b.buffer).setFloat64(1, val.value, true); parts.push(b); }
+    else if (val.tag === 1) parts.push(new Uint8Array([1, val.value ? 1 : 0]));
+    else if (val.tag === 2) { const u = ENC.encode(val.value); parts.push(new Uint8Array([2]), u32(u.length), u); }
+    else if (val.tag === 3 || val.tag === 4) parts.push(new Uint8Array([val.tag]));
+    else if (val.tag === 5) { parts.push(new Uint8Array([5])); write(val.value); }
+    else { parts.push(new Uint8Array([val.tag]), u32(val.items.length)); for (const x of val.items) write(x); }
+  };
+  write(v);
+  let len = 0; for (const p of parts) len += p.length;
+  const out = new Uint8Array(len); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+function decodeValue(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 0;
+  const read = () => {
+    const tag = bytes[at++];
+    if (tag === 0) { const value = dv.getFloat64(at, true); at += 8; return { tag, value }; }
+    if (tag === 1) return { tag, value: bytes[at++] !== 0 };
+    if (tag === 2) { const n = dv.getUint32(at, true); at += 4; const value = DEC.decode(bytes.subarray(at, at + n)); at += n; return { tag, value }; }
+    if (tag === 3 || tag === 4) return { tag };
+    if (tag === 5) return { tag, value: read() };
+    const n = dv.getUint32(at, true); at += 4;
+    const items = []; for (let i = 0; i < n; i++) items.push(read());
+    return { tag, items };
+  };
+  return read();
+}
+
+function orders(rows) {
+  const HEADER = 64, DIR = 24, STRIDE = 32;
+  const rowsOff = HEADER + rows * DIR, poolOff = rowsOff + rows * STRIDE;
+  let random = 1, most = 0;
+  const expected = { total: 0, active: 0, row: 0 };
+  const p = new Float64Array(rows), q = new Float64Array(rows), a = new Uint8Array(rows);
+  const names = new Array(rows); let poolLen = 0;
+  for (let i = 0; i < rows; i++) {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    const price = random >>> 16, qty = (random >>> 8) & 0xff, active = (random >>> 31) === 1;
+    p[i] = price; q[i] = qty; a[i] = active ? 1 : 0;
+    if (active) {
+      expected.total += price * qty;
+      if (expected.active === 0 || price * qty > most) { most = price * qty; expected.row = i; }
+      expected.active++;
+    }
+    const s = ENC.encode('order ' + i); names[i] = s; poolLen += s.length;
+  }
+  const buf = new Uint8Array(Math.ceil((poolOff + poolLen) / 8) * 8);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, 0x4c534249, true); dv.setUint32(4, 1, true);
+  dv.setUint32(24, rows, true); dv.setUint32(28, STRIDE, true); dv.setUint32(32, 1, true);
+  dv.setUint32(36, HEADER, true); dv.setUint32(40, rowsOff, true);
+  dv.setUint32(44, poolOff, true); dv.setUint32(48, poolLen, true); dv.setUint32(52, poolLen, true);
+  let at = 0;
+  for (let i = 0; i < rows; i++) {
+    const off = rowsOff + i * STRIDE;
+    dv.setFloat64(off, p[i], true); dv.setFloat64(off + 8, q[i], true); dv.setUint32(off + 16, a[i], true);
+    dv.setUint32(off + 20, at, true); dv.setUint32(off + 24, names[i].length, true);
+    buf.set(names[i], poolOff + at); at += names[i].length;
+  }
+  return { table: buf, expected };
+}
+
+window.runSuite = async (url) => {
+  const res = await fetch(url);
+  const mod = await WebAssembly.compile(await res.arrayBuffer());
+  const { table, expected } = orders(4096);
+  const args = (items = []) => encodeValue({ tag: 6, items });
+
+  const events = [];
+  const waiters = [];
+  let replies;
+  const nextEvent = () => events.length ? Promise.resolve(events.shift()) : new Promise((r) => waiters.push(r));
+  const push = (e) => waiters.length ? waiters.shift()(e) : events.push(e);
+
+  const c1 = start(mod, (r) => {
+    replies = r;
+    return {
+      send(token, request) { push({ kind: 'sent', token, request }); },
+      stop(token) { push({ kind: 'stopped', token }); },
+    };
+  });
+  const c2 = start(mod, () => ({ send() {}, stop() {} }));
+
+  // Direct function.
+  const bestFn = c1.function('best', 'notes-1');
+  const out = bestFn([table], 16);
+  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  const best = { total: dv.getFloat64(0, true), active: dv.getUint32(8, true), row: dv.getUint32(12, true) };
+
+  // Async write + concurrent count + independent session c2.
+  const added = c1.ask('addNote', args([{ tag: 2, value: 'Milk' }]));
+  const ev1 = await nextEvent();
+  const count1 = decodeValue(await c1.ask('count', args()));
+  const countOther = decodeValue(await c2.ask('count', args()));
+  replies.give(ev1.token, { ok: true, status: 201, body: ENC.encode('Milk') });
+  const addedAns = decodeValue(await added);
+
+  // Kept table via sum.
+  const sumAns = decodeValue(await c1.ask('sum', args([{ tag: 0, value: 1 }]), [table]));
+
+  // Crash during write -> unknown outcome, reopen sees after_failure = true, c2 unaffected.
+  const write2 = c1.ask('addNote', args([{ tag: 2, value: 'Eggs' }]));
+  const ev2 = await nextEvent();
+  const crashErr = await c1.ask('crash', args()).catch((e) => e);
+  const write2Err = await write2.catch((e) => e);
+  const stoppedEv = await nextEvent();
+  const afterCrash = decodeValue(await c1.ask('count', args()));
+  const c2After = decodeValue(await c2.ask('count', args()));
+
+  c1.close();
+  c2.close();
+  return {
+    best,
+    expected,
+    method: ev1.request.method,
+    body: DEC.decode(ev1.request.body),
+    count1: count1.items.map((x) => x.value),
+    countOther: countOther.items.map((x) => x.value),
+    addedAns: addedAns.items.map((x) => x.value),
+    sumTotal: sumAns.value,
+    crashKind: crashErr.kind,
+    crashUnknown: crashErr.unknown,
+    write2Kind: write2Err.kind,
+    write2Unknown: write2Err.unknown,
+    stoppedRequest: stoppedEv.token.request,
+    afterCrash: afterCrash.items.map((x) => x.value),
+    c2After: c2After.items.map((x) => x.value),
+    isFailureInstance: write2Err instanceof LibraryFailure,
+  };
+};
+</script>`;
+
+  server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === '/') return new Response(html, { headers: { 'Content-Type': 'text/html' } });
+      if (path === '/carrier.mjs') {
+        return new Response(Bun.file(carrierFile), { headers: { 'Content-Type': 'text/javascript' } });
+      }
+      if (path === '/rust.wasm') {
+        return new Response(Bun.file(fixtures.rustPath), { headers: { 'Content-Type': 'application/wasm' } });
+      }
+      if (path === '/c.wasm' && fixtures.cPath) {
+        return new Response(Bun.file(fixtures.cPath), { headers: { 'Content-Type': 'application/wasm' } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  browser = await cdpBrowser();
+}, 120_000);
+
+afterAll(async () => {
+  await browser?.close();
+  server?.stop(true);
+});
+
+test('Rust and C wasm32 modules run end-to-end in real Chrome', async () => {
+  const { sessionId } = await browser.page('about:blank');
+  const send = (method, params = {}) => browser.cdp.send(method, params, sessionId, 30_000);
+  await send('Page.enable');
+  const loaded = new Promise((resolve) => {
+    const onMsg = (msg) => {
+      if (msg.sessionId === sessionId && msg.method === 'Page.loadEventFired') {
+        const idx = browser.cdp.listeners.indexOf(onMsg);
+        if (idx >= 0) browser.cdp.listeners.splice(idx, 1);
+        resolve();
+      }
+    };
+    browser.cdp.listeners.push(onMsg);
+  });
+  await send('Page.navigate', { url: server.url.href });
+  await loaded;
+
+  const targets = [['Rust', '/rust.wasm']];
+  if (fixtures.cPath) targets.push(['C', '/c.wasm']);
+
+  for (const [language, wasmUrl] of targets) {
+    const evaluated = await send('Runtime.evaluate', {
+      expression: `window.runSuite(${JSON.stringify(wasmUrl)})`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    expect(evaluated.exceptionDetails, `${language} Chrome exception`).toBeUndefined();
+    const r = evaluated.result.value;
+    expect(r.best, language).toEqual(r.expected);
+    expect(r.method, language).toBe('POST');
+    expect(r.body, language).toBe('Milk');
+    expect(r.count1, language).toEqual([1, false]);
+    expect(r.countOther, language).toEqual([1, false]);
+    expect(r.addedAns, language).toEqual([201, 'Milk']);
+    expect(r.sumTotal, language).toBe(r.expected.total);
+    expect(r.crashKind, language).toBe('unavailable');
+    expect(r.crashUnknown, language).toBe(false);
+    expect(r.write2Kind, language).toBe('unknown');
+    expect(r.write2Unknown, language).toBe(true);
+    expect(r.stoppedRequest, language).toBe(2);
+    expect(r.afterCrash, language).toEqual([1, true]);
+    expect(r.c2After, language).toEqual([2, false]);
+    expect(r.isFailureInstance, language).toBe(true);
+  }
+}, 60_000);
