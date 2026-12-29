@@ -263,6 +263,8 @@ pub struct WireAnim {{
     pub easing: WireEasing,
     #[cfg(exact_box_transforms)]
     pub transforms: Vec<[f32; 7]>,
+    #[cfg(exact_box_transforms)]
+    pub transform_stops: u32,
     pub stops: Vec<WireStop>,
 }}
 
@@ -360,6 +362,12 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
     }}
     if a.fill_mode > MAX_FILL_MODE {{
         return Err("invalid animation fill mode");
+    }}
+    #[cfg(exact_box_transforms)]
+    if a.transform_stops.checked_shr(a.stops.len() as u32).unwrap_or(0) != 0
+        || (a.transform_stops == 0) != a.transforms.is_empty()
+    {{
+        return Err("invalid transform stops");
     }}
     #[cfg(exact_box_transforms)]
     if !a.transforms.is_empty() && (a.transforms.len() > {max_samples}
@@ -464,6 +472,7 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
     push_easing(out, &a.easing);
     #[cfg(exact_box_transforms)]
     if !a.transforms.is_empty() {{
+        push_u32(out, a.transform_stops);
         out.push(a.transforms.len() as u8);
         for v in a.transforms.iter().flatten() {{ push_f32(out, *v); }}
     }}
@@ -691,6 +700,8 @@ impl<'a> WireCursor<'a> {{
         }}
         let easing = self.easing()?;
         #[cfg(exact_box_transforms)]
+        let transform_stops = if flags & LIST_FLAG != 0 {{ self.u32()? }} else {{ 0 }};
+        #[cfg(exact_box_transforms)]
         let mut transforms = Vec::new();
         #[cfg(exact_box_transforms)]
         if flags & LIST_FLAG != 0 {{
@@ -754,6 +765,8 @@ impl<'a> WireCursor<'a> {{
             infinite: (flags & ENTRY_INFINITE) != 0,
             #[cfg(exact_box_transforms)]
             transforms,
+            #[cfg(exact_box_transforms)]
+            transform_stops,
             paused: (flags & ENTRY_PAUSED) != 0,
             direction,
             fill_mode,
@@ -907,12 +920,15 @@ struct MotionList: Equatable {
     };
     let (field, read, arg) = if lists {
         (
-            "let transforms: [[Float]]",
+            "let transforms: [[Float]]\n  let transformStops: UInt32",
             format!(
                 r#"
+      var transformStops: UInt32 = 0
       var transforms: [[Float]] = []
       if flags & {} != 0 {{
-        guard let count = u8(), count >= 2, count <= {} else {{ return nil }}
+        guard let mask = u32(), mask != 0,
+          let count = u8(), count >= 2, count <= {} else {{ return nil }}
+        transformStops = mask
         for _ in 0..<count {{
           var sample: [Float] = []
           for _ in 0..<7 {{
@@ -926,10 +942,10 @@ struct MotionList: Equatable {
       }}"#,
                 s.transforms, s.max_samples
             ),
-            "transforms: transforms,",
+            "transforms: transforms, transformStops: transformStops,",
         )
     } else {
-        ("var transforms: [[Float]] { [] }", String::new(), "")
+        ("var transforms: [[Float]] { [] }\n  var transformStops: UInt32 { 0 }", String::new(), "")
     };
     let (view_field, view_argument, decode_view) = if views {
         (
@@ -1023,7 +1039,7 @@ struct MotionAnimSpec: Equatable {{
   let fillMode: UInt8
   let easing: MotionEasingSpec
   {field}
-  let stops: [MotionStopSpec]
+  var stops: [MotionStopSpec]
 }}
 
 struct MotionViewSource {{
@@ -1212,6 +1228,7 @@ enum MotionWire {{
           )
         )
       }}
+      {valid_list}
       return MotionAnimSpec(
         name: name,
         durationMs: durationMs,
@@ -1307,6 +1324,7 @@ enum MotionWire {{
         prop_background = s.prop_background,
         prop_scale_y = s.prop_scale_y,
         prop_valid = prop_valid,
+        valid_list = if lists { "guard transformStops >> stops.count == 0 else { return nil }" } else { "" },
     )
     .unwrap();
     out

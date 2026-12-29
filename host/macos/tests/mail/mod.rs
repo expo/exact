@@ -1439,3 +1439,14 @@ component App:
         include_str!("RestartWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "checks transform lists on the layers of an offscreen AppKit window"]
+fn awning_lists_follow_the_box_and_its_clock() {
+    exercise_list_fixture(
+        false,
+        "Awning",
+        include_str!("awning.contract"),
+        include_str!("AwningWindow.swift"),
+    );
+}

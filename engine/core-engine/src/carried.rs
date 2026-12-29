@@ -763,7 +763,13 @@ pub(super) fn keyframe_anim_row(
             .iter()
             .map(|e| WireAnim {
                 #[cfg(exact_box_transforms)]
-                transforms: e.transforms.iter().map(|s| s.map(f32::from_bits)).collect(),
+                transform_stops: e.transform_stops,
+                #[cfg(exact_box_transforms)]
+                transforms: e
+                    .samples(paint.transform_list)
+                    .iter()
+                    .map(|s| s.map(f32::from_bits))
+                    .collect(),
                 name: e.name.as_ref().into(),
                 duration_ms: f32::from_bits(e.duration_ms),
                 delay_ms: f32::from_bits(e.delay_ms),

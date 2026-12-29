@@ -408,7 +408,7 @@ extension MotionHost: AppleKeyframeTracks {
     var pose = MotionPose()
     let mask = Self.channelMask(of: spec)
     guard mask != 0 || !spec.transforms.isEmpty else { return pose }
-    pose.list = MotionList(samples: spec.transforms, progress: p)
+    pose.list = listValue(spec, p, before: before)
     if mask & MotionWire.propOpacity != 0,
       let op = sampleTrack(
         spec: spec, progress: p, before: before, resting: Float(basis.alpha),
@@ -537,15 +537,20 @@ extension MotionHost: AppleKeyframeTracks {
           if !targets.isEmpty { delayedKeys.append(holdKey) }
         }
         if let op = beforePose.opacity { addHold("opacity", value: op) }
-        if let (pt, _) = beforePose.translate {
-          addHold("transform.translation.x", value: pt.x)
-          addHold("transform.translation.y", value: pt.y)
-        }
-        if let rot = beforePose.rotateDeg {
-          addHold("transform.rotation.z", value: CGFloat(rot) * .pi / 180.0)
-        }
-        for (path, values) in beforePose.scale.map({ Self.scaleTracks([$0]) }) ?? [] {
-          addHold(path, value: values[0])
+        if beforePose.list.active {
+          let matrix = makeTransform(for: beforePose, restTransform: basis.transform)
+          addHold("transform", value: NSValue(caTransform3D: matrix))
+        } else {
+          if let (pt, _) = beforePose.translate {
+            addHold("transform.translation.x", value: pt.x)
+            addHold("transform.translation.y", value: pt.y)
+          }
+          if let rot = beforePose.rotateDeg {
+            addHold("transform.rotation.z", value: CGFloat(rot) * .pi / 180.0)
+          }
+          for (path, values) in beforePose.scale.map({ Self.scaleTracks([$0]) }) ?? [] {
+            addHold(path, value: values[0])
+          }
         }
         if let bgPair = beforePose.background {
           addHold(

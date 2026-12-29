@@ -27,8 +27,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   struct Basis: Equatable {
     let reduced: Bool, opacity, w, h: Float
     var angle, x, y, scale: Float
-    /// The height's factor where it differs from the width's.
     var list = MotionList()
+    /// The height's factor where it differs from the width's.
     var scaleY: Float? = nil
 
     /// An exit starts at the scale on screen. A negative scale and a half
@@ -194,14 +194,14 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         angle: r.axis_z < 0 ? -r.angle : r.angle, x: r.tx + r.tx_pct * w, y: r.ty + r.ty_pct * h,
         scale: Float(factors.x),
         list: MotionList(transform, centre: CGPoint(x: view.bounds.midX, y: view.bounds.midY)),
-        scaleY: macScalePairs && factors.y != factors.x ? Float(factors.y) : nil)
+        scaleY: factors.y != factors.x ? Float(factors.y) : nil)
       var old = states[id]
       if old?.layer !== layer || old?.generation != node.generation {
         old?.clear()
         old = nil
       }
       var previous = old?.basis
-      if old?.channels.rotate == nil, old?.channels.scale == nil,
+      if !basis.list.active, old?.channels.rotate == nil, old?.channels.scale == nil,
         previous?.scale.sign == basis.scale.sign
       {
         previous?.scale = basis.scale
@@ -270,7 +270,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     }
     if let i = specs.lastIndex(where: { !$0.transforms.isEmpty }) {
       let spec = specs[i]
-      let elapsed = clocks?[i].pause ?? clocks.map { now - $0[i].start } ?? 0
+      let pause = clocks?[i].pause
+      let elapsed = pause ?? clocks.map { now - $0[i].start } ?? 0
       let delay = Double(spec.delayMs) / 1000 - elapsed
       let key = "\(prefix).\(i).transform"
       let moved = CATransform3DMakeTranslation(CGFloat(b.x), CGFloat(b.y), 0)
@@ -279,22 +280,40 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       func matrix(_ list: MotionList) -> CATransform3D {
         b.list.applying(to: base, replacing: list)
       }
-      if spec.paused || b.reduced || delay + spec.activeDuration <= 0 {
-        let p =
-          spec.paused
-          ? Self.directedProgress(spec, atLocalTime: elapsed)
-          : spec.fillsAfter && !spec.infinite ? Self.finalDirectedProgress(spec) : nil
-        if let p {
-          let value = NSValue(
-            caTransform3D: matrix(MotionList(samples: spec.transforms, progress: p)))
-          let hold = CAKeyframeAnimation(keyPath: "transform")
-          (hold.duration, hold.fillMode, hold.isRemovedOnCompletion) = (0.0001, .both, false)
-          hold.values = [value, value]
+      let paused = pause != nil || spec.paused
+      if paused || b.reduced || spec.activeDuration == 0 || delay + spec.activeDuration <= 0 {
+        func value(_ progress: Double?, before: Bool) -> NSValue {
+          let list = progress.map { listValue(spec, $0, before: before) } ?? MotionList()
+          return NSValue(caTransform3D: matrix(list))
+        }
+        let current = Self.directedProgress(spec, atLocalTime: elapsed)
+        let final =
+          spec.fillsAfter && spec.activeDuration.isFinite ? Self.finalDirectedProgress(spec) : nil
+        let hold = CAKeyframeAnimation(keyPath: "transform")
+        hold.keyTimes = [0, 1]
+        hold.fillMode = .both
+        if !paused && !b.reduced && delay > 0 {
+          hold.calculationMode = .discrete
+          hold.duration = delay
+          hold.beginTime = now
+          hold.isRemovedOnCompletion = !spec.fillsAfter
+          hold.values = [
+            value(current, before: spec.beforeFlag(at: elapsed)),
+            value(final, before: spec.finalBefore),
+          ]
+          observe(hold, key, i)
+          layer.add(hold, forKey: key)
+        } else if let p = paused ? current : final {
+          let held = value(p, before: paused ? spec.beforeFlag(at: elapsed) : spec.finalBefore)
+          hold.duration = 0.0001
+          hold.isRemovedOnCompletion = false
+          hold.values = [held, held]
           layer.add(hold, forKey: key)
         }
       } else if let tr = listTrack(spec, matrix) {
         let (anim, _) = makeAppleKeyframe(
           spec, "transform", tr.times, tr.values, tr.timings, layer, delay, clocks == nil, now: now)
+        if delay == 0 { anim.beginTime = now }
         if !spec.infinite { observe(anim, key, i) }
         layer.add(anim, forKey: key)
       }

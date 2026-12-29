@@ -66,12 +66,11 @@ pub enum PaintValue {
     Math([u32; 2]),
 }
 
-/// A product needs just the matrix. The Linux player reads the original list as well.
+/// The matrix places the box. The list selects its implicit keyframe endpoints.
 #[cfg(any(not(exact_core_product), exact_box_transforms))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoxList {
-    #[cfg(not(exact_core_product))]
-    pub text: alloc::sync::Arc<str>,
+    pub text: alloc::borrow::Cow<'static, str>,
     pub matrix: [u32; 6],
 }
 
@@ -264,7 +263,7 @@ pub struct PaintInputs<'a> {
     /// The duration a mount's layout choice selects, in seconds.
     pub layout_duration: Option<f32>,
     /// The text of a `transform` list, for a host that draws one on a box.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub transform_list: Option<&'a str>,
     #[cfg(exact_box_transforms)]
     pub matrix: Option<[f32; 6]>,
@@ -969,10 +968,7 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Shadows(s) => (s.read)(s, &mut out),
             #[cfg(any(not(exact_core_product), exact_box_transforms))]
             Op::TransformList(list) => {
-                #[cfg(not(exact_core_product))]
-                {
-                    out.transform_list = Some(&list.text);
-                }
+                out.transform_list = Some(&list.text);
                 #[cfg(exact_box_transforms)]
                 {
                     out.matrix = Some(list.matrix.map(f32::from_bits));

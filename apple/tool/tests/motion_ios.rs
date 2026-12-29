@@ -29,7 +29,14 @@ fn apple_list_pixels_and_press_bounds_follow_the_top_hinge() {
     let host = dir.path().join("Mac.swift");
     let probe = dir.path().join("probe");
     fs::write(&header, exact_scene::NATIVE_C_HEADER).unwrap();
-    fs::write(&app, include_str!("motion_ios/BoxList.swift")).unwrap();
+    fs::write(
+        &app,
+        concat!(
+            include_str!("motion_ios/ListPixels.swift"),
+            "\ncheckListPixels()\n"
+        ),
+    )
+    .unwrap();
     fs::write(
         &host,
         concat!(

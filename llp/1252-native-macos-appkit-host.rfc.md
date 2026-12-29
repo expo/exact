@@ -715,7 +715,9 @@ Paint a linear background (LLP 1263.001 D2) on the box's native fill during `upd
 For a box with a 2D `transform` list, keep the layout frame and apply
 the complete matrix to the layer, including its controls. Invert that
 matrix for a press. A singular matrix takes no press. Keyframes use the
-engine’s samples (LLP 1172.012).
+engine’s samples (LLP 1172.012). A change to either scale factor
+rebuilds the layer track at its current time. Check both factors, a
+half drag and stepped playback with `awning_lists_follow_the_box_and_its_clock`.
 
 For individual properties, core resolves the pivot against the layout box and includes the correction
 in the scene translation. AppKit places the view in its parent using the

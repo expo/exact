@@ -563,8 +563,7 @@ fn set(
             TransformList::parse(text).map_or(Declaration::Clear, |list| {
                 Declaration::TransformList(
                     exact_core_plan::paint::BoxList {
-                        #[cfg(not(exact_core_product))]
-                        text: text.into(),
+                        text: text.to_owned().into(),
                         matrix: list.matrix().map(f32::to_bits),
                     }
                     .into(),

@@ -503,7 +503,18 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList, lists: bool
         );
         #[cfg(any(not(exact_core_product), exact_box_transforms))]
         if lists {
-            let _ = write!(out, "transforms: Box::new({:?}),", e.transforms);
+            let _ = write!(
+                out,
+                "transform_stops: {}, transforms: Box::new([",
+                e.transform_stops
+            );
+            for (rest, samples) in &e.transforms {
+                let _ = write!(
+                    out,
+                    "(alloc::borrow::Cow::Borrowed({rest:?}), Box::new({samples:?})),"
+                );
+            }
+            out.push_str("]),");
         }
         out.push_str("stops: Box::new([");
         for s in e.stops.iter() {
