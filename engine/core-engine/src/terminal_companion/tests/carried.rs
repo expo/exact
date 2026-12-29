@@ -608,3 +608,55 @@ fn windows_presses_keep_dialog_commands_without_a_display() {
         assert!(engine.open_modals().is_empty(), "{id}");
     }
 }
+
+#[test]
+fn repeated_rows_read_motion_and_color_from_their_own_slot() {
+    let plan = contract::compile(
+        r##"component App:
+  state active = "a"
+  action select(key: string):
+    active = key
+  view:
+    column keydown=select:
+      for name in ["a", "b"] key=name:
+        button name testId=name appearance="none" press=select(name)
+          color=(active == name ? "#223344" : "inherit")
+          transition=(active == name ? "opacity 1s" : "opacity 2s")
+"##,
+    )
+    .unwrap();
+    let mut engine = open_display(plan, desktop(), 360., 200.);
+    let mut previous = None;
+    for active in ["a", "b", "a"] {
+        if previous.is_some() {
+            assert!(engine.dispatch_terminal_key(None, None, active).unwrap());
+        }
+        let (revision, display) = engine
+            .take_revision_with_display(previous.as_ref())
+            .unwrap()
+            .unwrap();
+        for name in ["a", "b"] {
+            let row = display
+                .nodes
+                .values()
+                .find(|m| m.test_id.as_deref() == Some(name))
+                .unwrap();
+            assert_eq!(row.own_ink, name == active);
+            let transition = if name == active {
+                "opacity 1s"
+            } else {
+                "opacity 2s"
+            };
+            assert_eq!(
+                row.motion.as_ref().unwrap().transition.as_deref(),
+                Some(transition)
+            );
+        }
+        let h = revision.header;
+        assert_eq!(
+            engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+            Verdict::Accepted
+        );
+        previous = Some(display);
+    }
+}
