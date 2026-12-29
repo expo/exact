@@ -338,9 +338,7 @@ fn catalogue_keeps_an_unkeyed_compiler_environment_read_private() {
         );
         return;
     }
-    let directory = root()
-        .join(SKELIOS)
-        .join(format!("catalogue-env-probe-{}", std::process::id()));
+    let directory = fixture_directory("catalogue-env-probe");
     let _cleanup = prebuilt::Building(directory.clone());
     let source = fixture_source(&directory);
     fs::write(
