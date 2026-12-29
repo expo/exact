@@ -1252,3 +1252,55 @@ component Notice(shown: bool):
 "#;
     check(&source, &[encode; 4]);
 }
+
+#[test]
+fn apple_bakes_only_still_shader_canvases_in_standalone_apps() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component Fog:
+  view:
+    canvas surface=shader(src="assets/fog.wgsl",renderScale=0.5) width=200 height=100 aria-hidden=true
+"#,
+    );
+    let fixture = "struct U { resolution: vec2f }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fog(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(p.xy/u.resolution,0,1); }";
+    let run = |args: &str| {
+        crate::run(
+            &args
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            app.path(),
+        )
+    };
+    write("assets/fog.wgsl", fixture);
+    let plan = run("build ios --plan --sdk simulator");
+    assert_eq!(
+        plan.result["build_mode"], "local-xcode",
+        "{:?}",
+        plan.findings
+    );
+    for host in ["ios", "macos"] {
+        let check = |file: &str| {
+            write("assets/fog.wgsl", file);
+            run(&format!("check {host}")).findings
+        };
+        let good = check(fixture);
+        assert!(good.is_empty(), "{host}: {good:?}");
+        for (name, why) in [("time", "still"), ("level", "level")] {
+            let file = fixture.replace("resolution: ", &format!("{name}: f32, resolution: "));
+            let findings = check(&file);
+            assert!(
+                findings.iter().any(|f| f.message.contains(why)),
+                "{host}: {findings:?}"
+            );
+        }
+    }
+}

@@ -146,7 +146,9 @@ class MacWorldView: NSView, WorldGamepadHost {
     guard !surfaceName.isEmpty, handle == nil, failure == nil,
       !bounds.isEmpty, let metalLayer = self.metalLayer
     else { return }
-    let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
+    let scale =
+      max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
+      * pictureScale
     let (wPx, hPx) = drawablePixels(scale)
     metalLayer.contentsScale = scale
     metalLayer.drawableSize = CGSize(width: CGFloat(wPx), height: CGFloat(hPx))
@@ -207,9 +209,14 @@ class MacWorldView: NSView, WorldGamepadHost {
     }
   }
 
-  private func syncDrawableSize() {
+  var pictureScale: CGFloat { 1 }
+  var shaderLayer: CAMetalLayer? { metalLayer }
+
+  func updateDrawable() {
     guard let handle, let metalLayer, !bounds.isEmpty else { return }
-    let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
+    let scale =
+      max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
+      * pictureScale
     guard bounds.size != lastDrawableSize || scale != lastScale else { return }
     lastDrawableSize = bounds.size
     lastScale = scale
@@ -314,7 +321,7 @@ class MacWorldView: NSView, WorldGamepadHost {
       reportWindow(window)
       installLifecycleObservers(for: window)
       syncWorldActivity()
-      syncDrawableSize()
+      updateDrawable()
     } else {
       removeLifecycleObservers()
       visible = false
@@ -329,12 +336,12 @@ class MacWorldView: NSView, WorldGamepadHost {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    syncDrawableSize()
+    updateDrawable()
   }
   override func layout() {
     super.layout()
     if handle == nil { return mountIfNeeded() }
-    syncDrawableSize()
+    updateDrawable()
   }
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)

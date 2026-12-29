@@ -75,9 +75,9 @@ fn build_at(
         .transpose()
         .map_err(|error| Failure::check(error.message))?;
     let launch_link = launch_link(&manifest.json)?;
-    let (app_worlds, contact_surfaces) = world::checked_contacts(app_dir, &manifest.json)
+    let (mut app_worlds, contact_surfaces) = world::checked_contacts(app_dir, &manifest.json)
         .map_err(|finding| Failure::Admission(vec![finding]))?;
-    let default_world = app_worlds.keys().next().map_or("world", String::as_str);
+    let mut given = GivenToSurfaces::default();
     let Options {
         simulator,
         development,
@@ -110,7 +110,8 @@ fn build_at(
             shared_host,
             resident,
             selected_canvas,
-            app_worlds: &app_worlds,
+            app_worlds: &mut app_worlds,
+            given: &mut given,
         },
     )?;
     let manifest = compiled
@@ -259,11 +260,10 @@ fn build_at(
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
-    let given = compiled
-        .as_ref()
-        .map_or_else(Default::default, |((plan, map), ..)| {
-            given_to_surfaces(plan, map)
-        });
+    let default_world = app_worlds
+        .keys()
+        .find(|s| !s.starts_with(exact_shader_build::SHADER))
+        .map_or("world", String::as_str);
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
@@ -475,6 +475,7 @@ fn build_at(
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
+        hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
         sources.swift(
@@ -1341,6 +1342,7 @@ import ExactVectors
                 || selection::drag_assets(&plan)
                 || exact_module_schema::local::maps::has_layers(&plan),
         )?;
+        given.shaders.omit_sources(&bundle)?;
         haptics.stage(&bundle)?;
         publication::stage_font_stacks(&bundle, &plan)?;
         delivery::stage_bundle_assets(

@@ -367,7 +367,8 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
                 shared_host: false,
                 resident: Some(("drawn", dir, &recipe)),
                 selected_canvas: None,
-                app_worlds: &publication::worlds(&manifest.json).unwrap(),
+                given: &mut Default::default(),
+                app_worlds: &mut publication::worlds(&manifest.json).unwrap(),
             },
         );
         let refusals = [

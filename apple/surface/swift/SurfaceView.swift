@@ -15,6 +15,8 @@ final class SurfaceView: SessionView.SurfaceBase {
   private var told = false
   /// The scrolls that stay with the page: 1 for left and right, plus 2 for up and down.
   private var pans: UInt32 = 0
+  private var picture = SessionView.ShaderPicture()
+  override var pictureScale: CGFloat { picture.scale }
   let input = SurfaceInput()
   let reader = SurfaceReader()
   /// Each has a device and a thread of its own.
@@ -35,6 +37,7 @@ final class SurfaceView: SessionView.SurfaceBase {
     mounting = true
     let running = host?.views.values.lazy.filter { ($0 as? SurfaceView)?.handle != nil }.count ?? 0
     if running < Self.most {
+      bindArguments()
       super.mountIfNeeded()
       if handle != nil { observeReader() }
     } else {
@@ -51,18 +54,27 @@ final class SurfaceView: SessionView.SurfaceBase {
 
   /// Runs after each turn of the app, and before the messages that the turn posts.
   func turned() {
-    if let handle, let session = host?.session,
-      let generation = host?.snapshot?.node(node)?.generation
-    {
-      var length = 0
-      if let args = exact_session_surface_args(session, node, generation, &length, &pans) {
-        exact_world_set_args(handle, args, length)
-      }
-    }
+    if handle != nil { bindArguments() }
     guard waits else { return }
     waits = false
     // An event runs a turn of its own, so it cannot start inside this one.
     DispatchQueue.main.async { [weak self] in self?.drainWorldOutputs() }
+  }
+
+  private func bindArguments() {
+    if let session = host?.session,
+      let generation = host?.snapshot?.node(node)?.generation
+    {
+      var length = 0
+      if let args = exact_session_surface_args(session, node, generation, &length, &pans) {
+        let scale = picture.scale
+        picture.bind(self, args, length)
+        if let handle {
+          if picture.scale != scale { updateDrawable() }
+          exact_world_set_args(handle, args, length)
+        }
+      }
+    }
   }
 
   override func drainWorldOutputs() {
@@ -76,6 +88,7 @@ final class SurfaceView: SessionView.SurfaceBase {
     super.drainWorldOutputs()
     if let host = ready, let failure, !told {
       told = true
+      picture.failed(self, failure)
       host.postSurfaceEvent(node, failure, failed: true)
     }
     waits = ready == nil

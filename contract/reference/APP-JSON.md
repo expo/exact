@@ -788,7 +788,7 @@ Contract accepts these standard package views.
 - [`Map`](../../modules/PACKAGES.md#exactmaps) from `@exact/maps` on iOS, Android, macOS and the web.
 - [`barcode-scanner`](../../modules/PACKAGES.md#exactbarcode-scanner) from `@exact/barcode-scanner` on iOS, macOS, Android and the web.
 - [`pencil-interaction`](../../modules/PACKAGES.md#exactpencil) from `@exact/pencil` in standalone iOS apps without collections or Canvas drawers in `data/`.
-- [`shader`](../../modules/PACKAGES.md#exactshader) from `@exact/shader` on the web.
+- [`shader`](../../modules/PACKAGES.md#exactshader) from `@exact/shader` on the web and Android, and for still pictures in standalone iOS and macOS apps.
 - [`Browser`](../../modules/PACKAGES.md#exactwebview) from `@exact/webview` in standalone macOS apps without collections.
 
 Contract accepts these standard package streams.

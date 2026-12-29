@@ -30,7 +30,8 @@ pub struct InteractivePreview {
 pub struct Resident;
 impl Resident {
     pub(crate) fn accepts_edits(plan: &exact_plan::Plan, bundle: &Path) -> bool {
-        !publication::supports_multiple_scenes(plan)
+        !super::has_shader(plan)
+            && !publication::supports_multiple_scenes(plan)
             && !bundle.join("canvas-drawers.json").exists()
             && !bundle.join("app.ibc").exists()
     }
@@ -168,6 +169,8 @@ impl Resident {
         map: &contract::SourceMap,
         live: bool,
     ) -> Result<(bool, Admission)> {
+        reject_if!(super::has_shader(plan) =>
+            Failure::check("The resident host cannot draw @exact/shader. Build a standalone app with exact build ios --sdk simulator."));
         haptics::Patterns::for_plan(app, &manifest.json, plan)?;
         let mut admission = Admission::default();
         let canvas = crate::selection::resident_canvas(plan, app, None)?;

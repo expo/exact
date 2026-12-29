@@ -60,6 +60,7 @@ class WorldView: UIView, WorldGamepadHost {
   override class var layerClass: AnyClass { CAMetalLayer.self }
 
   var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+  var shaderLayer: CAMetalLayer? { metalLayer }
 
   /// Declared surface name routed to `exactSurface(<name>)` and `postMessage(..., <name>)`.
   var surfaceName = ""
@@ -158,7 +159,7 @@ class WorldView: UIView, WorldGamepadHost {
   func mountIfNeeded() {
     guard !surfaceName.isEmpty else { return }
     guard handle == nil, failure == nil else { return }
-    let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0)
+    let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0) * pictureScale
     let widthPx = max(UInt32((bounds.width * scale).rounded()), 1)
     let heightPx = max(UInt32((bounds.height * scale).rounded()), 1)
     // A drawable already in flight can outlive the bounds it was drawn for.
@@ -355,7 +356,9 @@ class WorldView: UIView, WorldGamepadHost {
     pushSafeArea()
   }
 
-  private func updateDrawable() {
+  var pictureScale: CGFloat { 1 }
+
+  func updateDrawable() {
     var size = bounds.size
     // UIKit commits the destination bounds before the first frame of a turn.
     if #available(iOS 18.0, *), window != nil, handle != nil,
@@ -373,7 +376,7 @@ class WorldView: UIView, WorldGamepadHost {
       stopTrackingSize?()
       stopTrackingSize = nil
     }
-    let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0)
+    let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0) * pictureScale
     let widthPx = max(UInt32((size.width * scale).rounded()), 1)
     let heightPx = max(UInt32((size.height * scale).rounded()), 1)
     let nextSize = CGSize(width: CGFloat(widthPx), height: CGFloat(heightPx))

@@ -115,4 +115,10 @@ sets `error`. The build refuses a shader canvas in a dialog or a sheet, beside a
 game from `worlds`, or in an app with signed updates. A build on Windows refuses
 every shader canvas.
 
-iOS, macOS, Linux and Windows apps refuse `@exact/shader` when you check the app.
+Standalone iOS and macOS apps without signed updates can draw up to four
+still shaders. To draw the example above on these hosts, remove `time: f32,`
+from `Uniforms` and replace both uses of `u.time` with `0.0`. Omit the speed
+controls, `maxFps` and `playbackRate`. The build compiles the WGSL to Metal.
+You can still change `renderScale` and `brightness` while the app runs.
+
+Linux and Windows apps refuse `@exact/shader` when you check the app.

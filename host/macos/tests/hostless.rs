@@ -428,6 +428,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "macOS Core products must pass exact_no_scene_colours: {args_rel:?}"
     );
     let (_, links_hello) = emit_links(&sel_rel);
+    assert!(!sel_rel.shaders && !links_hello.contains("ShaderPicture"));
     assert!(links_hello.contains("exact_session_create("));
     assert!(!links_hello.contains("exact_session_create_styled("));
     for row in [

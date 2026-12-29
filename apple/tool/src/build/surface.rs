@@ -12,6 +12,53 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::{Command, Stdio};
 
+use exact_surface_build::shader::{shader_canvases, Shaders};
+
+pub fn has_shader(plan: &exact_plan::Plan) -> bool {
+    shader_canvases(plan).next().is_some()
+}
+
+/// Check the same files and uniforms for both Apple products before selecting a link unit.
+pub fn apple_shaders(
+    plan: &exact_plan::Plan,
+    app: &Path,
+    standalone: bool,
+) -> std::result::Result<Shaders, String> {
+    for (name, node) in shader_canvases(plan) {
+        if !standalone || app.join("delivery.json").is_file() {
+            return Err(format!("{name} needs a standalone Apple build without signed updates. Remove delivery.json or use a gradient."));
+        }
+        if exact_shader_build::read_from_two_places(plan, node.0 as usize, name) {
+            return Err(format!("{name}: {}", exact_shader_build::ONE_PLACE));
+        }
+    }
+    Shaders::read(plan, app, |name, canvas| {
+        if canvas.shader.members.iter().any(|m| m.name == "time") {
+            return Err(format!(
+                "{name}: iOS and macOS draw still shaders only. Remove the time uniform from {} or use a still image.",
+                canvas.src
+            ));
+        }
+        Ok(())
+    })
+}
+
+impl Given {
+    pub fn omit_shader_sources(&self, bundle: &Path) -> std::result::Result<(), String> {
+        self.shaders.omit_sources(bundle)
+    }
+
+    pub fn read_shaders(
+        &mut self,
+        plan: &exact_plan::Plan,
+        app: &Path,
+        standalone: bool,
+    ) -> std::result::Result<(), String> {
+        self.shaders = apple_shaders(plan, app, standalone)?;
+        Ok(())
+    }
+}
+
 mod linux;
 mod web;
 pub use linux::library as linux_library;
@@ -31,6 +78,7 @@ pub fn drawn_selector(rows: &Rows) -> String {
 #[derive(Default)]
 pub struct Given {
     pub(super) capture: bool,
+    pub(super) shaders: Shaders,
     calls: Calls,
     /// Values of `exact_apple_world::surface::Face` in Rust.
     fonts: String,
@@ -39,6 +87,7 @@ pub struct Given {
 pub fn given(plan: &exact_plan::Plan, map: &contract::SourceMap) -> Given {
     Given {
         calls: map.surface_calls(plan),
+        shaders: Shaders::default(),
         capture: exact_core_plan::uses_canvas_capture(plan),
         fonts: fonts(plan),
     }
@@ -105,7 +154,16 @@ pub(super) fn header() -> &'static str {
 
 /// Members of `SessionView` that `SurfaceView.swift` needs. `ready` says when the session takes
 /// an event, and `post` sends one.
-pub fn swift_hooks(base: &str, events: bool, ready: &str, post: &str) -> String {
+pub fn swift_hooks(base: &str, shaders: bool, events: bool, ready: &str, post: &str) -> String {
+    let picture = if shaders {
+        include_str!("../../../surface/swift/Shader.swift")
+    } else {
+        r#"struct ShaderPicture {
+    var scale: CGFloat { 1 }
+    func bind(_: SurfaceView, _: UnsafePointer<UInt8>, _: Int) {}
+    func failed(_: SurfaceView, _: String) {}
+  }"#
+    };
     let post = if events {
         format!("\n    let kind: SceneNativeEvent = failed ? .imageerror : .message{post}")
     } else {
@@ -113,6 +171,7 @@ pub fn swift_hooks(base: &str, events: bool, ready: &str, post: &str) -> String 
     };
     format!(
         "  typealias SurfaceBase = {base}
+  {picture}
   var takesSurfaceEvents: Bool {{ {ready} }}
   func postSurfaceEvent(_ id: UInt32, _ value: String, failed: Bool = false) {{{post}}}
 "

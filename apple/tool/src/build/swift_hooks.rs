@@ -596,6 +596,7 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
     pub sdui: bool,

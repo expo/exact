@@ -7,6 +7,10 @@ extension SurfaceView {
 
 /// The view under the surface's, with a handle in place of a mounted surface.
 class MacWorldView: NSView {
+  var pictureScale: CGFloat { 1 }
+  let shaderLayer: CAMetalLayer? = CAMetalLayer()
+  var onRecord: ((String) -> Void)?
+  func updateDrawable() {}
   var surfaceName = "terminal"
   var handle: OpaquePointer?
   var failure: String?
@@ -48,6 +52,23 @@ final class SessionView: NSView {
     view.mountIfNeeded()
     return view
   }
+  let shader = SurfaceView(frame: .zero)
+  shader.surfaceName = "@exact/shader:fog"
+  var picture = SessionView.ShaderPicture()
+  for (ratio, expected) in [(0.5, 0.5), (2.0, 0.5), (1.0, 1.0)] {
+    var args = [UInt8]()
+    for field in [
+      Array("renderScale".utf8), Array("number".utf8), withUnsafeBytes(of: ratio, Array.init),
+    ] {
+      args += [UInt8(field.count), 0, 0, 0] + field
+    }
+    picture.bind(shader, args, args.count)
+    guard picture.scale == expected else { return false }
+  }
+  var record: String?
+  shader.onRecord = { record = $0 }
+  picture.failed(shader, "lost")
+  guard record?.contains("lost") == true else { return false }
   let (first, second, log) = (add(1), add(2), add(3, "log"))
   first.setAccessibilityLabel("Shell")
   for start in 0...1 {

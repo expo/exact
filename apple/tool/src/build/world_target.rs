@@ -24,7 +24,8 @@ pub fn build_target_world_archive_with_options(
     return_if!(!manifest_path.is_file() => Ok(None));
     let text = fs::read_to_string(&manifest_path)?;
     let val: serde_json::Value = serde_json::from_str(&text)?;
-    let worlds = super::publication::worlds(&val)?;
+    let mut worlds = super::publication::worlds(&val)?;
+    worlds.extend(given.shaders.rows());
     return_if!(worlds.is_empty() => Ok(None));
     let archive = super::world::build_archive_with_options(
         &root(),

@@ -24,6 +24,9 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         include_str!("../../../apple/surface/swift/MouseReader.swift"),
         &hooks.map(|name| hook(&links, name)).concat(),
         include_str!("SurfacePanes.swift"),
+        "extension SessionView {",
+        include_str!("../../../apple/surface/swift/Shader.swift"),
+        "}",
     ]
     .join("\n")
     .replace("NSAccessibility.post(", "note(");
@@ -55,6 +58,8 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "running < Self.most",
             "running < Self.most + 1",
         ),
+        ("FullSize", "scale = max", "scale = 1 + 0 * max"),
+        ("OutOfRange", "ratio <= 1", "ratio <= 2"),
         ("CountsTheEnded", "?.handle != nil }", " != nil }"),
         ("KeysToTheLast", "$0.key < $1.key", "$0.key > $1.key"),
     ];

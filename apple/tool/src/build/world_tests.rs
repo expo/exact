@@ -74,7 +74,8 @@ fn greybox_resolves_as_a_baked_apple_world() {
     let root = root();
     let out = scratch("greybox");
     let worlds = BTreeMap::from([("world".to_string(), "exact-game-greybox".to_string())]);
-    let (manifest, dirs) = table_crate_with_dirs(&root, &out, &worlds, &out).unwrap();
+    let (manifest, dirs) =
+        table_crate_with_dirs(&root, &out, &worlds, &Default::default(), &out).unwrap();
     let (_, source) = written(&manifest);
     let _ = fs::remove_dir_all(out);
     assert!(source.contains(r#""world" => exact_game_greybox::apple_world,"#));

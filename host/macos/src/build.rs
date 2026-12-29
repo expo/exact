@@ -702,10 +702,11 @@ fn build_compiled(
     )
     .map_err(BuildError::Admission)?;
     let pack_dir = stage_root.join(prebuilt::DIRECTORY);
+    let mut given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
     let world_archive = if selected.origin {
         None
     } else {
-        let given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
+        given.read_shaders(plan, app_dir, standalone)?;
         let world = apple_tool!("build macOS Metal world archive" =>
             build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
         if let Some((archive, rows)) = world {
@@ -972,6 +973,7 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
+    given.omit_shader_sources(&contents_dir.join("Resources"))?;
     let vectors = match exact_apple_stamp::vectors::needed(plan) {
         true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
         false => delivery::NO_VECTORS.to_vec(),
@@ -1194,8 +1196,12 @@ pub fn build_dev_selection(
         false,
     )?;
     crate::admit::warn_unsaved(&compiled.plan, generation);
-    let (compatible, mut report) =
-        compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
+    let (compatible, mut report) = compatibility::requirements(
+        &compiled,
+        &config,
+        &app_dir,
+        app_has_worlds(&app_dir)? || exact_apple_tool::build::has_shader(&compiled.plan),
+    );
     if !compatible {
         config.validate()?;
         let options = MacosBuildOptions {
