@@ -924,9 +924,13 @@ component App:
         // The handler, the command that its action runs, and whether the page keeps presses.
         for (handler, command, kept) in [
             ("focusin=other", "setScheme(\"dark\")", true),
+            ("focusin=other", "setLocale(\"de\")", true),
             ("focusin=other", "setRootFontSize(18)", true),
             ("focusin=other", "removeAllRanges()", true),
             ("focusin=other", "motion(transition=\"none\")", true),
+            ("focusin=other", "playSounds(hits)", true),
+            ("focusin=other", "stopSounds()", true),
+            ("focusin=other", "setSounds(gain=0.5)", true),
             ("focusin=other", "showModal(\"ask\")", false),
             ("focusin=other", "close(\"ask\")", false),
             ("scroll=other", "showModal(\"ask\")", false),
@@ -945,17 +949,25 @@ component App:
                 "showModal(\"ask\")",
                 true,
             ),
+            ("pan=other", "showModal(\"ask\")", true),
         ] {
             let values = match handler {
                 _ if handler.contains("pinchrelease") => "(scale: number, x: number, y: number)",
-                _ if handler.contains("scroll") => "(x: number, y: number)",
+                _ if handler.contains("scroll") || handler.contains("pan") => {
+                    "(x: number, y: number)"
+                }
                 _ => "",
             };
             let source = format!(
-                r#"component App:
+                r#"type Hit = {{ src: string, at: number, gain: number, group: string }}
+component App:
   state n = 0
+  state said = ""
+  state hits: Hit[] = []
   action add:
     n = n + 1
+  action say:
+    said = formatNumber(1234.5, "decimal")
   action other{values}:
     {command}
   view:
@@ -965,12 +977,28 @@ component App:
       column {handler} width=300 height=64:
         text "Card"
       button `Add ${{n}}` press=add
+      button "Say" press=say
+      text said
 "#
             );
-            let compiled = contract::compile_inline(&source).expect(handler);
+            let dir = tempfile::tempdir().unwrap();
+            let entry = dir.path().join("app.contract");
+            std::fs::write(&entry, source).unwrap();
+            let speaks = command.starts_with("setLocale");
+            if speaks {
+                std::fs::create_dir(dir.path().join("strings")).unwrap();
+                for tag in ["en", "de"] {
+                    let table = dir.path().join(format!("strings/{tag}.json"));
+                    std::fs::write(table, "{\"card\":\"Card\"}").unwrap();
+                }
+            }
+            let (compiled, _) = contract::compile_path_mapped(&entry).expect(command);
             let plan = crate::plan::Plan::new(&compiled);
             let presses = super::presses(&plan);
-            assert_eq!(!presses.kept.is_empty(), kept, "{handler} {command}");
+            // "Say" reads the language, so it waits where that can change.
+            let own = 2 - usize::from(speaks);
+            let expected = if kept { own } else { 0 };
+            assert_eq!(presses.kept.len(), expected, "{handler} {command}");
         }
     }
 

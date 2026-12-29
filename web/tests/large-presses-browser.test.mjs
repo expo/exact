@@ -351,6 +351,12 @@ component App:
   resource note = load() as shape string else empty()`) + nodes(1250);
 // The request belongs to the route, so the pages share modules.
 const split = asking(shell.replaceAll(tabs, ' render=build')).replace('load() as', 'load() when top(nav).name == "home" as');
+// With `?bad=yes` the width is no finite number, which refuses the first turn.
+const refusing = shell.replaceAll(tabs, ' render=build')
+  .replace('  state n = 0\n', '  state n = 0\n  derive bad = searchParam(top(nav), "bad") == "yes"\n')
+  .replace('      text top(nav).name\n', `      column width=(10 / (bad ? 0 : 1)) height=4
+      link "Other" href="/other" testId="other"
+`) + nodes(1250);
 // A press moves to another visit. The image, whose action scrolls, and the menu, whose action opens
 // a dialog, run no command before the presses.
 const trips = `routes nav:
@@ -549,7 +555,8 @@ beforeAll(async () => {
     small: buttons, large: buttons + filler, sites: sites + filler, asked: asked + filler,
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     range: rangeOnly + filler, kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
-    form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
+    form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler,
+    'long form': shell.replaceAll(tabs, ' render=build') + nodes(1250), refusing, shared,
     asking: asking(form) + filler, trips: trips + filler, guarded: guarded + filler, quiet: quiet + filler, swiped: swiped + filler,
     split, commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
   })]) {
@@ -1025,6 +1032,13 @@ for (const engine of engines) test(`${engine}: early edits and presses run in th
     expect(await run(once(html, ',seal()]', ']'), early), 'presses that hold no edit').not.toEqual(kept);
     expect(await run(once(html, 'p.value=n.value', 'p.value=n'), early), 'the text of the last moment').not.toEqual(kept);
   }
+  // The browser puts the text of the visit before back into a field that nobody uses: Chromium on a
+  // return and Firefox on a reload. The first turn of the long form patches twice.
+  const back = engine === 'chromium';
+  if (engine !== 'webkit') for (const name of ['routed form', 'long form']) {
+    const [put] = await visit(engine, pages[name], [], [], written, {before: [type('old'), 'add'], back});
+    expect(put, `${name}, a text put back`).toEqual(['draft old,', 'old']);
+  }
   // Enter presses the button, and the field has no focus then either.
   expect((await visit(engine, pages.form, [type('one'), keys('save', 'Enter')], [], written))[0]).toEqual(['draft one,save one,', '']);
 }, 60000);
@@ -1046,6 +1060,26 @@ for (const engine of engines) test(`${engine}: a page in modules runs early pres
   const form = [['draft one,save one,', ''], ['draft one,save one,add,', '']];
   expect(await run([type('one'), 'save'])).toEqual(form);
   expect(await run([type('one'), 'save'], {before: ['add'], back: true}), 'a return').toEqual(form);
+}, 60000);
+
+for (const engine of engines) test(`${engine}: a page whose first turn was refused acts again after a link`, async () => {
+  const html = pages.refusing;
+  expect(html.includes('reopened=')).toBe(true);
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: () => new Response(html, {headers: {'content-type': 'text/html'}})});
+  const page = await browsers[engine].newPage();
+  try {
+    await page.goto(server.url.href + '?bad=yes');
+    expect(await page.evaluate(() => !document.querySelector('[data-testid=add]').onclick), 'a refused turn').toBe(true);
+    await page.getByTestId('other').click();
+    await page.waitForURL('**/other');
+    await page.getByTestId('add').click();
+    await page.getByTestId('draft').pressSequentially('x');
+    await page.getByTestId('save').click();
+    expect(await (await page.waitForFunction(written)).jsonValue()).toEqual(['add,draft x,save x,', '']);
+  } finally {
+    await page.close();
+    server.stop(true);
+  }
 }, 60000);
 
 for (const engine of engines) test(`${engine}: a new draft leaves an earlier change in place`, async () => {

@@ -119,9 +119,8 @@ impl First {
             ";",
         ]);
         js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;");
-        // The recorder of a page with `picks` delivers each text once by itself.
-        let listed = controls.ordinary && controls.activates_early() && !controls.picks;
-        js.push_if(listed, "controlEarly.length=0;");
+        let listed = controls.ordinary && controls.activates_early();
+        js.push_if(listed, "controlEarly&&=[];");
         js.push_str("patch(...at);reopened=false;};}");
         js.extend(["coldPatch=", cold, ";try{"]);
         true
