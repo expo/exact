@@ -923,7 +923,7 @@ impl<'a> NodeContext<'a> {
             } else {
                 body = census
                     .view_functions
-                    .hoist_action(plan, &action_scope, &h, body)?;
+                    .hoist_action(plan, &action_scope, h.action, body)?;
                 body = crate::expr::event_arguments(plan, census, &action_scope, &h, &site, body);
                 let mut turn = crate::routes::slide::handler(plan, &h, mode_arg, &body, link);
                 if census.data_regions && link && !waits {

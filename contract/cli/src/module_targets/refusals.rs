@@ -387,13 +387,19 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     let clicks = local::notification_clicks(plan);
     let message = if clicks && !matches!(target, "ios" | "macos") {
         format!("Remove notificationclick on {target}. Only iOS and macOS deliver reminder clicks.")
-    } else if clicks
+    } else if (clicks
+        || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
         && !plan.modules.iter().any(|m| {
             local::provider_interface(plan.str(m.package)) == local::NOTIFICATIONS
                 && plan.str(m.declared) == local::SCHEDULE
         })
     {
-        "Use notificationclick with scheduleLocal in the same app.".into()
+        let name = if clicks {
+            local::NOTIFICATION_CLICK
+        } else {
+            local::NOTIFICATION_SHOW
+        };
+        format!("Use {name} with scheduleLocal in the same app.")
     } else if !matches!(target, "ios" | "macos" | "android" | "linux")
         && local::routed_reminders(plan)
     {
@@ -725,7 +731,7 @@ pub(crate) fn refusal_for_calls<'a>(
 ) -> String {
     use local::device::{pin_refusal, EXIT_REASONS, PACKAGE_ID, REQUEST_PIN_WIDGET};
     let names: BTreeSet<_> = names.collect();
-    let exits = "exitReasons works on Android; this platform keeps no such record for an app.";
+    let exits = "exitReasons works on Android, iOS and macOS. This platform keeps no such record for an app.";
     let own = [
         (EXIT_REASONS, exits.to_owned()),
         (REQUEST_PIN_WIDGET, pin_refusal(target)),

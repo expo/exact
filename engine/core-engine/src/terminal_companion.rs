@@ -259,12 +259,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         };
         let reader = session.style_reader();
-        let Some(updates) = reader
+        #[cfg_attr(not(exact_translate_math), allow(unused_mut))]
+        let Some(mut updates) = reader
             .pending_updates()
             .or_else(|| reader.pending_change().map(|c| c.updated))
         else {
             return false;
         };
+        #[cfg(exact_translate_math)]
+        updates.extend(
+            self.view
+                .sites
+                .offset_rows(&reader)
+                .into_iter()
+                .map(|(row, _)| row),
+        );
         let plain = TerminalNodeMeta::plain();
         for row in &updates {
             let Some(node_num) = self.view.numbers.held(row.id) else {

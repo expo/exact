@@ -270,6 +270,7 @@ pub(super) fn link_and_finalize(
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost"];
+        hooks.route_motion, "route animations", "RouteMotion.swift" => ["RouteAnimator", "RouteMotion", "RouteSwipe", "exact_snapshot_route_motion"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost"];
         hooks.custom_fonts, "custom fonts", "FontsHost.swift" => ["CustomFontsHost"];

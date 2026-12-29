@@ -154,6 +154,7 @@ pub(crate) fn refused(cx: &crate::cx::LowerCx, tag: &str, a: &Attr) -> Option<Lo
                         StyleId::TextColor
                             | StyleId::TextDecorationLine
                             | StyleId::TextDecorationColor
+                            | StyleId::TextUnderlineOffset
                     )
             };
             let control = |r: &StyleId| {

@@ -475,6 +475,38 @@ pub fn eval_font_ops(
     input_px: f64,
     bases: FontBases<'_>,
 ) -> Option<FontCalculation> {
+    let read = eval_px(ops, root, input_px, bases)?;
+    Some(FontCalculation {
+        points: read.points.max(0.),
+        ..read
+    })
+}
+
+/// Resolve the two axes of a calculated `translate` to px. A percentage is of the box's `size`.
+pub fn eval_offset(
+    ops: &[MathOp],
+    roots: [u16; 2],
+    viewport: [f32; 2],
+    size: [f32; 2],
+) -> Option<[f32; 2]> {
+    let axis = |i: usize| {
+        let bases = FontBases {
+            viewport,
+            root: BodyFont::default().points(),
+            parent: size[i],
+            pane: &|| [None; 2],
+        };
+        Some(eval_px(ops, roots[i], 0., bases)?.points)
+    };
+    Some([axis(0)?, axis(1)?])
+}
+
+fn eval_px(
+    ops: &[MathOp],
+    root: u16,
+    input_px: f64,
+    bases: FontBases<'_>,
+) -> Option<FontCalculation> {
     let document = LayoutEnv {
         viewport: bases.viewport,
         ..LayoutEnv::default()
@@ -486,7 +518,7 @@ pub fn eval_font_ops(
         font: Some((&bases, &reads)),
         ..MathEnv::from(&document)
     };
-    let points = narrow_px(eval_scalar(ops, root, &env)?).max(0.);
+    let points = narrow_px(eval_scalar(ops, root, &env)?);
     Some(FontCalculation {
         points,
         ..reads.get()
@@ -497,6 +529,12 @@ impl MathTable {
     pub fn font(&self, id: u32, input_px: f64, bases: FontBases<'_>) -> Option<FontCalculation> {
         let root = *self.roots.get(id.checked_sub(1)? as usize)?;
         eval_font_ops(self.ops, root, input_px, bases)
+    }
+
+    /// [`eval_offset`] of the expressions `ids`.
+    pub fn offset(&self, ids: [u32; 2], viewport: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> {
+        let root = |id: u32| self.roots.get(id.checked_sub(1)? as usize).copied();
+        eval_offset(self.ops, [root(ids[0])?, root(ids[1])?], viewport, size)
     }
 }
 

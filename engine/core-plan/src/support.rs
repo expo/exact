@@ -320,6 +320,7 @@ pub(crate) fn lookup_for(
         "style.max_text_size" if appkit => Some(Metadata),
         "style.max_text_size" if !uikit => None,
         "style.text_decoration_color" if apple => None,
+        "style.text_underline_offset" if !canvas && host != crate::AdmissionHost::Portable => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]

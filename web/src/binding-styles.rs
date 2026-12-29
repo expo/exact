@@ -8,6 +8,7 @@ use crate::{
     projection::styles::{disposition, Disposition},
     resource::quote,
 };
+use exact_kernel_style::style::offset::Offset;
 use exact_kernel_style::{StyleId, StyleMask};
 use exact_plan::{BindingsId, BindingsRow};
 use std::collections::BTreeMap;
@@ -450,9 +451,9 @@ impl Site<'_> {
                 return Ok(quote("letter-spacing:normal;"));
             }
             if style == StyleId::Translate && !plan.facts.motion.enabled() {
-                let planar = value
-                    .as_str()
-                    .is_some_and(|s| s.split_ascii_whitespace().count() <= 2);
+                let planar = value.as_str().is_some_and(|s| {
+                    Offset::read(s).is_some() || s.split_ascii_whitespace().count() <= 2
+                });
                 if !planar {
                     return Err("translate needs one or two lengths or percentages".into());
                 }
