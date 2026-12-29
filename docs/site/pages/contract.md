@@ -557,6 +557,7 @@ For a scrolling list above a footer, set `display="grid" grid-template-rows="min
 - `for x in xs key=k` repeats its block for each item. The key names each item, so a row keeps its own state when the list changes order. An `empty:` block after the loop shows when the list has no items.
 - `let` in a view names a value for the lines after it in the same block.
 - `match` shows the block for one case.
+- A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. A component with a `resource` of its own [needs a row instead](#start-a-component-again-for-each-record).
 
 ```contract
 type Task = {
@@ -970,6 +971,36 @@ A component can also ask with its own state in three places:
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
 A component in a `for` row, or under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
+
+#### Start a component again for each record
+
+A component that shows one record at a time keeps its `state` when the record changes, so a draft for the first note would still be there for the second. The call of a component that owns a `resource` cannot have a `key=`. Give it a keyed row of its own, outside any `if`. An empty list shows nothing.
+
+```contract
+type Note = { title: string }
+
+source loadNote(id: string) -> Note:
+  url "https://example.com/notes/{id}"
+
+component App:
+  state selected = ""
+  action select(id: string):
+    selected = id
+  view:
+    column(gap=8):
+      button("First", press=select("1"))
+      button("Second", press=select("2"))
+      for id in (selected == "" ? [] : [selected]) key=id:
+        NoteCard(id=id)
+
+component NoteCard(id: string):
+  resource note = loadNote(id)
+  state reply = ""
+  view:
+    column:
+      text(note.title)
+      input(bind=reply, aria-label="Reply")
+```
 
 A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. A route's screen cannot own one, but [a component on it can](#pause-while-a-page-is-covered), except on the web.
 

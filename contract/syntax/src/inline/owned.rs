@@ -495,7 +495,7 @@ pub(super) fn lift(
         shown
     } else {
         let message = if keyed_mount(ctx) {
-            format!("`{name}` owns a resource that cannot follow a component `key=`. Move the request to the parent and pass its value as a prop.")
+            format!("`{name}` owns a resource, so its call cannot have a `key=`. Without one, `{name}` keeps its state when its arguments change. To start it again for each item, put the call in a row of its own outside any `if`, as in `for id in [selected] key=id:`. An empty list shows nothing.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
