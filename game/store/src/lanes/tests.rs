@@ -13,7 +13,7 @@ fn sums_agree(sum: impl Fn(&[u64], &[u8]) -> u64) -> Result<(), String> {
     };
     let few = |all: &[usize], n: &usize| !cfg!(miri) || all.contains(n);
     for size in (0..=24).filter(|n| few(&[0, 1, 7, 8, 12, 16, 23], n)) {
-        for count in (0..=20).filter(|n| few(&[0, 1, 2, 3, 4, 5, 9], n)) {
+        for count in (0..=20).filter(|n| few(&[0, 1, 5, 8, 9], n)) {
             let words: Vec<u64> = (0..count).map(|_| next()).collect();
             let bytes: Vec<u8> = (0..count * size).map(|_| next() as u8).collect();
             let each = words.iter().enumerate().map(|(i, word)| {
