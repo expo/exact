@@ -442,6 +442,20 @@ impl Tiles {
         self.freed()
     }
 
+    /// Lets the system take the memory of every tile, while none is on a screen. The next plan keeps
+    /// those that still have their pixels, and draws the others again.
+    pub fn hide<M: Memory>(&mut self, memory: &mut M) {
+        let shown = self.kept.values().filter_map(|kept| kept.shown.as_ref());
+        for (_, shows) in shown {
+            if let Shows::Drawn(view) = shows
+                && self.aside.insert(view.index)
+            {
+                memory.aside(*view);
+            }
+        }
+        self.rests = false;
+    }
+
     /// Gives the textures whose pixels nothing needs any longer.
     fn freed(&mut self) -> Vec<Handle<TextureView>> {
         for view in &self.free {
@@ -453,6 +467,11 @@ impl Tiles {
     /// Takes back a plan's frame that was submitted, as [`Renderer::reuse`] does.
     pub fn reuse(&mut self, frame: Frame) {
         self.renderer.reuse(frame);
+    }
+
+    /// Lets go of the memory kept for the next frame, as [`Renderer::trim`] does.
+    pub fn trim(&mut self) {
+        self.renderer.trim();
     }
 
     /// Says that the GPU has done the frame of this number, and those before it.

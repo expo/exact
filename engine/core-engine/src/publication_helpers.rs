@@ -166,9 +166,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.dialogs,
             self.native.copied(),
         )?;
-        if let Some(nav) = crate::native::with_bar::<SELECT, _>(projection.nav.as_ref()) {
-            self.publish_tab_bars(&core.reader(), numbers, &mut projection.tables, nav.tabbed);
-        }
+        self.publish_tab_bars(core, numbers, projection);
         Ok(())
     }
 
@@ -780,15 +778,4 @@ pub(super) fn written_row(style: &exact_core::style_ir::ComputedStyle) -> bool {
         FlexDirection::Row | FlexDirection::RowReverse
     ) && (style.written(StylePropId::FLEX_DIRECTION)
         || style.display == Display::Flex && style.written(StylePropId::DISPLAY))
-}
-
-/// Whether a popover, which can be a menu, holds the node.
-#[cfg(exact_native)]
-pub(super) fn in_popover(core: &exact_core_plan::paint::Reader<'_>, id: SlotId) -> bool {
-    let reader = core.reader();
-    let parent = |id: SlotId| reader.get(id)?.layout?.parent;
-    core::iter::successors(parent(id), |&id| parent(id)).any(|id| {
-        let columns = reader.get(id).and_then(|row| row.properties.carried());
-        columns.is_some_and(|c| c.get(PropId::Popover as u16).is_some())
-    })
 }

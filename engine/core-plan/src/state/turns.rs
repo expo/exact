@@ -407,7 +407,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 }
             }
-            return self.state.resized(host, result);
+            self.state.resized(host, result)?;
+            #[cfg(exact_visit_visible)]
+            self.cover_visits();
+            return Ok(());
         };
         let result = self.settle(
             &Default::default(),
@@ -428,7 +431,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .and_then(|d| d.viewport_sample_mut())
                 .expect("viewport source") = previous;
         }
-        self.state.resized(host, result.map(drop))
+        self.state.resized(host, result.map(drop))?;
+        #[cfg(exact_visit_visible)]
+        self.cover_visits();
+        Ok(())
     }
 
     /// Update the synchronous `exactSurface("terminal")` sample without triggering a layout

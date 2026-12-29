@@ -533,6 +533,8 @@ component Article:
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
+A covered or hidden page keeps its timers and requests running. To pause one of them, use [`visitVisible()`](contract.md#pause-while-a-page-is-covered).
+
 ## Sheets
 
 Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. Give the sheet a heading, as in `Compose` above. To choose the opening height on the web, iOS and Android, put it first in `detents`.
@@ -765,7 +767,7 @@ test "a wide window shows the list, then the message beside it":
 | `lower-header-no-bar` | The `header` has two headings, or content and no heading, so there is no bar. |
 | `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"`, or with a button that has a role, becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
 | `lower-back-twice` | A pushed screen draws its own Back button and gets the bar's too. |
-| `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. |
+| `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. A panel with `flex-shrink=0` beside the page can switch its content. |
 | `lower-route-place` | A pane is not directly inside the navigation root, or a tab has no matching `aria-controls`. |
 | `lower-route-scroll` | `navigationScroll` names no scroller in the route. |
 | `route-split-leaf` | A `split` route has no screen under it to show. |

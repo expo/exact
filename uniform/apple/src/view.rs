@@ -31,6 +31,11 @@ fn wanted_soon() {
     let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
 }
 
+/// After how many bytes of pictures a refresh leaves the others for the next. Each is copied to the
+/// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
+/// can have two refreshes.
+const GIVEN: usize = 1 << 20;
+
 /// The first handle of the renderer's own textures and buffers.
 const FIRST: u32 = 16;
 
@@ -311,7 +316,17 @@ impl View {
     /// Lets the system have the memory that nothing on the screen needs. Whether to call it again.
     pub fn tidy(&mut self) -> bool {
         let surfaces = self.surfaces.values_mut();
-        surfaces.fold(false, |waits, surface| surface.host.tidy() || waits)
+        surfaces.fold(false, |waits, surface| {
+            surface.host.tidy(&mut surface.tiles) || waits
+        })
+    }
+
+    /// Lets the system have the memory of what the parts show, while none is on a screen. The next
+    /// refresh of each draws again what the system took.
+    pub fn hide(&mut self) {
+        for surface in self.surfaces.values_mut() {
+            surface.host.hide(&mut surface.tiles);
+        }
     }
 
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
@@ -368,7 +383,7 @@ impl View {
         }
         self.surfaces.insert(top, surface);
         let surfaces = &mut self.surfaces;
-        self.workers.give(|key, pixels| {
+        self.workers.give(GIVEN, |key, pixels| {
             let mut asked: Vec<_> = surfaces
                 .values_mut()
                 .filter_map(|surface| surface.asked.remove(&key).then_some(surface))

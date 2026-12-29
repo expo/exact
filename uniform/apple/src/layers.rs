@@ -184,6 +184,8 @@ pub struct Host {
     /// The plans whose frames the GPU has not done, the oldest first.
     flying: VecDeque<u64>,
     waits: bool,
+    /// Whether it has submitted anything since the last call of [`Self::tidy`].
+    drew: bool,
 }
 
 fn layer() -> Retained<CALayer> {
@@ -231,6 +233,7 @@ impl Host {
             },
             flying: VecDeque::new(),
             waits: false,
+            drew: false,
         }
     }
 
@@ -272,9 +275,13 @@ impl Host {
     fn submit(&mut self, commands: Vec<Command>) {
         if !commands.is_empty() {
             let bytes = vec![];
-            let frame = Frame { commands, bytes };
-            self.submissions.submit(&mut self.device, &frame);
+            self.draw(&Frame { commands, bytes });
         }
+    }
+
+    fn draw(&mut self, frame: &Frame) {
+        self.submissions.submit(&mut self.device, frame);
+        self.drew = true;
     }
 
     pub fn root(&self) -> Retained<CALayer> {
@@ -318,7 +325,7 @@ impl Host {
             tiles.done(self.flying.pop_front().unwrap());
         }
         while let Some(frame) = tiles.feed() {
-            self.submissions.submit(&mut self.device, &frame);
+            self.draw(&frame);
             tiles.reuse(frame);
         }
         let mut memory = Planning {
@@ -341,7 +348,7 @@ impl Host {
                 *next - 1
             });
             frame.commands.splice(0..0, made);
-            self.submissions.submit(&mut self.device, &frame);
+            self.draw(&frame);
             if draws {
                 self.flying.push_back(number);
             }
@@ -353,19 +360,47 @@ impl Host {
             self.textures.leaving.push((view.index, Instant::now()));
         }
         self.trim();
-        self.waits = self.textures.let_go() || self.display.waits();
+        self.waits = self.textures.let_go() || self.display.waits() || self.drew;
         plan
     }
 
     /// Lets the system have the memory that nothing on the screen needs. Whether to call it again
     /// a little later.
-    pub fn tidy(&mut self) -> bool {
+    pub fn tidy(&mut self, tiles: &mut Tiles) -> bool {
+        let drew = std::mem::take(&mut self.drew);
         if self.flying.is_empty() {
             let ended = self.display.rest();
             self.submit(ended);
         }
-        self.waits = self.textures.let_go() || self.display.waits();
+        self.waits = self.textures.let_go() || self.display.waits() || drew;
+        if !self.waits {
+            self.rest(tiles);
+        }
         self.waits
+    }
+
+    /// Lets go of the memory that the next frame would be made in.
+    fn rest(&mut self, tiles: &mut Tiles) {
+        tiles.trim();
+        self.device.trim();
+    }
+
+    /// Lets the system have the memory of every tile, while none is on a screen. Uses no GPU.
+    pub fn hide(&mut self, tiles: &mut Tiles) {
+        tiles.hide(&mut Planning {
+            textures: &mut self.textures,
+            device: &mut self.device,
+            label: None,
+            made: vec![],
+        });
+        self.rest(tiles);
+        // The window system reads none of them either.
+        for (at, _) in self.textures.leaving.drain(..) {
+            if let Some(held) = self.textures.held.get_mut(&at) {
+                held.lent = held.memory.let_go();
+            }
+        }
+        self.waits = self.display.waits();
     }
 
     /// Whether there is memory left that [`Self::tidy`] can let the system have.

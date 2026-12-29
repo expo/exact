@@ -292,7 +292,7 @@ used	opcode.Bool	1305
 used	opcode.Call	3840
 used	opcode.CappedResource	1
 used	opcode.Command	394
-used	opcode.Concat	2578
+used	opcode.Concat	2499
 used	opcode.Div	469
 used	opcode.DropLocal	4939
 used	opcode.Eq	1534
@@ -341,13 +341,13 @@ used	opcode.Return	38924
 used	opcode.Send	85
 used	opcode.Some	128
 used	opcode.StoreSlot	2272
-used	opcode.Str	28406
+used	opcode.Str	28327
 used	opcode.Sub	436
 used	opcode.Unit	933
 used	opcode.Unwrap	939
-used	pool.code	284591
+used	pool.code	284237
 used	pool.data	834
-used	pool.strings	14707
+used	pool.strings	14720
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25

@@ -5,6 +5,10 @@ import UserNotifications
 // PushPresentation.swift supplies the concrete overload.
 private func pushTapPath(_: some NSObject) -> String? { nil }
 
+// PushAnswer.swift supplies the concrete overloads.
+private func declarePushAnswers(_: some NSObject) {}
+private func answerPush(_: some NSObject, _: @escaping @Sendable () -> Void) -> Bool { false }
+
 @MainActor func notificationScene() -> UIWindowScene? {
   let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
   return windows.first { $0.activationState == .foregroundActive && $0.keyWindow != nil }
@@ -39,6 +43,7 @@ final class ReminderTap: Sendable {
 /// UNUserNotificationCenter requires its delegate before the app finishes launching.
 @MainActor func receiveReminderTaps(_ app: AppDelegate) {
   UNUserNotificationCenter.current().delegate = app
+  declarePushAnswers(app)
 }
 
 @MainActor func reminderLocation(_ scene: UIWindowScene, _ options: UIScene.ConnectionOptions)
@@ -67,6 +72,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completion: @escaping @Sendable () -> Void
   ) {
+    if answerPush(response, completion) { return }
     let tap = ReminderTap(response)
     let target = response.targetScene
     Task { @MainActor in
