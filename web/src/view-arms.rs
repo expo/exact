@@ -262,14 +262,7 @@ pub(super) fn emit(
                         .facts
                         .binding_graph
                         .get()
-                        .then(|| {
-                            crate::bindings::row_plan(
-                                plan,
-                                window.row_root,
-                                row_scope,
-                                census.development,
-                            )
-                        })
+                        .then(|| crate::bindings::row_plan(plan, window.row_root, row_scope))
                         .transpose()?;
                     match deps {
                         Some(row) => {

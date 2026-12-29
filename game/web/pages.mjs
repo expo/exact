@@ -49,7 +49,7 @@ export async function selectGame(argv) {
   const game = await readPage(dir);
   if (argv.includes('--looks')) game.looks = relative(game.own ? await realpath(game.dir) : game.dir, resolve(argv[argv.indexOf('--looks') + 1])) || '.';
   if (!argv.includes('--store')) return game;
-  assert(argv.includes('--check') && game.check?.instrument && game.check.store && !game.resume, '--store needs --check and an instrumented game without resume; fix: pass --game drift or --game sounding with --check --store');
+  assert((argv.includes('--check') || argv.includes('--probes')) && game.check?.instrument && game.check.store && !game.resume, '--store needs --check or --probes and an instrumented game without resume; fix: pass --game drift or --game sounding with --check --store');
   game.entry = game.check.store;
   game.dist += '-kept';
   game.record = { nightly: `${game.name}-kept-nightly`, stable: `${game.name}-kept-stable` };

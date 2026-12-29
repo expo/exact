@@ -491,7 +491,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
             && matches!(kind, Kind::Button | Kind::Pressable)
             && computed_style.as_deref().is_some_and(helpers::written_row)
-            && helpers::in_popover(core, row.id)
+            && core.any_parent(row, |parent| {
+                parent
+                    .properties
+                    .carried()
+                    .is_some_and(|c| c.get(PropId::Popover as u16).is_some())
+            })
         {
             let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
             face.node = node;
@@ -705,7 +710,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             || cfg!(any(exact_mac_focus, exact_key_routes))
                 && flags & exact_scene::flag::FOCUSABLE != 0
         {
-            crate::submit::focus_flags(self, core, row.id, flags)
+            crate::submit::focus_flags(self, core, row, site, flags)
         } else {
             flags
         };
@@ -928,7 +933,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some(src) = carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Src))
             {
                 #[cfg_attr(not(exact_android_frames), expect(unused_mut))]
+                #[cfg(not(exact_reader_fetch))]
                 let mut text = src.try_string().map_err(fault)?;
+                #[cfg(exact_reader_fetch)]
+                let text =
+                    crate::carried::reader_source(carried_ref.unwrap(), src).map_err(fault)?;
                 // The name of a partition can change at run time. It follows the address, which
                 // is one line beside a partition.
                 #[cfg(exact_android_frames)]
@@ -1065,7 +1074,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let placed = false;
         if authored.is_some() || state.0 != 0 || placed {
             #[cfg(exact_native)]
-            if (cfg!(exact_host_appkit) || crate::native::UIKIT_BAR_MENUS)
+            if (cfg!(any(exact_host_appkit, exact_bar_groups)) || crate::native::UIKIT_BAR_MENUS)
                 && role == exact_scene::Role::Group as u32
             {
                 use exact_core::style_ir::{Display, FlexDirection};
@@ -1073,6 +1082,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     style.display == Display::Flex && style.flex_direction == FlexDirection::Row
                 }) {
                     state.0 |= exact_scene::state::HORIZONTALGROUP;
+                    if carried_ref
+                        .and_then(|s| carried::column_text(s, PropId::ToolbarPlacement))
+                        .is_some_and(|s| s.with_str(|word| word == "menu"))
+                    {
+                        state.0 |= exact_scene::state::COMPACTGROUP;
+                    }
                 }
             }
             if helpers::custom_segments::<SELECT>(role, row) {

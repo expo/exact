@@ -1322,6 +1322,10 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.uniform && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
     }
+    hooks! { swift, selected.uniform && selected.scroll;
+        @MainActor "uniformScroller(_ view: NSView) -> (NSView, NSView)?" =>
+            ["{ (view as? SceneScrollView).map { ($0.contentView, $0.flippedDoc) } }"], "nil";
+    }
     hooks! { swift, selected.uniform && selected.dialogs;
         @MainActor "macUniformDialogs(_ host: SessionView) -> Set<UInt32>" =>
             ["{ (host.dialogHostStorage as? MacDialogHost)?.openDialogIds ?? [] }"], "[]";

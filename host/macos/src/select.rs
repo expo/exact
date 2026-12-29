@@ -68,6 +68,7 @@ macro_rules! selection_flags {
             pub route_dividers: Vec<(u32, u32, u32, u32)>,
             pub route_heights: Vec<(u32, String)>,
             pub form_widths: Vec<(u32, f64)>,
+            pub illustrations: Vec<(usize, String, String)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
             pub reader_losses: Vec<usize>,
@@ -137,6 +138,10 @@ macro_rules! selection_flags {
                         ..Default::default()
                     },
                     $($($flag: $predicate,)?)*
+                    illustrations: $plan.nodes.iter().enumerate().filter_map(|(i, node)| {
+                        let (operation, path) = exact_core_link::reader::illustration($plan, &node)?;
+                        Some((i + 1, operation, path))
+                    }).collect(),
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
@@ -233,9 +238,11 @@ selection_flags! {
         debug_info: false from release,
         appkit_host: true from true,
         mac_reader: false,
+        reader_fetch: false [shown] derived(!base.illustrations.is_empty()),
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
         reader_edges: false from exact_core_link::reader::covered(plan),
         reader_lost: false [shown] derived(!base.reader_losses.is_empty()),
+        reader_selection: false,
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
@@ -319,7 +326,9 @@ selection_flags! {
         header_default: true [hint] from selection::header_default(plan),
         bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
-        bar_placement: false,
+        bar_groups: false,
+        bar_placement: true [hint] from plan.bindings.iter().any(|b|
+            b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
@@ -488,6 +497,7 @@ selection_flags! {
         radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
         tab_sidebar: true from exact_core_link::plan_uses_native_tab_bar(plan)
             && exact_core_link::plan_uses_sidebar_tabs(plan),
+        tab_presentation: true [hint] derived(base.tab_sidebar && plan.resources.iter().any(|r| exact_core_plan::geometry_tab_presentation(plan, r))),
         sidebar_menus: true derived(base.tab_sidebar
             && (selection::tab_menus(plan) || selection::tab_contexts(plan))),
         sidebar_drops: true derived(base.tab_sidebar && selection::tab_drops(plan)),
@@ -705,7 +715,9 @@ selection_flags! {
                 || exact_core_plan::native_tables::picture_button(plan, true)),
         video_reports: false [shown] from exact_apple_stamp::classify::unlinked_video_events(plan).is_some(),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
-        prewarm_reader: false derived(base.webview && config.prewarm_reader),
+        prewarm_reader: false derived(config.prewarm_reader && base.webview
+            && plan.nodes.iter().filter(|n| n.node_type == NodeType::WebView as u8).count()
+                > base.illustrations.len()),
         reader_find: false derived(base.webview && exact_core_plan::opens_find(plan)),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
         worlds: false,
@@ -807,6 +819,7 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),
         (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),
         (selected.vector_colours, "VECTOR_SYSTEM_COLOURS"),
         (selected.vector_dashes, "VECTOR_DASHES"),
@@ -1137,6 +1150,7 @@ pub(crate) fn select_with_modules(
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
     s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
+    s.nav_chrome |= s.archive_plan.bar_placement;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action || controls.search || controls.segments;
@@ -1207,6 +1221,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.tab_presentation
         && !s.archive_plan.playback.audio_level
         && release
         && s.scroll
@@ -1282,7 +1297,7 @@ pub(crate) fn select_with_modules(
         arrow && modifiers.iter().any(|m| keys.contains(m))
     };
     s.menu_shortcuts = s.shortcuts
-        && ((s.nav_chrome && selection::header_shortcuts(plan))
+        && ((s.nav_chrome && (selection::header_shortcuts(plan) || s.archive_plan.bar_placement))
             || plan.bindings.iter().any(|b| {
                 b.is_prop(PropId::AccessibilityKeyShortcuts)
                     && b.direct_text(plan).is_none_or(command_arrow)

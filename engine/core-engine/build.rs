@@ -23,6 +23,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_priority)");
+    println!("cargo:rustc-check-cfg=cfg(exact_bar_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_placement)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_display)");
@@ -77,6 +78,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_apple_motion)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
+    if env::var_os("CARGO_FEATURE_MOTION_RESULTS").is_some() {
+        println!("cargo:rustc-cfg=exact_motion_results");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_poster)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
@@ -124,8 +128,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_fetch)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_edges)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_place)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");
@@ -147,6 +153,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
     product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
+    product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
     product::fixed_boxes();
     product::marked("exact_numerals", product::code_links::NUMERALS);
     product::marked("exact_vertical_text", ".with_vertical_text()");
@@ -231,6 +238,7 @@ fn main() {
         println!("cargo:rustc-cfg=exact_dynamic_host");
         if enabled("HOST_APPKIT") && enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_reader_links");
+            println!("cargo:rustc-cfg=exact_reader_fetch");
             println!("cargo:rustc-cfg=exact_reader_edges");
             println!("cargo:rustc-cfg=exact_reader_lost");
             println!("cargo:rustc-cfg=exact_reader_place");
@@ -241,6 +249,7 @@ fn main() {
         // The general native engine accepts every plan. Release archives select their handlers.
         if enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_selection_events");
+            println!("cargo:rustc-cfg=exact_reader_selection");
             println!("cargo:rustc-cfg=exact_scroll_drags");
             println!("cargo:rustc-cfg=exact_snap_changes");
             println!("cargo:rustc-cfg=exact_load_sizes");
