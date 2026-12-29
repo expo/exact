@@ -56,6 +56,7 @@ exact-core-plan = { path = "../../engine/core-plan" }
 exact-core-route = { path = "../../engine/core-route" }
 exact-data-seam = { path = "../../data/seam" }
 exact-grants = { path = "../../grants" }
+exact-library-build = { path = "../../app-library/build" }
 exact-js-admit = { path = "../../js/admit", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-motion = { path = "../../motion" }

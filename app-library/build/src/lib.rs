@@ -69,9 +69,48 @@ pub fn grants(manifest: &serde_json::Value) -> Result<String, String> {
         .iter()
         .filter(|line| capability(line).starts_with("net."))
     {
+        let words: Vec<_> = line.split_whitespace().collect();
+        if words[1..] == [exact_grants::LOCAL_NETWORK, exact_grants::DEVELOPMENT] {
+            return Err(format!(
+                "app.json: write `{} local-network` without `development`.",
+                words[0]
+            ));
+        }
         exact_grants::GrantSet::parse(line).map_err(|why| format!("app.json: {why}"))?;
     }
     Ok(lines.join("\n"))
+}
+
+/// Whether the requests of the code can use plain HTTP to this machine or the local network
+/// (LLP 1133.036 D5).
+pub fn sends_plain_http(manifest: &serde_json::Value) -> Result<bool, String> {
+    let grants = grants(manifest)?;
+    let fetch = grants
+        .lines()
+        .filter(|line| capability(line) == "net.fetch");
+    let fetch = fetch.collect::<Vec<_>>().join("\n");
+    Ok(exact_grants::GrantSet::parse(&fetch)?.allows_plain_http())
+}
+
+/// Writes the C file that names the libraries of this app and its grants, which are fixed when the
+/// app is built.
+pub fn write_entry(work: &Path, manifest: &serde_json::Value) -> Result<PathBuf, String> {
+    let grants = grants(manifest)?;
+    let bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
+    let text = format!(
+        "#include <stddef.h>\n#include <stdint.h>\n\
+         typedef const void *(*library)(const void *);\nconst void *exact_library_app(const void *);\n\
+         static const library entries[] = {{exact_library_app}};\n\
+         static const uint8_t grants[] = {{{bytes}0}};\n\
+         static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; }}\n\
+         libraries = {{entries, 1, grants, {}}};\n\
+         const void *exact_app_libraries(void) {{ return &libraries; }}\n",
+        grants.len()
+    );
+    fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let file = work.join("entry.c");
+    write_changed(&file, &text)?;
+    Ok(file)
 }
 
 fn capability(grant: &str) -> &str {
@@ -271,6 +310,24 @@ impl App for Notes {
         assert!(refusal.contains("exact_app::export!(Notes: notes, addNote);"));
         let empty = tempfile::tempdir().unwrap();
         assert!(sources(empty.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_grant_tells_whether_the_code_sends_and_whether_in_plain_text() {
+        let app = |grant: &str| serde_json::json!({"grants": ["fs.read app:/data", grant]});
+        for (grant, sends_any, plain) in [
+            ("net.fetch http://127.0.0.1:4799", true, true),
+            ("  net.fetch\tlocal-network", true, true),
+            ("net.fetch https://notes.example", true, false),
+            ("net.fetch http://notes.example", true, false),
+            ("net.websocket local-network", false, false),
+        ] {
+            assert_eq!(sends(&app(grant)), sends_any, "{grant}");
+            assert_eq!(sends_plain_http(&app(grant)), Ok(plain), "{grant}");
+        }
+        for wrong in ["net.fetch local-network development", "net.fetch nowhere"] {
+            assert!(grants(&app(wrong)).unwrap_err().starts_with("app.json: "));
+        }
     }
 
     #[test]
