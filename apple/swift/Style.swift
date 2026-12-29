@@ -228,7 +228,7 @@ private func sceneHitChild(
   _ view: UIView, _ child: UIView, _ point: CGPoint, _ event: UIEvent?,
   _ scrollSurface: inout UIView?
 ) -> UIView? {
-  let p = child.convert(point, from: view)
+  guard let p = boxPoint(child, point, view) else { return nil }
   guard leafClipContains(child, p) else { return nil }
   if !mayHit(child, p, event) { return nil }
   guard
@@ -282,7 +282,7 @@ private let sceneScrollHitTest = class_getMethodImplementation(SceneScroll.self,
     return path.contains(view.layer.convert(point, to: mask))
   }
   for child in view.subviews {
-    if mayHit(child, child.convert(point, from: view), event, remaining: remaining - 1) {
+    if let p = boxPoint(child, point, view), mayHit(child, p, event, remaining: remaining - 1) {
       return true
     }
   }
@@ -1238,3 +1238,9 @@ private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIVi
 }
 
 @inline(__always) private func settleRoundedClips(_: some UIView, _: Set<UInt32>) {}
+
+@MainActor private func boxPoint<T: UIView>(_ child: T, _ point: CGPoint, _ view: UIView)
+  -> CGPoint?
+{
+  child.convert(point, from: view)
+}

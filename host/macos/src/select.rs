@@ -278,6 +278,7 @@ selection_flags! {
         page_scroll: true from exact_core_link::plan_uses_page_scroll(plan),
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true [input] from presentation::has_swipe_toggles(plan),
+        text_line_ink: true from exact_core_plan::decoration_ink(plan),
         text_language: true from exact_core_plan::text_language(plan),
         shared_labels: true from selection::shared_labels(plan),
         scroll_clip: true from exact_core_plan::scroll_clip_margin(plan),
@@ -291,6 +292,7 @@ selection_flags! {
         modal_panels: true from selection::modal_panels(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
         popover_rect: true from selection::popover_rect(plan),
+        box_transforms: true from exact_core_link::plan_uses_box_lists(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         pane_choice: true from plan.pane_slots().next().is_some(),
@@ -332,7 +334,7 @@ selection_flags! {
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         copy_image: true from exact_core_plan::copy_image_required(plan),
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
-        clipboard_html: true from local::writes_clipboard_html(plan),
+        clipboard_html: true from local::needs_clipboard_sanitizer(plan),
         header_default: true [hint] from selection::header_default(plan),
         bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
@@ -346,6 +348,7 @@ selection_flags! {
         access_options: true from exact_core_plan::access_options(plan),
         accessibility_actions: true from exact_core_plan::accessibility_actions(plan),
         invokers: true,
+        pinch: true [input] from exact_core_plan::pinches(plan),
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         show_picker: true from exact_core_plan::any_command(plan, |name, _| name == "showPicker"),
@@ -1135,6 +1138,7 @@ pub(crate) fn select_with_modules(
         || selection::appkit_viewport(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = s.reorder
+        || s.archive_plan.pinch
         || s.swipes
         || s.wheel
         || s.history_swipe

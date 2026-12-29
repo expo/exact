@@ -95,7 +95,56 @@ import UIKit
         ]
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
           .appendingPathComponent("timing.json")
-        try! JSONSerialization.data(withJSONObject: samples).write(to: url, options: .atomic)
+        let grid = view("grid")
+        let chart = view("chart")
+        let mixed = view("mixed").gestureRecognizers!.compactMap { $0 as? ExactGestureBridge }
+          .first!
+        let scroll = UIScrollView()
+        scroll.contentSize = CGSize(width: 400, height: 400)
+        let blocks = mixed.gestureRecognizer(
+          mixed, shouldBeRequiredToFailBy: scroll.panGestureRecognizer)
+        @MainActor func pinch(_ box: UIView, lift: Bool = false) {
+          var node = UInt64(box.tag)
+          @MainActor func step(_ id: UInt32, _ phase: UInt32, _ x: Double) {
+            time += 0.01
+            _ = exact_gesture_step_pointer(
+              session.raw, id, phase, x, 0, time, .infinity, .infinity, &node, 1)
+          }
+          step(1, 0, 0)
+          step(2, 0, 100)
+          step(2, 1, 150)
+          session.drainCommits()
+          if lift {
+            step(2, 2, 150)
+            step(1, 2, 0)
+          }
+        }
+        var row: ExactSceneGesture = host.snapshot!.row(UInt32(grid.tag), .gesture)!
+        // A bridge whose node has left the snapshot must not swallow the grid's queued release.
+        let gone = UIView()
+        row.node = 100000
+        ExactGestureBridge.sync(gone, in: host, row: row, dsl: "pinch")
+        pinch(grid, lift: true)
+        ExactGestureBridge.detach(gone)
+        pinch(grid)
+        grid.removeFromSuperview()
+        ExactGestureBridge.detach(grid)
+        pinch(chart)
+        row.node = UInt32(chart.tag)
+        ExactGestureBridge.sync(chart, in: host, row: row, dsl: "tap(taps=2)")
+        let deadline = CACurrentMediaTime() + 3
+        @MainActor func finish() {
+          let ends = host.snapshot!.text(UInt32(view("ends").tag))
+          if ends != "a150a100b100", CACurrentMediaTime() < deadline {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: finish)
+            return
+          }
+          var result = samples
+          result["ends"] = ends
+          result["blocks"] = blocks
+          try! JSONSerialization.data(withJSONObject: result).write(to: url, options: .atomic)
+        }
+        DispatchQueue.main.async(execute: finish)
       }
     }
   }

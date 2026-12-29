@@ -94,6 +94,7 @@ pub(super) fn write_host_headers(
         (plan.interest, "EXACT_INTEREST"),
         (plan.apple_backdrop, "EXACT_APPLE_BACKDROP"),
         (plan.popover_side, "EXACT_POPOVER_SIDE"),
+        (plan.box_transforms, "EXACT_BOX_TRANSFORMS"),
         (plan.background_layers, "EXACT_BACKGROUND_LAYERS"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
@@ -248,6 +249,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             s.archive_plan.playback.audio_level,
             "apple/video/AudioLevel.swift",
         ),
+        (s.video, "apple/video/VideoResolution.swift"),
         (s.video_poster, "apple/video/VideoPoster.swift"),
         (
             s.video_poster && s.video_controls,

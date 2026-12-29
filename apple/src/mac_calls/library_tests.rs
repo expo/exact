@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     future::poll_fn,
     rc::Rc,
-    sync::{mpsc::channel, OnceLock},
+    sync::mpsc::channel,
     task::{Poll, Waker},
     time::Duration,
 };
@@ -52,6 +52,17 @@ impl App for Probe {
                         other => Err(Error::code("E_STATUS", other.to_string())),
                     }
                 }
+                ("put", [Value::Text(url), Value::Text(name), Value::Text(value)]) => {
+                    let reply = http::request("PUT", url.as_str())
+                        .header(name.as_str(), value.as_str())
+                        .header("X-Extra", "ok")
+                        .body("payload")
+                        .send()
+                        .await?;
+                    let etag = reply.header("etag").unwrap_or("").to_owned();
+                    let body = String::from_utf8_lossy(&reply.body).into_owned();
+                    Ok(Value::Text(format!("{}|{}|{}", reply.status, etag, body)))
+                }
                 #[cfg(exact_app_http)]
                 ("blocks", [Value::Text(url)]) => {
                     let _ended = network::Ended;
@@ -67,18 +78,15 @@ impl App for Probe {
 }
 
 unsafe extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
-    static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
-    LIBRARY.get_or_init(|| {
-        let source = |name: &str| Value::List(vec![Value::Number(1.), name.into(), "".into()]);
-        let mut exports = Vec::new();
-        Value::List(
-            ["count", "held", "release", "add", "blocks"]
-                .map(source)
-                .into(),
-        )
-        .encode(&mut exports);
-        exact_app::library::<Probe>(exports.leak(), &[])
-    })
+    let source = |name: &str| Value::List(vec![Value::Number(1.), name.into(), "".into()]);
+    let mut exports = Vec::new();
+    Value::List(
+        ["count", "held", "release", "add", "put", "blocks"]
+            .map(source)
+            .into(),
+    )
+    .encode(&mut exports);
+    Box::leak(Box::new(exact_app::library::<Probe>(exports.leak(), &[])))
 }
 
 unsafe extern "C" fn notify(context: *mut c_void, _refused: bool) {
@@ -100,7 +108,7 @@ impl Window {
         Self::granted(source, "")
     }
 
-    fn granted(source: &str, grants: &'static str) -> Self {
+    fn granted(source: &str, grants: &str) -> Self {
         let plan = contract::compile(source).unwrap().encode();
         let measure = Box::new(crate::tests::Measured);
         let session = Session::boot::<true>(&plan, 1, 180., 200., 17., measure).unwrap();
@@ -373,5 +381,206 @@ mod network {
         // SAFETY: the callbacks live as long as the process.
         assert!(unsafe { exact_http_sender_install(window.worker, answer, control) });
         window.until("code", &exact_plan::Value::str("E_NETWORK"));
+    }
+
+    unsafe extern "C" fn loopback_http(
+        head: *const u8,
+        head_len: usize,
+        body: *const u8,
+        body_len: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpStream;
+        let head = std::str::from_utf8(std::slice::from_raw_parts(head, head_len))
+            .unwrap()
+            .to_owned();
+        let body = if body.is_null() || body_len == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(body, body_len).to_vec()
+        };
+        let out = out as usize;
+        std::thread::spawn(move || {
+            let lines: Vec<&str> = head.split('\n').collect();
+            let rest = lines[0].strip_prefix("http://").unwrap();
+            let (addr, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let path = if path.is_empty() { "/" } else { path };
+            let mut stream = TcpStream::connect(addr).unwrap();
+            let mut req = format!("{} {path} HTTP/1.1\r\n", lines[1]);
+            for pair in lines[3..].chunks_exact(2) {
+                req.push_str(&format!("{}: {}\r\n", pair[0], pair[1]));
+            }
+            req.push_str(&format!(
+                "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            ));
+            stream.write_all(req.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+
+            let mut reader = BufReader::new(stream);
+            let mut status_line = String::new();
+            reader.read_line(&mut status_line).unwrap();
+            let status: u16 = status_line
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut reply_headers = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if !reply_headers.is_empty() {
+                        reply_headers.push('\n');
+                    }
+                    reply_headers.push_str(name.trim());
+                    reply_headers.push('\n');
+                    reply_headers.push_str(value.trim());
+                }
+            }
+            let mut reply_body = Vec::new();
+            reader.read_to_end(&mut reply_body).unwrap();
+            let out = out as *const c_void;
+            if event(out, 0, status, reply_headers.as_ptr(), reply_headers.len())
+                && (reply_body.is_empty()
+                    || event(out, 1, 0, reply_body.as_ptr(), reply_body.len()))
+            {
+                event(out, 2, 0, std::ptr::null(), 0);
+            }
+        });
+        std::ptr::null_mut()
+    }
+
+    #[test]
+    fn a_source_sends_headers_over_loopback_and_reads_reply_headers() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::{Ipv4Addr, TcpListener};
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            assert!(
+                request_line.starts_with("PUT /item HTTP/1.1"),
+                "{request_line}"
+            );
+            let mut auth = None;
+            let mut extra = None;
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    break;
+                }
+                let (name, value) = line.split_once(':').unwrap();
+                let value = value.trim().to_owned();
+                if name.eq_ignore_ascii_case("authorization") {
+                    auth = Some(value);
+                } else if name.eq_ignore_ascii_case("x-extra") {
+                    extra = Some(value);
+                } else if name.eq_ignore_ascii_case("content-length") {
+                    length = value.parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(auth.as_deref(), Some("Bearer secret"));
+            assert_eq!(extra.as_deref(), Some("ok"));
+            assert_eq!(body, b"payload");
+            let reply = "HTTP/1.1 200 OK\r\nETag: \"rev-7\"\r\nX-Echo: ok\r\nContent-Length: 5\r\n\r\nsaved";
+            socket.write_all(reply.as_bytes()).unwrap();
+        });
+
+        let app = format!(
+            r#"component App:
+  resource saved = put("http://127.0.0.1:{port}/item", "Authorization", "Bearer secret") as shape string
+  view:
+    text saved
+"#
+        );
+        let grants = format!("net.fetch http://127.0.0.1:{port}");
+        let mut window = Window::granted(&app, &grants);
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe { exact_http_sender_install(window.worker, loopback_http, control) });
+        window.until("saved", &exact_plan::Value::str("200|\"rev-7\"|saved"));
+        server.join().unwrap();
+    }
+
+    static REFUSED_HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    unsafe extern "C" fn count_hits(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        REFUSED_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        event(out, 3, 0, b"unexpected".as_ptr(), 10);
+        std::ptr::null_mut()
+    }
+
+    #[test]
+    fn a_refused_header_fails_naming_it_and_sends_nothing() {
+        REFUSED_HITS.store(0, std::sync::atomic::Ordering::SeqCst);
+        let cases = [
+            ("Host", "other.example", "host"),
+            ("Content-Length", "7", "content-length"),
+            ("Transfer-Encoding", "chunked", "transfer-encoding"),
+            ("Bad Name", "v", "Bad Name"),
+            ("X-Line", r"a\u000d\nb", "X-Line"),
+        ];
+        for (name, value, needle) in cases {
+            let app = format!(
+                r#"component App:
+  resource saved = put("http://127.0.0.1:9/item", "{name}", "{value}") as shape string
+  derive failed = match failure(saved) {{ case some(f) => `${{f.code}}:${{f.message}}`, case none => "" }}
+  view:
+    text failed
+"#
+            );
+            let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
+            // SAFETY: the callbacks live as long as the process.
+            assert!(unsafe { exact_http_sender_install(window.worker, count_hits, control) });
+            loop {
+                window.pump();
+                if let Some(text) = window
+                    .value("failed")
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                {
+                    if !text.is_empty() {
+                        assert!(
+                            text.starts_with("E_NETWORK:")
+                                && text
+                                    .to_ascii_lowercase()
+                                    .contains(&needle.to_ascii_lowercase()),
+                            "header {name:?} got {text:?}"
+                        );
+                        break;
+                    }
+                }
+                window
+                    .wakes
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("a failure");
+            }
+        }
+        assert_eq!(REFUSED_HITS.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }

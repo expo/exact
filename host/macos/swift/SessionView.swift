@@ -946,7 +946,12 @@ final class SessionView: SessionViewBase {
     }
     if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
       // Ending the app as usual saves its state first. AppKit then exits with 0.
-      if !missed.isEmpty { atexit { _exit(1) } }
+      if !missed.isEmpty {
+        atexit {
+          fflush(nil)
+          _exit(1)
+        }
+      }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
         // Dismiss any active foreground modal sheet before terminating so NSApp.terminate cannot stall.
         if let win = self.window { for sheet in win.sheets { win.endSheet(sheet) } }

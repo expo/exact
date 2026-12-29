@@ -420,7 +420,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a call on a host that answers other calls of its package or slice.
 pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_URL};
+    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
     if (package, operation, target)
         == (
             local::media::PACKAGE_ID,
@@ -441,13 +441,6 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
         return Some(local::clipboard_items_refusal(target));
-    }
-    if operation == WRITE_IMAGE {
-        let instead = match target {
-            "ios" | "macos" => "show the picture in an `image` with an `id` and copy it with `copyImage(\"#picture\")`",
-            _ => return None,
-        };
-        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on Android, Linux, Windows and the web. On `{target}`, {instead}."));
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
@@ -485,25 +478,21 @@ pub(crate) fn option_refusals<'a>(
     plan: &'a Plan,
     target: &'a str,
 ) -> impl Iterator<Item = (&'a str, String)> {
-    use local::clipboard::{EXPIRES_IN, SENSITIVE};
-    let calls = plan.modules.iter().flat_map(move |row| {
-        let call = plan.str(row.declared);
-        let options = match local::provider_interface(plan.str(row.package)) {
-            CLIPBOARD => &local::CLIPBOARD_OPTIONS[..],
-            _ => &[],
+    use local::clipboard::EXPIRES_IN;
+    let calls = plan.modules.iter().filter_map(move |row| {
+        if target == "ios"
+            || local::provider_interface(plan.str(row.package)) != CLIPBOARD
+            || !local::passes(plan.str(row.substitute), EXPIRES_IN)
+        {
+            return None;
+        }
+        let why = match target {
+            "android" => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
+            _ => format!("the clipboard of `{target}` has no expiry"),
         };
-        let passed = options.iter().copied().filter(|option| local::passes(plan.str(row.substitute), option));
-        passed.filter_map(move |option| {
-            let why = match (option, target) {
-                (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
-                (EXPIRES_IN, "ios") => return None,
-                (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),
-                (SENSITIVE, "ios" | "macos") => format!("Exact cannot mark a copy as sensitive on `{target}` yet. It works on Android. It has no effect on Linux, Windows and the web"),
-                _ => return None,
-            };
-            let name = plan.str(plan.source(row.source).name);
-            Some((name, format!("Remove `{option}` from `{call}` on `{target}`: {why}.")))
-        })
+        let call = plan.str(row.declared);
+        let name = plan.str(plan.source(row.source).name);
+        Some((name, format!("Remove `{EXPIRES_IN}` from `{call}` on `{target}`: {why}.")))
     });
     let preview = plan.views.iter().find(|v| {
         matches!(target, "ios" | "android") && plan.str(v.package) == local::MEDIA_PROVIDER

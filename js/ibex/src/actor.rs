@@ -182,6 +182,10 @@ impl IbexActorRuntime {
             }
         }
         self.instance = ActorInstance(Arc::new(self.instance.identity()));
+        self.discard_vm();
+    }
+
+    fn discard_vm(&mut self) {
         self.timers.borrow_mut().clear();
         self.sockets.borrow_mut().end();
         if let Some(engine) = &mut self.engine {
@@ -395,9 +399,12 @@ impl IbexActorRuntime {
                 })
             });
         if let Err(fault) = &result {
-            // A throwing initializer can already have queued a timer or socket open.
-            if self.realm.is_none() || fault.retires_vm() {
+            if fault.retires_vm() {
                 self.fail(fault);
+            } else if self.realm.is_none() {
+                // Discard the initializer's timers and sockets. Calls already
+                // queued for this instance can still start a fresh realm.
+                self.discard_vm();
             }
         }
         result

@@ -662,6 +662,7 @@ struct MacLabel: Hashable {
   let insetSize: CGSize
   let font: NSFont
   let smoothing: MacSmoothing
+  let lineInk: TextLineInk
   let language: TextLanguage
   fileprivate let source: MacLabelText
   let runs: MacInlineRuns
@@ -749,7 +750,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     whitespace: UInt32,
     paint: ExactScenePaint? = nil,
     runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets(),
-    smoothing: MacSmoothing = MacSmoothing(), language: TextLanguage = TextLanguage()
+    smoothing: MacSmoothing = MacSmoothing(), lineInk: TextLineInk = TextLineInk(),
+    language: TextLanguage = TextLanguage()
   ) {
     let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
@@ -760,7 +762,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       ellipsis: ellipsis, keepsEnd: keepsEnd, tightening: tightening,
       inset: CGPoint(x: insets.left, y: insets.top),
       insetSize: CGSize(width: insets.left + insets.right, height: insets.top + insets.bottom),
-      font: font, smoothing: smoothing, language: language,
+      font: font, smoothing: smoothing, lineInk: lineInk, language: language,
       source: MacLabelText(value: displayed), runs: runs)
     if label == next && lightInk == self.lightInk && darkInk == self.darkInk
       && hasInk == hasAuthoredInk && (boxPaint == nil) == (paint == nil)
@@ -814,6 +816,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if label.spacing != 0 { attrs[.kern] = CGFloat(label.spacing) }
     if macosHasTypography && label.decoration != 0 && !drawsColumns(label) {
       for (k, v) in macTextDecoration(label.decoration) { attrs[k] = v }
+      label.lineInk.mark(&attrs, dark: dark ?? isDark)
     }
     let content = NSAttributedString(string: label.text, attributes: attrs)
     return strutted(inLanguage(content, label.language), label.font as CTFont)

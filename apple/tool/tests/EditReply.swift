@@ -22,13 +22,14 @@ final class Listener {
     receive()
   }
   var host: Listener { self }
-  var session = 1
+  var session = 1, state = 0
+  let attached = true
   var frame: OpenPresentation?
   var answers = [Bool]()
   var pending: (() -> Void)?
   var edits = 0
   func settled(_ done: @escaping () -> Void) { pending = done }
-  func exact_host_edit(_: Int, _ bytes: UnsafePointer<UInt8>?, _ length: Int) -> Bool {
+  func exact_host_edit(_: Int, _: Int, _ bytes: UnsafePointer<UInt8>?, _ length: Int) -> Bool {
     edits += 1
     return length == 1 && bytes?.pointee == 42
   }
