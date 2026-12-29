@@ -259,6 +259,7 @@ had. A page with routes holds them until the browser has taken the new address.
 On a page with exits the hold ends with the patch, because the copies that play
 an exit take their places after the walk. An option leaves its select at once,
 because the select chooses among all its options when its value is written.
+An element of a shared component can leave with any arm around one of its calls.
 
 A windowed list patches its slots inside that patch and adds the slots that leave
 to the same hold. After a refusal it draws the rows it had again in the next
@@ -266,6 +267,10 @@ frame. A page without such an element ships none of this. The page and the route
 files of a split share a session, so there one route with such an element
 selects it for all. `web/tests/commit-windows/leaving.mjs` refuses a patch in
 each form of the walk.
+
+An accepted turn can move the row that holds the focus or the selection out of
+the drawn rows. The row stays in the document, as it does when the list scrolls
+(`windowHeld`).
 
 ## Generated resource cases
 

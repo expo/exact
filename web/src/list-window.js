@@ -89,17 +89,24 @@ function windowRemoveSlot(state,i,slot){
   state.slots.delete(i);
   /*lazy{*/windowClearStub(state.rows?.[i]);/*}else{*//*}lazy*/
 }
-/*patch-items{*/function windowPatchBand(state,rows,keys){
+/*pins{*/// What a person is in: the focused element and the two ends of the selection.
+function windowHeld(){
+  const selection=document.getSelection(),range=selection&&!selection.isCollapsed;
+  return [document.activeElement,range&&selection.anchorNode,range&&selection.focusNode];
+}
+/*}else{*//*}pins*//*patch-items{*/function windowPatchBand(state,rows,keys){
   const {rail,slots,first,end,observer}=state;
   const last=Math.min(rows.length,state.rows?end:slots.size);
   const wanted=Array.from({length:Math.max(0,last-first)},(_,i)=>first+i);
   const pinned=/*keeps-baked{*/!state.rows||/*}else{*//*}keeps-baked*/state.pins?.length;
+  /*pins{*/// The next band pins this row by its key, so it stays when its key leaves the band.
+  const held=windowHeld();/*}else{*//*}pins*/
   for(const [i,slot]of slots){
     const index=keys.get(slot.dataset.k.slice(2));
     if(index===undefined)windowRemoveSlot(state,i,slot);
-    else if(pinned&&(i<first||i>=end)&&(index<first||index>=last))wanted.push(index);
+    else if((index<first||index>=last)&&(pinned&&(i<first||i>=end)/*pins{*/||held.some(n=>n&&slot.contains(n))/*}else{*//*}pins*/))wanted.push(index);
   }
-  if(pinned)wanted.sort((a,b)=>a-b);
+  if(/*pins{*/wanted.length>last-first/*}else{*/pinned/*}pins*/)wanted.sort((a,b)=>a-b);
   const before=observer&&new Set(slots.values());
   /*held-rows{*/patchSlots/*}else{*/patch/*}held-rows*/(rail,wanted.map(i=>windowSlot(state,i)));
   slots.clear();/*held-rows{*/const placed=[...rail.children].filter(n=>!gone?.has(n));/*}else{*//*}held-rows*/
@@ -214,7 +221,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
   state.start=start;
   /*window-kept{*/// The last band records the row before route placement can clamp the port.
   /*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/state.leading=offset>0/*either-kept-port{*/&&(port===node||scrollY>0)/*}else{*//*document-kept-port{*/&&scrollY>0/*}else{*//*}document-kept-port*//*}either-kept-port*/&&rows[start]?[rows[start].key,offset-offsetAt(start),offset/*padded{*/+(state.inset??0)/*}else{*//*}padded*//*either-kept-port{*/,port===node?undefined:scrollY+offset-actual/*}else{*//*document-kept-port{*/,scrollY+offset-actual/*}else{*//*}document-kept-port*//*}either-kept-port*/]:null;
-  /*}else{*//*}window-kept*//*pinned{*/const pins=[]/*pins{*/,/*}else{*/;/*}pins*//*}else{*//*}pinned*//*pins{*/selection=document.getSelection();/*either-pins{*/if(node._windowPins)/*}else{*//*}either-pins*/for(let target of [document.activeElement,selection?.isCollapsed?null:selection?.anchorNode,selection?.isCollapsed?null:selection?.focusNode]){while(target&&target.parentElement!==rail)target=target.parentElement;if(!target)continue;let i=Number(/*sections{*/target.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/target.dataset.windowPos??/*}else{*//*}widgets*/target.getAttribute('aria-posinset'))-1;const key=target.firstElementChild?.dataset.k;if(changed&&rows[i]?.key!==key)i=state.keys.get(key)??-1;if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);}/*}else{*//*}pins*//*margin{*//*either-margin{*/if(state.edgeMargin)/*}else{*//*}either-margin*/windowEdgePins(state,first,end,offset,height,pins);/*}else{*//*}margin*//*keep{*/for(const i of state.authoredPins||[])if((i<first||i>=end)&&!pins.includes(i))pins.push(i);state.requestPins=false;/*}else{*//*}keep*//*goals{*/const goal=state.keys.get(state.goal);if(goal!==undefined&&(goal<first||goal>=end)&&!pins.includes(goal))pins.push(goal);/*}else{*//*}goals*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/
+  /*}else{*//*}window-kept*//*pinned{*/const pins=[];/*}else{*//*}pinned*//*pins{*//*either-pins{*/if(node._windowPins)/*}else{*//*}either-pins*/for(let target of windowHeld()){while(target&&target.parentElement!==rail)target=target.parentElement;if(!target)continue;let i=Number(/*sections{*/target.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/target.dataset.windowPos??/*}else{*//*}widgets*/target.getAttribute('aria-posinset'))-1;const key=target.firstElementChild?.dataset.k;if(changed&&rows[i]?.key!==key)i=state.keys.get(key)??-1;if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);}/*}else{*//*}pins*//*margin{*//*either-margin{*/if(state.edgeMargin)/*}else{*//*}either-margin*/windowEdgePins(state,first,end,offset,height,pins);/*}else{*//*}margin*//*keep{*/for(const i of state.authoredPins||[])if((i<first||i>=end)&&!pins.includes(i))pins.push(i);state.requestPins=false;/*}else{*//*}keep*//*goals{*/const goal=state.keys.get(state.goal);if(goal!==undefined&&(goal<first||goal>=end)&&!pins.includes(goal))pins.push(goal);/*}else{*//*}goals*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/
   /*measured{*//*either-extent{*/if(state.revise)/*}else{*//*}either-extent*/state.publish(offsetAt(rows.length));/*}else{*//*}measured*/
   if(!changed&&first===state.first&&end===state.end/*pinned{*/&&pins.join()===state.pins?.join()/*}else{*//*}pinned*//*measured{*/&&/*fragments{*/(landing!==undefined||/*}else{*//*}fragments*/offset===actual/*fragments{*/)/*}else{*//*}fragments*//*}else{*//*}measured*/)return;
   const leave=i=>{

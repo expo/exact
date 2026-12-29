@@ -46,6 +46,25 @@ fn only_a_page_with_state_in_an_element_that_leaves_holds_it() {
 }
 
 #[test]
+fn a_field_of_a_shared_component_leaves_with_its_calls() {
+    let held = |calls: &str, row: &str| {
+        let raw = contract::compile(&format!(
+            "component App:\n  state open = true\n  action close:\n    open = false\n  view:\n    column:\n      button \"Close\" press=close\n{calls}      list virtualized=true listStyle=\"none\" estimated-item-height=40 height=120 overflow-y=\"auto\":\n        for i in range(open ? 9 : 2) key=i:\n          row height=40:\n            {row}\n\ncomponent Note(name: string):\n  view:\n    column:\n      input aria-label=name\n"
+        ))
+        .unwrap();
+        assert_eq!(raw.component_defs.len(), 1);
+        let held = super::held(&crate::plan::Plan::new(&raw), false);
+        (held.any, held.rows)
+    };
+    let fixed = "      Note(name=\"a\")\n      Note(name=\"b\")\n";
+    let inside = "      if open:\n        Note(name=\"a\")\n      Note(name=\"b\")\n";
+    let text = "text \"Row\"";
+    assert_eq!(held(fixed, text), (false, false));
+    assert_eq!(held(inside, text), (true, false));
+    assert_eq!(held(fixed, "Note(name=`${i}`)"), (true, true));
+}
+
+#[test]
 fn an_option_that_leaves_a_viewport_page_retires_first() {
     let source = include_str!("../tests/commit-windows/leaving-viewport/app.contract");
     let html = crate::expr_tests::build(source).unwrap();
