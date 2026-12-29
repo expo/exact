@@ -2458,9 +2458,9 @@
           "u32",
           [
             0,
-            7
+            31
           ],
-          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes."
+          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes. Bits 3 and 4 select the kernel SymbolScale."
         ],
         [
           "palette_count",
@@ -5824,6 +5824,7 @@
       "symbol_effect",
       "symbol_palette",
       "symbol_rendering",
+      "symbol_scale",
       "symbol_value",
       "symbol_variant",
       "tint_color"
