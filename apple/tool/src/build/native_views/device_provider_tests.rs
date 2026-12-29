@@ -442,13 +442,18 @@ fn app_icon_links_both_calls_on_ios() {
     let pkg = packages_for(&app, "ios");
     let provider = &pkg.providers[0];
     assert_eq!(provider.module, "ExactAppIcon");
-    assert!(provider
-        .sources
-        .iter()
-        .any(|s| s.ends_with("swift/AppIcon.swift")));
     assert!(provider.bindings.contains("setAppIcon"));
     assert!(provider.bindings.contains("appIcon"));
     compile("ios", &pkg);
+
+    let path = &provider.sources[0];
+    assert!(path.ends_with("swift/AppIcon.swift"));
+    let source = fs::read_to_string(path)
+        .unwrap()
+        .replace("import ExactAppModules", "")
+        .replace("import ExactModules", "")
+        .replace("import UIKit", "");
+    run_provider(include_str!("../../../tests/AppIconTest.swift"), &source);
 }
 
 #[cfg(target_os = "macos")]

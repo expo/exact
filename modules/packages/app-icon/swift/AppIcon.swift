@@ -3,6 +3,7 @@ import ExactModules
 import UIKit
 
 final class ExactAppIconModule: ExactModule {
+  private var changing = false
   private let names =
     Bundle.main.object(forInfoDictionaryKey: "ExactAlternateIcons") as? [String] ?? []
 
@@ -18,10 +19,10 @@ final class ExactAppIconModule: ExactModule {
     current()
   }
 
-  func setAppIcon(context call: CallContext, args: ExactAppIcon_SetAppIconArgs) async throws
+  func setAppIcon(context _: CallContext, args: ExactAppIcon_SetAppIconArgs) async throws
     -> AppIcon
   {
-    guard call.userActivation && call.foreground else { throw ModuleCallError.presentationRefused }
+    guard !changing else { throw ModuleCallError.busy(resource: "app-icon") }
     if let name = args.icon, !names.contains(name) {
       throw ModuleCallError.invalidArgument(
         field: "icon", detail: "app.json has no alternate icon named \(name)")
@@ -31,6 +32,8 @@ final class ExactAppIconModule: ExactModule {
       throw ModuleCallError.declaredRefusal(reason: "Alternate icons are unavailable.")
     }
     guard args.icon != before.icon else { return before }
+    changing = true
+    defer { changing = false }
     try await UIApplication.shared.setAlternateIconName(args.icon)
     return current()
   }

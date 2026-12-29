@@ -115,10 +115,11 @@ shared host DEX cache.
 
 ## D8. A standalone iOS app reads the system choice
 
-The build writes `ExactAlternateIcons` in manifest order alongside the system
-icon dictionaries. `appIcon()` reads `UIApplication.alternateIconName` rather
-than saving a second choice. When the system supports alternate icons, a
+The build writes `ExactAlternateIcons` in manifest order even when Xcode writes
+the system icon dictionaries. `appIcon()` reads `UIApplication.alternateIconName`
+for each call. When the system supports alternate icons, a
 person can return to the original even after an update drops the chosen name.
 Choosing the current icon again leaves it alone. For a change, wait for
 `setAlternateIconName` to finish and read the choice again. The system shows
-the confirmation.
+the confirmation. While the system call is pending, a second change
+fails with `busy` for `app-icon`.

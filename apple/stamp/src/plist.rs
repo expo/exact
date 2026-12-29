@@ -790,12 +790,12 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         "BGTaskSchedulerPermittedIdentifiers",
         &opts.background_task_identifiers,
     );
+    w.str_array("ExactAlternateIcons", &opts.alternate_icons);
     if let Some(name) = &opts.asset_icon {
         let mut icons = XmlPlist("<dict><key>CFBundlePrimaryIcon</key><dict>".into());
         icons.str_entry("CFBundleIconName", name);
         icons.0.push_str("</dict>");
         if !opts.alternate_icons.is_empty() {
-            w.str_array("ExactAlternateIcons", &opts.alternate_icons);
             icons.0.push_str("<key>CFBundleAlternateIcons</key><dict>");
             for alternate in &opts.alternate_icons {
                 let _ = write!(icons.0, "<key>{}</key><dict>", xml_escape(alternate));
