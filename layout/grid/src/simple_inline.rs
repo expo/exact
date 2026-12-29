@@ -553,12 +553,12 @@ pub(crate) fn try_answer_cold_grid(
         );
     };
     let basis_x = geom.basis[0]?;
-    let implicit;
+    let (implicit, mut more_tracks);
     let mut columns = grid_columns(s);
     let mut ncols = columns.len();
 
     // 1. Initialize and verify explicit column tracks.
-    let mut col_tracks = SmallBuf::<Track, 8>::from_elem(Track::collapsed(), ncols);
+    let mut col_tracks = SmallBuf::<Track, 4>::from_elem(Track::collapsed(), ncols);
     let mut cols: &mut [Track] = &mut col_tracks;
     let Some((any_auto_min_col, any_auto_col)) =
         init_simple_cols(columns, Some(basis_x), calc, cols)
@@ -653,8 +653,8 @@ pub(crate) fn try_answer_cold_grid(
             ncols = count;
             implicit = alloc::vec![columns[0].clone(); ncols];
             columns = &implicit;
-            col_tracks = SmallBuf::from_elem(Track::collapsed(), ncols);
-            cols = &mut col_tracks;
+            more_tracks = alloc::vec![Track::collapsed(); ncols];
+            cols = &mut more_tracks;
             init_simple_cols(columns, Some(basis_x), calc, cols)?;
         }
     }
@@ -764,8 +764,23 @@ pub(crate) fn try_answer_cold_grid(
     // 3. Initialize and verify row tracks.
     let nrows = s.grid.rows.len().max(max_row + 1);
     let fills = geom.row_that_fills(s);
-    let mut rows_buf = SmallBuf::<Track, 12>::from_elem(Track::collapsed(), nrows);
-    let rows: &mut [Track] = &mut rows_buf;
+    // Each is written where it stays. A buffer that is made elsewhere and moved here would take
+    // its place on the stack twice, at every level of nested grids.
+    let (mut one_row, mut few_rows, mut many_rows);
+    let rows: &mut [Track] = match nrows {
+        1 => {
+            one_row = [Track::collapsed()];
+            &mut one_row
+        }
+        2..=8 => {
+            few_rows = [Track::collapsed(); 8];
+            &mut few_rows[..nrows]
+        }
+        _ => {
+            many_rows = alloc::vec![Track::collapsed(); nrows];
+            &mut many_rows
+        }
+    };
     if s.grid.rows.is_empty() && s.grid_container.auto_tracks[1].is_empty() {
         rows.fill(Track::simple(Breadth::Auto, Breadth::Auto));
     } else if s.grid.rows.is_empty() && s.grid_container.auto_tracks[1].len() == 1 {
@@ -921,7 +936,7 @@ pub(crate) fn try_answer_cold_grid(
             let (cid, serial, reused) = cold.layout_child(
                 ctx,
                 (it.node, &cinfo),
-                mgeo.space,
+                &mgeo.space,
                 prev.map(|id| (id, idx)),
                 None,
                 budget,
@@ -1138,7 +1153,7 @@ pub(crate) fn try_answer_cold_grid(
                     (id, it.obs_serial, it.obs_reused_prev, child)
                 }
                 _ => {
-                    let (child, space) = ((it.node, &cinfo), fgeo.space);
+                    let (child, space) = ((it.node, &cinfo), &fgeo.space);
                     let (id, run, in_slot) = match guard.ids[idx] {
                         Some(first) => {
                             cold.note_measured(first, it.obs_serial);
@@ -1265,22 +1280,42 @@ pub(crate) fn try_answer_cold_grid(
         .as_deref()
         .map_or(overflow, |sc| sc.border_overflow(total_size));
     let proof = geom.height_proof(inner_y, fill, proved);
-    let frag = Fragment {
-        node,
-        size: total_size,
-        children: placed,
+    let made = (total_size, placed, baselines, final_overflow, scroll, proof);
+    let id = publish_grid(ctx, sp, &info, geom.padding, made);
+    if rec_obs {
+        cold.set_last_serial(my_serial);
+    }
+    Some(Ok(FrameAnswer::Layout(id)))
+}
+
+/// Never inlined, so that the stack holds no finished fragment while the items are laid out.
+#[inline(never)]
+fn publish_grid(
+    ctx: &StepContext<'_>,
+    space: &ConstraintSpace,
+    info: &NodeInfo<'_>,
+    padding: LayoutSides,
+    (size, children, baselines, overflow, scroll, proof): (
+        LayoutSize,
+        ChildList,
+        Baselines,
+        LayoutRect,
+        Option<alloc::rc::Rc<ScrollGeometry>>,
+        HeightProof,
+    ),
+) -> FragmentId {
+    let fragment = Fragment {
+        node: ctx.node,
+        size,
+        children,
         baselines,
-        padding: geom.padding,
-        border: s.border,
-        overflow: final_overflow,
+        padding,
+        border: info.style.border,
+        overflow,
         scroll,
         proof,
         provisional: ctx.provisional,
         ..Default::default()
     };
-    let id = ctx.arena.insert_box(ctx.key, sp, &info, frag);
-    if rec_obs {
-        cold.set_last_serial(my_serial);
-    }
-    Some(Ok(FrameAnswer::Layout(id)))
+    ctx.arena.insert_box(ctx.key, space, info, fragment)
 }
