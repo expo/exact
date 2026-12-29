@@ -676,18 +676,25 @@ pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
 
 /// Whether this style can read the display's corner radius.
 pub fn reads_display_corner(p: &Plan, b: &BindingsRow) -> bool {
+    display_corner_test(p)(b)
+}
+
+/// Share the search for the display radius across all styles in a plan.
+pub fn display_corner_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     // CSS allows a comment before the name, and its first `-` as an escape.
-    let reads = |word: &str| {
+    let reads = word_test(p, |word| {
         let word = word.to_ascii_lowercase();
         word.contains("env(") && word.contains("exact-display-corner-radius")
-    };
-    b.kind == BindingKind::Style && can_say(p, b, reads)
+    });
+    move |b| b.kind == BindingKind::Style && reads(b)
 }
 
 /// Whether the plan can read the display's corner radius.
 pub fn uses_display_corner(p: &Plan) -> bool {
-    let mut nodes = p.nodes.iter();
-    nodes.any(|node| node_bindings(p, &node).any(|b| reads_display_corner(p, &b)))
+    let reads = display_corner_test(p);
+    p.nodes
+        .iter()
+        .any(|node| node_bindings(p, &node).any(|b| reads(&b)))
 }
 
 /// Whether a resource reads how the screen is turned.
@@ -716,12 +723,49 @@ pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
 
 /// Whether the binding can have such a word. An open value counts when the plan holds one.
 fn can_say(p: &Plan, b: &BindingsRow, such: impl Fn(&str) -> bool) -> bool {
-    let mut known = false;
-    let closed = crate::binding_closed_values(p, b, |value| {
-        known |= value.as_str().is_some_and(&such);
-        Some(())
+    word_test(p, such)(b)
+}
+
+fn word_test<'a>(
+    p: &'a Plan,
+    such: impl Fn(&str) -> bool + 'a,
+) -> impl Fn(&BindingsRow) -> bool + 'a {
+    let in_pool = core::cell::OnceCell::new();
+    move |b| {
+        let mut known = false;
+        let closed = crate::binding_closed_values(p, b, |value| {
+            known |= value.as_str().is_some_and(&such);
+            Some(())
+        });
+        known || closed.is_none() && *in_pool.get_or_init(|| p.strings.iter().any(&such))
+    }
+}
+
+#[test]
+fn open_styles_scan_the_string_pool_once() {
+    let plan = contract::compile(
+        r#"component App:
+  state space = 1
+  view:
+    text "Probe" padding=(space+1)
+"#,
+    )
+    .unwrap();
+    let visits = core::cell::Cell::new(0);
+    let test = word_test(&plan, |word| {
+        if word == "Probe" {
+            visits.set(visits.get() + 1);
+        }
+        false
     });
-    known || closed.is_none() && p.strings.iter().any(such)
+    for b in plan
+        .bindings
+        .iter()
+        .filter(|b| b.kind == BindingKind::Style)
+    {
+        assert!(!test(&b));
+    }
+    assert_eq!(visits.get(), 1);
 }
 
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {
