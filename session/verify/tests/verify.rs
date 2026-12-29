@@ -1474,3 +1474,65 @@ component App:
     assert!(!result.to_string().contains("native-calls: not proven"), "{result}");
     assert!(result.to_string().contains("protocol-coverage: not proven"));
 }
+
+/// A direct reply that a property forbids has a counterexample that a session replays, whether or
+/// not `app.ts` imports an operation of a package.
+#[test]
+fn a_counterexample_after_a_direct_send_replays() {
+    struct Yes(u8);
+    impl NativeModel for Yes {
+        fn call(
+            &mut self,
+            _: exact_session::test_driver::LocalRequest,
+        ) -> Result<Vec<u8>, exact_engine_api::CallFailure> {
+            Ok(exact_plan::Value::str("asked").to_bytes())
+        }
+        fn direct_send(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &[u8],
+        ) -> Option<Result<Vec<u8>, exact_engine_api::CallFailure>> {
+            self.0 += 1;
+            Some(Ok(exact_plan::Value::Bool(true).to_bytes()))
+        }
+        fn state_key(&self) -> Vec<u8> {
+            vec![self.0]
+        }
+    }
+    let (dir, imports) = desk_app();
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    write(
+        "modules/desk/module.contract",
+        "module:\n  async ask() -> string\n  present confirm(id: string) -> bool\n",
+    );
+    write(
+        "app.contract",
+        r#"use confirm from "local/desk"
+component App:
+  state agreed = false
+  mutation allowed as shape bool then resume
+  mutation reply as shape string
+  action resume:
+    agreed = true
+    send reply = quote()
+  action press:
+    send allowed = confirm(id="one")
+  always "never agreed":
+    expect !agreed
+  view:
+    button "Ask" press=press
+"#,
+    );
+    let check = |builder| {
+        let opts = Options { depth: 1, build: Some(builder), ..Options::default() };
+        let r = verify_with_native(app, &opts, exact_session::built_carrier(), || Yes(0)).unwrap();
+        let property = r.properties().iter().find(|p| p.to_string().starts_with("never agreed"));
+        assert!(matches!(property.unwrap().outcome(), Outcome::False { .. }), "{r}");
+        assert!(!r.to_string().contains("native-calls: not proven"), "{r}");
+    };
+    check(imports);
+    write("app.ts", "export function quote(): string { return \"A\"; }");
+    check(AppBuilder { typescript: quote, ..imports });
+}

@@ -3,7 +3,7 @@
 use crate::{api::Receipt, Answers, Options, Refusal};
 use exact_engine_api::{CallFailure, Reply};
 use exact_session::{
-    test_driver::{LocalRequest, NativeAnswers},
+    test_driver::{DirectAnswers, LocalRequest, NativeAnswers},
     Carrying, Issued, ModuleWorker,
 };
 use std::sync::{Arc, Mutex, Weak};
@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex, Weak};
 /// encoded plan values. Providing answers alone does not establish protocol coverage.
 pub trait NativeModel: Send {
     fn call(&mut self, request: LocalRequest) -> Result<Vec<u8>, CallFailure>;
-    /// Answer a direct local send in the generated walk. The arguments are one encoded
-    /// list of plan values. Return None to leave the send pending. Authored tests
-    /// still supply their own direct replies with `answer call`.
+    /// Answer a local send that Contract makes itself, in the generated walk and in the replays
+    /// of its counterexamples. The arguments are one encoded list of plan values. Return None
+    /// to leave the send pending. Authored tests supply these replies with `answer call`.
     fn direct_send(
         &mut self,
         _package: &str,
@@ -47,21 +47,24 @@ pub fn verify_with_native<M: NativeModel + 'static>(
 type State = Mutex<Box<dyn NativeModel>>;
 type Model = Arc<State>;
 
-pub(crate) struct DirectSend {
-    pub model: Weak<State>,
-    pub package: String,
-    pub operation: String,
-}
-
-impl DirectSend {
-    pub fn answer(&self, args: &[u8]) -> Option<Reply> {
-        self.model
-            .upgrade()?
-            .lock()
-            .unwrap()
-            .direct_send(&self.package, &self.operation, args)
-            .map(Reply::Called)
-    }
+/// Offers the local sends that Contract makes itself to the model that `current` returns.
+pub(crate) fn direct_sends(
+    plan: &exact_plan::Plan,
+    current: impl Fn() -> Option<Model> + Send + Sync + 'static,
+) -> DirectAnswers {
+    let text = |id| plan.str(id).to_owned();
+    // A name with a dot is a call on a native view, which the walk does not have.
+    let sends = (plan.modules.iter())
+        .filter(|m| m.send && !m.live && plan.str(m.package).starts_with("local/"))
+        .filter(|m| !plan.str(m.declared).contains('.'))
+        .map(|m| (text(plan.source(m.source).name), (text(m.package), text(m.declared))));
+    let sends = std::collections::BTreeMap::from_iter(sends);
+    Arc::new(move |source, args| {
+        let (package, operation) = sends.get(source)?;
+        let model = current()?;
+        let reply = model.lock().unwrap().direct_send(package, operation, args);
+        reply.map(Reply::Called)
+    })
 }
 
 /// A suite runs one replay at a time. Only the live session owns its model.
@@ -75,8 +78,12 @@ impl Sessions {
         bind(model)
     }
 
+    pub fn current(&self) -> Option<Model> {
+        self.0.lock().unwrap().upgrade()
+    }
+
     pub fn state_key(&self) -> Result<Option<Vec<u8>>, String> {
-        let Some(model) = self.0.lock().unwrap().upgrade() else {
+        let Some(model) = self.current() else {
             return Ok(None);
         };
         let state = model.lock().map_err(|_| "native model panicked during replay")?.state_key();

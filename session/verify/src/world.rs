@@ -113,7 +113,9 @@ pub struct World {
     /// Sources of calls left pending because nothing in this world answers them.
     pub(crate) unanswered: BTreeSet<String>,
     /// Sources that native code answers. `answers` runs only the app's own functions.
-    pub(crate) module_sources: BTreeMap<String, Option<crate::native::DirectSend>>,
+    pub(crate) module_sources: BTreeSet<String>,
+    /// Answers calls that Contract makes to native code.
+    pub(crate) direct: Option<exact_session::test_driver::DirectAnswers>,
     pub(crate) accounts: std::collections::HashMap<String, Reply>,
     answers: Option<Box<dyn Answers>>,
     /// By source, arguments and, where the reply depends on it, target.
@@ -345,17 +347,15 @@ impl World {
         if let Some(reply) = self.accounts.get(&call.source) {
             return Ok(Some(reply.clone()));
         }
-        let answers = match (self.module_sources.get(&call.source), self.answers.as_mut()) {
-            (None, Some(answers)) => answers,
-            (direct, _) => {
-                if let Some(reply) =
-                    direct.and_then(Option::as_ref).and_then(|send| send.answer(&call.args))
-                {
-                    return Ok(Some(reply));
-                }
-                self.unanswered.insert(call.source.clone());
-                return Err(format!("no provider for `{}`", call.source));
-            }
+        let direct = self.direct.as_ref().and_then(|answer| answer(&call.source, &call.args));
+        if direct.is_some() {
+            return Ok(direct);
+        }
+        let Some(answers) =
+            self.answers.as_mut().filter(|_| !self.module_sources.contains(&call.source))
+        else {
+            self.unanswered.insert(call.source.clone());
+            return Err(format!("no provider for `{}`", call.source));
         };
         let issued = Issued { capability, target: call.target.clone() };
         if !cache_stateful && answers.stateful(&call.source) {

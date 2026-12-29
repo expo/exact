@@ -282,8 +282,9 @@ fn run(
             ));
         }
         let open = open.clone();
-        let sessions = sessions.clone();
-        suite.with_native_sessions(move || sessions.start(&open))
+        let (sessions, current) = (sessions.clone(), sessions.clone());
+        let direct = native::direct_sends(compiled.plan(), move || current.current());
+        suite.with_native_sessions(move || sessions.start(&open), direct)
     } else {
         suite
     };
@@ -351,25 +352,28 @@ fn walked(
     }
     let journal = child::Journal::from_env()?;
     let call_scope = match &provider {
-        Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts. The walk also offers direct local sends to that model.",
+        Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts. The walk and its replays also offer the model the local sends that Contract makes itself.",
         Provider::App(Some(_)) => "The walk uses supplied app answers. Authored examples cannot reuse them.",
         Provider::App(None) => "The walk reuses carrier replies for repeated calls with the same source, arguments and target.",
     };
     let walk_only = matches!(&provider, Provider::App(Some(_)));
     options.wanted()?;
     let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
-    let mut direct = None;
     let mut world = match (calls, provider) {
         (true, Provider::Native(open, sessions)) => {
             context.native = Some(sessions);
             let model = Arc::new(std::sync::Mutex::new(open()));
             let state = Arc::downgrade(&model);
-            direct = Some(state.clone());
+            let current = state.clone();
+            let direct = native::direct_sends(plan, move || current.upgrade());
             let worker = suite
                 .module_worker_with_native(app, native::bind(model))
                 .map_err(Refusal::NoApp)?
                 .ok_or_else(|| Refusal::NoApp("no app.ts worker".into()))?;
-            World::new(Some(Box::new(native::Native { worker, model: state, open })))
+            let native = native::Native { worker, model: state, open };
+            let mut world = World::new(Some(Box::new(native)));
+            world.direct = Some(direct);
+            world
         }
         (false, _) => World::new(None),
         (true, Provider::App(Some(answers))) => World::new(Some(answers)),
@@ -382,20 +386,10 @@ fn walked(
         },
     };
     if calls && !walk_only {
-        for m in &plan.modules {
-            let source = plan.str(plan.source(m.source).name);
-            let package = plan.str(m.package);
-            let op = plan.str(m.declared);
-            let send = direct
-                .as_ref()
-                .filter(|_| m.send && !m.live && package.starts_with("local/") && !op.contains('.'))
-                .map(|model| native::DirectSend {
-                    model: model.clone(),
-                    package: package.to_owned(),
-                    operation: op.to_owned(),
-                });
-            world.module_sources.insert(source.to_owned(), send);
-        }
+        // The app carrier only answers app sources. Contract's own calls go to the native
+        // model, where there is one (LLP 1172.025 A8).
+        world.module_sources =
+            plan.modules.iter().map(|m| plan.str(plan.source(m.source).name).to_owned()).collect();
     }
     if collection {
         world.accounts = test_driver::offline_account(plan).map_err(Refusal::NoApp)?;
