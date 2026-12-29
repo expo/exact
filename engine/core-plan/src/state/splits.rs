@@ -547,14 +547,14 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         Ok(changed)
     }
 
-    /// Only the width belongs to the provider. The child supplies its content height.
+    /// The provider supplies only a width. Inset readers still use the enclosing owner's edges.
     pub fn offer_slot(
         &mut self,
         slot: SlotId,
-        owner: Option<OwnerBlock>,
+        width: Option<i32>,
     ) -> Result<(), exact_core::CoreVerdict> {
         self.core
-            .turn(|turn| turn.set_owner(slot, owner, owner.map(|o| (o.size.width, None))))?;
+            .turn(|turn| turn.set_owner(slot, None, width.map(|w| (w, None))))?;
         Ok(())
     }
 

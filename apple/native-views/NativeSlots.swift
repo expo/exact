@@ -1,5 +1,6 @@
 @_spi(Host) import ExactAppModules
 import Foundation
+import ObjectiveC
 
 @MainActor
 private final class SlotMount {
@@ -8,12 +9,17 @@ private final class SlotMount {
   private var offered: Float?
   private var pending: Float?
 
-  init(_ node: ExactSceneNode, host: SessionView) {
+  init(_ node: ExactSceneNode, host: SessionView, parent: UInt32) {
     owner = ExactContentOwnerId(node: node.node, generation: node.generation)
     let view = ExactSlotView(frame: .zero)
     child = ExactSlotted(id: UInt64(node.generation) << 32 | UInt64(node.node), view: view)
-    view.offer = { [weak self, weak host] width in
+    #if os(iOS)
+      // The applier orders through the nearest mounted scene ancestor.
+      view.tag = Int(parent)
+    #endif
+    view.offer = { [weak self, weak host] width, duringLayout in
       guard let self, let host else { return }
+      if duringLayout && self.child.view.superview is SceneNativeViewContainer { return }
       self.schedule(Float(width), on: host)
     }
   }
@@ -44,9 +50,14 @@ private final class SlotMount {
       sample.height = Float(max(1, self.child.view.intrinsicContentSize.height))
       sample.cover = 1
       let result = exact_session_update_owner(session, self.owner, &sample)
-      if result == -2 {
-        self.schedule(width, on: host)
-      } else if result >= 0 {
+      #if os(macOS)
+        if result == -2 {
+          self.pending = width
+          SlotMount.waitForWorker(self, host)
+          return
+        }
+      #endif
+      if result >= 0 {
         self.offered = width
         if result > 0 { host.take() }
       } else {
@@ -54,20 +65,61 @@ private final class SlotMount {
       }
     }
   }
+
+  #if os(macOS)
+    // Only a full worker queue needs a retry. The next drain wakes each
+    // live mount once, with the last width it received while waiting.
+    private static let key = unsafeBitCast(SlotMount.self, to: UnsafeRawPointer.self)
+    private static func waitForWorker(_ mount: SlotMount, _ host: SessionView) {
+      if let waiting = objc_getAssociatedObject(host, key) as? NSHashTable<SlotMount> {
+        waiting.add(mount)
+      } else {
+        let waiting = NSHashTable<SlotMount>.weakObjects()
+        waiting.add(mount)
+        objc_setAssociatedObject(host, key, waiting, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      }
+    }
+
+    static func retry(_ host: SessionView) {
+      guard let waiting = objc_getAssociatedObject(host, key) as? NSHashTable<SlotMount> else {
+        return
+      }
+      objc_setAssociatedObject(host, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      for mount in waiting.allObjects {
+        guard let width = mount.pending else { continue }
+        mount.pending = nil
+        mount.schedule(width, on: host)
+      }
+    }
+  #endif
 }
+
+#if os(macOS)
+  @MainActor func retryNativeSlotOffers(_ host: SessionView) {
+    SlotMount.retry(host)
+  }
+#endif
 
 @MainActor
 private final class NativeSlots {
+  // The scene container outlives a deferred factory and a recreated provider.
+  static let key = unsafeBitCast(NativeSlots.self, to: UnsafeRawPointer.self)
+  static func on(_ container: SceneNativeViewContainer) -> NativeSlots? {
+    objc_getAssociatedObject(container, key) as? NativeSlots
+  }
+
   var mounts: [UInt32: SlotMount] = [:]
-  private var order: [UInt64]?
+  fileprivate var order: [UInt64]?
   private var growth = 0
 
   static func attached(to instance: ExactNativeInstance?) -> NativeSlots? {
     (instance as? ExactSlotInstance)?.slotState as? NativeSlots
   }
 
-  func update(_ host: SessionView, _ id: UInt32, _ instance: ExactSlotInstance) {
+  func update(_ host: SessionView, _ id: UInt32, _ container: SceneNativeViewContainer) {
     guard let snapshot = host.snapshot else { return }
+    let instance = container.instance as? ExactSlotInstance
+    let connecting = instance != nil && instance?.slotState !== self
     var old = mounts
     mounts = [:]
     var assigned: [ExactSlotted] = []
@@ -78,22 +130,29 @@ private final class NativeSlots {
         previous.detach()
         mount = nil
       }
-      let current = mount ?? SlotMount(row, host: host)
+      let current = mount ?? SlotMount(row, host: host, parent: id)
       mounts[node] = current
-      publish(row.frame.size, to: current)
+      // Restore fallback above the new provider, even if the old one kept the view.
+      if connecting { mount?.child.view.removeFromSuperview() }
+      publish(row.frame, to: current, in: container)
       assigned.append(current.child)
     }
     for mount in old.values { mount.detach() }
     let ids = assigned.map(\.id)
-    guard order != ids else { return }
-    order = ids
-    growth = 0
-    instance.slotChange(assigned)
+    if order != ids || connecting {
+      order = ids
+      growth = 0
+      instance?.slotState = self
+      instance?.slotChange(assigned)
+    }
   }
 
-  func publish(_ size: CGSize, to mount: SlotMount) {
-    if mount.child.view.intrinsicContentSize != size { growth = 0 }
-    mount.child.view.publish(size)
+  func publish(_ frame: CGRect, to mount: SlotMount, in container: SceneNativeViewContainer) {
+    let view = mount.child.view
+    if view.intrinsicContentSize != frame.size { growth = 0 }
+    view.publish(frame.size)
+    if view.superview == nil { container.addSubview(view) }
+    if view.superview === container, view.frame != frame { view.frame = frame }
   }
 
   func accepts(_ size: CGSize, after last: CGSize, tag: String) -> Bool {
@@ -110,23 +169,25 @@ private final class NativeSlots {
 }
 
 @MainActor func assignNativeSlots(
-  _ host: SessionView, _ id: UInt32, _ instance: ExactNativeInstance?
+  _ host: SessionView, _ id: UInt32, _ container: SceneNativeViewContainer
 ) {
-  guard let instance = instance as? ExactSlotInstance else { return }
   let state: NativeSlots
-  if let existing = NativeSlots.attached(to: instance) {
+  if let existing = NativeSlots.on(container) {
     state = existing
   } else {
+    guard container.instance is ExactSlotInstance || host.snapshot?.firstChild(id) != nil
+    else { return }
     state = NativeSlots()
-    instance.slotState = state
+    objc_setAssociatedObject(container, NativeSlots.key, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
-  state.update(host, id, instance)
+  state.update(host, id, container)
 }
 
-@MainActor func retireNativeSlots(_ instance: ExactNativeInstance?) {
-  guard let state = NativeSlots.attached(to: instance) else { return }
+@MainActor func retireNativeSlots(_ container: SceneNativeViewContainer) {
+  guard let state = NativeSlots.on(container) else { return }
   for mount in state.mounts.values { mount.detach() }
-  (instance as? ExactSlotInstance)?.slotState = nil
+  (container.instance as? ExactSlotInstance)?.slotState = nil
+  objc_setAssociatedObject(container, NativeSlots.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
 @MainActor func updateSlotHeights(_ host: SessionView, _ revision: Revision) {
@@ -134,10 +195,10 @@ private final class NativeSlots {
   for row in revision.nodes {
     guard let id = UInt32(exactly: snapshot.parent(row.node)),
       let container = host.views[id] as? SceneNativeViewContainer,
-      let state = NativeSlots.attached(to: container.instance),
+      let state = NativeSlots.on(container),
       let mount = state.mounts[row.node], mount.owner.generation == row.generation
     else { continue }
-    state.publish(row.frame.size, to: mount)
+    state.publish(row.frame, to: mount, in: container)
   }
 }
 
@@ -145,11 +206,12 @@ private final class NativeSlots {
   _ host: SessionView, _ child: UInt32, _ parent: ExactNativeView, _ frame: inout CGRect
 ) -> ExactNativeView? {
   guard let container = parent as? SceneNativeViewContainer,
-    let state = NativeSlots.attached(to: container.instance), let snapshot = host.snapshot
+    let state = NativeSlots.on(container), let snapshot = host.snapshot
   else { return nil }
   var at = child
   while true {
     if let mount = state.mounts[at], let row = snapshot.node(at) {
+      frame.origin.x -= CGFloat(row.x)
       frame.origin.y -= CGFloat(row.y)
       return mount.child.view
     }
@@ -169,3 +231,19 @@ private final class NativeSlots {
 ) -> Bool {
   NativeSlots.attached(to: instance)?.accepts(size, after: last, tag: tag) ?? true
 }
+
+#if os(iOS)
+  @MainActor func visitNativeSlots(
+    _ view: ExactNativeView, _ visit: (UInt32, ExactNativeView) -> Void
+  ) {
+    guard let container = view as? SceneNativeViewContainer, let state = NativeSlots.on(container)
+    else { return }
+    for key in state.order ?? [] {
+      let id = UInt32(truncatingIfNeeded: key)
+      guard let mount = state.mounts[id] else { continue }
+      let slot = mount.child.view
+      slot.accessibilityContainerType = .semanticGroup
+      visit(id, slot)
+    }
+  }
+#endif

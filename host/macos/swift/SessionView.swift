@@ -487,6 +487,7 @@ final class SessionView: SessionViewBase {
         if !retired, self.session == session {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
+          retryNativeSlotOffers(self)
           routeDividers.retry()
           paneChoice.retry(self)
           routeSheets.retry(self)
@@ -1441,3 +1442,5 @@ final class SessionView: SessionViewBase {
 }
 
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func retryNativeSlotOffers<T>(_: T) {}

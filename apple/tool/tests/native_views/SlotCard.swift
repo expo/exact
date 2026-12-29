@@ -25,10 +25,22 @@ import XCTest
     }
     XCTAssertTrue(one.waitForExistence(timeout: 10), app.debugDescription)
     fit(260, 104)
+    let inside = app.buttons["Inside"]
+    XCTAssertTrue(inside.isHittable, app.debugDescription)
+    XCTAssertEqual(inside.frame.minX, 40, accuracy: 0.5)
+    XCTAssertEqual(inside.frame.width, 278, accuracy: 0.5)
+    XCTAssertEqual(app.buttons.matching(identifier: "Inside").count, 1)
+    let summary = app.descendants(matching: .any)["Slot summary"]
+    XCTAssertTrue(summary.exists, app.debugDescription)
+    XCTAssertEqual(summary.frame.minY - inside.frame.maxY, 6, accuracy: 0.5)
     one.tap()
     XCTAssertTrue(app.staticTexts["Total 1"].waitForExistence(timeout: 5))
+    fit(260, 104)
     app.buttons["Resize"].tap()
     fit(160, 64)
+    wait { inside.isHittable && abs(inside.frame.width - 238) < 0.5 }
+    XCTAssertEqual(inside.frame.minX, 50, accuracy: 0.5)
+    XCTAssertEqual(summary.frame.minY - inside.frame.maxY, 14, accuracy: 0.5)
     app.buttons["Swap"].tap()
     wait { two.frame.maxY < one.frame.minY }
     two.tap()

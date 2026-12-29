@@ -19,6 +19,23 @@ extension ExactMacAppDelegate {
     }
     func child(_ name: String) -> NSView? { node(name).flatMap { host.views[$0] } }
     wait("Initial fit") { child("One")?.frame.size == CGSize(width: 260, height: 104) }
+    let inside = child("Inside")!
+    let slot = inside.superview!
+    guard let container = slot.superview as? SceneNativeViewContainer else {
+      fatalError("Missing fallback slot")
+    }
+    precondition(slot.window === window)
+    let point = inside.convert(CGPoint(x: 10, y: 10), to: container.superview)
+    precondition(container.hitTest(point)?.isDescendant(of: inside) == true)
+    precondition(slot.frame == CGRect(x: 10, y: 0, width: 290, height: 56))
+    precondition(inside.frame == CGRect(x: 6, y: 6, width: 278, height: 44))
+    func checkOrder(_ names: [String]) {
+      host.rebuildKeyViewLoopIfNeeded()
+      for (from, to) in zip(names, names.dropFirst()) {
+        precondition(child(from)?.nextKeyView === child(to), "Tab from \(from) to \(to)")
+      }
+    }
+    checkOrder(["One", "Two", "Inside", "Resize"])
     let first = child("One")!.superview!
     let second = child("Two")!.superview!
     let card = first.superview!
@@ -40,9 +57,14 @@ extension ExactMacAppDelegate {
       child("Two")?.frame.width == 160 && child("One")?.frame.width == 160
         && first.frame.height == 64 && second.frame.minY == first.frame.maxY
     }
+    wait("Delayed placement") {
+      inside.superview === slot && slot.frame.origin == CGPoint(x: 20, y: 20)
+        && inside.frame == CGRect(x: 6, y: 6, width: 238, height: 44)
+    }
     press("Swap")
     wait("Order") { first.frame.minY > second.frame.minY }
     precondition(first === child("One")?.superview && second === child("Two")?.superview)
+    checkOrder(["Two", "One", "Inside", "Resize"])
     press("Two")
     wait("Reordered press") { card.accessibilityLabel() == "Total 2" }
     press("Remove")

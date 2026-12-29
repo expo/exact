@@ -536,7 +536,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .is_some_and(|p| p.node.kind == exact_scene::Kind::NativeView as u32)
         {
             let epoch = reader.epoch();
-            if let Err(error) = session.offer_slot(slot, next) {
+            if let Err(error) = session.offer_slot(slot, next.map(|block| block.size.width)) {
                 self.explain_measure(ActionError::Core(error));
                 return Verdict::CommitRefused;
             }

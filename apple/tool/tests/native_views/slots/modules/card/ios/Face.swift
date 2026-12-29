@@ -10,7 +10,7 @@ final class Card: UIView {
     let config = UIHostingConfiguration { [title, children] in
       VStack(spacing: 8) {
         Text(title)
-        ForEach(children) { child in ExactSlottedView(child) }
+        ForEach(title == "Waiting" ? [] : children) { child in ExactSlottedView(child) }
       }.padding(.horizontal, 20)
     }.margins(.all, 0)
     if let current = subviews.first as? UIContentView {

@@ -13,7 +13,7 @@ pub(super) fn meter_bindings(contract: &str) -> String {
         .unwrap()
         .content;
     calls::adapter(&schema, "LocalMeter", "MeterModule", &mut bindings);
-    views::emit(&schema, "LocalMeter", "MeterModule", &mut bindings);
+    views::emit(&schema, "LocalMeter", "MeterModule", false, &mut bindings);
     bindings
 }
 

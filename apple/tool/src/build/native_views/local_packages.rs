@@ -151,7 +151,13 @@ pub(super) fn resolve_packages(
                 &images,
                 &mut bindings,
             );
-            super::super::views::emit(&schema, &module, &provider_type, &mut bindings);
+            super::super::views::emit(
+                &schema,
+                &module,
+                &provider_type,
+                result.slots,
+                &mut bindings,
+            );
         }
         if local::provider_interface(id) == local::NOTIFICATIONS
             && schema
@@ -191,7 +197,6 @@ pub(super) fn resolve_packages(
         }
         // Updates may use any public sibling of this package. Generate the
         // complete dispatch table while keeping unselected packages absent.
-        result.slots |= schema.views.iter().any(|v| v.slot);
         result.views |= !schema.views.is_empty();
         for decl in &schema.views {
             let tag = local::view_tag(id, &decl.name);

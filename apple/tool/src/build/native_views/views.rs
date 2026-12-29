@@ -30,7 +30,44 @@ fn fields(name: &str, props: &[FieldDecl], out: &mut String) {
     out.push_str("  }\n");
 }
 
-pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out: &mut String) {
+pub(super) fn emit(
+    schema: &ModuleSchema,
+    module: &str,
+    provider_type: &str,
+    slots: bool,
+    out: &mut String,
+) {
+    // All sibling providers compile, including those that place children in
+    // other apps. Without a child in this plan the assignment is always empty.
+    if !slots && schema.views.iter().any(|v| v.slot) {
+        out.push_str(
+            r#"
+import SwiftUI
+enum ExactSlotted: Identifiable {
+  var id: UInt64 { switch self {} }
+  var view: ExactSlotView { switch self {} }
+}
+@MainActor final class ExactSlotView: ExactAppModules.ExactNativeView {
+  #if os(macOS)
+    func sizeThatFits(_ size: CGSize) -> CGSize { fittingSize }
+  #endif
+}
+struct ExactSlottedView: View {
+  init(_ child: ExactSlotted) { switch child {} }
+  var body: some View { EmptyView() }
+}
+@MainActor class ExactSlotInstance: ExactNativeInstance {
+  private var assigned = false
+  func assignEmptySlot() {
+    guard !assigned else { return }
+    assigned = true
+    slotChange([])
+  }
+  func slotChange(_ assigned: [ExactSlotted]) {}
+}
+"#,
+        );
+    }
     for view in &schema.views {
         let class = swift_view(module, &view.name);
         let base = if view.slot {
@@ -63,12 +100,17 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out
             .collect::<Vec<_>>()
             .join(", ");
         let props = input(schema, &view.props);
+        let empty = if view.slot && !slots {
+            "\n    assignEmptySlot()"
+        } else {
+            ""
+        };
         writeln!(
             out,
             r#"  func update(_ props: Props) throws {{}}
   final override func setProps(_ raw: [String: String]) throws {{
     let bytes = try ExactNativeInstance.encodeProps(raw, structured: [{keys}])
-    try update(JSONDecoder().decode(Props.self, from: {props}))
+    try update(JSONDecoder().decode(Props.self, from: {props})){empty}
   }}"#
         )
         .unwrap();

@@ -1119,15 +1119,38 @@ fn only_the_view_that_declares_a_slot_can_place_children() {
     }
     app.write(module, &format!("{schema}    slot\n"));
     compile().unwrap();
+    for slug in ["one", "two"] {
+        let dir = app.0.join(format!("modules/{slug}/android"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Meter.kt"), "package meter").unwrap();
+    }
     for target in ["web", "android"] {
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
         assert!(
-            errors.iter().any(|e| e.remedy.contains("meter-view")
+            errors.iter().any(|e| e.remedy.contains("left-meter")
+                && e.source_span().is_some_and(|span| span.line == 12)
                 && e.remedy.contains("`slot`")
                 && e.remedy.contains("column")),
             "{errors:?}"
         );
     }
+    app.write("app.contract", TWO);
+    for target in ["web", "android"] {
+        contract::preflight(&app.0, Some(target)).unwrap();
+    }
+    app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},
+        "packages":["local/one","local/two"], "host":{"web":{}}}));
+    app.write(
+        "app.contract",
+        &TWO.replace(
+            "component App:",
+            "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page",
+        ).replace(
+            "      right-meter",
+            "      if page.platform == \"ios\":\n        left-meter label=\"Card\" height=60:\n          text \"Child\"\n      right-meter",
+        ),
+    );
+    contract::preflight(&app.0, None).unwrap();
     app.write(
         "app.contract",
         &source.replace(

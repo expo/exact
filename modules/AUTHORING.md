@@ -4367,7 +4367,9 @@ add `child.view` as a subview. During layout, call
 `child.view.sizeThatFits(CGSize(width: available, height: 0))` and place
 the view at the returned size. The first fit uses the last known height.
 Exact lays out the child at the offered width and requests layout again
-if its size changes. Without an offer, children stack at the card’s width.
+if its size changes. Until the card places them, children stack at the
+card’s width, even while the provider is loading. Other hosts can use
+the same declaration with their own provider if the card has no children.
 
 For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in

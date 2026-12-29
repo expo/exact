@@ -21,7 +21,7 @@ open class ExactSlotInstance: ExactNativeInstance {
 /// last published height. Invalidating the intrinsic size requests another fit.
 @MainActor
 public final class ExactSlotView: ExactNativeView, ObservableObject {
-  @_spi(Host) public var offer: ((CGFloat) -> Void)?
+  @_spi(Host) public var offer: ((CGFloat, Bool) -> Void)?
   @Published private var measured = CGSize.zero
 
   @_spi(Host) public func publish(_ size: CGSize) {
@@ -37,9 +37,9 @@ public final class ExactSlotView: ExactNativeView, ObservableObject {
 
   public override var intrinsicContentSize: CGSize { measured }
 
-  private func fit(_ width: CGFloat) -> CGSize {
+  private func fit(_ width: CGFloat, duringLayout: Bool = false) -> CGSize {
     guard width > 0, width.isFinite, width < CGFloat(Int32.max) / 64 else { return measured }
-    offer?((width * 64).rounded() / 64)
+    offer?((width * 64).rounded() / 64, duringLayout)
     return CGSize(width: width, height: measured.height)
   }
 
@@ -49,7 +49,7 @@ public final class ExactSlotView: ExactNativeView, ObservableObject {
     public func sizeThatFits(_ size: CGSize) -> CGSize { fit(size.width) }
     public override func layout() {
       super.layout()
-      _ = fit(bounds.width)
+      _ = fit(bounds.width, duringLayout: true)
     }
   #else
     public override func sizeThatFits(_ size: CGSize) -> CGSize { fit(size.width) }
@@ -61,7 +61,7 @@ public final class ExactSlotView: ExactNativeView, ObservableObject {
     }
     public override func layoutSubviews() {
       super.layoutSubviews()
-      _ = fit(bounds.width)
+      _ = fit(bounds.width, duringLayout: true)
     }
   #endif
 }

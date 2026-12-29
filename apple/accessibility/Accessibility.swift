@@ -331,6 +331,9 @@ import UIKit
               isNativeViewHook(self, view) || isSystemPicker(self, view)
                 || isSpokenSurface(self, view)
             {
+              visitNativeSlots(view) { child, slot in
+                setContainerElements(slot, accessContent([child]), forAutomation: forAutomation)
+              }
               return [view]
             }
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
@@ -872,3 +875,7 @@ private final class ListedElement: UIAccessibilityElement {
 }
 
 @inline(__always) private func taskElements(_: some UIView, _: UInt32) -> [Any]? { nil }
+
+@inline(__always) private func visitNativeSlots<T>(
+  _: T, _: (UInt32, UIView) -> Void
+) {}

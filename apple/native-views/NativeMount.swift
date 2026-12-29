@@ -436,7 +436,6 @@ final class NativeMount {
         parent.insertSubview(picture, belowSubview: child)
       }
     #endif
-    retireNativeSlots(attachment.instance)
     attachment.detach()
     attachment.instance?.destroy()
   }
@@ -467,5 +466,4 @@ final class NativeMount {
   }
 }
 
-@inline(__always) private func retireNativeSlots<T>(_: T) {}
 @inline(__always) private func resetSlotGrowth<T>(_: T) {}

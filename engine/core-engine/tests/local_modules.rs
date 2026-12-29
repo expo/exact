@@ -1415,7 +1415,8 @@ component App:
     column:
       meter-view status="ready" width=(more ? 180 : 220) testId="card":
         column testId="first":
-          button "Toggle" testId="toggle" press=toggle width="100%" aspect-ratio=2.5
+          column padding-bottom="var(--exact-keyboard-inset-bottom, 0px)":
+            button "Toggle" testId="toggle" press=toggle width="100%" aspect-ratio=2.5
         for n in [1, 2] key=n:
           box testId=`row-${n}` height=25
         if more:
@@ -1443,6 +1444,14 @@ component App:
         node: first,
         generation: scene.item(first).unwrap().node.generation,
     };
+    // The keyboard is below this card. A width offer must not move the
+    // bottom edge used to compute the inset to the reported height of 1.
+    let mut viewport = engine.viewport_sample();
+    viewport.keyboard_height = 100.;
+    assert!(matches!(
+        engine.resize_with_sample(viewport),
+        Verdict::Accepted | Verdict::Idle
+    ));
     for width in [140., 100.] {
         let offer = OwnerSample {
             width,

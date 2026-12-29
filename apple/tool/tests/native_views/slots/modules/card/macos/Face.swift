@@ -3,16 +3,22 @@ import ExactAppModules
 
 final class Card: NSView {
   override var isFlipped: Bool { true }
-  var title = "" { didSet { setAccessibilityLabel(title) } }
-  var children: [ExactSlotted] = [] {
+  var title = "" {
     didSet {
-      for child in children where child.view.superview !== self { addSubview(child.view) }
-      needsLayout = true
+      setAccessibilityLabel(title)
+      attach()
     }
+  }
+  var children: [ExactSlotted] = [] { didSet { attach() } }
+  private func attach() {
+    guard title != "Waiting" else { return }
+    for child in children where child.view.superview !== self { addSubview(child.view) }
+    needsLayout = true
   }
 
   override func layout() {
     super.layout()
+    guard title != "Waiting" else { return }
     var top: CGFloat = 20
     for child in children {
       let size = child.view.sizeThatFits(CGSize(width: bounds.width - 40, height: 0))
