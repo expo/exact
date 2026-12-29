@@ -314,6 +314,11 @@ fn finish_use(
                 }
             }
         }
+        if let (Some(root), Some(routes)) = (ctx.file.components.first(), &ctx.file.routes) {
+            if super::routes::keys_by_visit(ctx.file, &root.view, routes) {
+                super::routes::drop_keys(&mut body);
+            }
+        }
         // Every visit stays mounted, so a key that names the open one is on all of them at once.
         let open = Node::walk(&body)
             .filter_map(|node| match node {

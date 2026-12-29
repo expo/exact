@@ -164,3 +164,47 @@ for (const split of [false, true]) {
       await reports('1:true:500');
     }), 30000);
 }
+
+// The view uses no action, timer or guard. The second root names its page by the URL.
+for (const root of ['main', 'main navigationKey=top(nav).url']) {
+  test('a page that a link opens covers the page below it (' + root + ')', () =>
+    withBrowserApp('linked-panes', async (app, browser) => {
+      const {page} = await openReadingRoom(app, browser, `type Placement = { id: string, interactive: bool, width: number }
+type Allocation = { entries: Placement[] }
+routes nav:
+  home "/" Home:
+    detail "/detail" Detail
+component App:
+  resource allocation = exactSurface("exact.navigation") as shape Allocation
+  view:
+    ${root}:
+      text allocation.entries.map(e => \`\${e.id}:\${e.interactive}:\${e.width}\`).join(",") testId="allocations"
+      outlet
+component Home:
+  view:
+    column testId="home-pane":
+      link "Detail" href=path("detail") testId="open-detail"
+component Detail:
+  state draft = ""
+  action save:
+    draft = ""
+  view:
+    column testId="detail-pane":
+      text "Detail"
+`, true);
+      const shown = name => page.getByTestId(name + '-pane').evaluateAll(panes => panes.map(pane =>
+        [getComputedStyle(pane).visibility, !!pane.closest('[inert]')].join()).join(';'));
+      const reports = panes => until(async () =>
+        await page.getByTestId('allocations').textContent() === panes, panes);
+      await page.setViewportSize({width: 1000, height: 700});
+      await reports('0:true:1000');
+      expect(await shown('home')).toBe('visible,false');
+      await page.getByTestId('open-detail').click();
+      await page.getByTestId('detail-pane').waitFor({state: 'attached'});
+      expect([await shown('home'), await shown('detail')]).toEqual(['hidden,true', 'visible,false']);
+      await reports('1:true:1000');
+      await page.goBack();
+      await reports('0:true:1000');
+      expect([await shown('home'), await shown('detail')]).toEqual(['visible,false', '']);
+    }), 30000);
+}

@@ -94,11 +94,12 @@ function windowRemoveSlot(state,i,slot){
   const last=Math.min(rows.length,state.rows?end:slots.size);
   const wanted=Array.from({length:Math.max(0,last-first)},(_,i)=>first+i);
   const pinned=/*keeps-baked{*/!state.rows||/*}else{*//*}keeps-baked*/state.pins?.length;
+  /*pins{*/// The next band pins the focused row by its key, so it stays when its key leaves the band.
+  const focused=/*either-pins{*/state.node._windowPins&&/*}else{*//*}either-pins*/document.activeElement;/*}else{*//*}pins*/
   for(const [i,slot]of slots){
     const index=keys.get(slot.dataset.k.slice(2));
     if(index===undefined)windowRemoveSlot(state,i,slot);
-    // A visible row can move out of view before the next frame records its focus.
-    else if((index<first||index>=last)&&(pinned&&(i<first||i>=end)/*pins{*/||slot.contains(document.activeElement)/*}else{*//*}pins*/))wanted.push(index);
+    else if((index<first||index>=last)&&(pinned&&(i<first||i>=end)/*pins{*/||focused&&slot.contains(focused)/*}else{*//*}pins*/))wanted.push(index);
   }
   if(/*pins{*/wanted.length>last-first/*}else{*/pinned/*}pins*/)wanted.sort((a,b)=>a-b);
   const before=observer&&new Set(slots.values());

@@ -116,18 +116,31 @@ pub(crate) fn preserve_moves(plan: &Plan, dom: &mut String) {
 
 pub(crate) fn held(plan: &Plan, media: bool) -> Held {
     let mut changes = changing(plan);
+    let windows = crate::list_window::enabled(plan);
     let mut held = Held {
         steps: media || crate::head::enabled(plan) || crate::routes::split::selected(plan),
         routed: plan.router.is_some(),
         ..Held::default()
     };
     for (site, node) in plan.view_nodes() {
+        if held.any && (held.rows || !windows) {
+            break;
+        }
         let holds = node.arm.is_some()
             && crate::regions::emitted_node(plan, &node)
-            && holds_state(plan, site, &node)
-            && plan.arm_path(node.arm).any(|(_, region)| changes(region));
-        held.any |= holds;
-        held.rows |= holds && crate::list_window::contains_node(plan, &node);
+            && holds_state(plan, site, &node);
+        if !holds {
+            continue;
+        }
+        // An element of a shared component leaves with any arm around one of its calls.
+        // The arm that changes can be in its body and the list around a call, at another place.
+        let (places, _) = plan.places_of(&[site]);
+        let mut arms = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
+        if arms.any(|(_, region)| changes(region)) {
+            held.any = true;
+            let mut parents = places.iter().map(|&(parent, _)| parent);
+            held.rows |= parents.any(|parent| crate::list_window::contains(plan, parent));
+        }
     }
     held
 }
