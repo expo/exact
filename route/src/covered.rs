@@ -1,31 +1,21 @@
 //! The visits that are not on screen (LLP 1212.000 D2).
 
-use crate::project::{
-    active_split_layout, ProjectedVisit, SplitPanes, StackPresentation, ViewportGeometry,
-};
+use crate::project::{ProjectedVisit, StackPresentation};
 use crate::{Router, Table};
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 /// The visits of `projected` that another page covers, whose pane is hidden or whose tab is not
-/// selected, in stack order. A sheet leaves the page below it on screen. `outlet` is where the
-/// split starts and its width.
+/// selected, in stack order. A sheet leaves the page below it on screen. Only the first column
+/// can be hidden by a pane choice or a hinge.
 pub fn covered_visits(
     table: &Table,
     router: &Router,
     projected: &[ProjectedVisit],
-    splits: SplitPanes<'_>,
-    geom: ViewportGeometry,
-    (x, width): (u32, u32),
+    first_hidden: bool,
 ) -> Vec<u64> {
-    let layout = active_split_layout(router, projected, splits, geom, x, width, false, false);
-    let hidden = |visit: &ProjectedVisit| {
-        visit.modal_group.is_none()
-            && layout
-                .columns
-                .iter()
-                .any(|c| c.column == visit.column && !c.visible)
-    };
+    let hidden =
+        |visit: &ProjectedVisit| first_hidden && visit.column == 0 && visit.modal_group.is_none();
     let tabbed = table.routes.iter().any(|r| r.tab && r.name == router.tab);
     let mut covered = Vec::new();
     let mut pushed = BTreeSet::new();

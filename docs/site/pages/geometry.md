@@ -36,7 +36,7 @@ This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows
 | `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web, iOS, macOS and Linux |
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
 | `langOf(id)` | The language of the text there. See [the language of a section](contract.md#the-language-of-a-section) | All six |
-| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web, iOS, Android, macOS and Linux |
+| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | All six |
 | `elementFromPoint(x, y)` | The `id` of the element in front at a point. See [What is under the pointer?](#what-is-under-the-pointer) | Web, Android and Linux |
 | `elementsFromPoint(x, y)` | The `id`s of all elements at a point, front to back | Web, Android and Linux |
 
@@ -61,7 +61,7 @@ On the web, `measure` gives the height the element would have if its `height` we
 
 ## Is there more below?
 
-`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on the web, iOS, Android, macOS and Linux. Here `resize` runs once when the feed appears, and again when its size changes:
+`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on all six hosts. Here `resize` runs once when the feed appears, and again when its size changes. Windows has no `resize` or `scrollend`, so call `look` from a button or another action there:
 
 ```contract
 component App:

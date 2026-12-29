@@ -1,6 +1,6 @@
 use crate::{
-    Bytes, Corners, Gradient, Group, Image, Page, Quad, QuickMap, QuickSet, RasterKey, Shadow,
-    Shape,
+    Bytes, Corners, Gradient, Group, Image, Item, Page, Quad, QuickMap, QuickSet, RasterKey,
+    Shadow, Shape,
     atlas::{Atlas, Place},
     lower::{Placed, placed},
     parts::{Cross, Edges, Making, Needs, Part, meet, parts_of, splits_pixels},
@@ -25,8 +25,11 @@ const PLACES: usize = 1023;
 const UNIFORM: u64 = 16 * (1 + PLACES as u64);
 /// How many instances share one test of whether they are on the screen.
 const CHUNK: u32 = 64;
-/// The atlas's sides in texels. The first holds over a thousand glyphs of a 34-pixel font.
-const SIDES: [u32; 3] = [1024, 2048, 4096];
+/// The atlas's sides in texels. [`MANY`] holds over a thousand glyphs of a 34-pixel font, and is the
+/// first one for a page with more than [`FEW`] masks. The label of a button takes 64 KB, not 1 MB.
+const SIDES: [u32; 5] = [256, 512, MANY, 2048, 4096];
+const MANY: u32 = 1024;
+const FEW: usize = 64;
 /// Marks an instance that shows no texels, one that shows its own texture's from their first, and
 /// one that shows those at its own pixels.
 pub(crate) const NO_MASK: u32 = u32::MAX;
@@ -79,10 +82,14 @@ impl Quad {
 }
 
 impl Image {
+    /// What enlarges it is in place of a hole's corners.
     fn quad(&self) -> Quad {
         Quad {
             outer: self.shape,
-            hole: Shape::default(),
+            hole: Shape {
+                edges: [0.; 4],
+                corners: self.enlarged.map(|it| it.corners()).unwrap_or_default(),
+            },
             group: self.group,
             colour: [255; 4],
         }
@@ -951,7 +958,14 @@ impl Renderer {
     /// The page's instances, with a place in the atlas for every mask. An atlas that is full starts
     /// again, with twice the side while it can grow, holding these masks alone.
     fn instances<'a>(&mut self, page: &'a Page) -> Result<Instances<'a>, String> {
-        let next = SIDES[2].min(self.atlas.side * 2);
+        if self.atlas.masks.is_empty() {
+            let has_mask = |item: &&Item| !matches!(item, Item::Quad(_) | Item::Image(_));
+            if page.items.iter().filter(has_mask).nth(FEW).is_some() {
+                self.atlas.side = self.atlas.side.max(MANY);
+            }
+        }
+        let [.., largest] = SIDES;
+        let next = largest.min(self.atlas.side * 2);
         let mut sides = SIDES.into_iter().filter(|side| *side >= next);
         loop {
             if let Some(made) = Instances::of(page, &mut self.atlas, &mut self.masks) {

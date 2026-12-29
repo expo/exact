@@ -205,7 +205,11 @@ impl Recipe {
             (true, "exact_typography"),
             (true, "exact_native"),
             (shared || app.button_subtitles, "exact_button_subtitles"),
-            (shared || app.button_hints, "exact_advisory"),
+            (
+                shared || app.button_hints || app.pointer_titles,
+                "exact_advisory",
+            ),
+            (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
             (

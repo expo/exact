@@ -154,7 +154,7 @@ pub(super) fn link_and_finalize(
     );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     if let Some(archive) = &ctx.world_archive {
-        world::link(archive, &mut args);
+        world::link(archive, ctx.app_worlds, &mut args);
     }
     if let Some(object) = &ctx.uniform {
         args.push(object.display().to_string());
@@ -264,6 +264,7 @@ pub(super) fn link_and_finalize(
         !ctx.own.config.event_streams.is_empty(), "event_streams", "EventStreams.swift" => ["EventStreams"];
         super::super::streams::sockets(&ctx.own.config.event_streams), "a WebSocket source", "SocketStream.swift" => ["SocketStream"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
+        hooks.checkbox, "a checkbox", "Checkbox.swift" => ["SceneCheckbox"];
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_drops, "file drop targets", "FileDrop.swift" => ["FileDrop"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];

@@ -517,6 +517,25 @@ impl Tiles {
         scrolled: impl Fn(u32) -> [i32; 2],
         memory: &mut M,
     ) -> Plan {
+        let mut frame = self.renderer.memory();
+        let (mut plan, number) = self.plan_in(&mut frame, size, background, scrolled, memory);
+        match number {
+            Some(number) => plan.frame = Some((number, frame)),
+            None => self.reuse(frame),
+        }
+        plan
+    }
+
+    /// The same, but adds what is to be submitted to a frame that others add to as well. Gives the
+    /// number for [`Self::done`] if it added something.
+    pub fn plan_in<M: Memory>(
+        &mut self,
+        frame: &mut Frame,
+        size: Size,
+        background: Option<[u8; 3]>,
+        scrolled: impl Fn(u32) -> [i32; 2],
+        memory: &mut M,
+    ) -> (Plan, Option<u64>) {
         self.settle();
         let window = placed(&self.renderer.groups, &scrolled);
         self.split(size, background, &window, &scrolled);
@@ -605,24 +624,21 @@ impl Tiles {
             passes.push((view, sides, within, pass));
         }
 
-        let mut frame = Frame {
-            commands: vec![],
-            bytes: vec![],
-        };
+        let before = frame.commands.len();
         if !passes.is_empty() {
-            frame = self.renderer.begin();
-            self.renderer.upload(&mut frame);
+            self.renderer.prepare(frame);
+            self.renderer.upload(frame);
         }
         for (view, sides, within, pass) in passes {
             let sides = sides.map(|side| side as f32);
-            self.renderer.encode(&mut frame, view, sides, &within, pass);
+            self.renderer.encode(frame, view, sides, &within, pass);
         }
         // A picture is in the tiles that show it from here on.
-        self.renderer.forget(&mut frame, &needs, spare);
-        if !frame.commands.is_empty() {
+        self.renderer.forget(frame, &needs, spare);
+        let number = (frame.commands.len() > before).then(|| {
             self.planned += 1;
-            plan.frame = Some((self.planned, frame));
-        }
+            self.planned
+        });
 
         for cell in cells.iter().filter(|cell| cell.near) {
             let kept = &self.kept[&cell.key];
@@ -644,11 +660,11 @@ impl Tiles {
         plan.parts = self.parts(&window, self.screen());
         plan.free = self.freed();
         self.window = window;
-        self.rests = plan.frame.is_none()
+        self.rests = number.is_none()
             && plan.wanted.is_empty()
             && !(plan.busy || plan.late)
             && self.leaving.is_empty();
-        plan
+        (plan, number)
     }
 
     /// Whether a plan would be the last one again, and that one left nothing to do.

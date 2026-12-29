@@ -69,6 +69,10 @@ impl std::error::Error for Refusal {}
 /// A drawing that lives as long as its `canvas`. Every call is made on the surface's own
 /// frame thread, so the type needs no locks and need not be `Send`.
 pub trait Surface: Sized {
+    /// A generated canvas with bindings timestamped on the display clock uses that same
+    /// origin for View::time and Next::At.
+    #[doc(hidden)]
+    const DISPLAY_CLOCK: bool = false;
     /// The arguments that the `canvas` passes, all of them. The build refuses a `canvas` that
     /// passes others.
     const ARGS: &'static [Arg] = &[];
