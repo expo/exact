@@ -422,7 +422,13 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
         "writes",
         "reads",
     ];
-    select(source, &choices.map(|choice| (choice, needs(choice))))
+    let choices = choices.map(|choice| (choice, needs(choice)));
+    if choices.contains(&("scheduled", true)) {
+        let body = crate::events::compact_script(include_str!("mutation-land.js"));
+        select(&source.replace("/*landing.body*/", &body), &choices)
+    } else {
+        select(source, &choices)
+    }
 }
 
 /// The transaction with every record and queue, for a page that sends writes or only reads.
@@ -1025,9 +1031,8 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
     }
     js.push_str("const hostStyleSchema={");
     let rows = entries.iter().filter(|(id, ..)| match id {
-        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd => {
-            bound.has(*id)
-        }
+        PaddingInlineStart | PaddingInlineEnd | MarginInlineStart | MarginInlineEnd
+        | TouchCallout => bound.has(*id),
         _ => true,
     });
     for (idx, (id, val, css)) in rows.enumerate() {

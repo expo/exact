@@ -78,6 +78,13 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
             false,
             "MacPointerInput",
         ),
+        (
+            r#"gesture="long-press" longpress=done"#,
+            "",
+            true,
+            false,
+            "MacSwipeInput",
+        ),
         (swipe, "", true, false, "MacSwipeInput"),
         (
             r#"gesture="swipe(left, haptic=none)" swipeleft=done"#,
@@ -121,6 +128,10 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
         assert_eq!(selected.archive_plan.gestures, swipes || reorders);
         assert_eq!(selected.archive_plan.mac_swipes, swipes);
         assert_eq!(swift.contains("class MacSwipeInput"), swipes);
+        assert_eq!(
+            swift.contains("class MacHoldClock"),
+            row.contains("longpress")
+        );
         assert_eq!(
             swift.contains("NSHapticFeedbackManager.defaultPerformer"),
             row.contains("haptic=both")

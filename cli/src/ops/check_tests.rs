@@ -1126,3 +1126,129 @@ type NextProps = { set: string }
         result.findings
     );
 }
+
+#[test]
+fn native_hosts_accept_fixed_and_computed_touch_callout() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state on = false
+  view:
+    column -webkit-touch-callout="none":
+      text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    )
+    .unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+    }
+}
+
+#[test]
+fn restart_session_needs_a_presenter_that_can_replace_the_session() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.restart","name":"Restart"},"host":{"web":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  home "/" render=build
+  login "/login" render=build
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    for host in crate::operation("check").unwrap().hosts {
+        let out = crate::run(&["check".into(), host.to_string()], app.path());
+        if matches!(*host, "ios" | "macos") {
+            assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+            continue;
+        }
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        assert!(
+            issue.message.contains("restartSession"),
+            "{host}: {issue:?}"
+        );
+        assert!(
+            issue.message.contains("close and reopen"),
+            "{host}: {issue:?}"
+        );
+        assert!(!issue.message.contains("other hosts"), "{host}: {issue:?}");
+    }
+}
+
+#[test]
+fn web_jobs_reaches_each_admission_and_retry() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let mut source = String::from(
+        r#"font "Book":
+  400 = "assets/Regular.ttf"
+  500 = "assets/Medium.ttf"
+  700 = "assets/Bold.ttf"
+routes nav:
+  home "/" render=build
+"#,
+    );
+    for n in 0..20 {
+        source += &format!("  page{n} \"/p{n}\" render=build\n");
+    }
+    source += r#"  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text "Book" font-family="Book"
+"#;
+    let entry = root.join("app.contract");
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("assets")).unwrap();
+    let square = include_bytes!("../../../layout/corpus/data/flow-square.ttf");
+    for name in ["Regular", "Medium", "Bold"] {
+        std::fs::write(root.join(format!("assets/{name}.ttf")), square).unwrap();
+    }
+    let argv = ["check", "web", "app.contract", "--jobs", "2"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &argv, root).unwrap();
+    let check = |source: &str, expected: &[(&str, usize)]| {
+        std::fs::write(&entry, source).unwrap();
+        let counts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let jobs = exact_static_web::CheckJobs {
+            counts: Some(counts.clone()),
+            ..Default::default()
+        };
+        let findings = check_web(&request, &entry, &mut contract::CompileSession::new(), jobs);
+        assert!(findings.is_empty(), "{findings:?}");
+        assert_eq!(counts.lock().unwrap().as_slice(), expected);
+    };
+    // The small release retries without splitting and reuses its encoded faces.
+    let encode = ("encode", 2);
+    let project = ("project", 2);
+    check(&source, &[encode, project, project, encode]);
+
+    // With an omitted arm each pass checks the unpruned page too.
+    source += r#"      Notice(shown=false)
+component Notice(shown: bool):
+  view:
+    column:
+      text "N"
+      if shown:
+        text "Shown"
+"#;
+    check(&source, &[encode; 4]);
+}

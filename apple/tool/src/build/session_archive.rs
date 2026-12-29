@@ -23,6 +23,7 @@ pub(super) struct SessionArchive {
     pub link_moves: bool,
     pub drag_results: bool,
     pub gestures: bool,
+    pub restart_session: bool,
     pub motion_results: bool,
     pub motion_transaction: bool,
     pub layout_pan: bool,
@@ -53,6 +54,7 @@ pub(super) struct SessionArchive {
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
@@ -118,6 +120,7 @@ impl SessionArchive {
             link_moves: crate::selection::link_moves(plan),
             drag_results: crate::selection::drag_results(plan),
             gestures: swift_hooks::needs_gesture_bridge(plan),
+            restart_session: exact_core_link::plan_restarts_session(plan),
             motion_results: exact_core_plan::uses_motion_results(plan),
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
@@ -147,6 +150,7 @@ impl SessionArchive {
             list_rotors: exact_core_plan::list_rotors(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
+            focus_pairs: plan.reads_focus_pairs(),
             access_disabled: crate::selection::access_disabled(plan),
             press_detail: plan.reads_mouse_record(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
@@ -247,6 +251,7 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
+            (self.restart_session, "-restart", "exact_restart_session"),
             (
                 self.motion_results,
                 "-motion-results",
@@ -276,6 +281,7 @@ impl SessionArchive {
                 "exact_accessibility_actions",
             ),
             (self.access_focus, "-access-focus", "exact_access_focus"),
+            (self.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
             (
                 self.access_disabled,
                 "-access-disabled",

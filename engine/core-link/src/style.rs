@@ -121,6 +121,8 @@ pub(super) fn product_literal(
             | "-exact-grouped-stack-padding-block"
             | "-exact-grouped-row-padding-block",
         ) => Some(column),
+        // The computed role must use the same weight as a literal heading.
+        Some("-exact-heading-title-weight" | "-exact-heading-small-title-weight") => Some(session),
         // A list writes these spaces as literals too, which the session's column decides.
         Some(
             "-exact-grouped-compact-list-top"

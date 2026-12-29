@@ -50,6 +50,8 @@ mod close_tests;
 mod gesture;
 mod ground;
 mod heif;
+#[cfg(feature = "reads")]
+pub(crate) use heif::decoded_size as heif_size;
 mod height;
 mod hint;
 mod inline;

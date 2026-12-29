@@ -93,6 +93,9 @@ impl Drop for Attempt {
 }
 
 fn valid(work: &Work<Capability>) -> bool {
+    if work.capability.picture.is_some() {
+        return work.url.len() <= 8192 && reads::pictures::sendable(work);
+    }
     let mut accept = false;
     let mut content = false;
     let mut client = false;
@@ -384,8 +387,15 @@ impl Http for Sends {
         self.service.reads.image(url, answer)
     }
 
+    fn pictures(&self) -> Option<&Arc<reads::SourcePictures>> {
+        self.service.reads.pictures()
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
-        if self.queue.len() >= 32 || !valid(work) {
+        // Pictures go on to a queue of their own at the next dispatch.
+        let picture = |work: &Work<Capability>| work.capability.picture.is_some();
+        let waiting = self.queue.iter().filter(|r| !picture(&r.work)).count();
+        if (waiting >= 32 && !picture(work)) || !valid(work) {
             return answer.give(reads::refused("request outside the submission budget"));
         }
         let generation = self.service.writer.lock().ok().and_then(|w| w.generation());

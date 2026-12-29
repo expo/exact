@@ -238,13 +238,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
+        current: u32,
         release: exact_engine_api::MouseRelease,
     ) -> Value {
         let [x, y] = release.client.map(f64::from);
-        let offset = Self::release_offset(view, session, node, release);
+        let target_offset = Self::release_offset(view, session, node, release);
+        // The painted border belongs to the target. An ancestor has its own padding box.
+        let offset = if current == node {
+            target_offset
+        } else {
+            Self::release_offset(
+                view,
+                session,
+                current,
+                exact_engine_api::MouseRelease {
+                    border: None,
+                    ..release
+                },
+            )
+        };
         let record =
             exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset);
-        Self::press_facts(view, session, node, release.modifiers, Some(offset), record)
+        Self::press_facts(
+            view,
+            session,
+            node,
+            release.modifiers,
+            Some(target_offset),
+            record,
+        )
     }
 
     /// Adds the fields that this app reads to the record of a press with a pointer. `at` is

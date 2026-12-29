@@ -82,19 +82,23 @@ impl LinkedValues {
                 .binary_search_by(|b| b.as_slice().cmp(body))
                 .is_ok();
         };
-        exact_plan::bytecode::instructions(body).all(|step| {
-            step.is_ok_and(|step| {
-                let call = (step.op == exact_plan::Opcode::Call)
-                    .then(|| exact_plan::Stdlib::from_wire(step.args[0] as u8));
-                let name = match call {
-                    None => exact_core_link::instruction(step.op, None),
-                    Some(None) => return false,
-                    Some(f) => exact_core_link::instruction(step.op, f),
-                };
-                instructions.binary_search(&name).is_ok()
-            })
-        })
+        expression_instructions(body)
+            .all(|name| name.is_some_and(|name| instructions.binary_search(&name).is_ok()))
     }
+}
+
+/// The same wire names identify a candidate's instructions on both Apple hosts.
+/// An unknown instruction or function cannot qualify for an update.
+pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<String>> + '_ {
+    exact_plan::bytecode::instructions(body).map(|step| {
+        let step = step.ok()?;
+        let call = if step.op == exact_plan::Opcode::Call {
+            Some(exact_plan::Stdlib::from_wire(step.args[0] as u8)?)
+        } else {
+            None
+        };
+        Some(exact_core_link::instruction(step.op, call))
+    })
 }
 
 fn each_style(
@@ -733,6 +737,7 @@ pub(super) struct AccountArchive<'a> {
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -782,6 +787,7 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
+        (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
         (
             account.is_some_and(|a| a.access_disabled),
@@ -905,6 +911,7 @@ pub(super) fn archive_command(
             (account.list_rotors, "exact_list_rotors"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
+            (account.focus_pairs, "exact_focus_pairs"),
             (account.access_disabled, "exact_access_disabled"),
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),

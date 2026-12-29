@@ -268,6 +268,40 @@ fn a_composition_tells_appkit_its_start_once() {
 }
 
 #[test]
+#[ignore = "moves the focus between AppKit controls on both owners"]
+fn each_appkit_focus_event_names_the_other_element() {
+    let page = include_str!("../../../../apple/tool/tests/fields/focus-pairs.contract");
+    // Only an app with a virtualized list runs its engine on a worker.
+    let page = page.replacen(
+        "component App\n",
+        "component App\n  state rows = range(80)\n",
+        1,
+    ) + r#"      list virtualized=true listStyle="none" height=80 estimated-item-height=40
+        for i in rows key=`r${i}`
+          text `Row ${i}`
+      button "Panel" popovertarget="panel" testId="panelButton"
+      column id="panel" popover="manual" width=260 height=180
+        button "Start" id="start" testId="start" press=end
+        column focusin=gained focusout=lost
+          input id="destination" testId="destination" aria-label="Destination"
+          button "Done" id="done" popovertarget="panel" popovertargetaction="hide" testId="done"
+      button "Options" commandfor="sheet" command="show-modal" testId="options"
+      dialog id="sheet" aria-label="Options" width=300 height=200:
+        button "From" id="from" testId="from" press=end
+        input id="to" testId="to" aria-label="To" focus=gained
+"#;
+    let glass = page.replace("width=300", r#"width=300 backgroundMaterial="glass""#);
+    for (worker, fixture) in [(false, page), (true, glass)] {
+        super::exercise_list_fixture(
+            worker,
+            "FocusPairs",
+            &fixture,
+            include_str!("FocusPairsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "disables a toolbar search from the start of a composition on both owners"]
 fn a_search_that_its_start_disables_tells_the_end() {
     for worker in [false, true] {
@@ -466,6 +500,38 @@ fn a_due_timer_can_retire_a_mac_field_or_button() {
     check(4, delivered)
     precondition(exact_session_live_clock(session, { macHostNowMs() + 600_000 }))
     check(5, host.post(paste: "text", PasteHTML(), files: [], to: host.snapshot!.node(id("paste"))!))
+  }
+}"#,
+    );
+}
+
+#[test]
+#[ignore = "moves between buttons in an AppKit window without text fields"]
+fn focus_pairs_without_fields() {
+    super::exercise_list_fixture(
+        false,
+        "ButtonFocus",
+        r#"component App
+  state log = ""
+  action enter(e: FocusEvent)
+    log = (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  view
+    column focusin=enter
+      button "First" id="first" tabindex=0 testId="first"
+      button "Last" id="last" tabindex=0 testId="last"
+      text log testId="log"
+"#,
+        r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView else { fatalError("missing window") }
+    if !window.isKeyWindow { window.becomeKey() }
+    func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
+    for name in ["first", "last"] {
+      let button = host.views[id(name)]!
+      precondition(window.makeFirstResponder(button) && window.firstResponder === button)
+    }
+    precondition(host.snapshot?.text(id("log")) == "first+")
   }
 }"#,
     );

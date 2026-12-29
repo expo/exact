@@ -207,6 +207,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     "motion",
     "canOpenURL",
     "openURL",
+    "restartSession",
     "openWindow",
     // `showPane("library")`, `hidePane("library")`: the list of a declared
     // split, as its `minPane` and `maxPane` name it.

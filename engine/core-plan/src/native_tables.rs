@@ -581,7 +581,10 @@ macro_rules! native_readers {
             mask: u8,
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
+            /// The Windows display owns link and dialog defaults. Its form runner also owns editors.
+            pub(crate) windows_display: Option<bool>,
             pub(crate) preview: bool,
+            pub(crate) restart_session: bool,
             record_commands: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
@@ -610,7 +613,9 @@ macro_rules! native_readers {
                     mask: MASK,
                     sheet_headers: None,
                     style_snapshot: false,
+                    windows_display: None,
                     preview: false,
+                    restart_session: false,
                     record_commands: false,
                     unpainted: false,
                     vertical_text: false,
@@ -679,6 +684,21 @@ native_readers! {
 }
 
 impl NativeTables {
+    pub const fn with_windows_display(mut self, forms: bool) -> Self {
+        self.windows_display = Some(forms);
+        self
+    }
+
+    /// Standalone Apple windows can replace their session in place.
+    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart();
+    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW.with_vertical_text();
+
+    /// Select only when the window owner can install a fresh engine and provider graph.
+    pub const fn with_session_restart(mut self) -> Self {
+        self.restart_session = true;
+        self
+    }
+
     pub const DYNAMIC: Self = Self::select::<{ u8::MAX }>()
         .with_selection(true, true)
         .with_sheet_headers();

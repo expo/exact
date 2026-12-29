@@ -154,7 +154,7 @@ pub mod termination;
 mod text_children;
 mod theme;
 mod timers;
-pub use timers::timer_interval;
+pub use timers::{timer_interval, VISIT_TIMER_SLOT};
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
@@ -185,7 +185,7 @@ pub use sites::{
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::{local_effect, merge_updates, EFFECTS};
 pub use swipe_rows::expand_row_deletes;
-pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
+pub use theme::{design_refusals, lint_folding, native_palette, vocab as forma_vocab};
 
 /// The base scale's names.
 pub const BASE_SCALE: [&str; 9] = theme::packages::BASE;
@@ -932,7 +932,17 @@ fn lower_body<'a>(
     for m in &root.mutations {
         if ex.instance_mutations.contains(&m.name) {
             for (name, _) in m.continuations() {
-                callbacks.insert(l.action_names[name.as_str()], ex.requests[&m.name]);
+                callbacks.insert(l.action_names[name.as_str()], (ex.requests[&m.name], false));
+            }
+        }
+    }
+    for (owner, instance, range) in &ex.visit_tasks {
+        for task in &ex.framed_tasks[range.clone()] {
+            if task.timer.1.starts_with("@task:") {
+                callbacks.insert(
+                    l.action_names[task.timer.1.as_str()],
+                    ((*owner, *instance), true),
+                );
             }
         }
     }
@@ -1120,11 +1130,14 @@ fn lower_body<'a>(
             }
         }
     }
-    for (i, (owner, instance)) in callbacks {
+    for (i, ((owner, instance), timer)) in callbacks {
         let Owner::Arm { tag, arm } = owner else {
             unreachable!()
         };
-        let (id, scope) = l.arm_scopes[&(tag, arm)].clone();
+        let (id, mut scope) = l.arm_scopes[&(tag, arm)].clone();
+        if timer {
+            scope.push_none();
+        }
         l.sharing.arm = Some(id);
         l.sharing.instance = instance;
         body(l, i, scope)?;
@@ -1134,6 +1147,7 @@ fn lower_body<'a>(
         l.b.visit_input(l.resources[resource], l.slots[slot], initial_only);
     }
     l.lower_component_bodies()?;
+    l.visit_timers(ex)?;
     l.bake_texts()?;
     l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.
