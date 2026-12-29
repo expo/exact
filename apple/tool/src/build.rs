@@ -341,8 +341,7 @@ fn build_at(
         own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
         flags.nav_chrome |= own.config.uikit.title_editor;
         sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
-        flags.nav_chrome |= header_controls.wordmark
-            || header_controls.title_group
+        flags.nav_chrome |= header_controls.custom_title()
             || (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search

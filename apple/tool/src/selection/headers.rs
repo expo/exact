@@ -82,6 +82,13 @@ pub struct Controls {
     pub title_group: bool,
 }
 
+impl Controls {
+    /// Either title needs the navigation bar even on a page with no other items.
+    pub fn custom_title(&self) -> bool {
+        self.wordmark || self.title_group
+    }
+}
+
 /// The controls that the engine can take out of a page with its header, by the rule of
 /// `exact_schema::bars::header_shape`. A control counts when the plan cannot decide, because a
 /// missed one would be visible nowhere.
