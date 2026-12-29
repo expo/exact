@@ -97,9 +97,10 @@ function windowRemoveSlot(state,i,slot){
   for(const [i,slot]of slots){
     const index=keys.get(slot.dataset.k.slice(2));
     if(index===undefined)windowRemoveSlot(state,i,slot);
-    else if(pinned&&(i<first||i>=end)&&(index<first||index>=last))wanted.push(index);
+    // A visible row can move out of view before the next frame records its focus.
+    else if((index<first||index>=last)&&(pinned&&(i<first||i>=end)/*pins{*/||slot.contains(document.activeElement)/*}else{*//*}pins*/))wanted.push(index);
   }
-  if(pinned)wanted.sort((a,b)=>a-b);
+  if(/*pins{*/wanted.length>last-first/*}else{*/pinned/*}pins*/)wanted.sort((a,b)=>a-b);
   const before=observer&&new Set(slots.values());
   /*held-rows{*/patchSlots/*}else{*/patch/*}held-rows*/(rail,wanted.map(i=>windowSlot(state,i)));
   slots.clear();/*held-rows{*/const placed=[...rail.children].filter(n=>!gone?.has(n));/*}else{*//*}held-rows*/

@@ -983,3 +983,40 @@ fn shared_swift_package_tracks_migrations_and_pins_on_both_hosts() {
     assert!(ios.check(&record(Target::Ios)).is_err());
     mac.check(&record(Target::Macos)).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_watch_pulse_follows_one_workout() {
+    use std::process::Command;
+    let app = App::new();
+    let binary = app.0.join("pulse");
+    // Build both delegates against the session doubles in the same Swift file.
+    let mut providers = String::new();
+    for name in [
+        "watch-pulse/Provider.swift",
+        "watch-workout/Provider.swift",
+        "watch-workout/Workout.swift",
+    ] {
+        let source = fs::read_to_string(format!("src/local/install/{name}")).unwrap();
+        for line in source.lines().filter(|line| !line.starts_with("import ")) {
+            providers.push_str(line);
+            providers.push('\n');
+        }
+    }
+    providers.push_str(include_str!("tests/WatchSessions.swift"));
+    app.file("Providers.swift", &providers);
+    assert!(Command::new("swiftc")
+        .arg(app.0.join("Providers.swift"))
+        .args([
+            "src/local/install/watch-pulse/Pulse.swift",
+            "src/local/install/watch-pulse/Subscription.swift",
+            "src/local/install/watch-workout/Feed.swift",
+            "src/local/tests/WatchPulse.swift",
+            "-o",
+        ])
+        .arg(&binary)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(binary).status().unwrap().success());
+}
