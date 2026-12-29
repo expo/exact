@@ -174,7 +174,8 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
 
 - **Run-unique generation directories and verdict handling:**
   - Creates a run-unique root `<web cache>/run-<pid>-<ms>/` (cleaning stale directories from dead prior runs on start) and builds each generation into `gen-<n>/` (always a fresh non-existent directory, satisfying `web/src/output.rs:77`).
-  - Calls `exact_static_web::build(&Build { app, out, development: true, fragment: None })`.
+  - On the first generation, reuse a passing build from `warm-v2` only when the CLI identity, declared settings, source trees, observed lookups and saved output match. Restore warnings and watched paths with the site. Set `EXACT_DEV_NO_WARM=1` to bypass reads and writes.
+  - Otherwise build through `exact_static_web::DevSession::build_observed`. Stage the saved site outside the serving path and join the writer on shutdown.
   - Serve builds with `envelope.verdict == Verdict::Pass` and print warnings to standard error. Label the web build result so that a web refusal during `exact dev ios` is distinct from an iOS build failure.
   - Retains the current and previous generation directories while active HTTP connections finish, pruning older generations safely.
   - Advances a run-unique revision token (`"<run-id>-<gen>"`) on **both** successful builds and failed builds (so restarting `exact dev` or introducing/fixing a compile error always notifies open browser tabs).

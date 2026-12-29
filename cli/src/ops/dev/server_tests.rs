@@ -3,43 +3,48 @@ use super::*;
 #[test]
 fn warm_cache_restores_unchanged_build_and_invalidates_on_edit() {
     let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    let web_root = dir.path().join("dev-web");
-    let built = dir.path().join("gen-1");
-    let restored = dir.path().join("gen-2");
-    let stale = dir.path().join("gen-3");
-    fs::create_dir_all(&app).unwrap();
-    fs::create_dir_all(&web_root).unwrap();
-    fs::create_dir_all(&built).unwrap();
+    let app = dir.path().canonicalize().unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"name":"Warm","app":{"id":"com.exact.warm","name":"Warm"}}"#,
+        r#"{"app":{"id":"org.example.warm","name":"Warm"}}"#,
     )
     .unwrap();
-    fs::write(
-        app.join("app.contract"),
-        "component Warm\n  view\n    text \"hi\"\n",
-    )
-    .unwrap();
-    fs::write(built.join("index.html"), "<!doctype html><html>ok</html>").unwrap();
+    let entry = app.join("app.contract");
+    let view = "component App:\n  state n = 1\n  view:\n    text `${n} cards`\n";
+    fs::write(&entry, view).unwrap();
+    let restart = || {
+        let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+        let result = server.refresh();
+        assert!(result.passed, "{}", result.summary);
+        assert_eq!(request(&server, "GET", "/", "").0, 200);
+        result
+    };
+    let cold = restart();
+    assert!(!cold.warnings.is_empty());
+    let warm = restart();
+    assert!(warm.summary.contains("warm cache hit"), "{}", warm.summary);
+    assert_eq!(warm.source_paths, cold.source_paths);
+    assert_eq!(warm.warnings, cold.warnings);
 
-    let observed = vec![app.join("app.contract")];
-    let fp = warm_fingerprint(&app, &observed).expect("fingerprint");
-    save_warm(&web_root, &built, &observed, fp, 1);
+    let modified = entry.metadata().unwrap().modified().unwrap();
+    fs::write(&entry, view.replace("cards", "moves")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&entry)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(!restart().summary.contains("warm cache hit"));
+    let dist = super::super::dev_cache(&app, "dev-web").join("warm-v2/dist");
+    fs::write(dist.join("index.html"), "broken").unwrap();
+    assert!(!restart().summary.contains("warm cache hit"));
 
-    let hit = try_restore_warm(&app, &web_root, &restored).expect("warm cache hit");
-    assert_eq!(hit, observed);
-    assert_eq!(
-        fs::read_to_string(restored.join("index.html")).unwrap(),
-        "<!doctype html><html>ok</html>"
-    );
-
-    fs::write(
-        app.join("app.contract"),
-        "component Warm\n  view\n    text \"changed\"\n",
-    )
-    .unwrap();
-    assert!(try_restore_warm(&app, &web_root, &stale).is_none());
+    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    assert!(server.refresh().summary.contains("warm cache hit"));
+    fs::write(&entry, view).unwrap();
+    assert!(server.refresh().passed);
+    drop(server);
+    assert!(restart().summary.contains("warm cache hit"));
 }
 
 #[test]
@@ -328,6 +333,7 @@ fn a_font_outlives_the_removal_of_every_build() {
     let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
+    server.finish_save();
     fs::remove_dir_all(app.path().join(".exact")).unwrap();
     write("Two");
     let edited = server.refresh();

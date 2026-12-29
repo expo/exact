@@ -383,7 +383,7 @@ fn directory_ids(root: &Path) -> Option<Vec<(u64, u64)>> {
 
 /// Check each file, directory and link beyond the shared app directories.
 /// A missing entry also requires a stable parent, even in a shared directory.
-fn unchanged(path: &Path, root: &Path, time: SystemTime) -> bool {
+pub(super) fn unchanged(path: &Path, root: &Path, time: SystemTime) -> bool {
     let older = |meta: &fs::Metadata| changed(meta).is_some_and(|at| at < time);
     let names = |path: &Path| path.iter().rev().map(OsStr::to_owned).collect::<Vec<_>>();
     // `at` holds no link, so `..` leads to the folder above it. `rest` ends with the next name.
@@ -420,7 +420,7 @@ fn unchanged(path: &Path, root: &Path, time: SystemTime) -> bool {
 }
 
 /// Unix change time covers renames and copies that preserve the write time.
-fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
+pub(super) fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
