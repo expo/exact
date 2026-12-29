@@ -271,7 +271,7 @@ fn a_fitting_flex_label_defers_its_minimum_until_shrink() {
     let mut session = SessionInputs {
         measure: Some(Rc::new(move |r: &TextRequest<'_>| {
             seen.borrow_mut().push((r.min_content, r.width));
-            if r.text == "invalid" && r.min_content {
+            if r.text == "not valid" && r.min_content {
                 [f32::NAN, 40., 15.]
             } else if r.min_content || r.width < 96. {
                 [48., 40., 15.]
@@ -346,7 +346,7 @@ fn a_fitting_flex_label_defers_its_minimum_until_shrink() {
         t.set_style_value(text, StylePropId::MIN_WIDTH, None)?;
         t.set_style_value(text, StylePropId::MAX_WIDTH, None)?;
         t.set_style_value(row, StylePropId::WIDTH, width(30.))?;
-        t.set_text(text, "invalid")
+        t.set_text(text, "not valid")
     });
     assert!(result.is_err());
     assert_eq!(session.layout_output(text).unwrap(), prior);

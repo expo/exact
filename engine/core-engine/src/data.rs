@@ -1240,7 +1240,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(reading) = reading {
             reading.settled(session, committed.is_some());
         } else if http && committed.is_some() {
-            session.heard(target, exact_core_plan::Heard::Answer(false, None));
+            session.heard(target, exact_core_plan::Heard::Answer(false, None), false);
         }
         if let Some((i, args)) = asked_for_kept {
             if refused {

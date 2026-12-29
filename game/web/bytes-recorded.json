@@ -21,7 +21,9 @@
   },
   "lantern-field-stable": {
     "total": 287696,
-    "grow": [],
+    "grow": [
+      {"bytes": 503, "for": "grouping occupied rows by presence word when hashing game state"}
+    ],
     "tierAllowance": {"bytes": 72704, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, over Lantern Field's own excess on nightly, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "sounding-nightly": {
@@ -218,5 +220,10 @@
     "total": 184847,
     "grow": [],
     "tierAllowance": {"bytes": 21504, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
+  },
+  "stage-stable": {
+    "total": 268304,
+    "grow": [],
+    "tierAllowance": {"bytes": 45056, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"}
   }
 }

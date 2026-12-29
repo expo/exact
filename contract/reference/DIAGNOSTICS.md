@@ -6919,6 +6919,12 @@ component Card:
 11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
+### `lower-confirm-leave`
+
+```text
+Move `-exact-confirm-leave` to the content root of a component named by a route.
+```
+
 ### `lower-count`
 
 ```text
@@ -8016,12 +8022,6 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `reach-margin` sets how far ahead of an edge a virtualized list's `reachstart` and `reachend` fire; it goes on `list virtualized=true`
 `…` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
-```
-
-### `lower-live-held`
-
-```text
-`…` and `…` are `live` at the same time. If their server holds live requests, an iOS, Android or macOS app has it hold only two of them. It asks for the others about once a second, so their changes show later. Keep `live` on the two that must be quick, or read them all from one source (docs/site/pages/contract.md, "Hold a live request")
 ```
 
 ### `lower-live-page`
@@ -10190,7 +10190,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-Use `…` from `…` as a Contract resource. TypeScript can call only `async` and `present` operations.
+Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations.
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.

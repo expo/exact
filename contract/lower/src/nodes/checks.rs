@@ -136,6 +136,11 @@ impl Lowerer<'_> {
         expanded: &[Attr],
         kind: Option<&str>,
     ) -> Result<(), LowerError> {
+        if let Some(a) = expanded.iter().find(|a| a.name == "-exact-confirm-leave") {
+            if let Some(sites) = &mut self.sites {
+                sites.confirm_leave.get_or_insert(a.span);
+            }
+        }
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
         if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {

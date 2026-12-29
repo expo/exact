@@ -1028,6 +1028,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         (crate::support::SCROLL_PHASE, "Only iOS reports `scroll.phase`. Remove `phase` from this geometry shape on other hosts"),
         #[cfg(not(exact_core_product))]
+        (crate::support::TAB_ACCESSORY, "Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements"),
+        #[cfg(not(exact_core_product))]
         (crate::support::SIZE_CLASSES, "Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Omit these fields here or read `frame.width` and `frame.height` for a size breakpoint"),
         #[cfg(not(exact_core_product))]
         ("command.forget", "Assign the state its initial value here, which this host keeps. Only the web and Linux can remove a kept value"),
@@ -1057,6 +1059,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("resources.viewport-orientation", "Only the web and Android answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
         #[cfg(not(exact_core_product))]
         ("resources.viewport-resource-usage", RESOURCE_USAGE),
+        #[cfg(not(exact_core_product))]
+        ("prop.confirmLeave", "Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard"),
         #[cfg(not(exact_core_product))]
         ("prop.scrollerStyle", "Remove `-exact-scroller-style` to use this host's default scrollbars. Only macOS offers a choice"),
         #[cfg(not(exact_core_product))]

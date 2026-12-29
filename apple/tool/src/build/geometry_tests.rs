@@ -1026,6 +1026,7 @@ fn size_class_observers_link_only_for_local_traits() {
     for field in [
         "horizontalSizeClass: string?",
         "verticalSizeClass: string?",
+        "tabAccessoryEnvironment: string?",
         "available: bool",
     ] {
         let plan = contract::compile(&format!(
@@ -1039,12 +1040,41 @@ fn size_class_observers_link_only_for_local_traits() {
             ..Default::default()
         };
         hooks.emit(&mut out);
-        let reads = field.contains("SizeClass");
+        let classes = field.contains("SizeClass");
+        let accessory = field.contains("tabAccessoryEnvironment");
+        let reads = classes || accessory;
         assert_eq!(
             hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false),
             !reads
         );
-        assert_eq!(out.contains("class SizeClassReader"), reads);
+        assert_eq!(out.contains("class SizeClassReader"), classes);
+        assert!(!out.contains("class AccessoryReader"));
         assert_eq!(out.contains("exact_session_next_view_geometry("), reads);
+        let mut hooks = hooks;
+        for (tabs, reloadable, expected) in [(true, false, accessory), (false, true, true)] {
+            hooks.native_tab_bar = tabs;
+            hooks.owner.reloadable = reloadable;
+            out.clear();
+            hooks.emit(&mut out);
+            assert_eq!(out.contains("class AccessoryReader"), expected);
+        }
     }
+}
+
+#[test]
+fn embedded_host_refuses_tab_accessory_environment() {
+    let plan = contract::compile(
+        "type Box = { tabAccessoryEnvironment: string? }\ncomponent App\n  resource box = exactGeometry(\"card\") as shape Box\n  view\n    column id=\"card\"\n      text (box.tabAccessoryEnvironment ?? \"regular\")\n"
+    ).unwrap();
+    let error = crate::build::native_session::Host::default()
+        .native_hints()
+        .viewport()
+        .fold_env()
+        .emit(&plan)
+        .err()
+        .expect("embedded host accepted the accessory reader");
+    assert!(
+        error.to_string().contains("tabAccessoryEnvironment"),
+        "{error}"
+    );
 }

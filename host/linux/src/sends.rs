@@ -444,7 +444,7 @@ impl Http for Sends {
                 request.answer.give(reads::refused("unbound HTTP source"));
             } else if (!write || cfg!(feature = "web-writes")) && work.method == "GET" {
                 self.service.reads.submit(work, request.answer);
-            } else if !write && work.method == "POST" && work.cacheable {
+            } else if !write && work.method == "POST" {
                 let client = reads::client(work).map(str::to_owned);
                 self.service.reads.post_json(
                     request.work.url,
