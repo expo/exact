@@ -209,11 +209,6 @@ impl Links {
         self.columns.is_some_and(ColumnLink::authored)
     }
 
-    /// Whether each node carries the `visibility` that it declares.
-    pub fn carries_visibility(&self) -> bool {
-        self.columns.is_some_and(ColumnLink::visibility)
-    }
-
     pub(crate) fn drop_inert(&self, admission: &mut Admission) {
         if self.authored() {
             admission.missing.retain(|key, _| !inert(key));

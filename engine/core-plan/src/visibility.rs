@@ -13,6 +13,13 @@ pub fn declaration(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == VISIBILITY_ID
 }
 
+impl crate::Links {
+    /// Whether each node carries the `visibility` that it declares.
+    pub fn carries_visibility(&self) -> bool {
+        self.columns.is_some_and(crate::ColumnLink::visibility)
+    }
+}
+
 /// What a declared word sets. Any other word leaves the element that of the one around it.
 pub fn word(text: &str) -> Option<bool> {
     let is = |word: &&str| text.trim().eq_ignore_ascii_case(word);
