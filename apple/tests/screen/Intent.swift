@@ -20,6 +20,9 @@ final class SceneDelegate {
   var rootViewController: AnyObject? = ScreenController()
 }
 final class ScreenController {
+  var location = "/"
+  var restorationActivity: String? = "previous"
+  func handled(_ location: String) {}
   var sessions: [SessionView] = []
   var soleSession: SessionView? { sessions.first }
 }
@@ -62,6 +65,7 @@ final class SessionView {
     self.frame = frame
     viewport = frame.size
   }
+  func open(_ location: String) { engine.url = location }
   func dispose() {}
   func setNeedsLayout() {}
   func take() { engine.frames.append(viewport) }
@@ -146,6 +150,9 @@ func exact_session_widget_values(
     ui.connectedScenes = [SceneDelegate(), SceneDelegate()]
     check(toolHost() == nil, "multiple scenes")
     ui.connectedScenes = []
+    let screen = ScreenController()
+    screen.open("/note")
+    check(screen.restorationActivity == nil, "explicit URL overrides restoration")
     let frame = CGRect(x: 0, y: 0, width: 480, height: 320)
     check(app.windowlessSession() === first && app.count == 1, "reuse")
     check(adoptPendingSession(AppDelegate(), frame) == nil, "other app")
@@ -153,7 +160,7 @@ func exact_session_widget_values(
     check(adoptPendingSession(app, frame) == nil, "second handoff")
     first.transport = TransportOwner()
     check(
-      openAppSession(first, raw, "/note", launching: true) && engine.url == "/note",
+      openAppSession(first, raw, screen.location, launching: true) && engine.url == "/note",
       "launch address")
     first.take()
     if first.viewport != frame.size {

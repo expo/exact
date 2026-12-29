@@ -426,6 +426,12 @@ class ScreenController: WindowScreen {
     return CGRect(x: area.minX, y: area.minY + h * CGFloat(index), width: area.width, height: h)
   }
   func open(_ location: String) {
+    // A scene connected for an intent can receive its URL before the first layout.
+    if sessions.isEmpty {
+      self.location = location
+      restorationActivity = nil
+      return
+    }
     sessions.forEach { $0.open(location) }
     handled(location)
   }

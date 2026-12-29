@@ -396,8 +396,10 @@ fn the_first_window_adopts_the_windowless_session_once() {
     let save = &widgets[widgets
         .find("@MainActor private final class WidgetValues")
         .unwrap()..];
+    let route = &APP[APP.find("  func open(_ location: String)").unwrap()
+        ..APP.find("  private func resized(").unwrap()];
     let source = format!(
-        "{}\n{}\n{}\n{open}\n{save}",
+        "{}\n{}\n{}\n{open}\n{save}\nextension ScreenController {{{route}}}",
         include_str!("screen/Intent.swift"),
         include_str!("../intents/Windowless.swift"),
         include_str!("../intents/Tool.swift"),
