@@ -807,6 +807,12 @@ focus. The arrow keys pass over disabled tabs. The overflow menu lists the same 
 control is one accessibility group and takes the list's label, or the page's heading when
 the list has none. A tab list in the body of the page stays in the page.
 
+An inline wordmark (LLP 1172.007 E7) takes the same centered position when there
+are no segments. Keep the heading as the window title for accessibility and the
+Window menu. Hide its visual title only while the template image replaces it.
+Give the image low visibility priority so the actions keep their space. Check
+sidebar changes, a narrow window and Back with `images::toolbar_wordmark`.
+
 #### The subtitle in a native header
 
 The window's subtitle is the first plain text after the heading of the

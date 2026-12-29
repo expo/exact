@@ -942,6 +942,9 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
 }
 "#] else "@inline(__always) var macPriorityMask: UInt32 { 0 }\n\
           @MainActor @inline(__always) func macApplyPriority(_: NSToolbarItem, _: UInt32) {}\n");
+    swift_sources!(swift; selected.wordmark && selected.nav_chrome && selected.native_hints => [
+        include_str!("../swift/ToolbarWordmark.swift")
+    ] else "typealias MacToolbarState = NSObject\n");
     let segments = selected.archive_plan.title_segments && selected.nav_chrome;
     swift_sources!(swift; segments => [include_str!("../swift/ToolbarSegments.swift")]
         else "@inline(__always) var macSegmentFlag: UInt32 { 0 }\n\
@@ -1083,9 +1086,14 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
-  // The name of a tab list is no part of its tabs.
-  let renamed = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }
-  guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged || renamed else { return }
+  // Labels and title images can change without any change to the actions.
+"#,
+        if selected.wordmark {
+            "  let titleChanged = named || reordered || !revision.images.isEmpty || !revision.roles.isEmpty || !revision.headings.isEmpty || !revision.removals.isEmpty\n"
+        } else {
+            "  let titleChanged = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }\n"
+        },
+        r#"  guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged || titleChanged else { return }
   host.routeSheets.changedChrome()
   installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
@@ -1116,7 +1124,14 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     func onPage(_ action: MacToolbarHost.Action) -> Bool {
       activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route)
     }
-    let segments = macToolbarSegments(host, snapshot, th, actions.filter(onPage))
+    let tabs = macToolbarSegments(host, snapshot, th, actions.filter(onPage))
+"#,
+        if selected.wordmark {
+            "    let segments = macTitleItems(host, snapshot, win, th, activeRoutes, tabs)\n"
+        } else {
+            "    let segments = tabs\n"
+        },
+        r#"
     syncMacSearchMenu(host, snapshot, search)
     let items = actions.filter { action in
       if action.item.flags & macSegmentFlag != 0 { return false }

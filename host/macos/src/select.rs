@@ -600,6 +600,7 @@ selection_flags! {
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
+        wordmark: true [hint] from selection::headers::controls(plan).wordmark,
         header_subtitle: true from selection::header_subtitle(plan),
         search_controls: true [hint] from selection::search_controls(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
@@ -1148,6 +1149,7 @@ pub(crate) fn select_with_modules(
         || selection::field_without_value(plan);
     // The minimal engine leaves the header in the page. The other one takes it out, so its
     // controls need the toolbar.
+    s.wordmark &= s.native_hints && images;
     s.header_subtitle &= s.native_hints;
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
@@ -1155,7 +1157,7 @@ pub(crate) fn select_with_modules(
     s.nav_chrome |= s.archive_plan.bar_placement;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
-        s.nav_chrome = controls.action || controls.search || controls.segments;
+        s.nav_chrome = controls.action || controls.search || controls.segments || s.wordmark;
         s.header_search = s.field && controls.search;
     }
 

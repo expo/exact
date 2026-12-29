@@ -104,7 +104,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | In the header | On iOS and macOS |
 | --- | --- |
 | The heading | The title. On iOS, `aria-level=1` is a large title and any other level a small one. macOS has one size. |
-| A group containing only an `image "assets/mark.png" alt=""` followed by an `h2 "Library"` | On iOS the image replaces the centered inline title. macOS keeps the heading. |
+| A group containing only an `image "assets/mark.png" alt=""` followed by an `h2 "Library"` | The image replaces the centered inline title on iOS and sits in the center of the window toolbar on macOS. |
 | On a pushed screen, the control that [`navigationBack`](#going-back) names | The platform's Back button, which presses that control. With no such control, the platform adds its own. |
 | Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
@@ -114,7 +114,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | The first `role="tablist"` | A segmented control, one segment for each tab: in place of the title on iOS, in the middle of the toolbar on macOS. Keep the heading. It still names the page for the Back button’s history and for screen readers. |
 | A menu or a `dialog`, and on macOS another `popover` | Nothing in the bar. It opens from its button, as it does elsewhere in the page. |
 
-For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. UIKit fits it at 24 points high, preserves its proportions and tints it with the system label color. The heading still names the page for VoiceOver and Back history. Keep the buttons outside the row and leave the title position free of tabs.
+For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. Both platforms fit it at 24 points high, preserve its proportions and tint it with the system label color. The heading still names the page for VoiceOver and Back history. On macOS it also names the window in the Window menu. When space runs short, the wordmark yields to the toolbar buttons. Keep the buttons outside the row and leave the title position free of tabs.
 
 ```text
 header:

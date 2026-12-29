@@ -392,3 +392,57 @@ fn variable_symbol_follows_state() {
         false,
     );
 }
+
+#[test]
+#[ignore = "opens a unified AppKit toolbar with a bundled title image"]
+fn toolbar_wordmark() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::create_dir(dir.join("assets")).unwrap();
+    fs::write(
+        dir.join("assets/mark.png"),
+        include_bytes!("../../../../game/fixtures/easel/assets/art/tiles.png"),
+    )
+    .unwrap();
+    fs::write(dir.join("app.json"), r#"{"app":{"name":"Mark","id":"org.example.mark"},"host":{"macos":{"workerEngine":false}}}"#).unwrap();
+    fs::write(dir.join("app.contract"), r#"routes nav:
+  tab home "/":
+    detail "/detail"
+  tab other "/other"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  action open:
+    nav = push(nav, "/detail")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+          for e in t.stack key=e.id:
+            column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
+              if e.name == "home":
+                header:
+                  button "Settings" press=open
+                  row:
+                    image "assets/mark.png" alt=""
+                    h2 "Library"
+                  button "Add" press=open
+              else:
+                header:
+                  h2 "Detail"
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other"):
+          image "symbol:star"
+          text "Other"
+"#).unwrap();
+    exercise_window(
+        dir,
+        &workspace_root().join("target/macos-wordmark"),
+        "Mark",
+        include_str!("Wordmark.swift"),
+        false,
+    );
+}
