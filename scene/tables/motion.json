@@ -31,8 +31,10 @@
   },
   "entry_flags": {
     "infinite": 1,
-    "paused": 2
+    "paused": 2,
+    "transforms": 4
   },
+  "max_transform_samples": 60,
   "prop_mask": {
     "opacity": 1,
     "translate": 2,

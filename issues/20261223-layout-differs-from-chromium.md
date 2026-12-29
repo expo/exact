@@ -239,6 +239,11 @@ does not align blocks with `justify-self`, and where it differs from both the li
   | in a row as wide as its content, beside a text of 40 by 16px | 40 by 80px | 0 by 16px |
   | the same row, stretched by a row of automatic height | 40 by 80px | 8 by 16px |
 
+- An image without a source keeps the place that its `aspect-ratio` gives it, as one that has not loaded does.
+  With `alt=""` and no width, height or stretching column, both browsers give it none, since it stands for
+  nothing (HTML §15.4.2). `image(alt="", aspect-ratio="3")` in a box 120px wide is 120 by 40px on native hosts,
+  and 0 by 0px on the web. So a row that has no picture yet does not collapse. With a text for `alt` the
+  browsers show the text, and the image is as large as that. The layout does not know the `alt`.
 - In a column, an image with a percentage `height` has an automatic minimum height, also before it has loaded
   if it has an `aspect-ratio` (CSS Flexbox 1 §4.5). In Firefox it has none. With
   `width: 90px; flex-basis: 20px; height: 50%` at 1:1, in a column of automatic height, the image is 90px high
@@ -380,7 +385,8 @@ This is a gap and not a choice. It shows where such a text is narrower than its 
 
 - Here Exact follows Chromium and not the specification. A grid with `max-height: 60px` holds an item with
   `min-height: 30px` around a box 200px high. CSS Grid 2 §12.6 grows the row to 60px only, Chromium and Exact to
-  200px. They keep to the 60px if the item holds vertical text or a wrapping column whose width it asks for.
+  200px. They keep to the 60px if the item holds vertical text, a wrapping column, a picture or a box with a ratio
+  whose width it asks for and whose height follows the row.
 - `height: 50%` on vertical text in an automatic block that is an item of a column or of a grid 200px high: Chromium
   gives half of the page's height. Exact and Firefox give a quarter, since the item's own height, half of the page's,
   is definite once it is laid out (CSS Flexbox §9.8).

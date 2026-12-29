@@ -250,6 +250,13 @@ impl<C> Call<C> {
             }
             #[cfg(exact_native)]
             Admission::CoalescePointer => {
+                if let (Self::Post(edit, _), Some((_, Self::Post(held, _)))) =
+                    (&*self, queue.back())
+                {
+                    if queue.len() >= WAITING_EDITS && edit.replaces_edit(held) {
+                        return Some(queue.len() - 1);
+                    }
+                }
                 pointer = Some(self.pointer(&mut run)?);
                 None
             }

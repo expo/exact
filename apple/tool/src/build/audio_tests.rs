@@ -580,6 +580,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
             ("Audio", sound),
             ("AudioReports", events),
             ("AudioLevel", level),
+            ("VideoResolution", picture),
             ("VideoSeek", playback.video_seek),
             ("VideoPart", cut),
             ("VideoPoster", covered),

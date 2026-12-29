@@ -770,7 +770,7 @@ component Price:
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
-The web, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on iOS, macOS and Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
+The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
 
 `text-underline-offset` moves an underline away from the letters. It takes a length, a percentage of the font size, or a calculation of both, such as `max(2px, 10%)`. A negative one moves the line up:
 

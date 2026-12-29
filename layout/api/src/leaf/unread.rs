@@ -277,31 +277,70 @@ impl SimpleTree {
         is_unread(self, node, self.style(node))
     }
 
+    /// Records a measured leaf and tells the walk whether to skip its children.
+    fn record_leaf(&self, node: NodeKey, found: &mut GivenHeights) -> bool {
+        if !self.has_measured_leaf(node) {
+            return false;
+        }
+        let style = self.style(node);
+        if style.size[1].is_nonneg_finite_px() || shares_height(style) {
+            found.0.push((node, self.is_unread_now(node)));
+        }
+        true
+    }
+
     /// Those in `node`, before it gets another parent.
     pub(crate) fn given_heights(&self, node: NodeKey) -> GivenHeights {
-        let mut found = Vec::new();
+        let mut found = GivenHeights::default();
         let mut stack = vec![node];
         while let Some(node) = stack.pop() {
-            if self.has_measured_leaf(node) {
-                let style = self.style(node);
-                if style.size[1].is_nonneg_finite_px() || shares_height(style) {
-                    found.push((node, self.is_unread_now(node)));
-                }
-            } else {
+            if !self.record_leaf(node, &mut found) {
                 stack.extend_from_slice(self.children(node));
             }
         }
-        GivenHeights(found)
+        found
     }
 
-    /// Those in the children of `node`, before it is removed and each becomes a root.
-    pub(crate) fn given_heights_below(&self, node: NodeKey) -> GivenHeights {
-        let below = self.children(node).iter();
-        GivenHeights(
-            below
-                .flat_map(|&child| self.given_heights(child).0)
-                .collect(),
-        )
+    /// Walks below the box while its children still see all their readers. Charge
+    /// the return edges too, so a deep branch can yield on its way back up.
+    pub(crate) fn given_heights_below(
+        &self,
+        root: NodeKey,
+        at: &mut NodeKey,
+        next: &mut usize,
+        found: &mut GivenHeights,
+    ) -> bool {
+        for _ in 0..64 {
+            if let Some(&child) = self.children(*at).get(*next) {
+                *next += 1;
+                if !self.record_leaf(child, found) && !self.children(child).is_empty() {
+                    *at = child;
+                    *next = 0;
+                }
+            } else if *at == root {
+                return true;
+            } else {
+                *next = self.child_index(*at).unwrap() + 1;
+                *at = self.parent(*at).unwrap();
+            }
+        }
+        false
+    }
+
+    pub(crate) fn recheck_orphans(
+        &self,
+        found: &mut GivenHeights,
+        mut changed: impl FnMut(NodeKey),
+    ) -> bool {
+        for _ in 0..64 {
+            let Some((node, by_size)) = found.0.pop() else {
+                break;
+            };
+            if self.is_unread_now(node) != by_size {
+                changed(node);
+            }
+        }
+        found.0.is_empty()
     }
 
     /// Whether `node` with this style reads its boxes, or is read, otherwise than now.
