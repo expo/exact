@@ -533,3 +533,31 @@ fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
         Err(Trap::IterationLimit { .. })
     ));
 }
+
+#[test]
+fn map_measures_a_shared_row_once_and_charges_every_copy() {
+    let (plan, ids, data) = test_plan();
+    let mut wire = Asm::new();
+    let end = wire.label();
+    wire.load_slot(ids);
+    let pc = wire.position() as usize;
+    wire.each_item(Opcode::Map, end).load_slot(data).place(end);
+    let steps = lower(&wire.finish()).unwrap();
+
+    // Each row contributes 512 KiB of text, so 128 reach the 64 MiB limit.
+    let page = Value::list(vec![Value::str(&"x".repeat(4096)); 64]);
+    let row = Value::list(vec![page.clone(), page]);
+    let map = |n| {
+        let mut scope = TestScope::new(vec![Value::list(vec![Value::Unit; n]), row.clone()]);
+        allocations::measure(|| run(&steps, &plan, &mut scope))
+    };
+    let (_, one, _, _) = map(1);
+    let (result, many, _, _) = map(128);
+    let Value::List(rows) = result.unwrap() else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 128);
+    assert!(rows.iter().all(|v| exact_core_eval::same(v, &row)));
+    assert_eq!(many, one);
+    assert!(matches!(map(129).0, Err(Trap::ValueTooLarge {pc: at}) if at == pc));
+}
