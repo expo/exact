@@ -362,6 +362,31 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
 }
 
 #[test]
+fn reorder_axis_ignores_strip_flags_in_a_vertical_product() {
+    let slot = |logical_index, y| ReorderSlot {
+        logical_index,
+        y,
+        height: 60.,
+        key: String::new(),
+        row_node: 0,
+        selected: false,
+    };
+    let rows = [slot(0, 0.), slot(4, 320.), slot(5, 388.)];
+    assert_eq!(
+        reorder_axis::<false>(24, &rows),
+        (ReorderAxis::Vertical, 0.)
+    );
+    assert_eq!(
+        reorder_axis::<true>(24, &rows),
+        (ReorderAxis::HorizontalRtl, 8.)
+    );
+    assert_eq!(
+        reorder_axis::<true>(8, &rows[..2]),
+        (ReorderAxis::Horizontal, 0.)
+    );
+}
+
+#[test]
 fn seeded_apple_reorder_c_abi_drag_commit_and_a11y() {
     extern "C" fn collect_commit(
         ctx: *mut c_void,
