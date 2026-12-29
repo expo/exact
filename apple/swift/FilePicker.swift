@@ -147,9 +147,8 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
         if linksFileError() && self.flags & 256 != 0 {
           self.deliver(input, FileFolder.failure(error), events: [.fileerror])
         } else if self.recipient(input) != nil {
-          // A fresh error has no provider name, URL or underlying error.
           UIAccessibility.post(
-            notification: .announcement, argument: CocoaError(.fileReadUnknown).localizedDescription
+            notification: .announcement, argument: FileFolder.announcement(error)
           )
         }
       case .success(let files):

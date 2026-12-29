@@ -11,6 +11,9 @@ extension FileManager {
   static let copyMayEnd = DispatchSemaphore(value: 0)
   @objc func fixtureCopy(at source: URL, to target: URL) throws {
     if Thread.isMainThread { fatalError("copied a file on the main thread") }
+    if source.lastPathComponent == "revoked.png" {
+      try setAttributes([.posixPermissions: 0], ofItemAtPath: source.path)
+    }
     try fixtureCopy(at: source, to: target)
     guard source.lastPathComponent == "held.txt" else { return }
     Self.copyStarted.signal()
@@ -87,7 +90,8 @@ extension ExactMacAppDelegate {
       window.attachedSheet?.contentViewController is PHPickerViewController
     }
     let picker = window.attachedSheet!.contentViewController as! PHPickerViewController
-    photos.picker(picker, didFinishPicking: [])
+    check(picker.delegate === photos)
+    picker.delegate!.picker(picker, didFinishPicking: [])
     settle("photos stayed open") { window.attachedSheet == nil && photos.sheet == nil }
 
     check(attach.title == "Attach" && attach.isEnabled)
@@ -95,6 +99,7 @@ extension ExactMacAppDelegate {
     check(attach.cell?.accessibilityLabel() == "Attach")
     let album = open("album")
     check(album.canChooseDirectories && !album.canChooseFiles && !album.allowsMultipleSelection)
+    try! Data().write(to: folder.appendingPathComponent("revoked.png"))
     answer(album, [folder])
     logs("\(folder.lastPathComponent)/b.png=b.png")
     check(copies() == 1)
@@ -262,12 +267,23 @@ extension ExactMacAppDelegate {
     logs("[cancel]")
     settle("focus after the context menu") { host.activeFocusedMacNodeId() == find("row") }
 
+    struct Photo: FilePhotoResult { let itemProvider: NSItemProvider }
+    photos.performClick(nil)
+    settle("no second photo picker") {
+      window.attachedSheet?.contentViewController is PHPickerViewController
+    }
+    let next = window.attachedSheet!.contentViewController as! PHPickerViewController
+    photos.picker(
+      next, didFinishPicking: [Photo(itemProvider: NSItemProvider(contentsOf: sources[1])!)])
+    logs(" image/png 4]")
+    check(copies() == 6 && photos.sheet == nil)
+
     // The copies last as long as the window, and an unfinished one goes with it.
     press("toggle")
     settle("the input stayed away") { find("attach") != nil }
     answer(open("attach"), [sources[2]])
     settle("no copy") { FileManager.copyStarted.wait(timeout: .now()) == .success }
-    check(copies() == 6)
+    check(copies() == 7)
     host.teardownForTermination()
     settle("kept copies after the window") { copies() == 0 }
     FileManager.copyMayEnd.signal()

@@ -60,6 +60,7 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
         contract::compile(&format!(
             r#"component App:
   state log = ""
+  derive kinds = log == "" ? "image/*" : ".csv"
   action picked(files: Picked[]):
     log = files.map(f => f.name).join(",")
   action cancelled:
@@ -82,6 +83,7 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
     for (accept, photos) in [
         (r#""image/*""#, false),
         ("log", false),
+        ("kinds", false),
         (r#"(log == "video/*" ? ".csv" : ".zip")"#, false),
         (r#"(log == "" ? ".csv" : "VIDEO/*")"#, true),
     ] {

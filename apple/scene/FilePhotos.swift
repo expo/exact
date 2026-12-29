@@ -2,6 +2,11 @@ import Foundation
 import PhotosUI
 import UniformTypeIdentifiers
 
+protocol FilePhotoResult {
+  var itemProvider: NSItemProvider { get }
+}
+extension PHPickerResult: FilePhotoResult {}
+
 @MainActor
 private func photos(_ types: [UTType], _ flags: UInt32) -> PHPickerViewController? {
   guard flags & 1024 != 0, types == [.image] || types == [.movie] else { return nil }
@@ -15,7 +20,9 @@ private func photos(_ types: [UTType], _ flags: UInt32) -> PHPickerViewControlle
 
 extension PickedFiles {
   // Each representation lives only until its provider callback returns.
-  @MainActor static func photos(_ providers: [NSItemProvider], as kind: UTType, to directory: URL)
+  @MainActor static func copyPickedPhotos(
+    _ providers: [NSItemProvider], as kind: UTType, to directory: URL
+  )
     async throws
     -> Self
   {
@@ -60,13 +67,15 @@ extension PickedFiles {
   }
 
   extension MacFilePicker: PHPickerViewControllerDelegate {
-    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    func picker<Result: FilePhotoResult>(
+      _ picker: PHPickerViewController, didFinishPicking results: [Result]
+    ) {
       guard let sheet, sheet.contentViewController === picker else { return }
       picker.delegate = nil
       sheet.sheetParent?.endSheet(sheet)
       finish(sheet, cancelled: results.isEmpty) { imports in
         try await imports.copy { directory in
-          try await PickedFiles.photos(
+          try await PickedFiles.copyPickedPhotos(
             results.map(\.itemProvider),
             as: picker.configuration.filter == .videos ? .movie : .image, to: directory)
         }
@@ -83,7 +92,9 @@ extension PickedFiles {
   }
 
   extension SceneFilePicker: PHPickerViewControllerDelegate {
-    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    func picker<Result: FilePhotoResult>(
+      _ picker: PHPickerViewController, didFinishPicking results: [Result]
+    ) {
       guard let request, request.picker === picker else { return }
       picker.dismiss(animated: true)
       if results.isEmpty { return cancel(picker) }
@@ -92,7 +103,7 @@ extension PickedFiles {
       Task {
         let directory = PickedFiles.directory(under: FileManager.default.temporaryDirectory)
         do {
-          let files = try await PickedFiles.photos(
+          let files = try await PickedFiles.copyPickedPhotos(
             results.map(\.itemProvider),
             as: picker.configuration.filter == .videos ? .movie : .image, to: directory)
           complete(.success(files))

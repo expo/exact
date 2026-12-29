@@ -82,6 +82,14 @@ let names = (0..<30).map { index in
 }.sorted()
 for name in names.reversed() { try data.write(to: album.appendingPathComponent(name)) }
 try manager.createSymbolicLink(at: album.appendingPathComponent("loop"), withDestinationURL: root)
+let locked = album.appendingPathComponent("locked")
+try manager.createDirectory(at: locked, withIntermediateDirectories: false)
+try data.write(to: locked.appendingPathComponent("secret.jpg"))
+try manager.setAttributes([.posixPermissions: 0o444], ofItemAtPath: locked.path)
+defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
+let denied = album.appendingPathComponent("private.jpg")
+try data.write(to: denied)
+try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: denied.path)
 for accept in ["", "image/*", ".TXT", ".zip", ".jpeg"] {
   let filter = FileFolder(512, accept)
   let copy = try filter.copy([album], to: PickedFiles.directory(under: root))
@@ -90,10 +98,21 @@ for accept in ["", "image/*", ".TXT", ".zip", ".jpeg"] {
   }
   let parts = copy.payload.components(separatedBy: "\0")
   precondition(copy.paths.count == expected.count)
-  if expected.isEmpty { precondition(copy.payload == "\0") }
+  if expected.isEmpty {
+    precondition(copy.payload == "\0" && !manager.fileExists(atPath: copy.directory.path))
+  }
   for (index, name) in expected.enumerated() {
     precondition(parts[4 * index + 1] == "photos/" + name)
     let saved = try Data(contentsOf: copy.directory.appendingPathComponent(String(index)))
     precondition(saved == data)
   }
+}
+
+let all = FileFolder(512, "")
+let target = PickedFiles.directory(under: root)
+do {
+  _ = try all.copy([URL(fileURLWithPath: "/", isDirectory: true)], to: target)
+  fatalError("accepted the file system root")
+} catch {
+  precondition(FileFolder.failure(error).isEmpty && !manager.fileExists(atPath: target.path))
 }

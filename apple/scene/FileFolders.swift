@@ -36,15 +36,22 @@ struct FileFolder: Sendable {
     }
   }
 
-  struct TooMany: LocalizedError {
+  struct FolderOverflow: LocalizedError {
     var errorDescription: String? { "Choose a folder with at most 10,000 matching files." }
   }
 
-  static func failure(_ error: Error) -> String { error is TooMany ? "too-many-files" : "" }
+  static func failure(_ error: Error) -> String { error is FolderOverflow ? "too-many-files" : "" }
+
+  static func announcement(_ error: Error) -> String {
+    (error as? FolderOverflow)?.localizedDescription
+      ?? CocoaError(.fileReadUnknown).localizedDescription
+  }
 
   func copy(_ urls: [URL], to directory: URL) throws -> PickedFiles {
     guard active else { return try PickedFiles.copy(urls, to: directory) }
-    guard urls.count == 1, let root = urls.first, root.isFileURL else {
+    guard urls.count == 1, let root = urls.first, root.isFileURL,
+      !root.lastPathComponent.isEmpty, root.lastPathComponent != "/"
+    else {
       throw CocoaError(.fileReadUnknown)
     }
     let scoped = root.startAccessingSecurityScopedResource()
@@ -68,28 +75,38 @@ struct FileFolder: Sendable {
     ]
     let attributes = try root.resourceValues(forKeys: keys)
     guard attributes.isDirectory == true, attributes.isSymbolicLink != true,
-      attributes.isReadable == true, !root.lastPathComponent.isEmpty, root.lastPathComponent != "/",
+      attributes.isReadable == true,
       let entries = manager.enumerator(at: root, includingPropertiesForKeys: Array(keys))
     else { throw CocoaError(.fileReadUnknown) }
 
     var files: [(URL, String)] = []
     for case let url as URL in entries {
-      let values = try url.resourceValues(forKeys: keys)
-      guard values.isSymbolicLink != true, values.isReadable != false else {
+      guard let values = try? url.resourceValues(forKeys: keys),
+        values.isSymbolicLink != true, values.isReadable != false
+      else {
         entries.skipDescendants()
         continue
       }
       guard values.isRegularFile == true, accepts(url) else { continue }
-      guard files.count < 10_000 else { throw TooMany() }
+      guard files.count < 10_000 else { throw FolderOverflow() }
       let name = url.pathComponents.suffix(entries.level + 1).joined(separator: "/")
       files.append((url, name))
     }
     files.sort { $0.1.utf16.lexicographicallyPrecedes($1.1.utf16) }
+    guard !files.isEmpty else { return PickedFiles(directory: directory, parts: []) }
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
     do {
-      let parts = try files.enumerated().map { index, entry in
-        try PickedFiles.Part(entry.0, at: index, in: directory, relativePath: entry.1)
+      var parts: [PickedFiles.Part] = []
+      for (url, name) in files {
+        let index = parts.count
+        do {
+          try parts.append(PickedFiles.Part(url, at: index, in: directory, relativePath: name))
+        } catch  where !manager.isReadableFile(atPath: url.path) {
+          // Access can change after enumeration. A failure writing the copies still aborts the import.
+          try? manager.removeItem(at: directory.appendingPathComponent(String(index)))
+        }
       }
+      if parts.isEmpty { try manager.removeItem(at: directory) }
       return PickedFiles(directory: directory, parts: parts)
     } catch {
       try? manager.removeItem(at: directory)
