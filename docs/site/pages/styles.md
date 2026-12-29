@@ -686,7 +686,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::view-transition-new`, `::view-transition-old` | One client stack | Refused | At once | Yes | At once |
+| `::view-transition-new`, `::view-transition-old` | One client stack | Yes | At once | Yes | At once |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 

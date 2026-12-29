@@ -585,6 +585,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "LeadingTitle.swift",
         "../title/TitleView.swift",
         "../title/Wordmark.swift",
+        "../title/TitleGroup.swift",
         "../controls/RepeatTap.swift",
         "../controls/BarSelect.swift",
         "../title/TitleEditor.swift",
@@ -820,7 +821,7 @@ extension SessionView {{
     let changed = tmp.path().join("HeaderSearch.swift");
     for (from, to, failure) in [
         (
-            "flags & (1 << 26) == 0",
+            "flags & (1 << 27) == 0",
             "true",
             "search ignored the visible bar",
         ),

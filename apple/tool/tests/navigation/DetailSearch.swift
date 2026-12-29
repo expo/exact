@@ -347,7 +347,7 @@ func checkSearchPlacement() {
   window.isHidden = false
   let item = source.navigationItem
   func request(stacked: Bool, keepBar: Bool = false) {
-    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0) | (keepBar ? 1 << 26 : 0)
+    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0) | (keepBar ? 1 << 27 : 0)
     var touched = Set<UInt32>()
     var gates = Set<UInt32>()
     var geometry = [UInt32]()

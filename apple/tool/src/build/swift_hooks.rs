@@ -481,6 +481,7 @@ pub(super) struct SwiftHooks {
     pub route_zoom: bool,
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
+    pub route_motion: bool,
     pub drag_links: bool,
     pub link_moves: bool,
     pub drag_results: bool,

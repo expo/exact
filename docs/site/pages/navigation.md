@@ -115,6 +115,20 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | The first `role="tablist"` | A segmented control, one segment for each tab: in place of the title on iOS, in the middle of the toolbar on macOS. Keep the heading. It still names the page for the Back button’s history and for screen readers. |
 | A menu or a `dialog`, and on macOS another `popover` | Nothing in the bar. It opens from its button, as it does elsewhere in the page. |
 
+On iOS, keep buttons beside the title by putting them and the level-two heading in a single `row role="group"` directly inside the header. The heading still names the page in Back history. You can also write `h2` or omit the level on `text role="heading"`. A tab list takes the title slot first, then a wordmark, then a group of buttons. Keep buttons that open a menu, popover or dialog outside the row. Inside it, they make all the buttons ordinary bar items. On macOS the heading remains the window title and the buttons stay in the toolbar.
+
+```text
+header:
+  button "Menu" press=menu
+  row role="group" align-items="center":
+    button press=prev aria-label="Previous day":
+      image "symbol:sf/chevron.left"
+    text "Today" role="heading" aria-level=2
+    button press=next aria-label="Next day":
+      image "symbol:sf/chevron.right"
+  button "Upgrade" press=upgrade
+```
+
 For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. Both platforms fit it at 24 points high, preserve its proportions and tint it with the system label color. The heading still names the page for VoiceOver and Back history. On macOS, the Window menu and VoiceOver use the title from `head` if present and the heading otherwise. The window shows that text while the image loads or if it fails to load, unless you set `hiddenTitle: true`. When space runs short, the wordmark yields to the toolbar buttons. Keep the buttons outside the row and leave the title position free of tabs.
 
 ```text

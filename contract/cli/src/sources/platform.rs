@@ -177,6 +177,7 @@ impl Loader<'_, '_> {
         target: &str,
         whole: &BTreeSet<(usize, usize)>,
         started: &[&str],
+        scopes: &[contract_syntax::scope::Scope],
     ) -> Option<Vec<Declared>> {
         let known = &exact_plan::page::PLATFORMS;
         let files: Vec<_> = self.units.iter().map(|unit| &unit.file).collect();
@@ -193,7 +194,7 @@ impl Loader<'_, '_> {
                 splice(owner, Splice::after(owner), block);
             }
         }
-        if !contract_syntax::select_platform_files(&mut files, target, known, started) {
+        if !contract_syntax::select_platform_scoped(&mut files, target, known, started, scopes) {
             return None;
         }
         // Each block calls by the names of its own file.

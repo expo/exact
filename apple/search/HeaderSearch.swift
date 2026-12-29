@@ -328,7 +328,7 @@ private final class HeaderSearch: UISearchController {
   let events = SearchEvents()
 
   func applyBarVisibility(_ flags: UInt32) {
-    let hides = flags & (1 << 26) == 0
+    let hides = flags & (1 << 27) == 0
     if hidesNavigationBarDuringPresentation != hides {
       hidesNavigationBarDuringPresentation = hides
     }
