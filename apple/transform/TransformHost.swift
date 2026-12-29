@@ -199,7 +199,7 @@ final class TransformHost {
 
   private func applyRow(_ row: ExactSceneTransform, on session: SessionView) {
     let id = row.node
-    let gesture = row.transitions & (1 | 4 | 128) != 0 && applyGestureTransform(row, in: session)
+    let gesture = applyGestureTransform(row, in: session)
     var row = row
     // A photo can fade or resize while the handle supplies its transform.
     if gesture { row.transitions &= ~(1 | 4 | 32 | 128) }

@@ -262,6 +262,60 @@ fn app_icon_uses_the_desktop_provider() {
     assert!(files.files.contains_key("src/fixed_icon.rs"));
 }
 
+#[test]
+fn login_item_links_on_windows() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"name":"Tray","id":"org.exact.tray"},"packages":["@exact/login-item"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use loginItem, LoginItem, setLoginItem from "@exact/login-item"
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" popovertarget="tools":
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        if current(login):
+          button press=toggle popovertarget="tools" popovertargetaction="hide" aria-checked=login.enabled:
+            text "Start at login"
+      if current(login) && !login.launchedAtLogin:
+        text "Opened by hand"
+"#,
+    )
+    .unwrap();
+    let package = super::super::compile(root, true).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let (files, manifest) = super::program(
+        (&stage, false),
+        contract::root::sdk_root(),
+        package.runner,
+        "login",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
+    assert!(main.contains("login_item::package("));
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&files.files["src/login_item/schema.json"]).unwrap();
+    assert_eq!(schema.streams.len(), 1);
+    assert_eq!(schema.operations.len(), 2);
+    assert!(schema
+        .operations
+        .iter()
+        .all(|op| op.requires_user_activation && !op.requires_foreground));
+    assert!(manifest.contains("login-item"));
+}
+
 fn screenshot_program(read: &str) -> super::super::Package {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

@@ -684,6 +684,9 @@ fn link_product<const EMIT: bool>(
         let mut selectors = String::new();
         if public_account {
             selectors.push_str(".with_public_account()");
+            if !exact_core_plan::secret_header_names(p).is_empty() {
+                selectors.push_str(".with_accounts()");
+            }
         }
         let mut families = p.resources.iter().filter(|r| r.each.len != 0);
         if families.any(|r| p.fetch_named(p.str(r.source)).is_none()) {

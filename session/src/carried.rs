@@ -132,8 +132,12 @@ pub(crate) type ModuleNotice = Arc<dyn Fn(Heard) + Send + Sync>;
 enum Running {
     Process(Carrier),
     Module(ModuleAsk),
-    /// Answers on the session's thread.
-    Inline(ModuleWorker, ModuleNotice),
+    /// Answers on the session's thread, with the verifier's answers to direct package calls.
+    Inline(
+        ModuleWorker,
+        ModuleNotice,
+        Option<crate::test_driver::DirectAnswers>,
+    ),
     /// The functions of `app.ts`, whose requests the session answers.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Script(crate::scripts::Scripts),
@@ -145,7 +149,7 @@ fn post(running: &mut Running, issued: Issued, asked: Asked) -> bool {
     match running {
         Running::Process(process) => drop(process.ask(&asked)),
         Running::Module(ask) => ask(asked),
-        Running::Inline(worker, hear) => {
+        Running::Inline(worker, hear, _) => {
             let Asked { key, source, args } = asked;
             let Some(reply) = worker(issued, source, args) else {
                 return false;
@@ -245,6 +249,14 @@ impl<C> Carried<C> {
 
     fn is_module(&self) -> bool {
         matches!(self.running, Some(Running::Module(_)))
+    }
+
+    /// The verifier's answer to a package call that Contract makes itself.
+    fn direct(&self, source: &str, args: &[u8]) -> Option<Reply> {
+        match &self.running {
+            Some(Running::Inline(_, _, Some(answer))) => answer(source, args),
+            _ => None,
+        }
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -891,12 +903,12 @@ impl crate::startup::SuiteBuild {
             }
             let worker = script.withholding();
             return Ok(Some(inline_carrier(
-                |hear| Running::Inline(worker, hear),
+                |hear| Running::Inline(worker, hear, self.direct.clone()),
                 tell,
             )));
         }
         let worker = answers(module, plan, faults, mode)?;
-        Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
+        Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear, None), tell)))
     }
 }
 
@@ -1064,8 +1076,12 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                 // A host's own module answers packages too.
                 if !carried.as_ref().is_some_and(Carried::is_module) {
                     if let Some(why) = state.lacks_host(&asked.source) {
-                        // The verifier's walk leaves the call waiting, so its replay does too.
+                        // A replay answers the call only where the verifier's walk does.
                         if faults.is_none() && state.mode.is_verification() {
+                            let carried = carried.as_ref();
+                            if let Some(reply) = carried.and_then(|c| c.direct(&asked.source, &asked.args)) {
+                                return vec![(capability, reply)];
+                            }
                             state.withhold(asked.ticket);
                             return vec![];
                         }

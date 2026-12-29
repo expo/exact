@@ -954,6 +954,29 @@ fn a_title_shrinks_to_its_limit_and_grows_back() {
 }
 
 #[test]
+#[ignore = "presses a glass pair in an AppKit window"]
+fn glass_pair_keeps_separate_actions() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"GlassPair","id":"org.example.glass-pair"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/scene_admission/glass-pair.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-glass-pair"),
+        "GlassPair",
+        include_str!("GlassPair.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "shows and removes spinners in an AppKit window"]
 fn a_native_button_shows_a_spinner_and_takes_clicks_in_its_slop() {
     let app = tempfile::tempdir().unwrap();

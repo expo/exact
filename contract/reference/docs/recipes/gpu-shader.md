@@ -5,7 +5,7 @@
 Animate fog behind your controls from one WGSL file, and change its resolution
 without moving them.
 
-**Targets** Web, Android, iOS, macOS.
+**Targets** Web, Android, iOS, macOS
 
 ```contract
 use shader, ShaderState from "@exact/shader"
