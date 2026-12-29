@@ -456,7 +456,7 @@ pub(crate) fn value(
 
 pub(crate) struct ValueBinding {
     js: String,
-    cache: Option<(BindingsId, Vec<String>)>,
+    cache: Option<(BindingsId, crate::derive::BindingInputs)>,
 }
 
 impl ValueBinding {
@@ -468,14 +468,17 @@ impl ValueBinding {
         let Some((id, inputs)) = self.cache else {
             return self.js;
         };
-        keep(
-            plan,
-            scope,
-            &format!("\"binding:{}\"", runtime_id(plan, id)),
-            inputs,
-            &self.js,
-            census,
-        )
+        let id = format!("\"binding:{}\"", runtime_id(plan, id));
+        // A derive has already read the frame to supply its input. If the
+        // expression makes no other row read, only a miss needs the frame.
+        if inputs.forwarded {
+            let deps = inputs.values.join(",");
+            let compute = census
+                .view_functions
+                .declare("items,k", &format!("return {}", self.js));
+            return format!("kept({id},k,[{deps}],{compute},items)");
+        }
+        keep(plan, scope, &id, inputs.values, &self.js, census)
     }
 }
 
@@ -501,7 +504,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::inputs(plan, code, scope)?;
+    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
     Ok(ValueBinding {
         js: value,
         cache: Some((id, inputs)),
