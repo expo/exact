@@ -326,17 +326,19 @@ fn literal_lists_respect_order_visibility_and_control_boundaries() {
       button "Remove" id="b" aria-labelledby="b a" testId="first"
       button "Delete" id="c" aria-labelledby="a c" aria-label="Remove" testId="last"
       button press=flip id="d" aria-labelledby="a d" testId="nested":
-        text (on ? "Undo" : "Remove")
+        row:
+          text (on ? "Undo" : "Remove")
+          text "item"
       button "Other" aria-labelledby="b a" testId="other""#,
         ),
         &[
             ("first", "Remove Alpha"),
             ("last", "Alpha Remove"),
-            ("nested", "Alpha Remove"),
+            ("nested", "Alpha Remove item"),
             ("other", "Other"),
         ],
         "nested",
-        &[("nested", "Alpha Undo")],
+        &[("nested", "Alpha Undo item")],
         Labels(&["Remove"], &["b a", "a c", "a d", "b a"]),
     );
 }
