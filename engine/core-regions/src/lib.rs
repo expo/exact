@@ -118,7 +118,7 @@ impl<'a> Item<'a> {
 macro_rules! forward_reads {
     ($outer:ident $(, $before:ident)?) => {
         exact_core_eval::forward_scope!($outer $(, $before)?;
-            derive, resource, mutation, resource_failure, mutation_failure,
+            derive, resource, projected_resource, mutation, resource_failure, mutation_failure,
             clock, routes, refuse, reads,
         );
         exact_core_eval::forward_scope!($outer; executable, slot_changes);

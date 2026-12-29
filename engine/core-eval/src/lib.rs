@@ -384,6 +384,7 @@ scope_methods! {
     slot(&mut, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap>;
     slot_changes(&) -> Option<exact_core_eval::SlotChanges<'_>>;
     derive(&mut, id: u32, pc: usize) -> Result<Value, Trap>;
+    projected_resource(&mut, id: u32, field: u16, pc: usize) -> Result<Value, Trap>;
     resource(&mut, id: u32, part: exact_core_eval::ResourcePart, pc: usize) -> Result<Value, Trap>;
     mutation(&mut, id: usize, failed: bool, pc: usize) -> Result<Value, Trap>;
     resource_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
@@ -457,6 +458,10 @@ pub trait Scope {
     }
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
+    }
+    /// Read the record for an immediate field access. The field step still checks it.
+    fn projected_resource(&mut self, id: u32, _field: u16, pc: usize) -> Result<Value, Trap> {
+        self.resource(id, ResourcePart::Value, pc)
     }
     fn resource(&mut self, _index: u32, _part: ResourcePart, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
@@ -1027,7 +1032,6 @@ pub mod op {
         };
     }
     data_steps! {
-        load_resource => resource(ResourcePart::Value),
         pending_resource => resource(ResourcePart::Pending),
         failed_resource => resource(ResourcePart::Failed),
         current_resource => resource(ResourcePart::Current),
@@ -1085,6 +1089,22 @@ pub mod op {
         }
         Err(malformed())
     }
+    pub fn load_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let id = s.operand as u32;
+        if id as usize >= f.plan.resources.len() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        // A callback returns its last value before the enclosing expression resumes.
+        let field = s.operand >> 32;
+        let value = if field != 0 && f.next < f.callback_end {
+            f.scope.projected_resource(id, (field - 1) as u16, s.pc)?
+        } else {
+            f.scope.resource(id, ResourcePart::Value, s.pc)?
+        };
+        f.stack.push(value);
+        Ok(())
+    }
+
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);

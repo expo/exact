@@ -633,6 +633,7 @@ pub(super) fn finite_lower(
     #[cfg(not(test))]
     let use_lazy = true;
     scope.lazy_conditions = use_lazy;
+    scope.pending_derives = (use_lazy && plan.facts.derive_cache.get()).then(Default::default);
     let mut traps = false;
     let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
     let mut cx = VisitCx {
@@ -642,9 +643,9 @@ pub(super) fn finite_lower(
         traps: &mut traps,
         unfolded_cache: HashMap::new(),
     };
-    if scope.string_choices {
+    let js = if scope.string_choices {
         let mut checked = BTreeMap::<String, String>::new();
-        let js = visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
+        visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
             let Some(text) = value.as_str() else {
                 return map(value);
             };
@@ -654,12 +655,14 @@ pub(super) fn finite_lower(
             let css = map(value)?;
             checked.insert(text.into(), css.clone());
             Ok(css)
-        })?;
-        Ok((js, traps))
+        })?
     } else {
-        let js = visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?;
-        Ok((js, traps))
+        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
+    };
+    if let Some(pending) = scope.pending_derives {
+        crate::derive::define_used(plan, pending, &js)?;
     }
+    Ok((js, traps))
 }
 
 /// Helper for `LoadDerive` under `scope.lazy_conditions`: returns a lazy `Entry` that calls

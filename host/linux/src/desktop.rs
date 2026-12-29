@@ -679,7 +679,7 @@ impl WindowState {
         }
         self.mounts.retire(&old, &self.widgets);
         if let Some(motion) = &self.motion {
-            motion.commit();
+            motion.commit(frame.receipt.revision);
         }
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
@@ -1058,7 +1058,10 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
-        motion: options.motion.map(|install| install(&window)),
+        motion: options.motion.map(|install| {
+            let ends = options.motion_ends.then(|| input.clone());
+            install(&window, ends)
+        }),
         reorder: options
             .reorder
             .then(|| reorder::install(&root, input.clone())),
@@ -1225,6 +1228,15 @@ async fn session(
                 _,
             )) => {
                 change.run();
+                continue;
+            }
+            event => event,
+        };
+        let event = match event {
+            Either::Right((Some(Ok(Frame { motions, .. })), _)) if !motions.is_empty() => {
+                if let Some(motion) = &state.motion {
+                    motion.follow(motions);
+                }
                 continue;
             }
             event => event,

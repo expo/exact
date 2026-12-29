@@ -83,6 +83,12 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
+        // A local collection samples its own clock. The account door opens
+        // each engine with the session clock, which also reads the languages.
+        (
+            plan.piece == "account-origin" && plan.localized,
+            "exact_wall_clock",
+        ),
         (plan.root_settings, "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
