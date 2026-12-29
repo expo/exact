@@ -32,7 +32,9 @@ component App:
             text page testId="list"
             text top(nav).name testId="count"
             text `Reply [${answer ?? ""}]` testId="seen"
-            button "Hold" press=hold
-            button "Switch" press=switchAccount
-            button "Release" press=release
-            button "Sign out" press=confirmSignOut
+            if e.name == "second":
+              button "Release" press=release
+              button "Sign out" press=confirmSignOut
+            else:
+              button "Hold" press=hold
+              button "Switch" press=switchAccount
