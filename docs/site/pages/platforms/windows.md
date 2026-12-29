@@ -443,7 +443,7 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 
 ## Show large photos
 
-An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. Windows reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded.
+An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. Windows reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. A photo from the network is not downloaded again for that while the window has its file, which it keeps in 32 MiB shared with other pictures. The layout keeps the size of the original, and the photo is turned as the camera recorded.
 
 | Picture | Largest file | Most pixels |
 | --- | --- | --- |

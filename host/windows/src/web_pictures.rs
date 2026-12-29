@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-/// Decoded bytes kept for sources that leave the display and can return.
+/// The bytes kept for sources that leave the display and can return, or can grow.
 const KEPT: usize = 32 << 20;
 const RETRY: Duration = Duration::from_secs(10);
 /// What `error` gets for a picture that no decoder saw.
@@ -16,8 +16,9 @@ const UNREAD: &str = "error";
 enum State {
     /// With the picture that the page shows until the larger one is here.
     Loading(Option<Shown>),
-    /// Whether the page has yet to take it.
-    Ready(Shown, bool),
+    /// Whether the page has yet to take it, and the file while a larger box would get more
+    /// pixels from it.
+    Ready(Shown, bool, Option<Vec<u8>>),
     Failed(Arc<str>),
 }
 
@@ -25,14 +26,28 @@ enum State {
 struct Kept(HashMap<String, (Instant, State)>);
 
 impl Kept {
-    /// Forget the oldest results above the budget. A request in flight stays, and so does
-    /// the newest result, which alone can exceed it.
+    /// Above the budget, forget the oldest files first, because the page can show a picture
+    /// without its file, and then the oldest results. A request in flight stays, and so does
+    /// the newest result, which alone can exceed the budget.
     fn trim(&mut self) {
         let cost = |url: &str, state: &State| match state {
-            State::Ready(shown, _) => 256 + url.len() + shown.picture.pixels.len() * 4,
+            State::Ready(shown, _, file) => {
+                let file = file.as_ref().map_or(0, Vec::len);
+                256 + url.len() + shown.picture.pixels.len() * 4 + file
+            }
             _ => 256 + url.len(),
         };
         let mut total: usize = self.0.iter().map(|(url, (_, s))| cost(url, s)).sum();
+        while total > KEPT {
+            let files = self.0.values_mut().filter_map(|(at, state)| match state {
+                State::Ready(.., file) => file.is_some().then_some((*at, file)),
+                _ => None,
+            });
+            let Some((_, file)) = files.min_by_key(|(at, _)| *at) else {
+                break;
+            };
+            total -= file.take().map_or(0, |file| file.len());
+        }
         let newest = self.0.values().map(|(at, _)| *at).max();
         while total > KEPT {
             let settled = self
@@ -62,7 +77,7 @@ impl Web {
     pub(crate) fn outcome(&self, url: &str) -> Option<Result<(f32, f32), Arc<str>>> {
         match &self.0.lock().unwrap().0.get(url)?.1 {
             State::Loading(shown) => Some(Ok(shown.as_ref()?.natural)),
-            State::Ready(shown, _) => Some(Ok(shown.natural)),
+            State::Ready(shown, ..) => Some(Ok(shown.natural)),
             State::Failed(error) => Some(Err(error.clone())),
         }
     }
@@ -81,7 +96,7 @@ pub(crate) fn open(
         match held.0.get_mut(url) {
             Some((_, State::Loading(_))) => return None,
             Some((at, State::Failed(_))) if at.elapsed() < RETRY => return None,
-            Some((at, State::Ready(shown, new))) if *new || !detail.wants(url) => {
+            Some((at, State::Ready(shown, new, _))) if *new || !detail.wants(url) => {
                 (*at, *new) = (Instant::now(), false);
                 detail.holds(url, shown.held);
                 return Some(shown.picture.clone());
@@ -98,11 +113,16 @@ pub(crate) fn open(
         let again = matches!(held.0.get(url), Some((_, State::Failed(_))));
         let (kept, wake, key) = (kept.clone(), wake.clone(), url.to_owned());
         let (codec, detail) = (codec.clone(), detail.clone());
-        let done = Box::new(move |bytes: Option<Vec<u8>>| {
-            let still = |b: Vec<u8>| still(&b, false, &codec, detail.cover(&key));
-            let state = match bytes.map(still) {
+        let done: Box<dyn FnOnce(Option<Vec<u8>>) + Send> = Box::new(move |bytes| {
+            let decoded = bytes.map(|mut file| {
+                let shown = still(&file, false, &codec, detail.cover(&key))?;
+                file.shrink_to_fit();
+                let file = shown.held.is_some().then_some(file);
+                Ok::<_, String>(State::Ready(shown, true, file))
+            });
+            let state = match decoded {
                 None => State::Failed(UNREAD.into()),
-                Some(Ok(shown)) => State::Ready(shown, true),
+                Some(Ok(ready)) => ready,
                 Some(Err(error)) => {
                     if !again {
                         // What follows the address can be a secret.
@@ -123,7 +143,7 @@ pub(crate) fn open(
                     // The page keeps the picture that it has.
                     (Some((_, State::Loading(Some(mut shown)))), State::Failed(_)) => {
                         shown.held = None;
-                        State::Ready(shown, false)
+                        State::Ready(shown, false, None)
                     }
                     (_, state) => state,
                 };
@@ -134,10 +154,21 @@ pub(crate) fn open(
                 wake();
             }
         });
+        let file = match held.0.get_mut(url) {
+            Some((_, State::Ready(.., file))) => file.take(),
+            _ => None,
+        };
+        let started = match file {
+            Some(file) => std::thread::Builder::new()
+                .name("exact-picture".into())
+                .spawn(move || done(Some(file)))
+                .is_ok(),
+            None => reads.picture(url.to_owned(), done),
+        };
         // A full queue leaves no record, so the next finished picture asks again.
-        if reads.picture(url.to_owned(), done) {
+        if started {
             let shown = match held.0.remove(url) {
-                Some((_, State::Ready(shown, _))) => Some(shown),
+                Some((_, State::Ready(shown, ..))) => Some(shown),
                 _ => None,
             };
             held.0
