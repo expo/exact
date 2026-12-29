@@ -6,8 +6,8 @@ use exact_game_host::{
 use exact_game_surface::{make, HostEvent};
 use exact_gpu_device::{NoticeWake, Refusal as Refused, Reply, ReplyBody, SubmissionId, SurfaceId};
 use exact_gpu_surface::{
-    self as surface, Arg, Args, Boxes, Cx, Gpu, Link, Phase, Pipeline, Pointer, Refusal, Surface,
-    View,
+    self as surface, Arg, Args, Boxes, Cx, Gpu, Key, Link, Phase, Pipeline, Pointer, Refusal,
+    Surface, View,
 };
 use std::sync::Arc;
 
@@ -50,6 +50,7 @@ impl<const ARGUED: bool> Surface for Counter<ARGUED> {
     fn input(&mut self, input: surface::Input<'_>, cx: &mut Cx) {
         match input {
             surface::Input::Edit(edit) => cx.send(format!("{edit:?}")).unwrap(),
+            surface::Input::Key(key) => cx.send(format!("{} {}", key.code, key.down)).unwrap(),
             surface::Input::Visibility(visible) => cx.send(visible.to_string()).unwrap(),
             surface::Input::Message("sizes") => cx
                 .publish(format!("{{\"sizes\":{:?}}}", self.sizes))
@@ -355,7 +356,7 @@ fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
     assert_eq!(link.take_message(), None);
     assert!(link.edit(Edit::Commit("x".repeat(MAX_MESSAGE_BYTES))));
     assert!(!link.edit(Edit::Commit("y".into())));
-    link.take_typed();
+    link.take_typed(false);
     for _ in 1..MAX_MESSAGES {
         assert!(link.edit(Edit::Compose {
             text: "a".into(),
@@ -364,7 +365,36 @@ fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
     }
     assert!(!link.edit(Edit::Commit("z".into())));
     assert!(link.edit(Edit::Commit(String::new())));
-    assert_eq!(link.take_typed().len(), MAX_MESSAGES);
+    assert!(link.edit(Edit::Commit(String::new())));
+    assert_eq!(link.take_typed(false).len(), MAX_MESSAGES);
+}
+
+#[test]
+fn a_key_waits_for_the_focus_and_the_window_before_it() {
+    let mut host = Host::new();
+    let link = host.link.clone();
+    let types = |code| [true, false].map(|down| assert!(link.key(Key::new(code, down))));
+    let heard = || std::iter::from_fn(|| link.take_message()).collect::<Vec<_>>();
+    let at = HostTime(0);
+    let focus = |focused| Input::Focus { at, focused };
+
+    types("KeyA");
+    host.world.admit(focus(false)).unwrap();
+    assert_eq!(heard(), ["KeyA true", "KeyA false"]);
+    types("KeyB");
+    host.post("sizes");
+    host.world.admit(focus(true)).unwrap();
+    assert_eq!(heard(), [""; 0]);
+    host.world.admit(focus(false)).unwrap();
+    assert_eq!(heard(), ["KeyB true", "KeyB false"]);
+    host.world.admit(focus(true)).unwrap();
+
+    host.world.state(Event::Hide, WallTime(0)).unwrap();
+    types("KeyC");
+    host.post("sizes");
+    host.world.state(Event::Show, WallTime(0)).unwrap();
+    host.frame();
+    assert_eq!(heard(), ["false", "true", "KeyC true", "KeyC false"]);
 }
 
 #[cfg(feature = "capture")]

@@ -94,10 +94,14 @@ impl<S: Surface> Runner<S> {
         self.due |= (self.size, self.scale) != (size, scale);
         (self.size, self.scale) = (size, scale);
     }
+    /// Whether the surface is hidden or has no focus.
+    pub fn away(&self) -> bool {
+        self.hidden || !self.focused
+    }
     /// Delivers one event. A press while the surface is hidden or has no focus is not one,
     /// nor is the move or release of what is not held.
     pub fn input(&mut self, mut input: Input<'_>) {
-        let away = self.hidden || !self.focused;
+        let away = self.away();
         match &mut input {
             Input::Key(Key { down: true, .. }) if away => return,
             Input::Pointer(pointer) if !self.points(*pointer, away) => return,

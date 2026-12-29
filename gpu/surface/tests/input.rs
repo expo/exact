@@ -247,7 +247,7 @@ fn a_release_finds_room_when_presses_do_not() {
     for code in &codes[..accepted] {
         assert!(press(code, false) && !press(code, false));
     }
-    let typed = link.take_typed();
+    let typed = link.take_typed(false);
     assert_eq!(typed.len(), 2 * accepted);
     let last = Key::new(&codes[accepted - 1], false);
     assert_eq!(typed.last().unwrap().input(), Input::Key(last));

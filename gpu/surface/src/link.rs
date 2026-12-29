@@ -60,6 +60,13 @@ impl Typed {
             Self::Edit(edit) => Input::Edit(edit),
         }
     }
+    #[cfg(feature = "edits")]
+    fn edit_bytes(&self) -> usize {
+        match self {
+            Self::Edit(crate::Edit::Compose { text, .. } | crate::Edit::Commit(text)) => text.len(),
+            _ => 0,
+        }
+    }
 }
 
 /// What a mount's host and its frame thread pass each other. Neither waits for the other.
@@ -86,8 +93,6 @@ struct Passed {
     typed: Vec<Typed>,
     /// The codes of the keys that are down.
     held: Vec<String>,
-    #[cfg(feature = "edits")]
-    edit_bytes: usize,
     described: Option<Rows>,
     read: bool,
     /// Whether the last reader has stopped since the last frame.
@@ -167,33 +172,34 @@ impl Link {
         });
         true
     }
-    /// Keys and edits wait in order. Reserve a slot for cancelling a draft when the editor leaves.
+    /// Keys and edits wait in order. A cancel always finds room, for when the editor leaves, and
+    /// one after another adds nothing.
     #[cfg(feature = "edits")]
     pub fn edit(&self, edit: crate::Edit) -> bool {
-        use crate::Edit;
         let mut passed = self.passed();
-        let bytes = match &edit {
-            Edit::Compose { text, .. } | Edit::Commit(text) => text.len(),
-            Edit::Delete { .. } => 0,
-        };
-        let cancel = matches!(&edit, Edit::Commit(text) if text.is_empty());
+        let edit = Typed::Edit(edit);
+        let cancel = edit == Typed::Edit(crate::Edit::Commit(String::new()));
+        if cancel && passed.typed.last() == Some(&edit) {
+            return true;
+        }
+        let waiting: usize = passed.typed.iter().map(Typed::edit_bytes).sum();
         if !cancel && passed.typed.len() >= MAX_MESSAGES - 1
-            || bytes > MAX_MESSAGE_BYTES - passed.edit_bytes
+            || edit.edit_bytes() > MAX_MESSAGE_BYTES - waiting
         {
             return false;
         }
-        passed.edit_bytes += bytes;
-        passed.typed.push(Typed::Edit(edit));
+        passed.typed.push(edit);
         true
     }
 
-    pub fn take_typed(&self) -> Vec<Typed> {
-        let mut passed = self.passed();
-        #[cfg(feature = "edits")]
-        {
-            passed.edit_bytes = 0;
-        }
-        std::mem::take(&mut passed.typed)
+    /// Takes the keys and edits that wait. While the surface is `away`, a press and what follows it
+    /// go on waiting: the host sent them after the focus or the window that is still on its way.
+    pub fn take_typed(&self, away: bool) -> Vec<Typed> {
+        let typed = &mut self.passed().typed;
+        let press = |typed: &Typed| matches!(typed, Typed::Key { down: true, .. });
+        let end = typed.iter().position(|typed| away && press(typed));
+        let end = end.unwrap_or(typed.len());
+        typed.drain(..end).collect()
     }
 
     pub(crate) fn describe(&self, rows: Rows) {

@@ -114,7 +114,7 @@ impl<S: Surface> Hosted<S> {
         for step in self.link.take_steps() {
             self.runner.input(step);
         }
-        for typed in self.link.take_typed() {
+        for typed in self.link.take_typed(self.runner.away()) {
             self.runner.input(typed.input());
         }
     }
