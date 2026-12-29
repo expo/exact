@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[cfg(target_os = "macos")]
 #[test]
 fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back() {
     use std::ffi::{c_char, c_void, CString};
@@ -185,7 +184,6 @@ const SWIFT_SEED: &str = "EXACT_DELIVERY_SWIFT_SEED";
 /// Each mutation of the Swift host fails the harness above, run as a child so a trap ends only
 /// the child: deinit waiting on its own queue, a followed redirect, and a refused plan read
 /// that leaves its host attached.
-#[cfg(target_os = "macos")]
 #[test]
 fn seeded_swift_host_mutations_are_refused() {
     use std::os::unix::process::ExitStatusExt;

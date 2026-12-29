@@ -431,6 +431,7 @@ const COMMANDS: &[(&str, u64)] = &[
     // The engine runs it, so no host sees the command.
     ("setMode", 2),
     ("setLocale", 1),
+    (exact_plan::FORGET, 1),
     // The third argument says that it goes to an `iframe`.
     ("postMessage", 3),
     ("reload", 2),

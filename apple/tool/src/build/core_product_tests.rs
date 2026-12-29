@@ -1214,6 +1214,10 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
     };
     for (source, expected) in [
         (size(" persist"), true),
+        (
+            size(" persist").replace("  view", "  action clear\n    forget size\n  view"),
+            true,
+        ),
         (size(" restore"), false),
         (size(""), false),
         (language("setLocale(\"fr\")"), true),
@@ -1226,6 +1230,10 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
         assert_eq!(
             args.iter().any(|a| a.contains("exact_root_settings")),
             expected
+        );
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_forget")),
+            source.contains("forget size")
         );
         let restore = plan.has_restoration_state();
         assert_eq!(
