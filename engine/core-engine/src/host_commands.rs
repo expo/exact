@@ -1,6 +1,6 @@
 use super::*;
-use exact_core::SmallSort;
 use exact_core_plan::host_facts::NATIVE_SHARE;
+use std::cell::OnceCell;
 use HostCommand::*;
 
 mod arguments;
@@ -223,10 +223,21 @@ pub(super) fn row_scope(core: &exact_core::CoreSession, slot: SlotId) -> Vec<Str
         .collect()
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct CommandTarget {
     pub(super) node: u32,
     pub(super) slot: SlotId,
     pub(super) unique: bool,
+}
+
+impl CommandTarget {
+    fn new(node: u32, slot: SlotId) -> Self {
+        Self {
+            node,
+            slot,
+            unique: true,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -883,7 +894,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         // The last reveal decides where the clips rest.
-        let (mut targets, mut last) = (None, None);
+        let targets = OnceCell::new();
+        let lists = OnceCell::new();
+        let mut last = None;
         for command in &self.window.pending_host_commands {
             let Reveal(target, position) = command else {
                 continue;
@@ -892,12 +905,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 last = None;
                 continue;
             };
-            let by_id = targets.get_or_insert_with(|| {
-                let lists = self.session.as_ref().map(|s| s.virtualized_list_slots());
-                let any = lists.is_some_and(|lists| !lists.is_empty());
-                any.then(|| self.command_targets()).unwrap_or_default()
-            });
-            let Some(slot) = by_id.get(id).map(|target| target.slot) else {
+            if !*lists.get_or_init(|| {
+                self.session
+                    .as_ref()
+                    .is_some_and(|s| !s.virtualized_list_slots().is_empty())
+            }) {
+                continue;
+            }
+            let Some(CommandTarget { slot, .. }) = self.command_target(id, &[], &targets) else {
                 continue;
             };
             #[cfg(all(exact_native, target_os = "ios"))]
@@ -976,15 +991,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let image =
             |name: &str| name == exact_core_plan::COPY_IMAGE && plan.module_named(name).is_none();
         let copy = |name: &str| image(name) || exact_core_plan::clipboard_command(plan, name);
-        let targets = core::cell::OnceCell::new();
+        let targets = OnceCell::new();
         for (name, args) in session.drain_matching_commands(copy) {
             if image(&name) {
                 let [value] = args.as_slice() else { continue };
                 let Some(id) = value.as_str().and_then(|s| s.strip_prefix('#')) else {
                     continue;
                 };
-                let targets = targets.get_or_init(|| self.command_targets());
-                if let Some(target) = targets.get(id).filter(|t| t.unique) {
+                if let Some(target) = self.command_target(id, &[], &targets).filter(|t| t.unique) {
                     if let Some(generation) = self.slot_generation(target.slot) {
                         write(None, target.node, generation);
                     }
@@ -995,14 +1009,61 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    // Keep the first mounted match that nothing covers: a screen or tab under the open one
-    // stays mounted. A match is unique if no other one is as much in the open.
     pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
         self.targets_in_scope(&[])
     }
 
+    // A covered match loses to an open one. Among equally open matches, prefer the
+    // closest row scope and break ties in document order. Sharing still needs exactly
+    // one match at the winning coverage level, regardless of scope.
+    fn prefer_target(
+        &self,
+        mut first: CommandTarget,
+        next: CommandTarget,
+        scope: &[String],
+        order: Option<&exact_core::scene_names::PublishedRows>,
+    ) -> CommandTarget {
+        let scene = self.view.scene.snapshot();
+        let covered = scene.inert(first.node);
+        if covered != scene.inert(next.node) {
+            return if covered { next } else { first };
+        }
+        let rank = |slot| {
+            let depth = if scope.is_empty() {
+                0
+            } else {
+                let core = self.session.as_ref().expect("mounted target").core();
+                exact_core_plan::native_tables::invocation_scope(core, slot)
+                    .into_iter()
+                    .zip(scope)
+                    .take_while(|(a, b)| *a == b.as_str())
+                    .count()
+            };
+            (
+                core::cmp::Reverse(depth),
+                order.and_then(|rows| rows.index(slot)),
+            )
+        };
+        if rank(next.slot) < rank(first.slot) {
+            first = next;
+        }
+        first.unique = false;
+        first
+    }
+
     pub(super) fn targets_in_scope(&self, scope: &[String]) -> BTreeMap<String, CommandTarget> {
-        let mut targets = BTreeMap::<_, CommandTarget>::new();
+        #[cfg(exact_native)]
+        if let Some(index) = self.command_index() {
+            return index
+                .dialogs
+                .targets
+                .iter()
+                .filter_map(|(id, nodes)| {
+                    Some((id.clone(), self.indexed_target(index, nodes, scope)?))
+                })
+                .collect();
+        }
+        let mut targets = BTreeMap::new();
         let Some(session) = &self.session else {
             return targets;
         };
@@ -1012,29 +1073,59 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let row = reader.get(slot)?;
             let id = row.properties.owned(StringProperty::Id).ok()??;
             let node = numbers.held(slot).or_else(|| reader.number(slot))?;
-            let unique = true;
-            let depth = if scope.is_empty() {
-                0
-            } else {
-                let path = exact_core_plan::native_tables::invocation_scope(session.core(), slot);
-                path.into_iter()
-                    .zip(scope)
-                    .take_while(|(a, b)| *a == b.as_str())
-                    .count()
-            };
-            Some((id, CommandTarget { node, slot, unique }, depth))
+            Some((id, CommandTarget::new(node, slot)))
         };
-        let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
-        let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
-        mounted
-            .small_sort_by_key(|(_, target, depth)| (covered(target), core::cmp::Reverse(*depth)));
-        for (id, target, _) in mounted {
-            let entry = targets.entry(id);
-            entry
-                .and_modify(|t| t.unique &= covered(t) != covered(&target))
-                .or_insert(target);
+        for (id, next) in self.mounted_slots(&reader).filter_map(target) {
+            targets
+                .entry(id)
+                .and_modify(|first| *first = self.prefer_target(*first, next, scope, None))
+                .or_insert(next);
         }
         targets
+    }
+
+    #[cfg(exact_native)]
+    fn command_index(&self) -> Option<&publication::Projection> {
+        if !self.view.sites.indexes_ids() || self.view.status.recovering() {
+            return None;
+        }
+        // An ID can change without sending a revision. The dialog index still
+        // describes the prior epoch even after such a take clears the dirty flag.
+        let base = self.session.as_ref()?.core().scene_base();
+        if base.head != base.frozen.unwrap_or(base.acknowledged) {
+            return None;
+        }
+        self.view.last.as_ref()
+    }
+
+    #[cfg(exact_native)]
+    fn indexed_target(
+        &self,
+        index: &publication::Projection,
+        nodes: &std::collections::BTreeSet<u32>,
+        scope: &[String],
+    ) -> Option<CommandTarget> {
+        nodes
+            .iter()
+            .filter_map(|&node| Some(CommandTarget::new(node, self.view.numbers.id(node)?)))
+            .reduce(|a, b| self.prefer_target(a, b, scope, Some(&index.rows)))
+    }
+
+    fn command_target(
+        &self,
+        id: &str,
+        scope: &[String],
+        all: &OnceCell<BTreeMap<String, CommandTarget>>,
+    ) -> Option<CommandTarget> {
+        #[cfg(exact_native)]
+        if let Some(index) = self.command_index() {
+            return self.indexed_target(index, index.dialogs.targets.get(id)?, scope);
+        }
+        if scope.is_empty() {
+            all.get_or_init(|| self.command_targets()).get(id).copied()
+        } else {
+            self.targets_in_scope(scope).remove(id)
+        }
     }
 
     /// The mounted scrollers of the scene that are `scroll document`, in the order of the page.
@@ -1090,10 +1181,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Without exactly one, an origin that no element has.
     #[cfg(all(feature = "app-modules", exact_host_appkit))]
     pub fn named_origin(&self, id: &str) -> exact_engine_api::ContentOwnerId {
-        let found = self.command_targets().get(id).and_then(|target| {
-            let node = target.unique.then_some(target.node)?;
-            Some((node, self.node_generation(node)?))
-        });
+        let found = self
+            .command_target(id, &[], &OnceCell::new())
+            .and_then(|target| {
+                let node = target.unique.then_some(target.node)?;
+                Some((node, self.node_generation(node)?))
+            });
         let (node, generation) = found.unwrap_or((u32::MAX, 0));
         exact_engine_api::ContentOwnerId { node, generation }
     }
@@ -1113,7 +1206,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let pending = core::mem::take(&mut self.window.pending_host_commands);
         #[cfg(exact_motion_results)]
         let mut motions = Vec::new();
-        let targets = std::cell::OnceCell::new();
+        let targets = OnceCell::new();
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut ticket = None;
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
@@ -1125,13 +1218,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.window.pending_host_commands.push(cmd);
                 continue;
             }
-            let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
+            let target = |id: &str| self.command_target(id, &[], &targets);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
-                Focus(field) if field.scope.is_empty() => node(&field.id).map(Focus),
                 Focus(field) => self
-                    .targets_in_scope(&field.scope)
-                    .get(&field.id)
+                    .command_target(&field.id, &field.scope, &targets)
                     .map(|t| Focus(t.node)),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                 Frame(id, command) => match &command {

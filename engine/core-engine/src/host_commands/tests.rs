@@ -699,3 +699,49 @@ fn only_the_committed_restore_skips_transitions() {
         }
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["a", "b"]
+  state rename = false
+  action swap:
+    rows = ["b", "a"]
+  action change:
+    rename = true
+  view:
+    column:
+      dialog id="help":
+        text "Help"
+      button "Swap" press=swap testId="swap"
+      button "Rename" press=change testId="rename"
+      for row in rows key=row:
+        input id=(rename && row=="b" ? "other" : "field") testId=row aria-label=row
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let a = host.node("a");
+    let b = host.node("b");
+    let check = |h: &Host, node, unique| {
+        let target = h
+            .engine
+            .command_target("field", &[], &OnceCell::new())
+            .unwrap();
+        assert_eq!((target.node, target.unique), (node, unique));
+        let target = &h.engine.command_targets()["field"];
+        assert_eq!((target.node, target.unique), (node, unique));
+    };
+    check(&host, a, false);
+    for (action, node, unique) in [("swap", b, false), ("rename", a, true)] {
+        host.apply(&Op::Press(action));
+        check(&host, node, unique);
+        host.apply(&Op::Present);
+        check(&host, node, unique);
+    }
+}
