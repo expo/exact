@@ -418,6 +418,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_show_file)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
+    if env::var_os("CARGO_FEATURE_MOTION_RESULTS").is_some() {
+        println!("cargo:rustc-cfg=exact_motion_results");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");

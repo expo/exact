@@ -78,6 +78,7 @@ pub(in crate::desktop) struct Target {
 #[derive(Clone, Copy, Default)]
 pub(in crate::desktop) struct Receipt {
     pub id: u64,
+    pub revision: u64,
     pub deliveries: u64,
     #[cfg(feature = "world-trial")]
     pub canvas: Option<world::Key>,
@@ -87,6 +88,26 @@ pub(in crate::desktop) struct Receipt {
 impl Receipt {
     pub fn accepts(self, target: Target, origin: u64) -> bool {
         origin == self.id || self.hold == Some((target, origin))
+    }
+}
+
+/// The end of a motion that an action awaits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::desktop) struct Ended {
+    pub ticket: u32,
+    /// False when another change took the motion over or removed the element.
+    pub finished: bool,
+    /// The revision that the window showed then.
+    pub revision: u64,
+}
+
+impl Ended {
+    pub fn event(self) -> exact_engine_api::Event {
+        exact_engine_api::Event::MotionEnd {
+            revision: self.revision,
+            ticket: self.ticket,
+            finished: self.finished,
+        }
     }
 }
 
@@ -246,6 +267,7 @@ pub(in crate::desktop) enum Action {
     Intersect(Target, exact_core_engine::Intersection),
     /// An element with a `resize` action has another size.
     Resize(Target),
+    Moved(Ended),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.

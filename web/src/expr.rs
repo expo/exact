@@ -42,11 +42,11 @@ pub(crate) use calls::{
     arithmetic_call, arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function,
     opcode, scalar_math, CallCheck,
 };
-use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, conditional, event_arguments, fold_function, fold_values, page_read, primitive,
-    primitive_arity, print, request_expr, request_refusal,
+    action_arguments, can_refuse, conditional, event_arguments, fold_function, fold_values,
+    page_read, primitive, primitive_arity, print, request_expr, request_refusal,
 };
+use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
 #[path = "dataset.rs"]
@@ -108,6 +108,7 @@ pub(crate) struct Scope {
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) block_gutter: bool,
     pub(crate) flat: bool,
+    named_key: bool,
     pub(crate) direct_rows: bool,
     pub(crate) shared_press: bool,
     pub(crate) root_text: bool,
@@ -142,7 +143,7 @@ pub(crate) struct Scope {
     /// Whether the active compiled-once component def receives `$a` (action props) or `$s` (slot).
     pub(crate) component_def_has_actions: bool,
     pub(crate) component_def_has_slot: bool,
-    pub(crate) enclosing_kept: Option<String>,
+    pub(crate) enclosing_kept: Option<std::rc::Rc<str>>,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
