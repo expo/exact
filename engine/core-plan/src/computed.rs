@@ -415,7 +415,7 @@ fn dynamic_style(
 /// complete a unit begun in the variable part of a concatenation.
 /// An empty unit matches every text suffix. Only numeric results rule it out.
 pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
-    use exact_plan::{Opcode::*, SlotsId, StrId, TypeKind};
+    use exact_plan::{Opcode::*, SlotsId, Stdlib, StrId, TypeKind};
     let code = plan.code_at(binding.expr);
     let mut reader = exact_plan::bytes::Reader::new(&code);
     let mut possible = true;
@@ -436,6 +436,12 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
             Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => false,
             LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind != TypeKind::Number,
             LoadDerive => plan.type_(plan.derives[arg as usize].ty).kind != TypeKind::Number,
+            Call => !matches!(
+                Stdlib::from_wire(arg as u8),
+                Option::Some(
+                    Stdlib::Floor | Stdlib::Ceil | Stdlib::Round | Stdlib::Min | Stdlib::Max
+                )
+            ),
             Concat => !fixed_suffix,
             DropLocal => possible,
             _ => true,
