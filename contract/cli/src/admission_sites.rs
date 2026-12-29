@@ -244,6 +244,7 @@ fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     .into()
 }
 
+/// The remedy shared by native target checks and strict preview admission.
 pub const WRITING_MODE_REPAIR: &str =
     "Remove `writing-mode` for horizontal text or target the web, iOS or macOS.";
 
