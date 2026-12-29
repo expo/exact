@@ -150,6 +150,7 @@ pub fn run(request: &Request) -> Outcome {
     let mut macos = MacosRunner::new(app.clone());
     macos.sharing = Some(mac_share);
     ios.sharing = Some(ios_share);
+    ios.keys = interactive;
     let mut last_mac = host == Some("macos");
     macos.preview = preview.map(str::to_owned);
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
@@ -488,6 +489,8 @@ struct IosRunner {
     listener: Option<tempfile::TempDir>,
     /// Whether that app takes a save in place.
     accepts_edits: bool,
+    /// Whether a person can press `r`. Without a terminal, a save that needs a new launch gets it.
+    keys: bool,
     /// How the app's session reaches the running app.
     sharing: Option<Sharing>,
     modules: ios::Modules,
@@ -517,6 +520,7 @@ impl IosRunner {
             current: None,
             listener: None,
             accepts_edits: false,
+            keys: false,
             sharing: None,
             modules: ios::Modules::default(),
             watch: interactive::WatchApp::default(),
@@ -742,21 +746,28 @@ impl IosRunner {
                         ios::bundle(current),
                         next,
                         &mut self.running,
-                        built,
+                        built.clone(),
                     );
-                    if let Err(why) = result {
-                        drop(publication);
-                        let _ = fs::remove_dir_all(gen_dir);
-                        return Err(format!(
-                            "{why} Press r or restart `exact dev ios` to rebuild."
-                        )
-                        .into());
+                    match result {
+                        Err(why) if !self.keys => {
+                            eprintln!(
+                                "exact dev (iOS): {why} Opening the app again with this save."
+                            );
+                            restart_url = ios::current_url(listener.path());
+                        }
+                        result => {
+                            if result.is_ok() {
+                                self.follow_watch(&sim, &bundle);
+                            }
+                            drop(publication);
+                            let _ = fs::remove_dir_all(gen_dir);
+                            result.map_err(|why| {
+                                format!("{why} Press r or restart `exact dev ios` to rebuild.")
+                            })?;
+                            eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
+                            return Ok(());
+                        }
                     }
-                    self.follow_watch(&sim, &bundle);
-                    drop(publication);
-                    let _ = fs::remove_dir_all(gen_dir);
-                    eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
-                    return Ok(());
                 }
             }
         }
