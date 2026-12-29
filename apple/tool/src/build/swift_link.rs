@@ -1003,6 +1003,9 @@ pub(super) fn compile_and_link(
         &mut bridge,
         &mut sources,
     );
+    if hooks.canvas_capture {
+        bridge += surface::CAPTURE_HEADER;
+    }
     sdui::attach(&root(), hooks.sdui, &mut bridge, &mut sources);
     let packages = &ctx.own.packages;
     let names = ctx

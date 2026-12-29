@@ -1177,3 +1177,44 @@ fn the_store_profile_refuses_a_process_grant() {
         );
     }
 }
+
+#[test]
+fn only_a_canvas_capture_links_the_png_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::MacosAppConfig::defaults_for("Ink");
+    for save in [false, true] {
+        let command = if save {
+            r#"    captureScreenshot("ink", "app:/tmp/picture.png")"#
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state level = 0
+  action draw:
+    level = 1
+{command}
+  view:
+    column:
+      canvas surface=board(level=level) id="ink" width=40 height=20
+      button "Draw" press=draw
+"#
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let selected = super::select_for_plan(&plan, &config, release);
+            let sources = super::host_sources(&selected, dir.path(), false);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("CanvasCapture.swift")),
+                save
+            );
+            assert_eq!(
+                selected
+                    .archive_plan
+                    .product_rustflags()
+                    .contains(&"exact_canvas_capture"),
+                save
+            );
+        }
+    }
+}

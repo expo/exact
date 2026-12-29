@@ -2086,7 +2086,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
 | `download` | `iframe` | | `FrameDownload` | None yet |
-| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
+| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android, iOS and macOS on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
@@ -2294,7 +2294,11 @@ Give the frame a `height`. The document scrolls to each match and stays there wh
 
 #### Save a picture of a canvas
 
-On Android, `captureScreenshot` saves the elements inside a `canvas` as a PNG in the app's own files. The `capture` event says when the file is there.
+`captureScreenshot` saves a PNG in the app's own files. The `capture` event says when the file is there.
+
+On iOS and macOS, name a mounted canvas that a Rust surface draws. For example, if `surfaces` in `app.json` lists `board` and the drawer takes a number called `marks`, use `canvas surface=board(marks=strokes) id="ink" capture=saved width=200 height=100` in place of the canvas and its children below. The PNG holds the surface's pixels after it receives the new value of `strokes`. Clear to `[0.0; 4]` to leave unpainted pixels transparent.
+
+On Android, draw with elements inside the canvas.
 
 ```contract
 component App
@@ -2320,11 +2324,11 @@ component App
       text problem
 ```
 
-Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check android` checks literal paths, including calls with a clip. Android checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check` checks literal paths, including calls with a clip. The host checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
 
 - The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
 - On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.
-- Where nothing is drawn, the PNG is transparent. The canvas’s own `background-color`, border and `opacity` affect only its appearance on the page. Put a `view` with a colour inside the canvas to have a background.
+- Where nothing is drawn, the PNG is transparent. The canvas’s own `background-color`, border and `opacity` affect only its appearance on the page. On Android, put a `view` with a colour inside the canvas to have a background.
 - An `image` that is still loading is not in the picture. Wait for its `load` event.
 - `clip=DOMRect(x=0, y=0, width=50, height=50)` saves a part of the canvas, in the units of its `width` and `height`.
 - Two commands in one action save two files, and their events run in the same order. `e.path` says which file an event is about.
@@ -2334,16 +2338,16 @@ When there is no file, `e.error` is one of these and `e.message` gives the reaso
 | `e.error` | Reason |
 | --- | --- |
 | `NotAllowedError` | No grant covers the path, or it does not name a file the app can write. |
-| `InvalidStateError` | The canvas has no size. |
+| `InvalidStateError` | The canvas is unmounted or has no size. |
 | `IndexSizeError` | The `clip` is not inside the canvas. |
 | `NotSupportedError` | The canvas holds a text field, a video, an `iframe` or a native view. |
-| `UnknownError` | Android could not draw or write the picture. |
+| `UnknownError` | The host could not read or write the picture. |
 
-The picture holds only the elements inside the canvas, not what a `surface` draws. `exact check android` refuses `captureScreenshot` with the literal `id` of a canvas with `surface`. In an app that calls `captureScreenshot`, it also refuses `capture` on such a canvas. To save a picture, remove `surface` from that canvas and draw with `image`, `svg` and `text` inside it.
+On Android, the picture holds only the elements inside the canvas. `exact check android` refuses `captureScreenshot` with the literal `id` of a canvas with `surface`. In an app that calls `captureScreenshot`, it also refuses `capture` on such a canvas. To save a picture, remove `surface` from that canvas and draw with `image`, `svg` and `text` inside it.
 
 When the app computes the `id` and it names a canvas with `surface`, Android saves nothing and leaves an earlier file as it is. No action hears about it, because that canvas cannot have `capture`.
 
-iOS, macOS, Linux, Windows and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
+Linux, Windows and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
 
 #### Open a document where the person left it
 
@@ -2720,7 +2724,7 @@ and returns immediately.
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows and Linux move only an `iframe` whose `src` is a web page. | Android, Windows, Linux |
 | `clearStorageData(id)` | Deletes the cookies and storage of the [`partition`](#give-a-tab-its-own-storage) of an `iframe`, and then loads its page again. | Android |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
-| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, for a `canvas` |
+| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, iOS and macOS for a `canvas` |
 | `openDevTools(id)` | Opens the inspector of an `iframe`. | None yet |
 
 ### Media and MIDI

@@ -401,6 +401,8 @@ fn build_at(
         own.config.show_picker = commands.show_picker;
         own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
         own.config.motion_results = commands.motion_results;
+        own.config.canvas_capture = commands.canvas_capture;
+        hooks.canvas_capture = commands.canvas_capture;
         own.config.reveal_results =
             commands.reveal_results || commands.selection_results || commands.motion_results;
         own.config.text_ranges = commands.text_ranges;
@@ -476,7 +478,8 @@ fn build_at(
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
-        hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
+        hooks.surface_events =
+            hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
@@ -712,6 +715,11 @@ fn build_at(
             &mut header,
             &mut registry,
         )?;
+        if let Some(folders) =
+            capture_folders(&plan, &manifest.json, &app_worlds).map_err(Failure::check)?
+        {
+            registry += &capture_links(&folders, false);
+        }
         let moves = reloadable || crate::selection::block_moves(&plan);
         swift_hooks::link_markdown(
             markdown,

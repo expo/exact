@@ -230,6 +230,7 @@ selection_flags! {
         images: true derived(base.vectors || selection::native(plan, "Image")
             || exact_core_plan::atom_faces(plan)),
         worlds: false,
+        canvas_capture: false [input, shown, standard_library] from exact_core_plan::uses_canvas_capture(plan),
         tier2: false derived(base.tier2),
         uniform: false from config.uniform,
         gestures: false,
@@ -586,7 +587,7 @@ selection_flags! {
             || !config.viewers.is_empty()
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
-        host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
+        host_commands: true [hint, standard_library] derived(base.archive_plan.canvas_capture || base.reveal || base.share || base.open_url
             || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),

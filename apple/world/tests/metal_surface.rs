@@ -118,3 +118,56 @@ fn a_mounted_surface_presents_and_leaves_no_file() {
     session.close();
     assert!(!store.exists());
 }
+
+#[test]
+fn two_captures_read_the_new_arguments_then_the_resting_texture_at_display_scale() {
+    let sides = sides();
+    let link = sides.link.clone();
+    let Ok(Made::Ready { mut world, .. }) = surface::make::<Meter>("meter", sides) else {
+        unreachable!()
+    };
+    let mut device = MetalDevice::new(Default::default()).unwrap();
+    bind(&mut *world, &mut device);
+    world
+        .view(ViewFacts {
+            scale: 2.0,
+            ..FACTS
+        })
+        .unwrap();
+    let (send, answers) = std::sync::mpsc::channel();
+    for (turn, value) in [0.25, 0.875, 0.875].into_iter().enumerate() {
+        link.set_args(&level(value));
+        for i in 0..2 {
+            let send = send.clone();
+            link.capture(Box::new(move |w, h, bytes| {
+                send.send((i, w, h, bytes[64 * 4..65 * 4].to_vec()))
+                    .unwrap();
+            }));
+        }
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let clock = FrameClock {
+            began: HostTime(1),
+            target: HostTime(2),
+            period: 1,
+        };
+        let answer = world.frame(clock, &mut frame).unwrap();
+        assert_eq!(answer.picture.is_some(), turn != 2);
+        device.submit(SubmissionId(turn as u64 + 1), &frame);
+        let end = Instant::now() + Duration::from_secs(10);
+        for index in 0..2 {
+            let (i, w, h, pixel) = loop {
+                world.replies(&device.poll());
+                if let Ok(result) = answers.try_recv() {
+                    break result;
+                }
+                assert!(Instant::now() < end, "no readback on turn {turn}");
+                std::thread::yield_now();
+            };
+            assert_eq!((i, w, h), (index, 128, 32));
+            assert_eq!(pixel, if turn == 0 { TRACK } else { BAR });
+        }
+    }
+}

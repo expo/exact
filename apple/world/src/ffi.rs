@@ -625,6 +625,25 @@ live_world! {
         }
     }
 
+    /// # Safety
+    /// The handle must be null or live. On success the receiver owns the context
+    /// and must accept one call on any thread, with null pixels on cancellation.
+    #[cfg(feature = "capture")]
+    unsafe fn exact_world_capture(&session, context: usize, receive: extern "C" fn(usize, u32, u32, *const u8)) -> bool {
+        struct Answer(usize, extern "C" fn(usize, u32, u32, *const u8));
+        impl Drop for Answer {
+            fn drop(&mut self) {
+                (self.1)(self.0, 0, 0, std::ptr::null());
+            }
+        }
+        let answer = Answer(context, receive);
+        session.capture(Box::new(move |width, height, bytes| {
+            receive(context, width, height, bytes.as_ptr());
+            std::mem::forget(answer);
+        }));
+        true
+    }
+
     /// Takes the oldest message that a surface sent; see `exact_world_surface.h`.
     ///
     /// # Safety

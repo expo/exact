@@ -66,6 +66,11 @@ pub(super) fn select(
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
     let share = captured || uses_share(plan);
+    let canvas_capture = exact_core_plan::uses_canvas_capture(plan);
+    reject_if!(limited && canvas_capture => (
+        "command.captureScreenshot",
+        "Use a standalone UIKit app with a Rust surface to save a canvas with `captureScreenshot`.",
+    ));
     let motion_results = exact_core_plan::uses_motion_results(plan);
     reject_if!(limited && motion_results => (
         "command.motion.then",
@@ -161,6 +166,7 @@ pub(super) fn select(
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         motion_results: captured || motion_results,
+        canvas_capture,
         selection_results,
         text_ranges,
         open_url,
@@ -249,6 +255,7 @@ pub(super) struct Commands {
     pub reveal: bool,
     pub reveal_results: bool,
     pub motion_results: bool,
+    pub canvas_capture: bool,
     pub selection_results: bool,
     pub text_ranges: bool,
     pub scheme: bool,
@@ -290,6 +297,7 @@ pub(super) fn emit(
         && (commands.share
             || commands.reveal
             || commands.motion_results
+            || commands.canvas_capture
             || commands.scheme
             || commands.open_url
             || commands.flash
@@ -314,6 +322,7 @@ pub(super) fn emit(
 "#,
         );
     }
+    sources.swift(commands.canvas_capture, "surface/swift/CanvasCapture");
     sources.swift(commands.open_url, "swift/OpenURL");
     sources.swift(commands.url_results, "url-result/URLResult");
     sources.swift(commands.flash, "scroll/IndicatorFlash");

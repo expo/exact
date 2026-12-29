@@ -148,6 +148,7 @@ impl swift_hooks::SwiftHooks {
     pub(super) fn needs_app_files(&self, audio: bool) -> bool {
         self.images
             || self.video
+            || self.canvas_capture
             || audio
             || self.app_upload
             || self.app_download

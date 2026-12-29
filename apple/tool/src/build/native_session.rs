@@ -212,6 +212,11 @@ impl Host {
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
         }
+        if commands.canvas_capture {
+            return Err(Failure::check(
+                "command.captureScreenshot requires the iOS product builder to link the surface and PNG writer",
+            ));
+        }
         if commands.motion_results {
             return Err(Failure::check(
                 "command.motion.then requires the iOS product builder to link motion completion",

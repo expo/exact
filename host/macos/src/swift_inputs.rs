@@ -116,12 +116,17 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         ),
         (
             s.archive_plan.images
+                || s.archive_plan.canvas_capture
                 || s.video
                 || s.audio
                 || s.drag_files
                 || s.archive_plan.app_upload
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",
+        ),
+        (
+            s.archive_plan.canvas_capture,
+            "apple/surface/swift/CanvasCapture.swift",
         ),
         (s.audio, "apple/video/AudioPlayer.swift"),
         (

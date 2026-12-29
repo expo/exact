@@ -634,11 +634,18 @@ pub(super) fn plan_refusals(
             .err()
             .map(|message| keyed("prop.atomFaces", message)),
     );
-    let rows = if crate::build::app_has_worlds(app_dir).unwrap_or(false) {
+    let rows = if crate::build::app_has_worlds(app_dir).unwrap_or(false)
+        || exact_core_plan::uses_canvas_capture(plan)
+    {
         contract::Manifest::read(app_dir).and_then(|manifest| {
-            exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
-                .map(|(rows, _)| rows)
-                .map_err(|finding| finding.message)
+            let (rows, _) = exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
+                .map_err(|finding| finding.message)?;
+            if let Err(message) =
+                exact_apple_tool::build::capture_folders(plan, &manifest.json, &rows)
+            {
+                out.push(keyed("command.captureScreenshot", message));
+            }
+            Ok(rows)
         })
     } else {
         Ok(Default::default())

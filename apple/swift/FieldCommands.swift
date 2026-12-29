@@ -71,6 +71,7 @@ extension SessionView {
       let batch = commands[start...index]
       switch kind {
       case 112, 113: motionCommand(self, kind, argument)
+      case 114...121: canvasCommand(self, kind, argument)
       case 1: applyWindowScheme(argument)
       case 2, 3, 60:
         explicit = true
@@ -110,4 +111,5 @@ private struct NoShareCommands {
 
 @inline(__always) private func shareCommands<T: UIView>(_: T) -> NoShareCommands { .init() }
 
+@inline(__always) private func canvasCommand(_: some UIView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some UIView, _: UInt32, _: UInt32) {}
