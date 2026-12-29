@@ -256,7 +256,7 @@ pub const FLAG_AX_COLLAPSED: u32 = 1 << 31;
 pub(crate) const STILL_TAIL_MAGIC: u32 = 0x4558_4D54;
 /// `"EXMA"` as a little-endian word, before the motions that actions await in this scene.
 #[cfg(exact_motion_results)]
-pub(crate) const AWAITED_TAIL_MAGIC: u32 = 0x4558_4D41;
+pub(crate) const AWAITED_MAGIC: u32 = 0x4558_4D41;
 /// Little-endian magic tag `"AXVL"` identifying the optional accessibility range-value tail
 /// emitted right after `ENTR` whenever one or more delta nodes carry [`FLAG_AX_VALUED`] (`P9`).
 pub const AX_VALUE_TAIL_MAGIC: u32 = 0x4C56_5841;

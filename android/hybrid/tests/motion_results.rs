@@ -160,3 +160,26 @@ fn a_refused_scene_takes_its_ticket_with_it() {
     assert!(!app.answer(ticket, "finished", shown));
     assert_eq!(app.log(), "");
 }
+
+#[test]
+fn a_ticket_without_a_revision_reaches_the_recovered_canvas_once() {
+    let mut app = App::open(FADE);
+    app.press("grade");
+    app.show();
+    app.press("grade");
+    let refused = app.session.take_delta().unwrap().to_vec();
+    let tickets = app.scene.apply(&refused).awaited;
+    let [(ticket, 0)] = tickets[..] else {
+        panic!("one ticket without a revision");
+    };
+    for _ in 0..2 {
+        assert!(app.session.rollback_failed_take());
+        app.scene = Mirror::default();
+        let recovery = app.session.take_delta().unwrap();
+        assert_eq!(app.scene.apply(recovery).awaited, tickets);
+    }
+    assert!(app.session.acknowledge_in_flight());
+    assert!(app.show().is_empty());
+    assert!(app.answer(ticket, "finished", app.scene.revision));
+    assert_eq!(app.log(), "graded, ");
+}

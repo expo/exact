@@ -31,6 +31,7 @@ final class MotionResultsTest {
 
     private MotionResultsTest() {
         MotionResultsNative.playing.clear();
+        MotionResultsNative.player = 1;
         MotionResultsNative.starting = null;
         page.setWidth(400);
         page.setHeight(700);
@@ -81,7 +82,7 @@ final class MotionResultsTest {
         canvas.onSceneUpdated();
     }
 
-    private static byte[] tail(int... tickets) {
+    private static byte[] encodeTickets(int... tickets) {
         if (tickets.length == 0) return new byte[0];
         var buf = ByteBuffer.allocate(8 + tickets.length * 4).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(0x45584D41).putInt(tickets.length / 2);
@@ -92,9 +93,9 @@ final class MotionResultsTest {
     /** One update, which makes the players do what `change` says. The tickets come in pairs with their elements. */
     private void update(Runnable change, int... tickets) {
         scene.setRevision(scene.getRevision() + 1);
-        var buf = ByteBuffer.wrap(tail(tickets)).order(ByteOrder.LITTLE_ENDIAN);
+        var buf = ByteBuffer.wrap(encodeTickets(tickets)).order(ByteOrder.LITTLE_ENDIAN);
         MotionResultsKt.readAwaited(scene, buf);
-        same(0, buf.remaining(), "the tail is read");
+        same(0, buf.remaining(), "the tickets are read");
         change.run();
         sync();
         scene.getMotionResults$main().settle();
@@ -130,6 +131,18 @@ final class MotionResultsTest {
         plays("@pulse");
         same(List.of(), trial.frame(), "the last pose is not on the screen yet");
         same(List.of("7 finished at 2"), trial.frame(), "the animation of before is not awaited");
+        trial.quiet();
+    }
+
+    private static void waitsForTheWindowToReturn() {
+        var trial = new MotionResultsTest();
+        trial.update(() -> plays(SLIDE), 7, CARD);
+        trial.canvas.setWindowVisibilityForTest(android.view.View.GONE);
+        plays();
+        trial.quiet();
+        trial.canvas.setWindowVisibilityForTest(android.view.View.VISIBLE);
+        same(List.of(), trial.frame(), "first frame back shows the final pose");
+        same(List.of("7 finished at 2"), trial.frame(), "the page can take focus again");
         trial.quiet();
     }
 
@@ -207,23 +220,26 @@ final class MotionResultsTest {
         same(List.of(), trial.frame(), "the box still grows");
         same(List.of(), trial.frame(), "and grows");
         LayoutNative.part = 1;
-        trial.frame();
+        same(List.of(), trial.frame(), "the clock has reached the end");
+        same(List.of(), trial.frame(), "the box still shows the old sample");
+        layout.doFrame(System.nanoTime());
+        same(List.of(), trial.frame(), "the final pose has just been applied");
         same(List.of("7 finished at 2"), trial.frame(), "the box has grown");
         LayoutNative.part = 0;
     }
 
-    /** The scene reads the tail after the exit. The window of an app in the background draws no frame of it. */
+    /** The scene reads the tickets after the exit. The window of an app in the background draws no frame of it. */
     private static void waitsForAnExitThatTheWindowDoesNotDraw() {
         for (boolean draws : new boolean[]{true, false}) {
             var trial = new MotionResultsTest();
             trial.scene.getExits$main().setView(trial.canvas);
-            byte[] looks = "5 7 1 1 0 0.4;9 9 1 1 0 0".getBytes(), tail = tail(7, CARD);
+            byte[] looks = "5 7 1 1 0 0.4;9 9 1 1 0 0".getBytes();
             var buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
             buf.putLong(2).putInt(0).put((byte) 3).putInt(1).putInt(CARD).putInt(looks.length).put(looks);
+            buf.put(encodeTickets(7, CARD));
             buf.putInt(1).putInt(1).putInt(1).putInt(CARD);
             buf.putInt(0).putInt(1).putInt(1).put((byte) MASK_CHILDREN).putInt(0);
             for (int i = 0; i < 4; i++) buf.putInt(0);
-            buf.put(tail);
             trial.scene.applyDelta(Arrays.copyOf(buf.array(), buf.position()));
             trial.sync();
             trial.scene.getMotionResults$main().settle();
@@ -255,8 +271,64 @@ final class MotionResultsTest {
         same(List.of("8 finished at 3"), trial.frame(), "the page answers");
     }
 
+    private static void removingACardFromASheetCancelsItsMotion() {
+        var trial = new MotionResultsTest();
+        var sheet = trial.canvas();
+        sheet.onSceneUpdated();
+        trial.scene.setMotionResults$main(new MotionResults(trial.scene, trial.canvas, node -> sheet));
+        // Only the sheet plays the transition.
+        MotionResultsNative.player = 2;
+        sheet.getGestures$main().setHandle$main(2);
+        trial.update(() -> plays(SLIDE), 7, CARD);
+        var buf = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putLong(3).putInt(0).put((byte) 0);
+        buf.putInt(1).putInt(1).putInt(1).putInt(CARD);
+        buf.putInt(0).putInt(1).putInt(1).put((byte) MASK_CHILDREN).putInt(0);
+        for (int i = 0; i < 4; i++) buf.putInt(0);
+        trial.scene.applyDelta(Arrays.copyOf(buf.array(), buf.position()));
+        trial.sync();
+        trial.scene.getMotionResults$main().settle();
+        same(List.of("7 cancelled at 3"), trial.frame(), "the card left the sheet mid-slide");
+        trial.quiet();
+    }
+
+    private static void refusesTheTicketWithTheScene() {
+        var trial = new MotionResultsTest();
+        var buf = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putLong(2).putInt(0).put((byte) 0);
+        buf.put(encodeTickets(7, CARD));
+        buf.putInt(1).putInt(1);
+        for (int i = 0; i < 7; i++) buf.putInt(0);
+        buf.put((byte) 1);
+        try {
+            trial.scene.applyDelta(Arrays.copyOf(buf.array(), buf.position()));
+            throw new AssertionError("accepted a trailing byte");
+        } catch (IllegalStateException e) {
+            if (!e.getMessage().contains("trailing 1")) throw e;
+            trial.scene.resetOnDecodeFailure();
+        }
+        trial.scene.getNodes().put(1, new SceneNode(1));
+        trial.scene.setRoots(new int[]{1});
+        trial.update(() -> {}, 8, 0);
+        same(List.of("8 finished at 1"), trial.frame(), "only the recovery ticket");
+        trial.quiet();
+    }
+
+    private static void destroyingThePageStopsTheAnswer() {
+        var trial = new MotionResultsTest();
+        trial.update(() -> {}, 7, 0);
+        trial.canvas.getGestures$main().setHandle$main(0);
+        trial.canvas.destroyGestures();
+        same(0, trial.canvas.framesForTest.size(), "the page has no callback after destruction");
+        trial.quiet();
+    }
+
     static void run() {
+        removingACardFromASheetCancelsItsMotion();
+        refusesTheTicketWithTheScene();
+        destroyingThePageStopsTheAnswer();
         answersOnceAfterTheLastTrack();
+        waitsForTheWindowToReturn();
         answersOnTheNextFrameIfNothingPlays();
         anUpdateThatTakesATrackOverCancels();
         anAnswerNamesTheRevisionThatTheMotionEndedIn();
@@ -271,8 +343,10 @@ final class MotionResultsTest {
 final class MotionResultsNative {
     static final Map<Long, List<String>> playing = new HashMap<>();
     static String starting;
+    static long player;
 
     static String tracks(long handle, long node, double now, String waits) {
+        if (handle != player) return "";
         starting = waits;
         var tracks = new ArrayList<>(playing.getOrDefault(node, List.of()));
         if (waits != null && !waits.isEmpty()) tracks.add("@" + waits);

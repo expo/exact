@@ -95,11 +95,14 @@ The web, Android, iOS and macOS run it. For the other hosts `exact check` refuse
 
 ### Run an action when a motion ends
 
-`motion("card", then=advance)` in an action runs `advance` once the element with `id="card"` has finished the motion that the action starts. Here the next card takes the focus after the graded one has slid away:
+`motion("card", then=advance)` in an action runs `advance` once the element with `id="card"` has finished the motion that the action starts. Here the field for the next card takes focus after the graded card slides away.
 
 ```contract
 component Deck:
   state graded = false
+  state draft = ""
+  action edit(next: string):
+    draft = next
   action advance:
     focus("next")
   action grade:
@@ -115,7 +118,7 @@ component Deck:
         transition="opacity 200ms ease, translate -exact-spring(200, 20, 1)"
       button "Good" press=grade
       button "Undo" press=undo
-      button "Next card" id="next" press=grade
+      input id="next" value=draft input=edit aria-label="Next card" placeholder="Next card" height=44
 ```
 
 The web, Android, Linux and standalone iOS and macOS apps run it. `exact check` refuses it on Windows, in an iOS or macOS app with a `collection`, and in an iOS app with a `canvas` drawer. There, call the action directly if it can run before the motion ends.

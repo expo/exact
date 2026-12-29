@@ -8,14 +8,15 @@ import java.nio.ByteBuffer
 internal const val MOTION_RESULTS = false
 internal typealias MotionResultsOwner = ShortcutOwner
 
-internal class MotionResults(scene: SceneState, page: ExactCanvasView, sheet: (SceneNode) -> ExactCanvasView?) {
-    fun settle() {}
-}
+internal typealias MotionResults = Unit
+internal fun MotionResults(scene: SceneState, page: ExactCanvasView, sheet: (SceneNode) -> ExactCanvasView?) {}
+internal fun MotionResults.settle() {}
+internal fun MotionResults.reset() {}
+internal fun MotionResults.schedule(canvas: ExactCanvasView) {}
+internal fun MotionResults.detach(canvas: ExactCanvasView) {}
 
 internal inline var SceneState.motionResults: MotionResults?
     get() = null
     set(value) {}
 
 internal inline fun SceneState.readAwaited(buf: ByteBuffer) {}
-
-internal fun playerTracks(handle: Long, key: Long, now: Double, starting: String?): List<String> = emptyList()

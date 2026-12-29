@@ -25,7 +25,7 @@ class ExactCanvasView(
     internal val themeState: ExactThemeState,
     private val onPress: (Long, Int, Int) -> Unit,
     onScrollReport: (Int, Float) -> Unit,
-    private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
+    @JvmField internal val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     internal val onLocalScroll: () -> Unit,
 ) : InterestCanvas(context) {
@@ -304,14 +304,11 @@ class ExactCanvasView(
         if (!ripple.dropDeadTarget(scene, renderRootOverride)) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
     }
 
-    internal fun commitGesture(id: Int, kind: Int, payload: String) = commitGesture(id, kind, payload, scene.revision)
-
-    /** Commit what happened while the canvas showed [revision]. */
-    internal fun commitGesture(id: Int, kind: Int, payload: String, revision: Long) {
+    internal fun commitGesture(id: Int, kind: Int, payload: String) {
         // A long press can remove its recognizer before the matching Up.
         if (kind == LONG_PRESS && downTargetId != 0) cancelActivePress()
         val node = scene.nodes[id]
-        if (node != null) onGestureCommit(revision, id, node.generation, kind, payload)
+        if (node != null) onGestureCommit(scene.revision, id, node.generation, kind, payload)
         else if (kind == 17) rejectReorderHold()
     }
 
@@ -465,7 +462,10 @@ class ExactCanvasView(
         invalidate()
     }
 
-    fun destroyGestures() = gestures.destroy()
+    fun destroyGestures() {
+        if (MOTION_RESULTS) scene.motionResults?.detach(this)
+        gestures.destroy()
+    }
 
     fun rejectReorderHold() = gestures.rejectReorderHold()
 
@@ -1270,6 +1270,7 @@ class ExactCanvasView(
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
+        if (MOTION_RESULTS) scene.motionResults?.schedule(this)
         // Go on, before the next draw, with the keyframes that nobody could see.
         if (KEYFRAMES && visibility == VISIBLE) gestures.syncFromScene()
         if (LAYOUT_PANS && visibility != VISIBLE) gestures.cancelLayoutPan(downHit, drain = true)

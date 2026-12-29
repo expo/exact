@@ -320,6 +320,12 @@ impl Mirror {
                 (self.nodes[&id].clone(), r.string())
             })
             .collect();
+        let mut awaited = Vec::new();
+        if bytes[r.at..].starts_with(b"AMXE") {
+            r.u32();
+            awaited.extend((0..r.u32()).map(|_| (r.u32(), r.u32())));
+            assert!(!awaited.is_empty());
+        }
         if frame_kind == 2 {
             assert_eq!(r.u32(), exact_android::POSN_MAGIC, "POSN frame magic");
             let count = r.u32() as usize;
@@ -990,12 +996,6 @@ impl Mirror {
         let still = bytes[r.at..].starts_with(b"TMXE");
         if still {
             r.u32();
-        }
-        let mut awaited = Vec::new();
-        if bytes[r.at..].starts_with(b"AMXE") {
-            r.u32();
-            awaited.extend((0..r.u32()).map(|_| (r.u32(), r.u32())));
-            assert!(!awaited.is_empty());
         }
         self.reveals.clear();
         self.formats.clear();

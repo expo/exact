@@ -261,3 +261,8 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_motion_results" = 1 ]; then
+    tracks=MotionTracks
+    [ "$gestures" = 1 ] || tracks=MotionTracksStub
+    set -- "$@" "$host_dir/motion/$tracks.kt"
+fi

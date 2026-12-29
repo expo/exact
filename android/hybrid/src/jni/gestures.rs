@@ -475,7 +475,7 @@ session_jni!(Java_exact_android_KeyframesNative_fill(
     session.sample_fill(node as u64, resting as u32) as JInt
 });
 
-/// `starting` is null, or the row of keyframes that the box has yet to start.
+// `starting` is null, or the row of keyframes that the box has yet to start.
 #[cfg(exact_motion_results)]
 session_jni!(Java_exact_android_MotionResultsNative_tracks(
     env, session: &mut HybridGestureSession,

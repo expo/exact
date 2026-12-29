@@ -103,12 +103,6 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     /** The layout transition that the element has of its own. */
     fun transition(id: Int) = slots[id]?.takeIf { !it.once }?.timing
 
-    /** The place that the element is on its way to now. */
-    fun track(id: Int): String? {
-        if (id !in active || !LayoutNative.advance(handle, System.nanoTime() * 1e-9)) return null
-        return slots[id]?.target?.toString()?.takeIf { LayoutNative.sample(handle, id, scratch) }
-    }
-
     /** Whether the element has a layout transition of its own that takes no time. */
     fun staysStill(id: Int) = slots[id]?.let { !it.once && it.timing.duration + it.timing.delay <= 0f } == true
 

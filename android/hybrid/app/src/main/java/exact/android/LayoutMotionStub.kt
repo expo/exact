@@ -25,7 +25,6 @@ internal class LayoutMotion(scene: SceneState) {
     fun commit(whole: Boolean) = false
     fun forEachNode(visit: (Int) -> Unit) {}
     fun fly(node: SceneNode, x: Float, y: Float, w: Float, h: Float, timing: CanvasTiming) {}
-    fun track(id: Int): String? = null
     fun remove(id: Int) {}
     fun clear() {}
 }

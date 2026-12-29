@@ -1,5 +1,6 @@
 package exact.android
 
+import android.view.View
 import java.nio.ByteBuffer
 
 internal const val MOTION_RESULTS = true
@@ -11,14 +12,6 @@ private const val AWAITED_MAGIC = 0x45584D41
 private const val MOTION_END = 61
 
 private const val EXIT = "exit"
-
-private object MotionResultsNative {
-    @JvmStatic external fun tracks(handle: Long, node: Long, now: Double, starting: String?): String
-}
-
-/** What the player of a canvas plays on a box. [starting] is the row of keyframes that the box has yet to start. */
-internal fun playerTracks(handle: Long, key: Long, now: Double, starting: String?): List<String> =
-    MotionResultsNative.tracks(handle, key, now, starting).lines().filter { it.isNotEmpty() }
 
 open class MotionResultsOwner : ShortcutOwner() {
     internal var motionResults: MotionResults? = null
@@ -44,19 +37,38 @@ internal class MotionResults(
     }
 
     private val awaited = ArrayList<Awaited>()
+    private var pending = emptyList<Awaited>()
     /** The revision that every player has heard of. */
     private var shown = 0L
     private val frame = Runnable(::advance)
 
-    /** An update has arrived, and no player has heard of it yet. */
+    /** The old tree still identifies each element's canvas and layout target. */
     fun begin(tickets: List<Pair<Int, Int>>) {
         look()
-        tickets.mapTo(awaited) { (ticket, id) -> Awaited(ticket, id, tracks(id) - EXIT) }
+        if (tickets.isNotEmpty()) pending = tickets.map { (ticket, id) -> Awaited(ticket, id, tracks(id) - EXIT) }
+    }
+
+    fun reset() {
+        page.removeCallbacks(frame)
+        pending = emptyList()
+        // The recovered scene must release the engine's tickets for earlier, accepted updates.
+        for (motion in awaited) if (motion.outcome == null) motion.end("cancelled", shown)
+    }
+
+    fun detach(canvas: ExactCanvasView) {
+        if (canvas !== page) return
+        reset()
+        awaited.clear()
+        scene.motionResults = null
     }
 
     /** Every change of the update is in. */
     fun settle() {
         shown = scene.revision
+        if (pending.isNotEmpty()) {
+            awaited.addAll(pending)
+            pending = emptyList()
+        }
         if (awaited.isEmpty()) return
         for (motion in awaited) if (motion.outcome == null) {
             val playing = tracks(motion.id)
@@ -66,18 +78,27 @@ internal class MotionResults(
             else if (left == null) motion.left = playing - motion.before
         }
         look()
+        schedule(page)
+    }
+
+    /** Android can run a posted frame while the window is hidden and cannot take focus. */
+    fun schedule(canvas: ExactCanvasView) {
+        if (canvas !== page || awaited.isEmpty()) return
         page.removeCallbacks(frame)
-        page.postOnAnimation(frame)
+        if (page.windowVisibility == View.VISIBLE) page.postOnAnimation(frame)
     }
 
     /** The frame before this one has shown the last pose of each motion that had ended by then. */
     private fun advance() {
-        val root = scene.roots.firstOrNull()
+        if (page.windowVisibility != View.VISIBLE) return
+        val root = scene.roots.firstOrNull()?.let(scene.nodes::get)
         val done = if (root == null) emptyList() else awaited.filter { it.outcome != null }
         awaited.removeAll(done)
         look()
         if (awaited.isNotEmpty()) page.postOnAnimation(frame)
-        for (motion in done) page.commitGesture(root!!, MOTION_END, "${motion.ticket} ${motion.outcome}", motion.ended)
+        if (root != null) for (motion in done) {
+            page.onGestureCommit(motion.ended, root.id, root.generation, MOTION_END, "${motion.ticket} ${motion.outcome}")
+        }
     }
 
     private fun look() {
@@ -89,9 +110,12 @@ internal class MotionResults(
     }
 
     private fun tracks(id: Int): Set<String> {
-        val canvas = scene.nodes[id]?.let(sheet) ?: page
-        val tracks = canvas.gestures.motionTracks(id).toMutableSet()
-        scene.layoutMotion.track(id)?.let(tracks::add)
+        val node = scene.nodes[id]
+        val tracks = if (node == null) mutableSetOf() else (sheet(node) ?: page).gestures.motionTracks(id).toMutableSet()
+        // Only the layout player advances the clock and applies its sample.
+        if (node != null && node.animatingLayout) {
+            tracks.add("layout ${node.x} ${node.y} ${node.width} ${node.height}")
+        }
         if (EXIT_MOTION && scene.exits.plays(id)) tracks.add(EXIT)
         return tracks
     }

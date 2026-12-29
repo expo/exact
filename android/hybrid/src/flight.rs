@@ -291,6 +291,8 @@ impl Session {
             }
             self.queue_commands(Some(ack));
         }
+        #[cfg(exact_motion_results)]
+        self.awaited.clear();
         self.flight = FlightState::Idle;
         self.need_whole_delta = false;
         #[cfg(all(exact_native, exact_dialogs))]
@@ -318,9 +320,15 @@ impl Session {
             self.invalidate_encoder_caches();
         }
         if !theme_only {
+            // Only the suffix belongs to the refused revision. Earlier tickets from
+            // a turn without a revision still need to reach the recovered canvas.
+            #[cfg(exact_motion_results)]
+            let retry = self.awaited.len() - self.engine.scene_motions(ack).count();
             if self.engine.refuse(ack) != Verdict::Accepted {
                 return false;
             }
+            #[cfg(exact_motion_results)]
+            self.awaited.truncate(retry);
             #[cfg(all(
                 exact_native,
                 exact_dialogs,

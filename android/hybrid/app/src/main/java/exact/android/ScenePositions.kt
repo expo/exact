@@ -21,6 +21,7 @@ internal fun SceneState.applyPositionsDelta(
     val count = (buf.limit() - start) / 12
     buf.position(buf.limit())
 
+    if (MOTION_RESULTS) readAwaited(buf)
     beginPositionsDelta(incomingRevision, incomingGeneration, trackAccessibilityChanges)
     ensureNodeChunks()
     val trackNv = EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews
@@ -56,7 +57,6 @@ internal fun SceneState.applyPositionsDelta(
     if (trackNv && movedAny) nativeViewLayoutSeq++
     if (SHARED_ELEMENTS) shared.prune(this)
     if (MOTION_TRANSACTION) readStill(buf)
-    if (MOTION_RESULTS) readAwaited(buf)
     if (layoutMotion.commit(false)) rebuildGestureAncestors()
 }
 
