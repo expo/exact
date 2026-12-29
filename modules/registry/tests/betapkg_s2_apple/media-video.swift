@@ -5,17 +5,18 @@ func ms(_ value: Int) -> CMTime {
   CMTime(value: Int64(value), timescale: 1000)
 }
 
-func packet(_ time: Int) throws -> CMSampleBuffer {
+func packet(_ time: Int, rate: Int = 48000) throws -> CMSampleBuffer {
+  let frames = rate / 10
   let format = AVAudioFormat(
-    commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 1, interleaved: true)!
-  let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
-  pcm.frameLength = 4800
-  pcm.int16ChannelData![0].initialize(repeating: 16384, count: 4800)
+    commonFormat: .pcmFormatInt16, sampleRate: Double(rate), channels: 1, interleaved: true)!
+  let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))!
+  pcm.frameLength = AVAudioFrameCount(frames)
+  pcm.int16ChannelData![0].initialize(repeating: 16384, count: frames)
   var sample: CMSampleBuffer?
   guard
     CMAudioSampleBufferCreateWithPacketDescriptions(
       allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil,
-      formatDescription: format.formatDescription, sampleCount: 4800,
+      formatDescription: format.formatDescription, sampleCount: frames,
       presentationTimeStamp: ms(time), packetDescriptions: nil, sampleBufferOut: &sample) == noErr,
     let sample,
     CMSampleBufferSetDataBufferFromAudioBufferList(
@@ -81,12 +82,14 @@ struct Probe {
     checks.that(movie.writer.status == .unknown, "audio chose the start of the movie")
     try movie.sound.setMuted(true, at: ms(250))
     try movie.sound.setMuted(false, at: ms(750))
-    var meter = movie.sound
-    let split = try meter.filter(packet(200), at: ms(950))
-    let raw = try samples(split)
-    checks.that(
-      raw.prefix(2400).allSatisfy { $0 == 16384 } && raw.suffix(2400).allSatisfy { $0 == 0 },
-      "a packet crossing mute was not split at the capture mark")
+    for rate in [48000, 44100, 16000] {
+      var meter = movie.sound
+      let raw = try samples(meter.filter(packet(200, rate: rate), at: ms(950)))
+      checks.that(
+        raw.count == rate / 10 && raw.prefix(rate / 20).allSatisfy { $0 == 16384 }
+          && raw.suffix(rate / 20).allSatisfy { $0 == 0 },
+        "a packet crossing mute was not split at the capture mark")
+    }
     for time in stride(from: 0, to: 1000, by: 100) {
       let limit = ContinuousClock.now + .seconds(10)
       while time > 0
@@ -161,9 +164,7 @@ struct Probe {
     checks.that(blocked.writer.startWriting(), "could not start the empty writer")
     let empty = try? await blocked.finish(in: session)
     checks.that(empty == nil && blocked.writer.status == .cancelled, "stop left a writer running")
-    #if os(iOS)
-      try await ExactMediaModule.probeCapture(checks)
-    #endif
+    try await ExactMediaModule.probeCapture(checks)
     checks.finish()
   }
 }

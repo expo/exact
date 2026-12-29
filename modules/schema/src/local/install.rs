@@ -83,6 +83,13 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Microphone.kt".into(), include_str!("install/microphone/Microphone.kt").into()),
             ("web/index.mjs".into(), include_str!("install/microphone/index.mjs").into()),
         ],
+        "kv-storage" => vec![
+            ("module.contract".into(), include_str!("install/kv-storage/module.contract").into()),
+            ("apple/Provider.swift".into(), include_str!("install/kv-storage/Provider.swift").into()),
+            ("apple/Store.swift".into(), include_str!("install/kv-storage/Store.swift").into()),
+            ("android/KvStorage.kt".into(), include_str!("install/kv-storage/KvStorage.kt").into()),
+            ("web/index.mjs".into(), include_str!("install/kv-storage/index.mjs").into()),
+        ],
         "storage" => {
             let mut files = apple!("storage");
             files.push((
@@ -264,7 +271,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }

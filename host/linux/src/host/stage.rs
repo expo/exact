@@ -11,6 +11,9 @@ pub(super) enum Aim {
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
     Row(Vec<Value>, Option<Correction>),
+    /// A mounted row for the window's own scroller.
+    #[cfg(feature = "list-seek")]
+    NativeRow(Vec<Value>),
 }
 
 #[cfg(feature = "list-seek")]
@@ -437,8 +440,14 @@ impl<
                 .aimed
                 .push(Aim::Element(Aimed::Focus, target.to_string())),
             #[cfg(feature = "list-seek")]
-            ("scrollIntoView", Some(_)) if arguments.len() == 7 && self.native_aim.is_none() => {
-                self.aimed.push(Aim::Row(arguments.to_vec(), None));
+            ("scrollIntoView", Some(_)) if arguments.len() == 7 => {
+                let args = arguments.to_vec();
+                if self.native_aim.is_none() {
+                    self.aimed.push(Aim::Row(args, None));
+                // Mounted now, the row is in the revision that the commands after this one read.
+                } else if self.engine.mount_list_row(&args) {
+                    self.aimed.push(Aim::NativeRow(args));
+                }
             }
             // `apply_aims` reads an empty name as the page's own scroller, so an empty id stops here.
             ("scrollBy", id) if id != Some("") => {
@@ -523,6 +532,15 @@ impl<
                     self.seek_row(args, measured);
                     continue;
                 }
+                #[cfg(feature = "list-seek")]
+                Aim::NativeRow(args) => {
+                    let row = self.row_span(&args);
+                    if let Some((requests, (list, span))) = self.native_aim.as_mut().zip(row) {
+                        requests.push((list, Aimed::ScrollWithin(span.map(f64::to_bits))));
+                        self.stale = true;
+                    }
+                    continue;
+                }
             };
             let node = match name {
                 #[cfg(feature = "commands")]
@@ -546,7 +564,16 @@ impl<
                 continue;
             };
             if let Some(requests) = &mut self.native_aim {
-                requests.push((node, name));
+                // A field that takes the focus scrolls itself into view, in GTK by the place that
+                // it had before its list moved. So the list moves to its row after that.
+                #[cfg(feature = "list-seek")]
+                let placed = |(_, aim): &_| matches!(aim, Aimed::ScrollWithin(_));
+                #[cfg(not(feature = "list-seek"))]
+                let placed = |_: &_| false;
+                let row = requests.iter().position(placed);
+                let at = row.filter(|_| matches!(name, Aimed::Focus));
+                let at = at.unwrap_or(requests.len());
+                requests.insert(at, (node, name));
                 self.stale = true;
                 continue;
             }
@@ -579,6 +606,8 @@ impl<
                 // `open_pickers` hands it to GTK.
                 #[cfg(feature = "commands")]
                 Aimed::Picker => {}
+                #[cfg(feature = "list-seek")]
+                Aimed::ScrollWithin(_) => {}
             }
         }
     }
@@ -625,17 +654,30 @@ impl<
         }
     }
 
+    /// The list of a keyed `scrollIntoView`, and the least and greatest offset that satisfy it.
+    #[cfg(feature = "list-seek")]
+    fn row_span(&self, args: &[Value]) -> Option<(u32, [f64; 2])> {
+        let [list, key, block, _, _, outer, offset] = args else {
+            return None;
+        };
+        let outer = (!matches!(outer, Value::Option(None))).then_some(outer);
+        let (node, top, [start, end]) = self.engine.display_row(list.as_str()?, key, outer)?;
+        let span = match (offset.as_number(), block.as_str()) {
+            (Some(offset), _) => [top + offset; 2],
+            (_, Some("end")) => [end; 2],
+            (_, Some("center")) => [(start + end) / 2.; 2],
+            (_, Some("nearest")) => [start.min(end), start.max(end)],
+            _ => [start; 2],
+        };
+        span[0].is_finite().then_some((node, span))
+    }
+
     #[cfg(feature = "list-seek")]
     fn seek_row(&mut self, args: Vec<Value>, measured: Option<Correction>) {
-        let [list, key, block, _, _, outer, offset] = args.as_slice() else {
+        let Some((node, [least, greatest])) = self.row_span(&args) else {
             return;
         };
-        let Some(list) = list.as_str() else { return };
-        let outer = (!matches!(outer, Value::Option(None))).then_some(outer);
-        let Some((node, top, height)) = self.engine.display_row(list, key, outer) else {
-            return;
-        };
-        let Some((clip, most)) = self.port(node) else {
+        let Some((_, most)) = self.port(node) else {
             return;
         };
         let Some(item) = self.snapshot.item(node) else {
@@ -645,30 +687,22 @@ impl<
         if measured.as_ref().is_some_and(|check| check.list != list) {
             return;
         }
-        let end = top + height - f64::from(clip.height);
-        let wanted = match block.as_str() {
-            Some("end") => end,
-            Some("center") => (top + end) / 2.,
-            Some("nearest") => f64::from(self.offset(node)).clamp(top.min(end), top.max(end)),
-            _ => top + offset.as_number().unwrap_or(0.),
-        };
-        if wanted.is_finite() {
-            let posted = self.scroll_to(node, wanted as f32, most);
-            // A distant row and the end of its list can both be estimates.
-            // Apply the same alignment once after measuring that window.
-            if measured.is_none() && posted {
-                let check = Correction {
-                    list,
-                    focus_from: None,
-                };
-                self.aimed.push(Aim::Row(args, Some(check)));
-            } else if measured.and_then(|check| check.focus_from) == Some((self.focus, self.ring)) {
-                let Some(row) = key.as_str().and_then(|id| self.find(id)) else {
-                    return;
-                };
-                if self.inside(row, node) && self.enabled(row) && !self.inert(row) {
-                    self.set_focus(Some(row));
-                }
+        let wanted = f64::from(self.offset(node)).clamp(least, greatest);
+        let posted = self.scroll_to(node, wanted as f32, most);
+        // A distant row and the end of its list can both be estimates.
+        // Apply the same alignment once after measuring that window.
+        if measured.is_none() && posted {
+            let check = Correction {
+                list,
+                focus_from: None,
+            };
+            self.aimed.push(Aim::Row(args, Some(check)));
+        } else if measured.and_then(|check| check.focus_from) == Some((self.focus, self.ring)) {
+            let Some(row) = args[1].as_str().and_then(|id| self.find(id)) else {
+                return;
+            };
+            if self.inside(row, node) && self.enabled(row) && !self.inert(row) {
+                self.set_focus(Some(row));
             }
         }
     }
@@ -725,8 +759,6 @@ impl<
                 facts.seed = seed.into();
             });
         }
-        #[cfg(feature = "list-seek")]
-        engine.deliver_list_seeks();
         engine.attach_app(app.clone(), id == 1, wake);
         let mut host = Self::opened(engine, url, backends, size)?;
         host.windowed = true;
