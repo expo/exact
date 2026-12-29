@@ -169,6 +169,7 @@ final class SessionView: SessionViewBase {
     viewport.stop()
     retireAppPresentations(self)
     retireMacShares(self)
+    closeFilePreview(self)
     interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
@@ -491,6 +492,7 @@ final class SessionView: SessionViewBase {
         if !retired, self.session == session {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
+          retryNativeSlotOffers(self)
           routeDividers.retry()
           paneChoice.retry(self)
           routeSheets.retry(self)
@@ -637,8 +639,10 @@ final class SessionView: SessionViewBase {
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(self, commands.compactMap { $0.0 == 61 ? $0.1 : nil })
     var picker = MacPickerCommand()
+    var fade = MacWindowFade()
     var ranges = MacRangeCommits()
     for (kind, arg) in commands {
+      if fade.consume(self, kind, arg) { continue }
       let saving = export.consume(self, kind, arg)
       let selection = field.consume(self, kind, arg, replacement)
       if replacement.consume(self, kind, arg) || selection || ranges.consume(self, kind, arg) {
@@ -678,7 +682,8 @@ final class SessionView: SessionViewBase {
     case 80...85: videoSeek.apply(self, kind, arg)
     case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
-    default: applyMacWindowCommand(self, kind, arg)
+    default:
+      if !applyFilePreview(self, kind, arg) { applyMacWindowCommand(self, kind, arg) }
     }
   }
 
@@ -1461,5 +1466,7 @@ final class SessionView: SessionViewBase {
 
 @inline(__always) private func canvasCommand(_: some NSView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func retryNativeSlotOffers<T>(_: T) {}
 
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }

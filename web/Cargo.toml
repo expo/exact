@@ -29,6 +29,7 @@ contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 contract-types = { path = "../contract/types" }
 exact-forma = { path = "../forma" }
+exact-grants = { path = "../grants" }
 exact-diag = { path = "../diag" }
 exact-op = { path = "../cli/op" }
 exact-core-engine = { path = "../engine/core-engine", features = ["ssr"] }
@@ -59,6 +60,9 @@ oxc_parser.workspace = true
 oxc_semantic.workspace = true
 oxc_span.workspace = true
 brotlic = "0.8.4"
+# The same release as the one `skera` trims with.
+read-fonts = { version = "0.47", default-features = false, features = ["std"] }
+skera = { version = "0.10", default-features = false }
 cssparser = { version = "0.37.0", default-features = false }
 exact-session-host = { path = "../session/host" }
 exact-delivery = { path = "../delivery" }

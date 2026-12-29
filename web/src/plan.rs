@@ -353,6 +353,7 @@ pub(crate) struct Facts {
     pub(crate) route_inputs: BTreeSet<usize>,
     pub(crate) view_each: Cell<bool>,
     pub(crate) multiple_lists: OnceCell<bool>,
+    pub(crate) inline_arms: OnceCell<bool>,
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
     pub(crate) indexed_lists: OnceCell<bool>,
@@ -775,7 +776,8 @@ impl<'p> Plan<'p> {
     }
 
     /// The actions that a turn runs without an event of the page or a timer: those of the
-    /// mutations' replies, of the commands' results and of the tools that the page offers.
+    /// mutations' replies, of the commands' results, of the tools that the page offers and of the
+    /// events of packages.
     pub(crate) fn eventless_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.mutations
             .iter()
@@ -783,6 +785,7 @@ impl<'p> Plan<'p> {
             .chain(self.mutation_failures.iter().map(|row| row.action))
             .chain(self.result_actions())
             .chain(crate::webmcp::actions(self))
+            .chain(self.module_events.iter().map(|e| e.action))
     }
 
     pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {

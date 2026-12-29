@@ -596,12 +596,15 @@ fn windows_presses_keep_dialog_commands_without_a_display() {
   view:
     column:
       button "Open" commandfor="ask" command="show-modal" testId="open"
+      button "Link" href="" commandfor="ask" command="show-modal" testId="link"
       dialog id="ask" aria-label="Ask":
         button "Done" commandfor="ask" command="close" testId="done"
 "#,
     );
-    assert_eq!(press(&mut engine, "open"), Verdict::Accepted);
-    assert_eq!(engine.open_modals(), ["ask"]);
-    assert_eq!(press(&mut engine, "done"), Verdict::Accepted);
-    assert!(engine.open_modals().is_empty());
+    for id in ["open", "link"] {
+        assert_eq!(press(&mut engine, id), Verdict::Accepted, "{id}");
+        assert_eq!(engine.open_modals(), ["ask"], "{id}");
+        assert_eq!(press(&mut engine, "done"), Verdict::Accepted, "{id}");
+        assert!(engine.open_modals().is_empty(), "{id}");
+    }
 }

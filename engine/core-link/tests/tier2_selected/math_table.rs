@@ -87,12 +87,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             viewport: [951.0, 669.0],
             regions: LayoutRegions::none(),
             fold: ViewportFold::continuous(),
-            keyboard_height: 0.0,
-            keyboard_gap: 0.0,
-            window_content: None,
-            screen: None,
-            titlebar_area: None,
-            display_corner: None,
+            ..Default::default()
         },
         // 2x1 folded duo with fractional segments and explicit regions.
         LayoutEnv {
@@ -100,12 +95,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             viewport: [951.0, 669.0],
             regions: present_regions,
             fold: duo_fold,
-            keyboard_height: 0.0,
-            keyboard_gap: 0.0,
-            window_content: None,
-            screen: None,
-            titlebar_area: None,
-            display_corner: None,
+            ..Default::default()
         },
     ];
 

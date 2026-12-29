@@ -86,6 +86,8 @@ On account pages, avoid the name `then` for trusted sources. JavaScript calls th
 
 Avoid background work that outlives a named `app.ts` call. Named exports have no cleanup hook. If a source needs one, return a `destroy()` method from `implementation()` in `modules/web/index.mjs`. Use it to clear timers, unregister listeners, terminate workers and abort pending work when Exact retires the instance.
 
+To keep a client with sockets and timers between calls, name its sources in [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-the-web). A navigation reset then ends the client.
+
 ```ts
 export async function queueNote(text: string) {
   const { fs } = import.meta.storage
