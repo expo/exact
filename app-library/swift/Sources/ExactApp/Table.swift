@@ -8,6 +8,11 @@
 
 import CExactLibrary
 
+/// Non-`ExactError` failure for invalid table access so `runCall` ends the library, matching Rust.
+internal struct TableError: Error, CustomStringConvertible {
+  let description: String
+}
+
 /// A table that Exact holds for one turn. Read it in place during that turn, or `keep()` it for
 /// longer.
 public struct Table: @unchecked Sendable {
@@ -23,19 +28,32 @@ public struct Table: @unchecked Sendable {
     self.bytes = bytes
   }
 
-  /// Reads the table's bytes in place. Throws if the turn that brought it has ended, if the
-  /// library is closing, or if called off the library's turn thread.
+  public var count: Int {
+    bytes.length
+  }
+
+  public var isEmpty: Bool {
+    bytes.length == 0
+  }
+
+  /// Reads the table's bytes in place. Ends the library if the turn that brought it has ended,
+  /// if the library is closing, or if called off the library's turn thread.
   public func read<T>(_ body: (UnsafeRawBufferPointer) throws -> T) throws -> T {
+    try readRange(0..<bytes.length, body)
+  }
+
+  /// Reads `range` of the table in place. Ends the library if the turn has ended or `range` is
+  /// outside `0..<count`.
+  public func readRange<T>(_ range: Range<Int>, _ body: (UnsafeRawBufferPointer) throws -> T)
+    throws -> T
+  {
     _ = try validatedRuntime()
-    let buffer =
-      bytes.length == 0
-      ? UnsafeRawBufferPointer(start: nil, count: 0)
-      : UnsafeRawBufferPointer(start: bytes.data, count: bytes.length)
-    return try body(buffer)
+    let slice = try sliceBuffer(base: bytes.data, length: bytes.length, range: range)
+    return try body(slice)
   }
 
   /// Asks Exact in this turn to hold the table for longer. The answer arrives in a later turn.
-  /// Throws immediately if the turn that brought the table has already ended.
+  /// Ends the library immediately if the turn that brought the table has already ended.
   public func keep() async throws -> Kept {
     let runtime = try validatedRuntime()
     return try await runtime.keep(handle: handle, bytes: bytes)
@@ -46,7 +64,7 @@ public struct Table: @unchecked Sendable {
       runtime.opening == opening,
       runtime.turn == turn
     else {
-      throw ExactError.code("E_TABLE", "this table was good for an earlier turn; keep it")
+      throw TableError(description: "this table was good for an earlier turn; keep it")
     }
     return runtime
   }
@@ -65,6 +83,10 @@ public struct Kept: Sendable {
     hold.length
   }
 
+  public var isEmpty: Bool {
+    hold.length == 0
+  }
+
   public func withUnsafeBytes<T>(_ body: (UnsafeRawBufferPointer) throws -> T) rethrows -> T {
     try withExtendedLifetime(hold) {
       let buffer =
@@ -74,4 +96,34 @@ public struct Kept: Sendable {
       return try body(buffer)
     }
   }
+
+  /// Reads `range` of the kept table in place. Ends the library if `range` is outside `0..<count`.
+  public func readRange<T>(_ range: Range<Int>, _ body: (UnsafeRawBufferPointer) throws -> T)
+    throws -> T
+  {
+    try withExtendedLifetime(hold) {
+      let slice = try sliceBuffer(base: hold.data, length: hold.length, range: range)
+      return try body(slice)
+    }
+  }
+}
+
+private func sliceBuffer(
+  base: UnsafePointer<UInt8>?,
+  length: Int,
+  range: Range<Int>
+) throws -> UnsafeRawBufferPointer {
+  guard range.lowerBound >= 0 && range.upperBound <= length else {
+    throw TableError(
+      description:
+        "range \(range.lowerBound)..<\(range.upperBound) is outside table of \(length) bytes"
+    )
+  }
+  if range.isEmpty {
+    return UnsafeRawBufferPointer(start: nil, count: 0)
+  }
+  guard let base else {
+    throw TableError(description: "table has no backing bytes")
+  }
+  return UnsafeRawBufferPointer(start: base.advanced(by: range.lowerBound), count: range.count)
 }

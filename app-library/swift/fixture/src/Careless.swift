@@ -211,7 +211,7 @@ private final class Careless: App {
       return .number(3)
 
     case "sign out":
-      ExactApp.reopen()
+      try ExactApp.reopen()
       return .number(0)
 
     case "spin":
@@ -389,15 +389,62 @@ private final class Careless: App {
 
     case "read on thread":
       let table = tables[0]
-      let failedOnThread = try await thread {
-        do {
-          _ = try table.read { $0.count }
-          return false
-        } catch let error as ExactError {
-          return error.code == "E_TABLE"
+      let count = try await thread {
+        try table.read { $0.count }
+      }
+      return .number(Double(count))
+
+    case "reopen off thread":
+      try await thread {
+        try ExactApp.reopen()
+      }
+      return .unit
+
+    case "reopen off task":
+      let task = Task.detached {
+        try ExactApp.reopen()
+      }
+      try await task.value
+      return .unit
+
+    case "read range":
+      let table = tables[0]
+      let (baseAddr, subAddr, subBytes) = try table.read { whole -> (UInt, UInt, [UInt8]) in
+        let base = UInt(bitPattern: whole.baseAddress)
+        return try table.readRange(10..<26) { slice in
+          (base, UInt(bitPattern: slice.baseAddress), Array(slice))
         }
       }
-      return .bool(failedOnThread)
+      let kept = try await table.keep()
+      let keptBase = kept.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }
+      let (keptSub, keptBytes) = try kept.readRange(10..<26) { slice in
+        (UInt(bitPattern: slice.baseAddress), Array(slice))
+      }
+      let sum = subBytes.reduce(0) { $0 + Int($1) }
+      return .record([
+        .bool(table.count == 64 && !table.isEmpty),
+        .bool(kept.count == 64 && !kept.isEmpty),
+        .bool(subAddr == baseAddr + 10),
+        .bool(keptSub == keptBase + 10),
+        .bool(subBytes == keptBytes),
+        .number(Double(sum)),
+      ])
+
+    case "bad range":
+      _ = try tables[0].readRange(0..<100) { $0.count }
+      return .unit
+
+    case "thread panic":
+      let v: Int = try await thread {
+        throw CarelessCrash()
+      }
+      return .number(Double(v))
+
+    case "thread exact error":
+      let v: Int = try await thread {
+        throw ExactError.code("E_CUSTOM", "from thread")
+      }
+      return .number(Double(v))
 
     case "thread checks":
       let entryTid = currentTid()

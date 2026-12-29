@@ -82,7 +82,7 @@ suspend fun <T> thread(work: () -> T): T {
             Result.failure(
                 when (t) {
                     is ExactError -> t
-                    else -> ExactError("E_THREAD", t.message ?: t.javaClass.simpleName)
+                    else -> ExactError("E_PANIC", t.message ?: t.javaClass.simpleName)
                 }
             )
         }
@@ -91,7 +91,12 @@ suspend fun <T> thread(work: () -> T): T {
     bg.name = "exact-kotlin-worker"
     bg.isDaemon = true
     ctx.runtime.shared.registerThread(bg)
-    bg.start()
+    try {
+        bg.start()
+    } catch (e: OutOfMemoryError) {
+        ctx.runtime.shared.unregisterThread(bg)
+        throw ExactError("E_THREAD", e.message ?: "could not start thread")
+    }
     return ctx.runtime.awaitWaiter(ctx.callId, waiter)
 }
 
@@ -239,6 +244,12 @@ internal class SharedState(
     fun registerThread(thread: Thread) {
         withLock {
             threads.add(thread)
+        }
+    }
+
+    fun unregisterThread(thread: Thread) {
+        withLock {
+            threads.remove(thread)
         }
     }
 

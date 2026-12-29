@@ -107,15 +107,18 @@ internal suspend fun carelessPlatformCall(
 
         "read on thread" -> {
             val t = tables[0]
-            val failed = thread {
-                try {
-                    t.read { it.byteLength }
-                    false
-                } catch (e: ExactError) {
-                    e.code == "E_TABLE"
-                }
-            }
-            Value.Bool(failed)
+            val len = thread { t.read { it.byteLength } }
+            Value.Number(len.toDouble())
+        }
+
+        "thread panic" -> {
+            thread<Int> { throw RuntimeException("boom") }
+            Value.Unit
+        }
+
+        "thread exact error" -> {
+            thread<Int> { throw ExactError.code("E_CUSTOM", "from thread") }
+            Value.Unit
         }
 
         "thread checks" -> {

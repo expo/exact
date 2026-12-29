@@ -19,8 +19,9 @@ class Table internal constructor(
     val isEmpty: Boolean get() = length == 0
 
     /**
-     * Reads the table's bytes. Throws [ExactError] (`E_TABLE`) if the turn that brought it has
-     * ended, if the library is closing, or if called off the library's turn thread.
+     * Reads the table's bytes. Throws [IllegalStateException] (ending the library) if the turn
+     * that brought it has ended, if the library is closing, or if called off the library's turn
+     * thread.
      */
     fun <T> read(block: (RawBytes) -> T): T = readRange(0, length, block)
 
@@ -42,14 +43,14 @@ class Table internal constructor(
         validateTurn()
         val ctx = currentCallContext()
         if (ctx.runtime !== runtime) {
-            throw ExactError("E_TABLE", "this table belongs to another library")
+            throw IllegalStateException("this table belongs to another library")
         }
         return runtime.keep(ctx.callId, handle, length, raw)
     }
 
     private fun validateTurn() {
         if (!runtime.shared.isOnTurnThread() || runtime.currentTurn != turn) {
-            throw ExactError("E_TABLE", "this table was good for an earlier turn; keep it")
+            throw IllegalStateException("this table was good for an earlier turn; keep it")
         }
     }
 }
@@ -77,7 +78,7 @@ class Kept internal constructor(
     fun retain(): Kept {
         lock.withLock {
             if (closed) {
-                throw ExactError("E_TABLE", "this kept table was already closed")
+                throw IllegalStateException("this kept table was already closed")
             }
             shared.addHolds(handle, 1)
         }
@@ -90,7 +91,7 @@ class Kept internal constructor(
         checkRange(start, end, length)
         lock.withLock {
             if (closed) {
-                throw ExactError("E_TABLE", "this kept table was already closed")
+                throw IllegalStateException("this kept table was already closed")
             }
             activeReaders++
         }

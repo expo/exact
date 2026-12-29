@@ -820,21 +820,62 @@ fn a_reply_takes_one_turn() {
 }
 
 #[test]
+fn thread_errors_fail_only_the_call_with_expected_codes() {
+    let session = careless();
+    let sibling = session.ask("send", vec![]);
+    let (sib_tok, _) = session.sent();
+
+    let panicked = session.get("thread panic", vec![]);
+    assert!(
+        matches!(panicked, Err(Failure::App { ref code, .. }) if code == "E_PANIC"),
+        "expected E_PANIC from non-ExactError in thread, got {panicked:?}"
+    );
+
+    let custom = session.get("thread exact error", vec![]);
+    assert!(
+        matches!(custom, Err(Failure::App { ref code, .. }) if code == "E_CUSTOM"),
+        "expected E_CUSTOM from ExactError in thread, got {custom:?}"
+    );
+
+    session.replies.give(sib_tok, ok(200, ""));
+    for _ in 0..2 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sibling), Ok(Value::Number(3.0)));
+    close_bounded(session.carrier);
+}
+
+#[test]
 fn a_table_cannot_be_read_after_its_turn_off_thread_or_while_closing() {
+    let _guard = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let session = careless();
     let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
     assert_eq!(value(&held), Ok(Value::Number(64.0)));
 
     let stale_read = session.get("read stale", vec![]);
-    assert!(matches!(stale_read, Err(Failure::App { code, .. }) if code == "E_TABLE"));
+    assert!(
+        matches!(stale_read, Err(Failure::Unavailable(_))),
+        "expected stale read to end library, got {stale_read:?}"
+    );
 
+    let (_, held2) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&held2), Ok(Value::Number(64.0)));
     let stale_keep = session.get("keep stale", vec![]);
-    assert!(matches!(stale_keep, Err(Failure::App { code, .. }) if code == "E_TABLE"));
+    assert!(
+        matches!(stale_keep, Err(Failure::Unavailable(_))),
+        "expected stale keep to end library, got {stale_keep:?}"
+    );
 
     let (_, off_thread) = session.ask_with("read on thread", vec![], vec![Table::new(&[1; 64])]);
-    assert_eq!(value(&off_thread), Ok(Value::Bool(true)));
+    let off_res = value(&off_thread);
+    assert!(
+        matches!(off_res, Err(Failure::App { ref code, .. }) if code == "E_PANIC"),
+        "expected E_PANIC for off-thread Table read, got {off_res:?}"
+    );
 
-    session.carrier.close();
+    let (_, held3) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&held3), Ok(Value::Number(64.0)));
+    close_bounded(session.carrier);
     assert_eq!(unsafe { kotlin_careless_take_read_at_close() }, 0);
 }
 

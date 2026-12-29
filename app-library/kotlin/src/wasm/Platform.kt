@@ -52,7 +52,7 @@ internal class PlatformView {
         val length = end - start
         if (length == 0) return block(EMPTY_BYTES)
         val bytes = readFromHost(handle, start, length)
-            ?: throw ExactError("E_TABLE", "Exact refused to read table handle $handle")
+            ?: throw IllegalStateException("Exact refused to read table handle $handle")
         return block(bytes)
     }
 

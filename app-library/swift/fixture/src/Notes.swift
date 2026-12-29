@@ -151,7 +151,7 @@ private final class Notes: App {
       throw Crash()
 
     case ("signOut", 0, 0):
-      ExactApp.reopen()
+      try ExactApp.reopen()
       return .unit
 
     default:

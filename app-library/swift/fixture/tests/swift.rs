@@ -673,21 +673,102 @@ fn a_reply_takes_one_turn() {
 }
 
 #[test]
+fn reopen_off_thread_fails_with_context_error() {
+    let session = careless();
+    for source in ["reopen off thread", "reopen off task"] {
+        let res = session.get(source, vec![]);
+        assert!(
+            matches!(res, Err(Failure::App { ref code, .. }) if code == "E_CONTEXT"),
+            "expected E_CONTEXT for {source}, got {res:?}"
+        );
+    }
+    close_bounded(session.carrier);
+}
+
+#[test]
+fn read_range_slices_in_place_on_swift() {
+    let session = careless();
+    let data: Vec<u8> = (0u8..64).collect();
+    let expected: usize = data[10..26].iter().map(|b| usize::from(*b)).sum();
+    let (_, checked) = session.ask_with("read range", vec![], vec![Table::new(&data)]);
+    assert_eq!(
+        value(&checked),
+        Ok(Value::record(vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Number(expected as f64),
+        ]))
+    );
+    // Out-of-bounds readRange ends only the library (never traps the process).
+    let (_, bad) = session.ask_with("bad range", vec![], vec![Table::new(&[1; 16])]);
+    assert!(matches!(value(&bad), Err(Failure::Unavailable(_))));
+    close_bounded(session.carrier);
+}
+
+#[test]
+fn thread_errors_fail_only_the_call_with_expected_codes() {
+    let session = careless();
+    let sibling = session.ask("send", vec![]);
+    let (sib_tok, _) = session.sent();
+
+    let panicked = session.get("thread panic", vec![]);
+    assert!(
+        matches!(panicked, Err(Failure::App { ref code, .. }) if code == "E_PANIC"),
+        "expected E_PANIC from non-ExactError in thread, got {panicked:?}"
+    );
+
+    let custom = session.get("thread exact error", vec![]);
+    assert!(
+        matches!(custom, Err(Failure::App { ref code, .. }) if code == "E_CUSTOM"),
+        "expected E_CUSTOM from ExactError in thread, got {custom:?}"
+    );
+
+    // Sibling call proves the library stayed open.
+    session.replies.give(sib_tok, ok(200, ""));
+    for _ in 0..2 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sibling), Ok(Value::Number(3.0)));
+    close_bounded(session.carrier);
+}
+
+#[test]
 fn a_table_cannot_be_read_after_its_turn_off_thread_or_while_closing() {
+    let _guard = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let session = careless();
     let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
     assert_eq!(value(&held), Ok(Value::Number(64.0)));
 
+    // Stale read ends the library (matching Rust).
     let stale_read = session.get("read stale", vec![]);
-    assert!(matches!(stale_read, Err(Failure::App { code, .. }) if code == "E_TABLE"));
+    assert!(
+        matches!(stale_read, Err(Failure::Unavailable(_))),
+        "expected stale read to end library, got {stale_read:?}"
+    );
 
+    // Fresh opening: stale keep also ends the library.
+    let (_, held2) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&held2), Ok(Value::Number(64.0)));
     let stale_keep = session.get("keep stale", vec![]);
-    assert!(matches!(stale_keep, Err(Failure::App { code, .. }) if code == "E_TABLE"));
+    assert!(
+        matches!(stale_keep, Err(Failure::Unavailable(_))),
+        "expected stale keep to end library, got {stale_keep:?}"
+    );
 
+    // Reading a turn Table on a worker thread fails that call with E_PANIC (matching Rust).
     let (_, off_thread) = session.ask_with("read on thread", vec![], vec![Table::new(&[1; 64])]);
-    assert_eq!(value(&off_thread), Ok(Value::Bool(true)));
+    let off_res = value(&off_thread);
+    assert!(
+        matches!(off_res, Err(Failure::App { ref code, .. }) if code == "E_PANIC"),
+        "expected E_PANIC for off-thread Table read, got {off_res:?}"
+    );
 
-    session.carrier.close();
+    let (_, held3) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&held3), Ok(Value::Number(64.0)));
+    close_bounded(session.carrier);
     assert_eq!(unsafe { swift_careless_take_read_at_close() }, 0);
 }
 

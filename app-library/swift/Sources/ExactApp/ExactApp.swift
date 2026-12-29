@@ -55,8 +55,11 @@ public struct Waker: @unchecked Sendable {
 }
 
 /// Closes this library after the turn. The next call opens a new one.
-public func reopen() {
-  guard let runtime = currentRuntimeOnTurnThread() else { return }
+public func reopen() throws {
+  guard let runtime = currentRuntimeOnTurnThread() else {
+    throw ExactError.code(
+      "E_CONTEXT", "only the code of a source can do this, on the library's thread")
+  }
   runtime.requestReopen()
 }
 

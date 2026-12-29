@@ -155,20 +155,61 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
     session.close();
   });
 
-  test('a table cannot be read after its turn ends', async () => {
+  test('a table cannot be read after its turn ends, on failed exact.read, or while closing', async () => {
     const session = openSession(careless.library);
     const late = session.ask('read late', [], [new Uint8Array([1, 2, 3, 4])]);
     const [token] = await session.sent();
     session.replies.give(token, okReply(200, ''));
     const err = await late.catch((e) => e);
-    expect(err.kind).toBe('app');
-    expect(err.code).toBe('E_TABLE');
+    expect(err.kind).toBe('unavailable');
 
+    // Fresh opening after failure: stale read and stale keep each end the library.
     expect(await session.get('hold', [], [new Uint8Array(64).fill(1)])).toEqual(num(64));
     const staleErr = await session.ask('read stale').catch((e) => e);
-    expect(staleErr.kind).toBe('app');
-    expect(staleErr.code).toBe('E_TABLE');
+    expect(staleErr.kind).toBe('unavailable');
+
+    expect(await session.get('hold', [], [new Uint8Array(64).fill(1)])).toEqual(num(64));
+    const keepErr = await session.ask('keep stale').catch((e) => e);
+    expect(keepErr.kind).toBe('unavailable');
     session.close();
+
+    // A non-zero status from host `exact.read` ends the library (matching Rust).
+    const failRead = {
+      instantiate(exactImports) {
+        return careless.library.instantiate({
+          exact: {
+            ...exactImports.exact,
+            read() { return 1; },
+          },
+        });
+      },
+    };
+    const sFail = openSession(failRead);
+    const readErr = await sFail.ask('read range', [num(0), num(4)], [new Uint8Array([1, 2, 3, 4])]).catch((e) => e);
+    expect(readErr.kind).toBe('unavailable');
+    sFail.close();
+
+    // Closing with a saved turn Table never calls `exact.read` (turn check fails first).
+    let closeReads = 0;
+    const spyRead = {
+      instantiate(exactImports) {
+        const origRead = exactImports.exact.read;
+        return careless.library.instantiate({
+          exact: {
+            ...exactImports.exact,
+            read(handle, from, length, into) {
+              closeReads++;
+              return origRead(handle, from, length, into);
+            },
+          },
+        });
+      },
+    };
+    const sClose = openSession(spyRead);
+    expect(await sClose.get('hold', [], [new Uint8Array(64).fill(1)])).toEqual(num(64));
+    closeReads = 0;
+    sClose.close();
+    expect(closeReads).toBe(0);
   });
 
   test('many calls at once can each send several requests', async () => {

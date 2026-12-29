@@ -345,7 +345,14 @@ public func thread<T: Sendable>(
   }
   let waiter = Waiter<T>()
   let tracked = TrackedThread {
-    let outcome = Result { try work() }
+    let outcome: Result<T, any Error>
+    do {
+      outcome = .success(try work())
+    } catch let error as ExactError {
+      outcome = .failure(error)
+    } catch {
+      outcome = .failure(ExactError.code("E_PANIC", String(describing: error)))
+    }
     return { waiter.resolve(outcome) }
   }
   var handle: pthread_t?
