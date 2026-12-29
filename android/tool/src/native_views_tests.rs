@@ -236,6 +236,7 @@ component App:
 }
 
 mod manifest_tests;
+mod view_reach_tests;
 #[path = "native_views/protocol_tests.rs"]
 mod protocol;
 
