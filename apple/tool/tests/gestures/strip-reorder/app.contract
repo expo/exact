@@ -1,0 +1,53 @@
+component App:
+  view:
+    column padding-top=64 padding-left=48 gap=16:
+      Strip(name="forward", flow="ltr", snap="none")
+      Strip(name="backward", flow="rtl", snap="none")
+      Strip(name="snap", flow="rtl", snap="x mandatory")
+
+component Strip(name: string, flow: string, snap: string):
+  state clips = ["A", "B", "C", "D"]
+  state drops = 0
+  state last = "Ready"
+  state first = ""
+  state within = 0
+  state anchor = ""
+  state saved = 0
+  state landed = ""
+  action remember(x: number, y: number, e: ScrollEvent):
+    first = e.firstVisibleKey ?? ""
+    within = e.firstVisibleOffset
+  action settled:
+    landed = `${first}:${within}`
+  action step(delta: number):
+    scrollBy(name, delta, 0)
+  action save:
+    anchor = first
+    saved = within
+    scrollBy(name, 300, 0)
+  action restore:
+    scrollIntoView(name, anchor, block="start", offset=saved, behavior="instant")
+  action moved(item: string, before: string?):
+    let rest = clips.filter(key => key != item)
+    let at = match before { case some(key) => rest.indexOf(key), case none => rest.length }
+    let next = match before { case some(key) => key, case none => "end" }
+    clips = rest.slice(0, at).concat([item]).concat(rest.slice(at, rest.length))
+    let count = drops + 1
+    drops = count
+    last = `${count} moved ${item} before ${next}`
+  view:
+    column gap=6:
+      text last testId=`${name}-drop`
+      text clips.join(" ") testId=`${name}-order`
+      list id=name testId=name direction=flow virtualized=true display="flex" flex-direction="row" height=72 width=220 gap=8 estimated-item-width=90 reorderdrop=moved scroll-snap-type=snap scroll=remember scrollend=settled:
+        for clip in clips key=clip:
+          column width=(clip == "A" ? 60 : clip == "C" ? 140 : 90) height=72 scroll-snap-align="start" background-color="#dedede":
+            box reorderFor=name touch-action="none" width=36 height=30 aria-label=`Move ${clip}` background-color="#1166aa" testId=`${name}-grip-${clip}`
+            text clip
+      text landed testId=`${name}-landed`
+      if name == "backward":
+        row gap=8:
+          button "B" press=step(-68) testId="align"
+          button "23" press=step(-23) testId="part"
+          button "Save" press=save testId="save"
+          button "Restore" press=restore testId="restore"

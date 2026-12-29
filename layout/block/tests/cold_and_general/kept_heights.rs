@@ -736,3 +736,38 @@ fn an_item_moves_with_a_column_that_follows_the_rows() {
         }
     }
 }
+
+/// A column of automatic height lets its item start at its content height where the item's
+/// `flex-basis` is a percentage. A grid that is then held at its maximum height sizes its rows for
+/// that height if it also has a definite height, and else keeps them at their content heights. The
+/// heights are Chromium's. Firefox sizes the rows again in each of these grids.
+#[test]
+fn rows_fit_the_maximum_of_a_grid_with_a_height_in_a_column() {
+    let of_height = |height| {
+        let mut s = style(Display::Block);
+        s.size[1] = height;
+        s
+    };
+    let auto = LengthValue::Auto;
+    let half = LengthValue::Percent(0.5);
+    for (height, clipped) in [(px(120.), 10.), (px(15.), 10.), (auto, 40.), (half, 40.)] {
+        let mut clips = of_height(auto);
+        clips.overflow = [Overflow::Hidden; 2];
+        let mut grid = style(Display::Grid);
+        (grid.size[1], grid.max_size[1], grid.flex_basis) = (height, px(20.), half);
+        let items = vec![
+            node(clips, vec![node(of_height(px(40.)), vec![])]),
+            node(of_height(px(10.)), vec![]),
+        ];
+        assert_boxes(
+            node(flex(FlexDirection::Column), vec![node(grid, items)]),
+            &[
+                [0., 0., 320., 20.],
+                [0., 0., 320., 20.],
+                [0., 0., 320., clipped],
+                [0., 0., 320., 40.],
+                [0., clipped, 320., 10.],
+            ],
+        );
+    }
+}

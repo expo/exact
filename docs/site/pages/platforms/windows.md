@@ -427,9 +427,13 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The picture stays in memory while its resource holds it.
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
 
-To keep the picture on the disk instead, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+```sh
+cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
+```
+
+For a file you manage yourself, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 
 ```ts
 import { fetch } from "exact:http";

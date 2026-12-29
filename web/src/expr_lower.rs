@@ -11,8 +11,8 @@ pub(crate) fn lower(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
     lower_checked(plan, code, scope, None, &mut false, None).map(|v| v.js)
 }
 
-/// Whether a condition in the numeric style `code` can select anything but a number.
-pub(crate) fn has_text_arm(
+/// Whether the numeric style `code` can be anything but a number.
+pub(crate) fn has_text(
     plan: &Plan,
     code: Code,
     scope: &Scope,
@@ -41,7 +41,7 @@ pub(crate) fn has_text_arm(
     let helpers = plan.facts.expr_helpers.get();
     let value = lower_checked(plan, code, &scope, None, &mut false, None)?;
     plan.facts.expr_helpers.set(helpers);
-    Ok(value.choice.is_some() && text(&value))
+    Ok(text(&value))
 }
 
 /// Continue past refused values while retaining the compiled result shape.

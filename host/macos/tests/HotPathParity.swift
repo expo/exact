@@ -35,6 +35,7 @@ let macosHasMaterial = false
 let macosHasNavChrome = false
 let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
+let macosHasListStrip = true
 let macosHasSnap = false
 let macCoreOffMain = false
 func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }

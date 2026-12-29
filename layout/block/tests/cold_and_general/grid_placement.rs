@@ -727,3 +727,143 @@ fn an_item_in_a_given_row_follows_the_last_one_placed_there() {
     ];
     assert_boxes(grid, &expected);
 }
+
+/// A flexible row takes its factor times the size of one share, in single precision. So 48px become
+/// 47.984375px at `1.3fr`, as in Chromium. Below 1 the row takes only that part of its content, and
+/// the same part of the height that leaves the grid.
+#[test]
+fn a_flexible_row_alone_takes_a_rounded_share_of_its_content() {
+    for (factor, [height, row]) in [
+        (1., [48., 48.]),
+        (2., [48., 48.]),
+        (1.3, [47.984375, 47.984375]),
+        (0.7, [33.59375, 23.515625]),
+    ] {
+        for over_all in [false, true] {
+            let mut grid = style(Display::Grid);
+            grid.grid.rows = vec![GridTrackSize::Fr(factor)];
+            let mut item = style(Display::Block);
+            if over_all {
+                // Without a minimum of its own, as over any flexible row.
+                grid.grid.rows.insert(0, GridTrackSize::MaxContent);
+                item.grid_item.placement[1] = [GridLine::Line(1), GridLine::Line(-1)];
+            } else {
+                item.overflow = [Overflow::Hidden; 2];
+            }
+            let mut inner = style(Display::Block);
+            inner.size[1] = px(48.);
+            assert_boxes(
+                node(grid, vec![node(item, vec![node(inner, vec![])])]),
+                &[
+                    [0., 0., 320., height],
+                    [0., 0., 320., row],
+                    [0., 0., 320., 48.],
+                ],
+            );
+        }
+    }
+}
+
+/// The automatic row gets the 64th of a pixel that the share of the flexible one loses. A row of
+/// 10px gets nothing, and the grid ends below it. The boxes are Chromium's.
+#[test]
+fn a_rounded_share_of_a_minimum_height_leaves_its_rest_to_automatic_rows() {
+    use GridTrackSize::{Auto, Fr, Length};
+    for (rows, least, content, height) in [
+        ([Fr(1.1), Length(px(10.))], 100., 20., 89.984375),
+        ([Auto, Fr(7.)], 260., 25.015625, 25.03125),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.grid.rows = rows.to_vec();
+        grid.min_size[1] = px(least);
+        let mut inner = style(Display::Block);
+        inner.size[1] = px(content);
+        let item = node(style(Display::Block), vec![node(inner, vec![])]);
+        assert_boxes(
+            node(grid, vec![item]),
+            &[
+                [0., 0., 320., least],
+                [0., 0., 320., height],
+                [0., 0., 320., content],
+            ],
+        );
+    }
+}
+
+/// An item over two rows clips its 100px. A `min-content` or `max-content` row takes all that the
+/// other row's 10px leave of them. Two automatic rows share them. As in Chromium and Firefox.
+#[test]
+fn a_row_sized_by_a_keyword_takes_what_an_item_over_it_clips() {
+    use GridTrackSize::{Auto, MaxContent, MinContent};
+    for (rows, first) in [
+        ([MinContent, Auto], 90.),
+        ([MaxContent, Auto], 90.),
+        ([Auto, MinContent], 10.),
+        ([Auto, MaxContent], 10.),
+        ([Auto, Auto], 50.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.grid.columns = vec![GridTrackSize::Fr(1.); 2];
+        grid.grid.rows = rows.to_vec();
+        let filled = |height, line, end, overflow| {
+            let mut item = style(Display::Block);
+            item.overflow = [overflow; 2];
+            item.grid_item.placement[1] = [GridLine::Line(line), GridLine::Line(end)];
+            let mut inner = style(Display::Block);
+            inner.size[1] = px(height);
+            node(item, vec![node(inner, vec![])])
+        };
+        let items = vec![
+            filled(100., 1, 3, Overflow::Hidden),
+            filled(10., 1, 2, Overflow::Visible),
+            filled(10., 2, 3, Overflow::Visible),
+        ];
+        assert_boxes(
+            node(grid, items),
+            &[
+                [0., 0., 320., 100.],
+                [0., 0., 160., 100.],
+                [0., 0., 160., 100.],
+                [160., 0., 160., first],
+                [0., 0., 160., 10.],
+                [160., first, 160., 100. - first],
+                [0., 0., 160., 10.],
+            ],
+        );
+    }
+}
+
+/// A square as wide as its column adds its height to the two rows that it is over. As in Chromium
+/// and Firefox.
+#[test]
+fn a_square_over_several_rows_makes_them_as_high_as_itself() {
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Fr(1.); 2];
+    let mut square = style(Display::Block);
+    square.size[0] = LengthValue::Percent(1.);
+    square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    square.grid_item.placement = [
+        [GridLine::Line(1), GridLine::Line(2)],
+        [GridLine::Span(2), GridLine::Auto],
+    ];
+    let boxes = [[0., 0., 320., 160.], [0., 0., 160., 160.]];
+    let alone = vec![node(square.clone(), vec![])];
+    assert_boxes(node(grid.clone(), alone), &boxes);
+
+    let mut clipped = style(Display::Block);
+    clipped.overflow = [Overflow::Hidden; 2];
+    clipped.grid_item.placement = [
+        [GridLine::Line(2), GridLine::Line(3)],
+        [GridLine::Line(1), GridLine::Line(2)],
+    ];
+    let mut inner = style(Display::Block);
+    inner.size[1] = px(70.);
+    let clipped = node(clipped, vec![node(inner, vec![])]);
+    let boxes = [
+        boxes[0],
+        boxes[1],
+        [160., 0., 160., 70.],
+        [0., 0., 160., 70.],
+    ];
+    assert_boxes(node(grid, vec![node(square, vec![]), clipped]), &boxes);
+}

@@ -106,7 +106,9 @@ fn widget_links_keep_the_path_and_other_handlers_keep_their_template() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.swift");
     let mut app = packages(false);
-    app.mac_widgets = Some(Box::default());
+    app.mac_widgets = Some(Box::new(
+        crate::build::native_views::local::MacWidgets::Own(Default::default()),
+    ));
     let swift = app.route_source(true, None).unwrap();
     let (mapper, open) = swift.split_once(MAC).unwrap();
     let checks = r#"

@@ -208,7 +208,6 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.forget, "exact_forget"),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.restoration_state, "exact_restoration_state"),
-        (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.screen_turn, "exact_screen_turn"),
         (plan.wall_clock, "exact_wall_clock"),
@@ -298,6 +297,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.video_start, "exact_video_start"),
             (plan.playback.poster, "exact_video_poster"),
             (plan.playback.picture, "exact_video_picture"),
             (
@@ -398,6 +398,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_show_file"),
         (true, "exact_url_results"),
         (true, "exact_share_html"),
+        (true, "exact_share_files"),
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_forget"),
@@ -518,7 +519,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
     Ok(archive_path(&path)?.to_owned())
 }
 
-/// Archive inputs only the UIKit builder can select. Move a field to
+/// Archive inputs outside the shared AppKit host. Move a field to
 /// `CoreArchivePlan` when AppKit needs to include it in host reuse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
@@ -577,14 +578,14 @@ pub struct UIKitFeatures {
     pub(super) access_focus: bool,
     pub(super) pointer_titles: bool,
     pub(super) access_disabled: bool,
-    pub(super) list_strip: bool,
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
     pub(super) show_file: bool,
     pub(super) url_results: bool,
     pub(super) watch_state: bool,
-    pub(super) widget_values: bool,
+    /// The app saves values for its widgets from the displayed session.
+    pub widget_values: bool,
     pub(super) app_intents: bool,
 }
 
@@ -640,6 +641,7 @@ pub struct CoreArchivePlan {
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
     pub mac_swipes: bool,
     pub font_smoothing: bool,
+    pub list_strip: bool,
     pub list_pins: bool,
     pub list_selection: bool,
     pub selection_events: bool,
@@ -774,6 +776,8 @@ pub struct CoreArchivePlan {
     pub share_results: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A share whose list may contain an app path.
+    pub share_files: bool,
     /// A `share` that names the picture for the sheet.
     pub share_preview: bool,
     /// A reveal with `then=`.
@@ -949,6 +953,7 @@ impl CoreArchivePlan {
             && !self.app_modules
             && !self.clipboard_writer
             && !self.clipboard_html
+            && !self.share_files
             && !self.show_picker
             && self.event_streams.is_empty()
             && self.queries.is_none()
@@ -986,6 +991,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.link_drags, "exact_link_drags"),
         (plan.drag_results, "exact_drag_results"),
@@ -1051,7 +1057,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
-        (plan.uikit.list_strip, "exact_list_strip"),
+        (plan.list_strip, "exact_list_strip"),
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.pane_choice, "exact_pane_choice"),
@@ -1097,6 +1103,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         ),
         (plan.uikit.url_results, "exact_url_results"),
         (plan.share_html, "exact_share_html"),
+        (plan.share_files, "exact_share_files"),
         (plan.share_preview, "exact_share_preview"),
         (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),

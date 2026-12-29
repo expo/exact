@@ -362,6 +362,16 @@ fn a_pager_keeps_its_page_when_the_phone_turns() -> Result<()> {
 }
 
 #[test]
+#[ignore = "swipes a strip and drags a clip with real touches on an owned simulator"]
+fn reorder_a_horizontal_strip() -> Result<()> {
+    drag_test(
+        "gestures/strip-reorder",
+        "w2-strip-reorder",
+        "testStripReorder",
+    )
+}
+
+#[test]
 #[ignore = "scrolls right-to-left rails to their ends with real touches on an owned simulator"]
 fn a_right_to_left_rail_reaches_its_last_card() -> Result<()> {
     drag_test(

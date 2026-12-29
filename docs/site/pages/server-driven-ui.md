@@ -34,7 +34,7 @@ component Newsroom:
             text "This screen needs a connection." testId="placeholder"
 ```
 
-Save it as `app.contract`. An app with a `remote-surface` also publishes the client library, as eight files under `/sdui/`. An app without one publishes none of them.
+Save it as `app.contract`. An app with a `remote-surface` also publishes the client library, as eight files under `/sdui/`. An app without one publishes none of them. Each page of an app with a `remote-surface` carries the code of every route, because the page's one import map belongs to the client library.
 
 Contract also has `source name() as remote X3RS`, which declares a screen's address. It does not fill a `remote-surface` yet. On the web, the page requests that address and reads the reply as JSON, which fails for a real screen, so leave it out.
 
@@ -289,7 +289,7 @@ A server can set text, pick from the named styles, place the islands you registe
 
 Nothing is signed. The page trusts whatever answers at that address, so serve it over HTTPS. The list of allowed actions protects the page, not the server: check who is asking on every action.
 
-The build writes a content security policy for each page to `sdui-csp.json`. Your web server has to send it as a header.
+The build writes a content security policy for each page to `sdui-csp.json`. The static host (`web/serve/serve.mjs --publication`) sends it. Any other web server has to send it as the `Content-Security-Policy` header.
 
 ## Widgets and web artifacts
 

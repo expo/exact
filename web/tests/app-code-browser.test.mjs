@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
+import { withPublicationHost } from './route-loading/publication-host.mjs';
 import { webPublisher } from './support/browser.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -199,6 +200,39 @@ function buildWeb(appDir, outDir, dev) {
   const res = Bun.spawnSync([EXACT_BIN, ...args], { cwd: ROOT });
   expect(res.exitCode, res.stdout.toString() + res.stderr.toString()).toBe(0);
 }
+
+test('app.rs runs beside a server-driven view under the recorded policy', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'exact-appcode-screen-'));
+  const app = join(work, 'app'), out = join(work, 'site');
+  const api = startApiServer();
+  let browser;
+  try {
+    mkdirSync(app);
+    writeFileSync(join(app, 'app.json'), notesManifest(api.origin));
+    writeFileSync(join(app, 'app.contract'), `${NOTES_CONTRACT}      remote-surface testId="slot":\n        text "Slot"\n`);
+    writeFileSync(join(app, 'app.rs'), notesAppRs(api.origin));
+    const built = Bun.spawnSync([EXACT_BIN, '--static-web', 'build', app, '--out', out, '--json'], { cwd: ROOT });
+    expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    browser = await suiteBrowser();
+    await withPublicationHost(out, async (origin) => {
+      const page = await browser.newPage(), errors = [];
+      page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+      page.on('pageerror', (error) => errors.push(String(error)));
+      const response = await page.goto(origin);
+      expect(await response.headerValue('content-security-policy')).toContain("'wasm-unsafe-eval'; style-src");
+      await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
+      await page.getByTestId('add').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 milk');
+      expect(await page.evaluate(() => import('exact-sdui/surface-host').then((library) => typeof library.mountRemoteSurface))).toBe('function');
+      expect(errors.filter((text) => !text.includes('favicon'))).toEqual([]);
+    });
+  } finally {
+    await browser?.close();
+    api.stop();
+    rmSync(work, { recursive: true, force: true });
+  }
+}, 90000);
 
 function freePort() {
   return new Promise((resolve, reject) => {
