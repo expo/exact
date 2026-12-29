@@ -12,7 +12,6 @@ final class LayoutPan: PanSelection {
   private var scrollOnly = false
   private var previous: CGPoint?
   private var contact: CGPoint?
-  private weak var touchedView: UIView?
 
   init(deliver: @escaping (Sample) -> Void) {
     self.deliver = deliver
@@ -31,7 +30,7 @@ final class LayoutPan: PanSelection {
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     if deliver != nil, contact == nil, let first = touches.first {
       let p = first.location(in: nil)
-      if policy >> 8 != 0, let view {
+      if policy.panStartLength > 0, let view {
         let box = view.convert(view.bounds, to: nil)
         let distance: CGFloat
         switch (policy >> 6) & 3 {
@@ -41,9 +40,9 @@ final class LayoutPan: PanSelection {
         default: distance = box.maxY - p.y
         }
         if p.x < box.minX || p.x > box.maxX || p.y < box.minY || p.y > box.maxY
-          || distance > CGFloat(Float(bitPattern: (policy >> 8) << 7))
+          || distance > policy.panStartLength
         {
-          guard policy & 3 != 0 else {
+          guard policy.panPolicy != 0 else {
             state = .failed
             return
           }
@@ -106,17 +105,22 @@ final class LayoutPan: PanSelection {
   }
 
   func travel(to point: CGPoint) -> CGPoint? {
-    guard policy & 2 != 0, let contact else { return nil }
+    guard policy.panPolicy == 2 || policy.panPolicy == 3, let contact else { return nil }
     return CGPoint(x: point.x - contact.x, y: point.y - contact.y)
   }
 
   override func accepts(_ direction: CGPoint) -> Bool {
+    if policy & 0x300 != 0, let contact {
+      guard scrollOnly || !selecting else { return false }
+      let point = location(in: nil)
+      return super.accepts(CGPoint(x: point.x - contact.x, y: point.y - contact.y))
+    }
     if scrollOnly { return super.accepts(scrollDirection(direction)) }
     if selecting { return false }
-    if policy & 3 == 0 { return layoutPanCanBegin(direction, at: touchedView, within: view) }
+    if policy.panPolicy == 0 { return layoutPanCanBegin(direction, at: touchedView, within: view) }
     let delta = scrollDirection(direction)
     guard super.accepts(delta) else { return false }
-    guard policy & 3 == 3, contact != nil else { return true }
+    guard policy.panPolicy == 3, contact != nil else { return true }
     return layoutPanCanBegin(delta, at: touchedView, within: view, includingHandle: false)
   }
 

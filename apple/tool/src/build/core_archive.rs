@@ -369,6 +369,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_clip"),
         (true, "exact_hover_look"),
         (true, "exact_scroll_zoom"),
+        (true, "exact_image_fade"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -646,6 +647,7 @@ pub struct CoreArchivePlan {
     pub scroll_clip: bool,
     pub hover_look: bool,
     pub scroll_zoom: bool,
+    pub image_fade: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -991,6 +993,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.scroll_clip, "exact_scroll_clip"),
         (plan.hover_look, "exact_hover_look"),
         (plan.scroll_zoom, "exact_scroll_zoom"),
+        (plan.image_fade, "exact_image_fade"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),

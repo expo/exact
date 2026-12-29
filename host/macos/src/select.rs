@@ -283,6 +283,7 @@ selection_flags! {
         scroll_clip: true from exact_core_plan::scroll_clip_margin(plan),
         hover_look: true from exact_core_plan::hover_looks(plan),
         scroll_zoom: true from exact_core_plan::max_zoom(plan),
+        image_fade: true from exact_core_plan::image_fade(plan),
         box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),

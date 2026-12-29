@@ -369,6 +369,7 @@ pub(super) fn command(
         (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
         (selected.hover_look, "-hover-look", "exact_hover_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
+        (selected.image_fade, "-image-fade", "exact_image_fade"),
         (selected.text_line_ink, "-line-ink", "exact_text_line_ink"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (

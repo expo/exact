@@ -677,8 +677,10 @@ fn image_sources() -> String {
 #[cfg(target_os = "macos")]
 #[test]
 fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
-    let source =
-        image_sources() + "final class SessionView: NSView {}\n" + include_str!("ImageEdges.swift");
+    let source = image_sources()
+        + "final class SessionView: NSView {}\n"
+        + include_str!("../../../apple/image-pipeline/ImageArrival.swift")
+        + include_str!("ImageEdges.swift");
     run_swift(&source, Some(exact_scene_images::C_HEADER));
 }
 

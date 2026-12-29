@@ -569,7 +569,7 @@ fn a_module_linked_ahead_of_use_builds_with_a_world() {
 fn names_the_refused_touch_action_and_admits_each_literal_repair() {
     let source = r#"component App:
   view:
-    row touch-action="pan-left pan-y":
+    row touch-action="pan-left pinch-zoom":
       text "Entry"
 "#;
     let files = [("app.contract", source.as_bytes())];
@@ -589,15 +589,27 @@ fn names_the_refused_touch_action_and_admits_each_literal_repair() {
         Some("host.ios.node.0.style.touch_action")
     );
     assert!(
-        error.message.contains(r#"touch-action="pan-left pan-y""#),
+        error
+            .message
+            .contains(r#"touch-action="pan-left pinch-zoom""#),
         "{error:?}"
     );
     let repair = error.expected.as_deref().unwrap();
-    for value in ["auto", "none", "pan-x", "pan-y"] {
-        assert!(repair.contains(value), "{repair}");
-        let fixed = source.replace("pan-left pan-y", value);
-        let (out, _) = run("exact check ios", &[("app.contract", fixed.as_bytes())]);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for action in exact_schema::TouchAction::ALL {
+        let value = action.name();
+        let app = source.replace("pan-left pinch-zoom", value);
+        let (out, _) = run("exact check ios", &[("app.contract", app.as_bytes())]);
+        if value == "manipulation" || value.contains("pinch-zoom") {
+            assert!(
+                finding(&out, "host.ios.node.0.style.touch_action").is_some(),
+                "{value}"
+            );
+        } else {
+            assert_eq!(out.exit_code, 0, "{value} {:?}", out.findings);
+            if !value.contains(' ') {
+                assert!(repair.contains(value), "{repair}");
+            }
+        }
     }
     let (plan, _) = run("exact build ios --plan", &files);
     let reasons = plan.result["native_reasons"].as_array().unwrap();
@@ -617,7 +629,7 @@ fn names_the_refused_touch_action_and_admits_each_literal_repair() {
 fn refused_touch_action_keeps_the_controls_own_error() {
     let app = br#"component App:
   view:
-    input type="time" step="30" touch-action="pan-left pan-y" aria-label="Time"
+    input type="time" step="30" touch-action="pan-left pinch-zoom" aria-label="Time"
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     assert!(finding(&out, "host.ios.node.0.style.touch_action").is_some());
