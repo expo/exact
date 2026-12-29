@@ -795,7 +795,7 @@ fn element_details_follow_the_list_of_their_row() {
         column role="group" a11y-merge=true aria-details="history" testId=word:
           text word
           if word == "cat" || old:
-            dl id="history" testId=`list-${word}`:
+            dl id="history" data-word=word testId=`list-${word}`:
               dt testId=`seen-${word}`:
                 text "Seen"
               dt testId=`read-${word}`:
@@ -823,6 +823,10 @@ fn element_details_follow_the_list_of_their_row() {
             items.push(format!("{}:{}", node(term), node(about)));
         }
         let (card, list) = (node(word.into()), node(format!("list-{word}")));
+        // The list remains a named target. Its data column needs no dialog part.
+        let dialogs = &host.engine.view.last.as_ref().unwrap().dialogs;
+        assert_eq!(dialogs.ids[&list], "history");
+        assert!(!dialogs.parts.contains_key(&list));
         let (_, details) = host.scene.row::<AccessDetails>(card).unwrap();
         assert_eq!(*details, items.join(" "), "{word}");
         assert_eq!(host.scene.name(card).unwrap(), word);
@@ -1232,6 +1236,18 @@ fn a_popover_stands_at_the_named_box_of_its_own_row_or_of_a_row_around_it() {
 "#,
     );
     let page = host.node("page");
+    #[cfg(exact_host_appkit)]
+    {
+        // A placement can depend on the name alone, outside any dialog.
+        let dialogs = &host.engine.view.last.as_ref().unwrap().dialogs;
+        let changed = DialogEntry {
+            root: None,
+            id: None,
+            part: None,
+            names: None,
+        };
+        assert!(!dialogs.keeps_dialog(&host.scene, page, &changed));
+    }
     let [a, b] = ["field-A", "field-B"].map(|n| host.node(n));
     let anchors = |host: &mut Host| {
         [
