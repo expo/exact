@@ -746,7 +746,7 @@ live_world! {
         if [x, y, dx, dy].iter().all(|v| v.is_finite()) {
             let phase = PHASES[..4].get(usize::from(phase)).copied();
             let (at, delta) = ([x, y], [dx, dy]);
-            session.gesture(Input::Wheel(Wheel { at, delta, precise, phase, momentum }));
+            session.gesture(Input::Wheel(Wheel { at, delta, precise, phase, momentum, modifiers: Modifiers::default() }));
         }
     }
 

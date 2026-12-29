@@ -16,6 +16,10 @@ pub(super) fn engine<C: crate::Sources>(
 ) -> Result<(), String> {
     #[cfg(feature = "player")]
     let audio = app.calls.media();
+    #[cfg(feature = "outside")]
+    let preview = exact_core_plan::show_file_required(app.program.app.plan())
+        .then(|| app.calls.preview_files())
+        .flatten();
     let window = targets.clone();
     let wake = move || {
         if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
@@ -70,8 +74,32 @@ pub(super) fn engine<C: crate::Sources>(
         #[cfg(feature = "outside")]
         if C::OUTSIDE {
             let queue = queue.clone();
-            let open = move |address: &str| queue(copies::Output::Open(address.into()));
-            display.host.on_browse(open);
+            let show = preview.map(|files| {
+                let copies = targets.copies.clone();
+                preview::worker(files, move |press, file| {
+                    if let Err(reason) = copies::preview(
+                        &copies,
+                        press,
+                        move || file.launch(),
+                        || unsafe { PostMessageW(handle as HWND, WRITE, 0, 0) != 0 },
+                    ) {
+                        eprintln!("showFile: {reason}");
+                    }
+                })
+            });
+            let press = current.clone();
+            use display::host::Launch;
+            display.host.on_launch(move |request| match request {
+                Launch::Web(address) => queue(copies::Output::Open(address.into())),
+                Launch::File { path, title } => {
+                    let (Some(worker), Some(token)) = (&show, press.get()) else {
+                        return eprintln!("showFile: no current press or file viewer");
+                    };
+                    if !worker.offer((token, path.to_owned(), title.to_owned())) {
+                        eprintln!("showFile: viewer queue unavailable");
+                    }
+                }
+            });
         }
         display
             .host

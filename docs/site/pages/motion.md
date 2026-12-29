@@ -996,7 +996,7 @@ component App:
 - One finger still scrolls the grid. On Android, a second finger ends that scroll and can pinch at once. In a browser, lift the first finger before you pinch.
 - **Mouse and keyboard:** these have no two fingers. Put buttons beside the grid that make the same change, as above, for everyone who cannot pinch.
 - **Trackpads:** in a browser, a pinch on a trackpad and Control with the wheel run the same actions. A wheel has no lift, so `pinchrelease` runs a quarter of a second after it stops. The page's own zoom stays off over the element.
-- On Android, a pinch inside a sheet whose `detents(...)` has `scroll=handoff` runs neither action if it starts on the sheet's `scroll`.
+- On Android, a pinch also works on the `scroll` of a sheet whose `detents(...)` has `scroll=handoff`. A second finger stops the scroll, and the sheet stays where it is. While a finger moves the sheet, a second one does nothing.
 
 To zoom a single photo, use [`-exact-max-zoom`](interactions.md#zoom-a-photo) instead. The `scroll` then zooms around the fingers and moves over the enlarged photo by itself, and a double tap works too.
 
@@ -1058,7 +1058,7 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 
 - **Web:** prints every CSS value. On an element with `gesture`, the page replaces your value with the one that the gesture needs. A `heightDragFor` or `transformDragFor` handle has a default value, and yours takes its place.
 - **iOS:** takes literal `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take. It refuses computed values and every other value, such as `manipulation`, `pinch-zoom` and `pan-left`, with `host.ios.node.N.style.touch_action`.
-- **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `pinch-zoom` and `manipulation` do not narrow a scroll, except on a `canvas`, as said below.
+- **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `manipulation` leaves every scroll, and `pinch-zoom` alone leaves none. A [`scroll` that zooms](interactions.md#zoom-a-photo) keeps its pinch with either value, on the `scroll` or inside it, and an enlarged photo still moves under one finger. As in browsers, the value counts up to the nearest scroller around the finger. A `list` with `refresh` inside the element can be pulled whatever the element's value is, also when the list is too short to scroll.
 - **macOS:** uses `none`, `pan-x` and `pan-y` to pick the axis of a `pan=` mouse drag. On an element with `pan` and on a `canvas` it refuses a value that names one direction or adds `pinch-zoom` to one axis, and on a `canvas` also `pan-x pan-y`, with `host.macos.touch-action`.
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
 - **Windows:** refuses it.
@@ -1082,9 +1082,8 @@ On iOS, Android, macOS, Linux and the web, a `canvas` declared under [`surfaces`
 - `touch-action="pan-y"` leaves scrolls up and down.
 - `touch-action="pan-x"` leaves scrolls to the sides.
 - `touch-action="auto"` leaves both.
+- On Android, macOS and the web, `touch-action="manipulation"` leaves both and `touch-action="pinch-zoom"` leaves none.
 - On Android and the web, the values with one direction leave the scrolls that they name.
-
-On Android, a `canvas` with `pinch-zoom` or `manipulation` keeps every scroll.
 
 ## Haptic patterns on iOS
 

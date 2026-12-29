@@ -39,6 +39,7 @@ for await(const line of createInterface({input:process.stdin})){
 const APP: &str = r#"component App:
   state draft = "new" persist
   state panel = "open" persist
+  state tab = "" restore
   view:
     column:
       text draft testId="draft"
@@ -517,6 +518,7 @@ fn each_case_hands_its_own_launch_settings_to_the_browser() {
   locale "fr-FR"
   stored draft "saved"
   stored panel "closed"
+  stored tab "A"
   before data
 test "none":
   expect text "draft" == "new"
@@ -534,6 +536,7 @@ test "long state":
     let ran = run(APP, manifest(), &suite);
     let draft_key = "exact:persist:v1:example.test:draft";
     let panel_key = "exact:settings:example.test:1:panel";
+    let tab_key = "exact:persist:v1:example.test:tab";
     assert_eq!(ran.launches.len(), 3, "{:?}", ran.rows);
     assert_eq!(
         ran.launches[0],
@@ -545,7 +548,7 @@ test "long state":
             ],
             "touch": true,
             "epoch": 1_772_953_199_000_i64, "zone": "America/New_York", "locale": "fr-FR",
-            "stored": [[draft_key, false, "\"saved\""], [panel_key, true, "\"closed\""]],
+            "stored": [[draft_key, false, "\"saved\""], [panel_key, true, "\"closed\""], [tab_key, true, "\"A\""]],
             "calls": true,
         })
     );

@@ -799,7 +799,7 @@ component App:
     let shell = std::fs::read_to_string(req.out.join("routes/1.html")).unwrap();
     assert!(shell.contains("function routeMove("), "{shell}");
     assert!(
-        shell.contains(r#"routeMove("push", nav, "/items/1").stack.length"#),
+        shell.contains(r#"routeNext("push", nav, "/items/1").stack.length"#),
         "{shell}"
     );
 }
