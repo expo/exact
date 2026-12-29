@@ -9,6 +9,7 @@ mod signing;
 use signing::MacSigner;
 #[path = "widgets.rs"]
 mod widgets;
+pub const STORE_SIGNING: &str = "Use --profile app-store with --release, --sign-identity, --installer-identity and --provisioning-profile for a Mac App Store package.";
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
 #[path = "build_plan.rs"]
 mod plan;
@@ -616,6 +617,8 @@ fn build_compiled(
         options.release,
     )?;
     if plan::app_store(options) {
+        plan::store_category(&mut config, &manifest)
+            .map_err(|reason| BuildError::Admission(reason.into()))?;
         plan::sandbox(
             &mut compiled.packages,
             plan,
@@ -642,8 +645,7 @@ fn build_compiled(
         selected.archive_plan.ibex_carrier = ibc.is_some();
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
-    selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref())
-        || (config.app_code && app_code::sends(&manifest.json));
+    selected.archive_plan.app_http = plan::app_http(&config, &manifest, ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
@@ -1087,8 +1089,19 @@ fn build_compiled(
         })
         .transpose()?;
     let dmg = image.as_ref().map(|pkg| pkg.dmg.as_path());
+    let installer = release
+        .installer_identity
+        .map(|id| package::stage_installer(&product.bundle, id))
+        .transpose()
+        .map_err(BuildError::Signing)?;
     let pack = release.export_host_pack.then_some(pack_dir.as_path());
-    let outputs = [plist, product.dsym_archive.as_deref(), dmg, pack];
+    let outputs = [
+        plist,
+        product.dsym_archive.as_deref(),
+        dmg,
+        pack,
+        installer.as_deref(),
+    ];
     let mut artifacts = vec![(product.bundle.as_path(), out_dir.as_path())];
     for file in outputs.into_iter().flatten() {
         artifacts.push((file, &out_dir));

@@ -55,6 +55,14 @@ pub(super) fn app_store(options: &MacosBuildOptions) -> bool {
     options.profile == Some(exact_toolchain_api::DistributionProfile::AppStore)
 }
 
+pub(super) fn app_http(
+    config: &MacosAppConfig,
+    manifest: &contract::Manifest,
+    ibc: Option<&[u8]>,
+) -> bool {
+    exact_apple_tool::build::app_http(ibc) || (config.app_code && app_code::sends(&manifest.json))
+}
+
 /// Selected providers already contribute device permissions, including camera and microphone.
 pub(super) fn sandbox(
     packages: &mut local::Packages,
@@ -70,12 +78,13 @@ pub(super) fn sandbox(
         .into_iter()
         .flatten()
         .filter_map(|g| g.as_str());
-    let mut client = online
+    // The Apple HTTP carrier listens on loopback to connect URLSession to the approved address.
+    let mut server = app_http(config, manifest, ibc);
+    let mut client = server
+        || online
         || !plan.fetches.is_empty()
         || contract::needs_network_source(plan)
-        || exact_apple_tool::build::app_http(ibc)
         || exact_apple_tool::build::app_socket(ibc, &manifest.data_actor());
-    let mut server = false;
     for grant in grants {
         match grant.split_whitespace().next() {
             Some("net.fetch" | "net.websocket") => client = true,
@@ -99,6 +108,26 @@ pub(super) fn sandbox(
     if files {
         keys.insert("com.apple.security.files.user-selected.read-write");
     }
+}
+
+pub(super) fn store_category(
+    config: &mut MacosAppConfig,
+    manifest: &contract::Manifest,
+) -> Result<(), &'static str> {
+    let key = "LSApplicationCategoryType";
+    let category = exact_apple_stamp::plist::application_category(manifest).ok_or(
+        r#"Set categories in app.json to include an Apple category, for example ["productivity"]."#,
+    )?;
+    if config
+        .info_keys
+        .insert(key.into(), category.into())
+        .is_some()
+    {
+        return Err(
+            "Remove LSApplicationCategoryType from infoPlist and use categories in app.json.",
+        );
+    }
+    Ok(())
 }
 
 fn permits_helper(options: &MacosBuildOptions) -> bool {
@@ -165,8 +194,7 @@ pub fn record_signing_plan(
     blockers: &mut Vec<String>,
 ) -> Result<Option<&'static str>, BuildError> {
     let app_dir = &resolve(app_dir)?;
-    let config = configured(app_dir, options)?;
-    result["info_plist"] = serde_json::json!(config.info_keys);
+    let mut config = configured(app_dir, options)?;
     // Plans inspect destinations without opening any resource files.
     if let Some(reason) = crate::resources::helper_blocker(
         app_dir,
@@ -205,6 +233,12 @@ pub fn record_signing_plan(
         options.release,
     )
     .map_err(BuildError::Admission)?;
+    if app_store(options) {
+        if let Err(reason) = store_category(&mut config, &manifest) {
+            blockers.push(reason.into());
+        }
+    }
+    result["info_plist"] = serde_json::json!(config.info_keys);
     if use_pack && crate::calls::live_queries(&plan, app_dir, &config) {
         return Err(BuildError::Admission(
             exact_apple_tool::build::queries::MAC_STANDALONE.into(),
@@ -284,14 +318,14 @@ pub(super) fn check_signing(
     }
     if options.provisioning_profile.is_some() {
         if !options.release
-            || !permits_helper(options)
+            || (!app_store(options) && !permits_helper(options))
             || matches!(
                 package::identity(options.signing_identity.as_deref()),
                 None | Some("-")
             )
         {
             return Err(BuildError::Admission(
-                "Use --provisioning-profile with a signed direct Mac release.".into(),
+                "Use --provisioning-profile with a signed direct or app-store Mac release.".into(),
             ));
         }
         return Ok(());

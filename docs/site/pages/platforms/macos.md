@@ -345,13 +345,24 @@ exact build macos --release --profile direct --dmg \
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 
+For the Mac App Store, set `categories` in `app.json`, for example `"categories": ["productivity"]`. Exact writes the first category it recognizes for Apple platforms to `LSApplicationCategoryType`. Use a Mac App Store profile and the two signing identities for the same team.
+
+```sh
+exact build macos --release --profile app-store \
+  --sign-identity "Apple Distribution: Example (TEAMID)" \
+  --installer-identity "3rd Party Mac Developer Installer: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+Find the installer identity with `security find-identity -v -p basic`. The build embeds the checked profile and writes a signed `.pkg` beside the app (`result.pkg` with `--json`). Check it with `pkgutil --check-signature Notes.pkg`. Omit notarization flags and `--dmg`. Submit the package yourself with [Transporter](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution). We have not verified Apple’s validation or App Review with a team’s store profile.
+
 With `--release --profile app-store`, Exact turns on [App Sandbox](https://developer.apple.com/documentation/security/app-sandbox). macOS keeps the app's database and other private files in its container. A direct build's existing data stays outside that container. Plan how to transfer it before switching distribution.
 
-Exact derives outgoing and incoming network access from requests and listeners, camera and microphone access from the grants of selected providers, and access to user-selected files from file inputs, document grants and workspaces. The store build omits the MCP relay. Remove helper mappings, `process.run` and `delivery.json` or use `--profile direct`.
+Exact derives outgoing and incoming network access from requests and listeners, camera and microphone access from the grants of selected providers, and access to user-selected files from file inputs, document grants and workspaces. The Apple transport for `exact:http` listens on loopback to connect to the approved address. Apps that link it need both network entitlements. The store build omits the MCP relay. Remove helper mappings, `process.run` and `delivery.json` or use `--profile direct`.
 
 Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
 
-For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. For a signed release, the profile must authorize the selected services, containers and production environment. For external signing, use `--unsigned` with the direct profile, embed the matching profile and sign with the plist at `entitlements_path`. Add `--release` for production.
 
 ### Keep a secret on the Mac
 

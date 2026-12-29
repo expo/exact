@@ -1233,7 +1233,7 @@ fn store_sandbox_uses_only_the_app_grants_and_selected_features() {
         release: true,
         ..Default::default()
     };
-    let plan = |grants, view: &str| {
+    let plan = |grants, source: &str, view: &str| {
         let manifest = serde_json::json!({
             "app":{"id":"org.example.notes","name":"Notes"},
             "categories":["productivity"], "grants":grants
@@ -1241,7 +1241,7 @@ fn store_sandbox_uses_only_the_app_grants_and_selected_features() {
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         fs::write(
             app.join("app.contract"),
-            format!("component App:\n  view:\n    {view}\n"),
+            format!("component App:\n{source}  view:\n    {view}\n"),
         )
         .unwrap();
         let mut result = serde_json::json!({});
@@ -1251,24 +1251,43 @@ fn store_sandbox_uses_only_the_app_grants_and_selected_features() {
             .unwrap_or_default()
             .to_owned()
     };
-    let plain = plan(vec![], "text \"Notes\"");
+    let plain = plan(vec![], "", "text \"Notes\"");
     assert!(
         plain.contains("<key>com.apple.security.app-sandbox</key><true/>"),
         "{plain}"
     );
     assert_eq!(plain.matches("<key>").count(), 1);
-    let files = plan(vec![], "input type=\"file\" aria-label=\"Open\"");
+    let files = plan(vec![], "", "input type=\"file\" aria-label=\"Open\"");
     assert!(files.contains("files.user-selected.read-write"));
     assert_eq!(files.matches("<key>").count(), 2);
-    let server = plan(vec!["net.listen.loopback"], "text \"Server\"");
+    let server = plan(vec!["net.listen.loopback"], "", "text \"Server\"");
     assert!(server.contains("network.server"));
     assert_eq!(server.matches("<key>").count(), 2);
     let client = plan(
         vec!["net.fetch https://example.org", "fs.write doc:/"],
+        "",
         "text \"Export\"",
     );
     assert!(client.contains("network.client") && client.contains("files.user-selected.read-write"));
     assert_eq!(client.matches("<key>").count(), 3);
+    fs::write(
+        app.join("app.ts"),
+        r#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://example.org";
+export function fetchNote(): string { return fetch("https://example.org/note"); }
+"#,
+    )
+    .unwrap();
+    let http = plan(
+        vec![],
+        "  resource note = fetchNote() as shape string\n",
+        "text note",
+    );
+    assert!(
+        http.contains("network.client") && http.contains("network.server"),
+        "{http}"
+    );
+    assert_eq!(http.matches("<key>").count(), 3);
 }
 
 #[test]
@@ -1286,4 +1305,78 @@ fn store_sandbox_excludes_the_relay_and_direct_updates() {
         .unwrap_err()
         .to_string()
         .contains("delivery.json"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_store_installer_preserves_the_sandboxed_app() {
+    use super::{
+        package::{checked, installer, run_tool, sign_app, verify},
+        plan,
+    };
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Notes.app");
+    let contents = bundle.join("Contents");
+    fs::create_dir_all(contents.join("MacOS")).unwrap();
+    let mut config = crate::MacosAppConfig::defaults_for("Notes");
+    config.bundle_id = "org.example.notes".into();
+    let mut manifest = contract::Manifest::read(dir.path()).unwrap();
+    manifest.json["categories"] = serde_json::json!(["productivity"]);
+    plan::store_category(&mut config, &manifest).unwrap();
+    fs::write(
+        contents.join("Info.plist"),
+        crate::plist::render_info_plist(&config).unwrap(),
+    )
+    .unwrap();
+    let binary = contents.join("MacOS").join(config.executable_name());
+    let source = dir.path().join("main.c");
+    fs::write(&source, "int main(void) { return 0; }").unwrap();
+    run_tool!("xcrun", "clang", &source, "-o", &binary => "compile fixture").unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    let mut packages = Default::default();
+    plan::sandbox(&mut packages, &plan, &config, &manifest, None, false);
+    let plist = dir.path().join("sandbox.plist");
+    fs::write(
+        &plist,
+        crate::plist::module_entitlements(&packages, &config.bundle_id, false, &[]),
+    )
+    .unwrap();
+    sign_app(&bundle, &config.bundle_id, None, None, Some(&plist)).unwrap();
+
+    let pkg = bundle.with_extension("pkg");
+    // productbuild has no ad hoc signer. Exercise its component mode without the certificate.
+    let command = installer(&bundle, "Installer", &pkg);
+    let args = command.get_args().collect::<Vec<_>>();
+    assert_eq!(args[3], "--sign");
+    assert_eq!(args[4], "Installer");
+    assert_eq!(args[5], pkg);
+    checked(
+        Command::new(command.get_program())
+            .args(&args[..3])
+            .arg(&pkg),
+        "package fixture",
+    )
+    .unwrap();
+    let unpacked = dir.path().join("unpacked");
+    checked(
+        Command::new("/usr/sbin/pkgutil")
+            .arg("--expand-full")
+            .arg(pkg)
+            .arg(&unpacked),
+        "expand fixture",
+    )
+    .unwrap();
+    let component = unpacked.join("org.example.notes.pkg");
+    assert!(fs::read_to_string(component.join("PackageInfo"))
+        .unwrap()
+        .contains("install-location=\"/Applications\""));
+    let app = component.join("Payload/Notes.app");
+    verify(&app).unwrap();
+    let signed =
+        run_tool!("codesign", "-d", "--entitlements", "-", "--xml", &app => "read sandbox")
+            .unwrap();
+    assert!(String::from_utf8_lossy(&signed.stdout).contains("com.apple.security.app-sandbox"));
+    let info = fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+    assert!(info.contains("public.app-category.productivity"));
 }

@@ -641,3 +641,58 @@ fn macos_check_and_release_plan_admit_implicit_borders_and_role_shadows() {
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn mac_store_plans_require_a_category_and_separate_signers() {
+    let entry = (
+        "app.contract",
+        b"component App:\n  view:\n    text \"Hi\"\n".as_slice(),
+    );
+    let files: Files = &[
+        entry,
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.notes","name":"Notes"},"categories":["books","photo"]}"#,
+        ),
+    ];
+    let base = "exact build macos --release --profile app-store --plan";
+    let signed = format!("{base} --sign-identity private-app --provisioning-profile private-profile --installer-identity private-installer");
+    let (ok, _) = run(&signed, files);
+    assert_eq!(ok.result["state"], "prepared", "{ok:?}");
+    assert_eq!(
+        ok.result["info_plist"]["LSApplicationCategoryType"],
+        "public.app-category.photography"
+    );
+    assert_eq!(ok.result["notarized"], false);
+    assert_eq!(ok.result["permits_native_code_ota"], false);
+    assert!(!serde_json::to_string(&ok).unwrap().contains("private-"));
+    let (missing, _) = run(&signed, &[entry]);
+    assert_eq!(missing.result["state"], "blocked");
+    assert!(missing.result["blockers"][0]
+        .as_str()
+        .unwrap()
+        .contains("categories"));
+    for option in [
+        "--sign-identity",
+        "--installer-identity",
+        "--provisioning-profile",
+    ] {
+        let args = signed.split_whitespace().collect::<Vec<_>>();
+        let index = args.iter().position(|&s| s == option).unwrap();
+        let cmd = [&args[..index], &args[index + 2..]].concat().join(" ");
+        let (out, _) = run(&cmd, files);
+        assert_ne!(out.result["state"], "prepared", "{cmd}");
+    }
+    for cmd in [
+        format!("{signed} --dmg"),
+        format!("{signed} --notary-profile Local"),
+        signed.replace("--release", ""),
+        signed.replace("app-store", "direct"),
+        signed.replace("macos", "ios"),
+        signed.replace("private-installer", "-"),
+    ] {
+        let (out, _) = run(&cmd, files);
+        assert_eq!(out.verdict, Verdict::Usage, "{cmd}");
+        assert!(!serde_json::to_string(&out).unwrap().contains("private-"));
+    }
+}
