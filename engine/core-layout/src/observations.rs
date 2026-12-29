@@ -27,6 +27,9 @@ pub(super) enum Margins {
 #[derive(Clone, Default)]
 pub(super) struct Depths {
     pub insets: [i32; 5],
+    /// What the insets and margins of the box read: for an absolute box, the overlap of its
+    /// containing block, because its own overlap changes as it moves.
+    pub place: [i32; 5],
     pub regions: Option<Rc<[[i32; 4]; 5]>>,
     pub margins: Margins,
 }
@@ -543,29 +546,42 @@ impl CoreLayoutDriver {
         }
         let w = i64::from(node.size.width.raw());
         let h = i64::from(node.size.height.raw());
-        let mut local = [0; 5];
         let mut regions = [[0; 4]; 5];
-        if let Some((owner, x, y)) = alloc {
-            if old.regions.is_some() {
-                regions = owner
-                    .regions
-                    .unwrap_or([owner.band; 5])
-                    .map(|band| owner.overlap_with(band, x, y, w, h));
+        if let Some((owner, x, y)) = alloc.filter(|_| old.regions.is_some()) {
+            regions = owner
+                .regions
+                .unwrap_or([owner.band; 5])
+                .map(|band| owner.overlap_with(band, x, y, w, h));
+        }
+        let keyboard = self
+            .env
+            .as_ref()
+            .map_or(0., |env| (env.keyboard_height - env.keyboard_gap).max(0.));
+        let depths = |[left, top, w, h]: [i64; 4]| {
+            let mut depths = [0; 5];
+            if let Some((owner, _, y)) = alloc {
+                let gap = (i64::from(owner.size.height) - y - top - h).max(0);
+                let units = owner
+                    .keyboard
+                    .unwrap_or_else(|| (f64::from(keyboard) * 64. + 0.5) as i32);
+                depths[4] = (i64::from(units) - gap).max(0) as i32;
             }
-
-            let gap = (i64::from(owner.size.height) - y - h).max(0);
-            let keyboard = self
-                .env
-                .as_ref()
-                .map_or(0., |env| (env.keyboard_height - env.keyboard_gap).max(0.));
-            let units = owner
-                .keyboard
-                .unwrap_or_else(|| (f64::from(keyboard) * 64. + 0.5) as i32);
-            local[4] = (i64::from(units) - gap).max(0) as i32;
-        }
-        if let Some((owner, x, y)) = local_box {
-            local[..4].copy_from_slice(&owner.overlap(x, y, w, h));
-        }
+            if let Some((owner, x, y)) = local_box {
+                depths[..4].copy_from_slice(&owner.overlap(x + left, y + top, w, h));
+            }
+            depths
+        };
+        let local = depths([0, 0, w, h]);
+        let absolute = POSITION[usize::from(node.style.position)] == Position::Absolute;
+        let (parent, at) = self.placement_past_tables(node);
+        let around = parent
+            .filter(|_| absolute && !state.owners.contains_key(&slot))
+            .and_then(|key| self.nodes.find(&slot_key(*self.key_to_slot.find(&key)?)));
+        let place = around.map_or(local, |around| {
+            let size = [around.size.width, around.size.height];
+            let [left, top, w, h] = [at.x, at.y, size[0], size[1]].map(|v| i64::from(v.raw()));
+            depths([-left, -top, w, h])
+        });
         // A scroll view consumes its owner's overlap. Its children still have
         // their own UIKit margins, already in each child's coordinate space.
         if let Some(view) = state.views.get(&slot).filter(|v| v.edges != 0) {
@@ -588,9 +604,11 @@ impl CoreLayoutDriver {
             kept if last_pass || kept == Margins::Unread => kept,
             _ => self.container_margins(state, slot),
         };
-        (changed || old.insets != local || old.margins != margins).then(|| Depths {
+        let moved = old.insets != local || old.place != place;
+        (changed || moved || old.margins != margins).then(|| Depths {
             margins,
             insets: local,
+            place,
             regions: if changed {
                 Some(Rc::new(regions))
             } else {
