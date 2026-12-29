@@ -381,6 +381,38 @@ component Card(label: string, alpha: number):
 }
 
 #[test]
+fn checks_and_writes_before_a_choice_run_once_outside_its_arms() {
+    use super::{lower, parameters, Expr, Stage};
+    use crate::plan::Plan;
+
+    let source = r#"component App:
+  state a = 0
+  state b = 1
+  state t = ""
+  derive note = t + "!" + (b > 1 ? t + "?" : "")
+  action save:
+    a = 12 / b
+    b = (b > 1 ? (b > 5 ? 100 / b : 20 / b) : b - 3) + 30 / b
+  view:
+    button note press=save
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let checks = lower(&plan, plan.derives[0].body).unwrap().checks;
+    assert!(matches!(
+        checks.iter().map(|c| c.as_ref()).collect::<Vec<_>>()[..],
+        [Expr::Fits(_), Expr::Choose(..), Expr::Fits(_)]
+    ));
+    let body = parameters(&plan, plan.actions[0].body, &[]).unwrap();
+    assert!(matches!(
+        &body.staging[..],
+        [Stage::Value(..), Stage::Write(0), Stage::Branch(_, yes, no), Stage::Value(..), Stage::Write(1)]
+            if matches!(&yes[..], [Stage::Branch(..), Stage::Value(..)])
+                && matches!(&no[..], [Stage::Value(..)])
+    ));
+}
+
+#[test]
 fn only_the_default_slice_end_is_omitted() {
     let ids = ["rest", "after", "before"].map(String::from);
     for route in ["", BUILD_ROUTE] {
