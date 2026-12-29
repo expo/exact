@@ -467,8 +467,8 @@ fn seeded_literal_concat_folding_stops_when_short_limit_is_exceeded() {
         "short literal concatenations up to 256 bytes should still fold: {body}"
     );
     assert!(
-        body.contains("var l"),
-        "once folding stops, reused bindings should stay as compact locals: {body}"
+        body.contains("var l0=") && body.contains("(l0+l0)"),
+        "number reused bindings from the first one that survives folding: {body}"
     );
     // Verify the folded + runtime action still produces 2^20.
     let probe = format!(

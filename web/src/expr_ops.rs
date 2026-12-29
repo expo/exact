@@ -29,6 +29,9 @@ pub(super) fn lower_ops(
         locals: Vec<Entry>,
     }
     let mut joins: Vec<Join> = vec![];
+    // A deferred write can still read a local after DropLocal. Give each
+    // emitted binding a fresh number even when the stack slot is reused.
+    let mut bindings = 0;
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Vec<Entry>, String, usize, bool)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
@@ -225,7 +228,8 @@ pub(super) fn lower_ops(
                         && reused(&ops[at + 1..], locals.len())
                     {
                         if ordered {
-                            materialize(format!("l{}", i.pc), &mut value, &mut statements);
+                            materialize(format!("l{bindings}"), &mut value, &mut statements);
+                            bindings += 1;
                         } else {
                             let name = format!("l{}", locals.len());
                             value.binding = Some((value.js, statements.len()));
