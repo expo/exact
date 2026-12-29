@@ -404,6 +404,7 @@ fn build_at(
         hooks.canvas_capture = commands.canvas_capture;
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
+        own.config.page_scroll = enabled(exact_core_link::plan_uses_page_scroll);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         own.config.text_language = enabled(exact_core_plan::text_language);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
@@ -590,6 +591,8 @@ fn build_at(
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
+        own.config.uikit.update_refusals =
+            exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
         }
@@ -1223,7 +1226,9 @@ fn build_at(
                 };
                 registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
             }
-            delivery::link_checks(prefix, &mut header, &mut registry);
+            own.config
+                .uikit
+                .link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.config.clipboard_writer {

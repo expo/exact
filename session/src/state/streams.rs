@@ -355,10 +355,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// When a stream or a timer of `app.ts` is next due.
+    /// When a stream, a reminder or a timer of `app.ts` is next due.
     fn next_event(&self) -> Option<f64> {
         let stream = self.next_stream().map(|(_, at)| at);
-        stream.into_iter().chain(self.script_timer).reduce(f64::min)
+        let events = stream.into_iter().chain(self.next_reminder());
+        events.chain(self.script_timer).reduce(f64::min)
     }
 
     pub(super) fn test_deadline(&self) -> Option<Deadline> {

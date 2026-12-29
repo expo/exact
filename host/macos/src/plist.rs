@@ -255,6 +255,9 @@ fn render(
     flag(&mut xml, "keepRunning", window.keep_running, "    ");
     flag(&mut xml, "compactToolbar", window.compact_toolbar, "    ");
     flag(&mut xml, "hiddenTitle", window.hidden_title, "    ");
+    if !window.traffic_lights {
+        xml.push_str("    <key>trafficLights</key><false/>\n");
+    }
     if let Some([light, dark]) = window.background {
         writeln!(xml, "    <key>background</key>\n    <array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
     }

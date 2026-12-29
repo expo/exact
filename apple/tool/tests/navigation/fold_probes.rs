@@ -83,6 +83,12 @@ pub fn compile_applier_probe(
             "width 867.0 showed row",
         ),
         (
+            "size_hidden_list",
+            "scroll.bounds.size != .zero, ",
+            "",
+            "hiding a list lost its place",
+        ),
+        (
             "skip_height_change",
             "|| old?.height != n.height",
             "|| false && old?.height != n.height",

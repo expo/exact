@@ -2875,21 +2875,30 @@ leave the empty toolbar in place.
 reopenings with and without cover, then removes the last toolbar item and
 checks all three window buttons in both toolbar styles.
 
+`host.macos.window.trafficLights` defaults to true. When false, a named
+window uses full-size content and hides the title, separator and three
+buttons before opening. Keep the titled, resizable, closable and
+miniaturizable style masks and the app menu. Require a literal
+`app-region="drag"` on a box in every window view so a person can move the window.
+The AppKit display word carries the hidden buttons in bit 31, outside
+the display preferences. Report the title bar at (0, 0) with the page
+width and zero height. Test the frame and buttons with the player strip.
+
 CSS's `app-region` on a box says whether its empty space moves the window.
 `drag` and `no-drag` are states of the box's `Authored` row, and either gives
-the box a view that takes hits. AppKit offers a press to each view from the
-one under the pointer to the window, so a control, selectable text and a
-scroll bar take theirs first. `ExactWindow` starts
-`NSWindow.performDrag(with:)` for a press that reaches it if the nearest
-region says `drag`. A focusable box or one with a pointer, swipe or
-double-click handler between the press and the region keeps the press. The
-handlers of the region itself and of the boxes around it do not, as in a
-browser. A press in the region starts the drag also when it activates the
-window, and in the title bar the same rule answers `mouseDownCanMoveWindow`.
+the box a view that takes hits. In the content area, the nearest region decides. A control,
+selectable text, a scroll bar or a box with its own pointer, swipe or
+focus handling inside the region keeps its press. On a draggable strip
+the window uses the same four-point threshold as pointer drags before calling
+`NSWindow.performDrag(with:)` with the original press. A window drag sends
+no pointer events to ancestors. Below the threshold, deliver the usual
+pointer events to ancestors and keep `press` and `dblclick` on the page.
+Leave Control-clicks, covered windows and another window's events to AppKit.
+AppKit keeps its double-click action in the title bar.
 `isMovableByWindowBackground` would open the whole window to a drag.
 `mail::empty_space_in_a_region_moves_the_window` presses each kind of
 element on both engine paths. The web prints the CSS property and keeps
-controls out of the region. iOS has no use for it and accepts it.
+controls out of the region. iOS and Android accept and ignore it.
 
 Set `host.macos.window.background` to a pair of `light` and `dark` colors in
 `#rrggbb` form to match the page before the first scene. The default is the

@@ -515,6 +515,11 @@ than the beta still needs that reason answered.
   to sixteen contacts, each in its own slot. The default stays one pointer. Other
   hosts refuse the opt-in.
 
+- **A shake of the phone as a game's control on Android and the web** (owner waiver of
+  2026-12-23 for requested improvements, LLP 1183.000 F5). A binding names `Shake`, and
+  the host sends one action for each shake. Other hosts refuse the name. Tilt, rotation
+  and samples in the world stay out.
+
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
