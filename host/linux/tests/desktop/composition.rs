@@ -515,6 +515,7 @@ fn seeded_textarea_padding_moves_the_text_without_an_edit() {
         padding-top=(wide ? 12 : 0) padding-right=(wide ? 24 : 0)
         padding-bottom=(wide ? 8 : 0) padding-left=(wide ? 30 : 0)
         border-left-style="solid" border-left-width=(wide ? 6 : 0)
+      textarea aria-label="Plain" height=100
 "#,
     )
     .unwrap();
@@ -524,7 +525,8 @@ fn seeded_textarea_padding_moves_the_text_without_an_edit() {
         host,
         [Action::Presented(1), Action::Press(button), Action::End],
     );
-    let field = |i: usize| frames[i].controls.iter().find(|c| c.multiline).unwrap();
+    let named = |i: usize, name: &str| frames[i].controls.iter().find(|c| c.name == name).unwrap();
+    let field = |i| named(i, "Body");
     let (tx, rx) = mpsc::channel();
     let (mut native, editor) = mounted_field(field(0), tx);
     let view = editor.downcast::<gtk4::TextView>().unwrap();
@@ -554,6 +556,8 @@ fn seeded_textarea_padding_moves_the_text_without_an_edit() {
     assert_eq!(text(), "North piers");
     buffer.undo();
     assert_eq!(text(), "North pier");
+    native.apply(named(0, "Plain"), 0, &mut Default::default());
+    assert_eq!(margins(), [6, 8, 0, 8]);
 }
 
 #[gtk4::test]

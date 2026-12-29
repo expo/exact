@@ -374,9 +374,10 @@ impl CoreLayoutDriver {
 
 fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior> {
     let p = geometry.padding;
+    let field = cfg!(any(exact_native, feature = "field-insets"))
+        && matches!(kind, LayoutKind::Field | LayoutKind::TextArea);
     if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-        || cfg!(any(exact_native, feature = "field-insets"))
-            && matches!(kind, LayoutKind::Field | LayoutKind::TextArea)
+        || field
         || cfg!(all(exact_native, exact_select_control)) && kind.is_select()
     {
         let b = geometry.border;
@@ -387,7 +388,9 @@ fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior>
             p.left + b.left,
         ]
         .map(LayoutUnit::raw);
-        return (edges != [0; 4]).then_some(LayoutInterior::FieldInsets(edges));
+        // Where fields have margins of their own, the engine tells a written zero from none.
+        let reported = field && FIELD_MARGINS || edges != [0; 4];
+        return reported.then_some(LayoutInterior::FieldInsets(edges));
     }
     let padding = [p.top.raw(), p.right.raw(), p.bottom.raw(), p.left.raw()];
     scroll_bounds(geometry.scroll.as_deref().copied(), padding).map(LayoutInterior::Scroll)

@@ -18,7 +18,7 @@ use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
         LayoutInterior, LayoutKind, LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
-        BASELINE_NOT_KNOWN, BUTTON_SUBTITLES, SIZING_TITLES,
+        BASELINE_NOT_KNOWN, BUTTON_SUBTITLES, FIELD_MARGINS, SIZING_TITLES,
     },
     style_ir::ComputedStyle,
     CoreFault, SlotId,

@@ -2,6 +2,7 @@ use super::{find, host, Engine, Event, Verdict, VIEWPORT};
 use exact_core_engine::{CoreEngine, TerminalCompanion};
 
 /// A host uses its own margins for a field without a padding, so a written zero has to reach it.
+/// An engine built without the insets of fields reports none, whatever the padding is.
 #[test]
 fn a_written_zero_padding_differs_from_none() {
     let plan = contract::compile(
@@ -17,6 +18,7 @@ component App:
       input aria-label="Plain" testId="plain"
       input aria-label="Zero" padding=0 testId="zero"
       input aria-label="Side" padding-left=0 testId="side"
+      input aria-label="Wide" padding=12 testId="wide"
       textarea aria-label="Area" padding=0 testId="area"
       input aria-label="Later" class=(tight ? Tight : none) testId="later"
       column padding=0 testId="box":
@@ -37,6 +39,10 @@ component App:
             revision: header.revision,
         };
         assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let wide = find(&mut engine, "wide").unwrap();
+        let wide = companion.insets.get(&wide).copied();
+        let reported = cfg!(exact_native) || wide.is_some();
+        assert_eq!(wide, reported.then_some([12.; 4]));
         for (id, zero) in [
             ("plain", false),
             ("zero", true),
@@ -48,7 +54,14 @@ component App:
         ] {
             let node = find(&mut engine, id).unwrap();
             let insets = companion.insets.get(&node).copied();
-            assert_eq!(insets, zero.then_some([0.; 4]), "{id}, later: {later}");
+            assert_eq!(
+                insets,
+                (zero && reported).then_some([0.; 4]),
+                "{id}, later: {later}"
+            );
+        }
+        if !reported {
+            return;
         }
         shown = Some(companion);
         let node = find(&mut engine, "toggle").unwrap();

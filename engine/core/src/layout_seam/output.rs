@@ -91,7 +91,7 @@ const RESPACED: u8 = 1;
 const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y | RESPACED;
 
 /// Windows whose fields have margins of their own. The other hosts start from none.
-pub(super) const FIELD_MARGINS: bool = cfg!(any(
+pub const FIELD_MARGINS: bool = cfg!(any(
     target_os = "linux",
     target_os = "windows",
     all(target_os = "macos", not(exact_host_appkit))
@@ -372,23 +372,23 @@ impl LayoutRow {
                     let mut bounds = ScrollBounds::default();
                     if let Some([LayoutInterior::FieldInsets(edges)]) = interior {
                         bounds.padding = *edges;
+                        // A field has no scroll port here. Its unused left edge tells a written
+                        // padding of zero from none.
+                        if FIELD_MARGINS
+                            && matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea)
+                        {
+                            use crate::style_ir::StylePropId as P;
+                            let sides = [
+                                P::PADDING,
+                                P::PAD_TOP,
+                                P::PAD_RIGHT,
+                                P::PAD_BOTTOM,
+                                P::PAD_LEFT,
+                            ];
+                            bounds.left = sides.iter().any(|&p| style.written(p)).into();
+                        }
                     } else {
                         bounds.padding = route.map(i32::from);
-                    }
-                    // A field has no scroll port here. Its unused left edge tells a written padding
-                    // of zero from none.
-                    if FIELD_MARGINS
-                        && matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea)
-                    {
-                        use crate::style_ir::StylePropId as P;
-                        let sides = [
-                            P::PADDING,
-                            P::PAD_TOP,
-                            P::PAD_RIGHT,
-                            P::PAD_BOTTOM,
-                            P::PAD_LEFT,
-                        ];
-                        bounds.left = sides.iter().any(|&p| style.written(p)).into();
                     }
                     #[cfg(exact_run_room)]
                     if self.room != [0; 2] {

@@ -245,6 +245,28 @@ fn seeded_the_editor_covers_the_text_and_nothing_else() {
 }
 
 #[test]
+fn a_written_zero_padding_leaves_the_text_no_margin() {
+    let mut window = Window::open(
+        r#"component App:
+  view:
+    column width=300:
+      input testId="plain" aria-label="Plain" width=200 height=32
+      input testId="zero" aria-label="Zero" width=200 height=32 padding=0
+      textarea testId="area" aria-label="Area" width=200 height=32 padding=0
+"#,
+    );
+    for (name, expected) in [
+        ("plain", [8, 1, 184, 30]),
+        ("zero", [0, 32, 200, 32]),
+        ("area", [0, 64, 200, 32]),
+    ] {
+        window.click(name);
+        let area = window.active().face.area;
+        assert_eq!([area.x, area.y, area.w, area.h], expected, "{name}");
+    }
+}
+
+#[test]
 fn seeded_locked_fields_refuse_what_their_state_refuses() {
     let mut window = Window::open(PLACES);
     window.click("code");
