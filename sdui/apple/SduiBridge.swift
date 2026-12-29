@@ -131,11 +131,16 @@ public final class ExactSduiSessionBridge {
       if (++sent.count <= 64) webkit.messageHandlers.exactArtifactBridge.postMessage(text);
     });
     """
-  private static let artifactBlockRules =
-    #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
+  /// A content policy cannot name a media type. These rules keep SVG out.
+  private static let artifactRules =
+    #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}"#
+    + ["png", "jpeg", "webp", "gif"].map {
+      #",{"trigger":{"url-filter":"^data:image/\#($0)[;,]","resource-type":["image"]},"#
+        + #""action":{"type":"ignore-previous-rules"}}"#
+    }.joined() + "]"
   private static let artifactCsp =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    + "img-src data:image/png data:image/jpeg data:image/webp data:image/gif; "
+    + "img-src data:; "
     + "font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; "
     + "base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms"
 
@@ -568,7 +573,7 @@ public final class ExactSduiSessionBridge {
     let page = html.range(of: "<head>", options: .caseInsensitive) == nil ? "<!doctype html>" : ""
     WKContentRuleListStore.default().compileContentRuleList(
       forIdentifier: Self.artifactRuleListId,
-      encodedContentRuleList: Self.artifactBlockRules
+      encodedContentRuleList: Self.artifactRules
     ) { [weak self, weak webView, weak sheet] ruleList, _ in
       guard let self, let webView, let sheet, self.activeWebView === webView else { return }
       guard let ruleList else {

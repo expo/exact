@@ -192,6 +192,7 @@ fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
         "\"url-filter\":\".*\"",
         "Content-Security-Policy",
         "default-src 'none'",
+        "img-src data:; ",
         "connect-src 'none'",
         "frame-src 'none'",
         "object-src 'none'",

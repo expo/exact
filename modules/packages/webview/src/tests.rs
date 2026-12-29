@@ -1112,6 +1112,48 @@ fn typecheck_swift6_against_generated_stub(stub_src: &str, adapter_rels: &[&str]
 }
 
 #[test]
+fn documents_in_webkit_show_raster_data_pictures_only() {
+    use crate::artifact_jail::*;
+
+    for (csp, rules) in [
+        (WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES),
+        (READER_IMAGE_POLICY, READER_IMAGE_RULES),
+    ] {
+        // `data:image/png` is no source, so a browser drops it and refuses the picture.
+        let mut sources = csp
+            .split("; ")
+            .find_map(|part| part.strip_prefix("img-src "))
+            .unwrap()
+            .split(' ');
+        assert!(sources.any(|source| source == "data:"), "{csp}");
+
+        let rules: Vec<serde_json::Value> = serde_json::from_str(rules).unwrap();
+        assert_eq!(rules[0]["trigger"]["url-filter"], ".*");
+        assert_eq!(rules[0]["action"]["type"], "block");
+        let shown = |url: &str| {
+            rules[1..].iter().any(|rule| {
+                let filter = rule["trigger"]["url-filter"].as_str().unwrap();
+                let (start, ends) = filter
+                    .split_once("[;,]")
+                    .map_or((filter, ""), |(s, _)| (s, ";,"));
+                url.strip_prefix(&start[1..])
+                    .is_some_and(|rest| ends.is_empty() || rest.starts_with([';', ',']))
+            })
+        };
+        for kind in ["png", "jpeg", "webp", "gif"] {
+            assert!(shown(&format!("data:image/{kind};base64,AA==")), "{kind}");
+        }
+        for other in [
+            "data:image/svg+xml,%3Csvg/%3E",
+            "data:text/html,",
+            "https://a.test/a.png",
+        ] {
+            assert!(!shown(other), "{other}");
+        }
+    }
+}
+
+#[test]
 fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_webviews() {
     use crate::artifact_jail::*;
 

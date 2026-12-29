@@ -1,6 +1,7 @@
 //! Opens the artifact sheet of each mobile host on a simulator or an emulator. A document in it must
 //! not reach a server on the same device (`LLP 1020` §2), and the app hears only the document's own
-//! events that follow a tap, within their limits (`LLP 1020` §3).
+//! events that follow a tap, within their limits (`LLP 1020` §3). On iOS a document also shows its
+//! PNG but no SVG.
 
 use std::fs;
 use std::path::Path;
@@ -262,6 +263,8 @@ fn seeded_a_document_in_the_ios_sheet_reaches_no_network() {
                 "preconnect",
             ),
             ("exact:document", "about:blank", "secure context: true"),
+            ("img-src data:; ", "", "png 0,svg 0"),
+            ("^data:image/\\#($0)[;,]", "^data:\\#($0.prefix(0))", "png 1,svg 7"),
             // Without a tap, a document speaks when it opens.
             ("now - tappedAt < 5", "true", "\\\"early\\\""),
             ("tappedAt < 5", "tappedAt < 50", "\\\"old\\\""),
