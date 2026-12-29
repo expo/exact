@@ -1438,8 +1438,10 @@ A region that reads a field directly from a resource record subscribes to
 that field of the record type. A turn compares the fields of changed
 records with their committed values. Changing the same field of another
 resource of that type can also wake the reader. Reading the whole record
-keeps the subscription to the resource. So do plans with selectable
-windows, which reconcile keys against the committed resource cells.
+keeps the subscription to the resource. When list selection is enabled,
+a plan with a selectable window keeps whole-resource subscriptions so
+it can reconcile keys against the committed cells. The window reader
+index reserves field entries only when a resource has record fields.
 In the catalog fixture, changing the title runs one binding for either
 an eager or a virtual list. Changing availability reaches all three rows.
 

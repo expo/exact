@@ -129,7 +129,12 @@ impl<const DATA: bool, const SELECT: u32> Image<'_, DATA, SELECT> {
         pc: usize,
     ) -> Result<Value, Trap> {
         // Whole reads in the same scope must keep their subscription.
-        let Some(p) = self.state.plan.as_ref().filter(|_| self.project_fields) else {
+        let Some(p) = self
+            .state
+            .plan
+            .as_ref()
+            .filter(|_| DATA && self.project_fields)
+        else {
             return self.resource(id, ResourcePart::Value, pc);
         };
         let source = cell(p, id as usize, ResourcePart::Value);
