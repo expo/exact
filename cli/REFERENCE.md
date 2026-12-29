@@ -1876,10 +1876,10 @@ exact press: Press by test id.
 
 Usage: exact press [host] <test-id> [--action <string>]
 
-Reports released and cancelled work. A named action keeps focus.
+Reports released and cancelled work. An action keeps focus.
 
-Hosts: web, ios; or none, for the session's engine.
-Target: <test-id>, required. The first matching node.
+Hosts: web, ios, android; or none, for the session's engine.
+Target: <test-id>, required. The first match.
 Arguments:
   --action <string>  optional. The name a screen reader speaks.
 Global flags: --json, --strict, --help.
@@ -1930,6 +1930,22 @@ Its result, when it passes:
     }
   },
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "checkpoint",
+        "url",
+        "released",
+        "cancelled"
+      ]
+    },
+    {
+      "required": [
+        "package",
+        "through"
+      ]
+    }
+  ],
   "description": "Every turn the input caused was accepted: the work those turns released and the tickets they cancelled.",
   "properties": {
     "cancelled": {
@@ -1941,6 +1957,10 @@ Its result, when it passes:
     },
     "checkpoint": {
       "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
+      "type": "string"
+    },
+    "package": {
+      "description": "On Android, the app that took the press. It has no session, so the other fields are left out.",
       "type": "string"
     },
     "released": {
@@ -1957,12 +1977,6 @@ Its result, when it passes:
       "type": "string"
     }
   },
-  "required": [
-    "checkpoint",
-    "url",
-    "released",
-    "cancelled"
-  ],
   "type": "object"
 }
 ```

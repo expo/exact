@@ -881,7 +881,7 @@ impl View {
             look.scale,
         );
         refused.into_iter().for_each(|why| self.say(why));
-        if let Some(Err(why)) = page.map(|page| surface.tiles.show(&page)) {
+        if let Err(why) = surface.tiles.show(&page) {
             self.say(why);
         }
         surface.extent = surface.tiles.extent();

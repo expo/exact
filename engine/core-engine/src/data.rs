@@ -467,7 +467,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             })
         };
         // A focus-only reader still needs to reject focus between stop and start.
-        if changed || woke || previous.is_some() {
+        if changed
+            || woke
+            || previous.is_some()
+            || exact_core_plan::host_facts::foreground_events(&self.plan)
+        {
             self.host
                 .facts
                 .get_or_insert_with(Default::default)

@@ -662,11 +662,11 @@ output = '''
 [[operation]]
 verb = "press"
 summary = "Press by test id."
-description = "Reports released and cancelled work. A named action keeps focus."
-handler = "exact_session::cli::press"
-hosts = ["web", "ios"]
+description = "Reports released and cancelled work. An action keeps focus."
+handler = "crate::ops::press"
+hosts = ["web", "ios", "android"]
 engine = true
-target = { name = "test-id", required = true, help = "The first matching node." }
+target = { name = "test-id", required = true, help = "The first match." }
 args = [{ name = "action", type = "string", required = false, help = "The name a screen reader speaks." }]
 side_effects = []
 progress = "none"
@@ -678,8 +678,9 @@ output = '''
   "type": "object",
   "description": "Every turn the input caused was accepted: the work those turns released and the tickets they cancelled.",
   "additionalProperties": false,
-  "required": ["checkpoint", "url", "released", "cancelled"],
+  "anyOf": [{"required":["checkpoint","url","released","cancelled"]},{"required":["package","through"]}],
   "properties": {
+    "package": { "type": "string", "description": "On Android, the app that took the press. It has no session, so the other fields are left out." },
     "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
