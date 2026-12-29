@@ -145,8 +145,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Ok(verdict) => {
                 self.books.outstanding.remove(&ticket);
                 let reply = saved.expect("admitted reply has no journal record");
+                let answered = matches!(&reply, Reply::Called(Ok(_)));
                 self.absorb(Some((ticket, Entry::Deliver(ticket, Some(reply)))));
                 self.record_test_failure(ticket, verdict);
+                if answered {
+                    self.post_reminder(ticket);
+                }
                 verdict
             }
         }
@@ -207,7 +211,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.work.push(work);
         }
         self.subscribe_asked(faults);
-        served | self.serve_stream(&mut faults.lock())
+        let mut table = faults.lock();
+        served | self.serve_stream(&mut table) | self.show_reminder(&mut table)
     }
 
     /// Start the schedules of the streams that the engine asked for, and leave other calls. An

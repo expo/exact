@@ -518,7 +518,11 @@ fn a_gap_follows_a_displayed_row_without_a_size() {
         .unwrap());
     index.set_gap(20.).unwrap();
     assert_eq!(index.prefix(3), Some(108.));
+    index.set_spacing(14., 100.).unwrap();
+    assert_eq!(index.total_height(), 242.);
+    assert!(index.range_measured(2..3));
     index.rollback();
+    assert_eq!(index.estimated_size(), 48.);
     index.set_gap(0.).unwrap();
     assert_eq!(index.total_height(), 96.);
     assert_eq!(mounted(&index), [0..1, 3..4]);

@@ -533,6 +533,7 @@ impl Host {
         hooks.link_popover_sources(files);
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(selection::rounded_clips(plan), "clip/RoundedClip");
         files.swift(hooks.inset_clip, "clip/InsetClip");
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
         files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");

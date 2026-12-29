@@ -120,6 +120,9 @@ pub fn check_ios_product(
     }) {
         check(Some(("dropAccept", "Put the file filter on a view. A native iOS tab takes only a local type such as `x-exact/card`.")));
     }
+    if !standalone {
+        check(classify::unlinked_list_strip(plan));
+    }
     if canvas || is_origin {
         check(selection::unlinked_file_drops(plan));
         check(classify::unlinked_list_placement(plan));

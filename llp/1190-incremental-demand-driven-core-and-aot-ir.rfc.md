@@ -385,10 +385,12 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-When a keyed list among siblings grows at the end, every old occurrence
-keeps its index. Check its item, reads and local writes as for an unchanged
-order. Appending a third counter skips the two earlier buttons and both
-labels. A press on a retained button updates its count as in a full render
+In a keyed list among siblings, the prefix before the first changed key
+keeps its indices. Check each item, its reads and local writes as in an
+unchanged list. Replace the remaining rows together, including the last
+surviving row on a trim. Retire the old paths even if they emitted no
+rows. Replacing a third counter skips both earlier buttons and labels.
+Restoring the removed counter starts its count at zero
 (`keyed_siblings_retain_local_writes_across_insertions_and_key_changes`).
 
 The collection directory groups sixteen consecutive parent slots so

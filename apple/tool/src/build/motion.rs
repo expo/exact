@@ -1,6 +1,6 @@
 //! Opt-in UIKit tactile press feedback + CSS keyframe animation host wiring (`P9`).
 
-use super::swift_hooks::SwiftHooks;
+use super::{paths::SwiftFiles, swift_hooks::SwiftHooks};
 
 pub(super) const MOTION_HOOKS: &str = "@MainActor @inline(__always) func syncMotionApplyHook(_ view: SessionView, _ touched: Set<UInt32>) { view.syncMotionApply(touched) }\n\
      @MainActor @inline(__always) func restoreExitOrderHook(_ view: SessionView) { MotionHost.attached(to: view)?.restoreExitOrder() }\n\
@@ -88,6 +88,48 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
         hooks.gestures && !hooks.motion => [
             "@inline(__always) func gestureMotionVisual(_: SessionView?, _: UInt64, _: ExactGestureBridge.Sample) -> (CATransform3D, CGFloat)? { nil }\n"
         ];
+    }
+}
+
+/// The sources and symbols by which running motion answers a gesture or a transaction.
+pub(super) fn link(
+    hooks: &SwiftHooks,
+    config: &super::core_archive::CoreArchivePlan,
+    companion: bool,
+    header: &mut String,
+    registry: &mut String,
+    sources: &mut impl SwiftFiles,
+) {
+    if config.motion_results && hooks.gestures {
+        *header += "bool exact_gesture_style_active(void *, uint64_t, uint32_t);\n";
+        sources.swift(true, "motion/GestureResults");
+    }
+    if config.motion_transaction && (hooks.transform || hooks.gestures || hooks.vector_motion) {
+        if companion {
+            *header += "bool exact_images_revision_still(const void *);\n";
+            *registry += "let exact_revision_still = exact_images_revision_still\n";
+        } else {
+            *header += "bool exact_revision_still(const void *);\n";
+        }
+        sources.swift(true, "transform/MotionTransaction");
+        if hooks.vector_motion {
+            *registry += r#"
+import ExactVectors
+@MainActor func updateVectorAnimation(_ host: SessionView, _ vector: VectorView) {
+  vector.animation = skipsTransitions(host) ? nil : ExactSceneTransitionTiming.animation
+}
+"#;
+        }
+        if hooks.gestures {
+            *header += "void exact_gesture_finish_style(void *, uint64_t, uint32_t);\n";
+            *registry += r#"
+@MainActor func finishGestureStyle(_ host: SessionView?, _ raw: UnsafeMutableRawPointer, _ node: UInt64, _ property: UInt32) -> Bool {
+  guard let host, skipsTransitions(host) else { return false }
+  exact_gesture_finish_style(raw, node, property)
+  return true
+}
+"#;
+        }
     }
 }
 

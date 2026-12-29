@@ -1218,6 +1218,10 @@ impl<'a> Reader<'a> {
         crate::lists::drops_several(self.plan, &self.plan.node(list))
     }
 
+    pub fn list_across(&self, id: SlotId) -> bool {
+        self.windows.is_some_and(|w| w.across(id))
+    }
+
     pub fn list_total_count(&self, id: SlotId) -> Option<u32> {
         self.windows?.total_count(id)
     }

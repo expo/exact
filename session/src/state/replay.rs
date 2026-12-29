@@ -121,6 +121,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         // Mounts are cited by the rebuilt plan's sites and uses, which a source change renumbers.
         self.mounts = mounts;
         self.shown = Self::scene_of(&self.engine);
+        if let Some(queue) = &mut self.reminders {
+            queue.reopen(n);
+        }
         self.journal.truncate(n);
         self.between.truncate(cursor);
         self.between_cache.set(None);

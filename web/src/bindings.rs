@@ -119,18 +119,9 @@ pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -
 /// The arm that an `if` or a `match` always takes, when its subject never changes.
 pub(crate) fn constant_arm(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<usize> {
     use exact_plan::{RegionKind, Value};
-    // In a shared component an input has only an empty placeholder for its value.
-    fn reads_input(plan: &Plan, code: Code) -> bool {
-        exact_plan::bytecode::instructions(plan.code(code)).any(|read| {
-            read.is_ok_and(|read| {
-                let id = read.args[0] as u32;
-                read.op == Opcode::LoadDerive
-                    && (plan.component_prop(id).is_some()
-                        || reads_input(plan, plan.derives[id as usize].body))
-            })
-        })
-    }
-    if region.kind == RegionKind::Each || reads_input(plan, region.subject) {
+    // A shared input belongs to the component's arm. The evaluator already
+    // rejects owned derives, including those reached through another derive.
+    if region.kind == RegionKind::Each {
         return None;
     }
     match (region.kind, constants::evaluate(plan, region.subject)?) {
@@ -490,7 +481,11 @@ fn prepare_value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<ValueBinding, String> {
-    if scope.direct_rows || !is_dynamic(plan, code) || scope.component_def.is_some() {
+    if value.is_empty()
+        || scope.direct_rows
+        || !is_dynamic(plan, code)
+        || scope.component_def.is_some()
+    {
         return Ok(ValueBinding::plain(value));
     }
     let value = if census.development {

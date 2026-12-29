@@ -66,7 +66,7 @@ fn an_admission_reuses_only_the_program_that_was_just_checked() {
     let api = |origin: &str| std::fs::write(dir.join(".env"), format!("TEST_API_BASE={origin}"));
     api("https://one.example").unwrap();
     let mut session = contract::CompileSession::new();
-    let mut admit = |session: &mut contract::CompileSession| match session.check_target(
+    let admit = |session: &mut contract::CompileSession| match session.check_target(
         &path,
         Some("ios"),
         &mut Default::default(),

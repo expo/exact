@@ -213,7 +213,7 @@ fn text_binding(plan: &Plan, site: NodesId) -> Result<Option<exact_plan::Binding
 
 pub(crate) fn preview_paragraph(plan: &Plan, site: usize) -> bool {
     crate::mode::parent(plan, &plan.node(NodesId(site as u32)))
-        .is_some_and(|id| crate::events::source_selection(plan, &plan.node(id)))
+        .is_some_and(|id| crate::events::selection::source_selection(plan, &plan.node(id)))
 }
 
 fn parse(plan: &Plan, site: usize, source: &str, faces: &str) -> Result<Content, String> {
