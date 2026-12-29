@@ -88,6 +88,8 @@ fn node_zero_parent_is_distinct_from_no_parent() {
     unsafe {
         let h = exact_snapshot_create();
         assert!(exact_snapshot_apply(h, (&r as *const Revision).cast()));
+        assert!(!exact_snapshot_inert(h, 1));
+        assert!(!(*h.cast::<Held>()).has_inert_cache());
         assert_eq!(exact_snapshot_parent(h, 1), 0);
         assert_eq!(exact_snapshot_parent(h, 0), -1);
         exact_snapshot_free(h);
@@ -1007,6 +1009,10 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let ent_ptr2 = exact_snapshot_entries(snap, &mut ent_len);
         let delta_entries = core::slice::from_raw_parts(ent_ptr2, ent_len);
         assert_eq!(delta_entries, burst_entries.as_slice());
+        assert!(exact_snapshot_inert(snap, 3));
+        assert!((*snap.cast::<Held>()).has_inert_cache());
+        // Parents 2 and 10 share a slot but disagree about input.
+        assert!(!exact_snapshot_inert(snap, 11));
         assert!(exact_snapshot_inert(snap, 3));
         assert!(!exact_snapshot_inert(snap, 5));
 
