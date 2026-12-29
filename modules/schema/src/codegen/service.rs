@@ -119,7 +119,7 @@ pub(super) fn operations(
         "context"
     };
     let fields = fields_parameter(operations);
-    writeln!(out, "}}\nimpl Service for Provider {{\nfn invoke(&mut self, {context}:&Context, method:&str, {fields}:&Fields) -> Result<Json,String> {{\nmatch method {{").unwrap();
+    writeln!(out, "}}\nimpl Service for Provider {{\nfn invoke(&mut self, {context}:&Context, method:&str, {fields}:&_Fields) -> Result<Json,String> {{\nmatch method {{").unwrap();
     for op in operations {
         arguments(host, enums, out, op)?;
         out.push_str("}; args.validate()?; ");
