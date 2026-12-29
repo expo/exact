@@ -364,17 +364,21 @@ pub fn launch_interactive(
     publication: &Publication,
     url: &str,
 ) -> Result<Option<u32>> {
-    launch_bundle(sim, &publication.bundle, &publication.identifier, Some(url))
+    launch_bundle(sim, &publication.bundle, &publication.identifier, url)
 }
 
-/// Install a built `.app` bundle onto `sim` and launch it, returning the PID.
+/// Install `bundle` onto `sim` and launch it, returning the PID. With a URL it opens there in
+/// interactive live-clock mode. Without one it starts with no arguments, as from the Home Screen.
 pub fn launch_bundle<'a>(
     sim: &HumanSimulator,
-    bundle_path: &Path,
+    bundle: &Path,
     identifier: &str,
     url: impl Into<Option<&'a str>>,
 ) -> Result<Option<u32>> {
-    launch_with_edits_opt(sim, bundle_path, identifier, url.into(), None)
+    match url.into() {
+        Some(url) => launch_with_edits(sim, bundle, identifier, url, None),
+        None => install_and_launch(sim, bundle, identifier, &[]),
+    }
 }
 
 pub fn launch_with_edits(
@@ -384,37 +388,32 @@ pub fn launch_with_edits(
     url: &str,
     edits: Option<&Path>,
 ) -> Result<Option<u32>> {
-    launch_with_edits_opt(sim, bundle, identifier, Some(url), edits)
+    let mut arguments = vec!["--interactive", "--url", url];
+    if let Some(path) = edits {
+        arguments.extend([
+            "--edit-socket",
+            path.to_str().ok_or("invalid edit socket path")?,
+        ]);
+    }
+    install_and_launch(sim, bundle, identifier, &arguments)
 }
 
-fn launch_with_edits_opt(
+fn install_and_launch(
     sim: &HumanSimulator,
     bundle: &Path,
     identifier: &str,
-    url: Option<&str>,
-    edits: Option<&Path>,
+    arguments: &[&str],
 ) -> Result<Option<u32>> {
     let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
     let stdout = crate::stage("installing and opening the app", || {
         simulator::simctl(&["install", &sim.udid, bundle])?;
-        let mut args = vec![
+        let launch = [
             "launch",
             "--terminate-running-process",
             &sim.udid,
             identifier,
         ];
-        if let Some(u) = url {
-            args.push("--interactive");
-            args.push("--url");
-            args.push(u);
-        }
-        if let Some(path) = edits {
-            args.extend([
-                "--edit-socket",
-                path.to_str().ok_or("invalid edit socket path")?,
-            ]);
-        }
-        simulator::simctl(&args)
+        simulator::simctl(&[&launch, arguments].concat())
     })?;
     Ok(parse_launch_pid(&stdout))
 }
