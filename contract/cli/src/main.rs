@@ -511,11 +511,11 @@ fn source_schema(plan: &exact_plan::Plan, names: &[String]) -> Result<exact_plan
 fn write_source_files(plan: &exact_plan::Plan, dir: &Path) -> Result<(), String> {
     let names = exact_core_plan::app_sources(plan);
     let schema = source_schema(plan, &names)?.encode();
-    let names = serde_json::json!(names).to_string();
-    std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(dir.join("sources.plan"), schema))
-        .and_then(|()| std::fs::write(dir.join("sources.json"), names))
-        .map_err(|e| format!("{}: {e}", dir.display()))
+    let names = serde_json::to_vec(&names).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let index = dir.join("sources.json");
+    let records = [(index.as_path(), Some(names.as_slice()))];
+    contract::publish_plan(&dir.join("sources.plan"), &schema, records).map_err(|e| e.to_string())
 }
 
 /// Shapes are all a declaration file needs: a game's surface arguments never stop it, and

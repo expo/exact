@@ -1,6 +1,15 @@
 //! `contract rust` (LLP 1054.000 R4): a struct per shape, its fields in
 //! declaration order, converting to and from the runner's positional record.
 
+use super::diagnostics::App;
+use std::process::Command;
+
+fn rust_cli(app: &App) -> Command {
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_contract"));
+    cli.current_dir(&app.0).args(["rust", "app.contract"]);
+    cli
+}
+
 const CONTRACT: &str = r#"
 type Author = {
   handle: string,
@@ -261,7 +270,6 @@ fn dispatches_typed_sources() {
 
 #[test]
 fn llp1260_rust_plan_value_typed_sources_and_zero_dep_json() {
-    use std::process::Command;
     let src = r#"type Hud = {
   score: number,
   label: string,
@@ -284,18 +292,10 @@ component App:
         );
         String::from_utf8(out.stdout).unwrap()
     };
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("exact_llp1260_json_{nanos}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("app.contract"), src).unwrap();
-    let rust = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_contract"));
-        cmd.current_dir(&dir).args(["rust", "app.contract"]);
-        cmd
-    };
+    let app = App::new("zero-dep-json");
+    app.write("app.contract", src);
+    let dir = &app.0;
+    let rust = || rust_cli(&app);
     assert_eq!(
         run(&mut rust()),
         contract::rust(&plan, &Default::default()).unwrap()
@@ -338,7 +338,6 @@ component App:
         .arg("-o")
         .arg(&bin));
     run(&mut Command::new(&bin));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -363,7 +362,7 @@ component App:
   view:
     text `${account.state} ${rows.length} ${stats.id} ${names.length} a string of the view`
 "#;
-    let app = super::diagnostics::App::new("source-dir");
+    let app = App::new("source-dir");
     app.write("app.contract", source);
     app.write(
         "app.json",
@@ -386,14 +385,7 @@ component App:
   }
 }"#,
     );
-    let rust = |args: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
-            .current_dir(&app.0)
-            .args(["rust", "app.contract"])
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let rust = |args: &[&str]| rust_cli(&app).args(args).output().unwrap();
     let written = |name: &str| std::fs::read(app.0.join("out/worker").join(name)).unwrap();
     let with_dir = ["--sources", "--source-dir", "out/worker"];
 
@@ -434,9 +426,16 @@ component App:
     assert!(schema.nodes.is_empty() && schema.fetches.is_empty());
     assert!(!schema.strings.iter().any(|s| s.contains("of the view")));
 
-    // A build runs the command again over its earlier output.
     std::fs::write(app.0.join("out/worker/sources.plan"), "stale").unwrap();
-    std::fs::write(app.0.join("out/worker/sources.json"), "stale").unwrap();
+    let index = app.0.join("out/worker/sources.json");
+    std::fs::remove_file(&index).unwrap();
+    std::fs::create_dir(&index).unwrap();
+    assert!(!rust(&with_dir).status.success());
+    assert_eq!(written("sources.plan"), b"stale");
+    assert!(index.is_dir());
+
+    std::fs::remove_dir(&index).unwrap();
+    std::fs::write(&index, "stale").unwrap();
     assert!(rust(&with_dir).status.success());
     assert_eq!(written("sources.plan"), bytes);
     assert_eq!(written("sources.json"), br#"["listNames","loadStats"]"#);
