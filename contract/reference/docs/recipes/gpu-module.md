@@ -611,8 +611,8 @@ that `device` makes everything again.
   values. Use `Pointer`, `Pinch` and `Wheel` for gestures.
 - A press on the canvas gives it the keys of a hardware keyboard, Tab too. `Ctrl+Tab` moves the
   focus to the next control and `Ctrl+Shift+Tab` to the one before. Back and the volume keys stay
-  with Android, and a press with Meta reaches both. An accent key is `Dead`, and the next press
-  has the whole character, such as `é`. When AltGr chose a character, `k.modifiers.alt` is false.
+  with Android, and a press with Meta reaches both. An accent key is `Dead`, and the next
+  character has the accent, such as `é`; a chord in between leaves it. When AltGr chose a character, `k.modifiers.alt` is false.
 - To type into a drawer, add `inputmode="text"` to its `canvas`, as in
   [the terminal](../../../../apps/surface-terminal). Tap the canvas to open the software keyboard.
   The page makes room as it does for a field. A drag or pinch leaves the keyboard closed.

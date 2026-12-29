@@ -740,6 +740,13 @@ class SurfaceHostTest {
         hears("Quote Dead", 75)
         hears("KeyE é", 33)
         hears("KeyE e", 33)
+        // The accent goes to the next character that is typed: not to a chord or a refused press.
+        hears("Quote Dead", 75)
+        hears("KeyE e", 33, control)
+        mounted().isFull = true
+        check(!send(0, 33, 0))
+        mounted().isFull = false
+        hears("KeyE é", 33)
     }
 
     fun androidKeepsItsKeys() {

@@ -164,8 +164,10 @@ modifiers. `repeat` comes from the keys that the surface already holds, on every
 the keys wait beside the mount's queue in one order with the edits, so a character from a
 hardware keyboard and one from the software keyboard keep their places. A press takes one of 63
 places, and the release of a press that was taken always has room. A press that arrives before the
-surface hears of its focus or its window waits for them. When Alt chose the character,
-as AltGr does, the key has no `alt`. The surface hears Tab, and Control+Tab moves the focus.
+surface hears of its focus or its window waits for them, but not past the next loss of focus.
+When Alt chose the character, as AltGr does, the key has no `alt`. An accent joins the next
+character that the surface takes, and never a chord. The surface hears Tab, and Control+Tab
+moves the focus.
 
 On Android, a tap on a surface with `inputmode="text"` opens the software keyboard. The page
 makes room as it does for a field. While the keyboard moves, the page scales the last buffer

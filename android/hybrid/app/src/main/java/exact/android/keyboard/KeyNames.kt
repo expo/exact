@@ -25,7 +25,7 @@ internal fun named(key: Int): String? = when (key) {
 
 /** Names the keys of one element at a time, and joins a dead key with the character after it. */
 internal class KeyReader {
-    /** The accent of a dead key, for the next character. */
+    /** The accent of a dead key, for the next character that is no chord. */
     var accent = 0
 
     /** The key's name in a `KeyboardEvent`, or null for a key that Android can turn into another one. */
@@ -50,9 +50,10 @@ internal class KeyReader {
         }
         if (character == 0) return null
         if (character and KeyCharacterMap.COMBINING_ACCENT != 0) {
-            accent = character and KeyCharacterMap.COMBINING_ACCENT_MASK
+            if (!chord) accent = character and KeyCharacterMap.COMBINING_ACCENT_MASK
             return "Dead"
         }
+        if (chord) return String(Character.toChars(character))
         val joined = if (accent == 0) 0 else KeyEvent.getDeadChar(accent, character)
         accent = 0
         return String(Character.toChars(if (joined != 0) joined else character))

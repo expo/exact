@@ -632,8 +632,12 @@ internal class SurfaceInput(
         if (event.keyCode == KeyEvent.KEYCODE_TAB && event.isCtrlPressed) return leaves(event)
         // Back, the volume keys and the like have no code, and stay Android's.
         val code = codeOf(event.keyCode)
+        val accent = reader.accent
         val key = (if (code.isEmpty()) null else reader.keyOf(event)) ?: return false
-        if (!surface.key(code, key, meta, true)) return false
+        if (!surface.key(code, key, meta, true)) {
+            reader.accent = accent
+            return false
+        }
         if (old == null || old !in held) held.add(Held(event.deviceId, event.keyCode, code, key))
         return claims
     }

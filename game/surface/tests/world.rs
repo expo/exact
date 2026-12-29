@@ -395,6 +395,17 @@ fn a_key_waits_for_the_focus_and_the_window_before_it() {
     host.world.state(Event::Show, WallTime(0)).unwrap();
     host.frame();
     assert_eq!(heard(), ["false", "true", "KeyC true", "KeyC false"]);
+
+    // What comes before the surface goes away never waits for its return.
+    types("KeyD");
+    host.world.state(Event::Hide, WallTime(0)).unwrap();
+    assert_eq!(heard(), ["KeyD true", "KeyD false", "false"]);
+    types("KeyE");
+    host.world.admit(focus(false)).unwrap();
+    host.world.state(Event::Show, WallTime(0)).unwrap();
+    host.world.admit(focus(true)).unwrap();
+    host.frame();
+    assert_eq!(heard(), ["true"]);
 }
 
 #[cfg(feature = "capture")]

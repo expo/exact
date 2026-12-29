@@ -4,7 +4,7 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 125] = [
+const SEEDS: [(&str, &str, &str); 127] = [
     ("mid_selection", "anchor = boundary(start)", "anchor = start"),
     ("mid_mark", "val high = boundary(maxOf(start, end))", "val high = maxOf(start, end)"),
     ("mid_replace", "commitRange(boundary(minOf(start, end)),", "commitRange(minOf(start, end),"),
@@ -40,6 +40,8 @@ const SEEDS: [(&str, &str, &str); 125] = [
     ("unnamed_key", "if (code.isEmpty()) null else reader.keyOf(event)", "reader.keyOf(event) ?: \"\""),
     ("lost_release", " || event.repeatCount == 0)", ")"),
     ("lost_accent", "accent = character and", "accent = 0 and"),
+    ("chord_takes_accent", "if (chord) return String(Character.toChars(character))", ""),
+    ("refused_key_takes_accent", "            reader.accent = accent\n", ""),
     ("tab_stays", "event.keyCode == KeyEvent.KEYCODE_TAB && event.isCtrlPressed", "false"),
     ("button_and_canvas", "if (page.isFocused) blur(0)", "Unit"),
     ("wheel_modifiers", "/ page.density, event.metaState)", "/ page.density, 0)"),
