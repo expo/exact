@@ -142,6 +142,31 @@ import UIKit
           return self.text("more") == answer
         })
     }
+    steps.append(
+      (
+        "number keyboards",
+        {
+          for name in ["balance", "price", "change", "count"] {
+            guard let field = self.view(name) as? UITextField, field.becomeFirstResponder() else {
+              self.failures.append("could not focus \(name)")
+              continue
+            }
+            if field.keyboardType != (name == "count" ? .numberPad : .decimalPad) {
+              self.failures.append("\(name) keyboard \(field.keyboardType.rawValue)")
+            }
+            let items = (field.inputAccessoryView as? UIToolbar)?.items
+            let minus = items?.first { $0.title == "−" }
+            if (minus != nil) != (name == "balance" || name == "change") {
+              self.failures.append("wrong sign key for \(name)")
+            }
+            if let minus, let action = minus.action {
+              UIApplication.shared.sendAction(action, to: minus.target, from: minus, for: nil)
+              if field.text != "-" { self.failures.append("minus did not edit \(name)") }
+            }
+          }
+          return true
+        }
+      ))
   }
 
   private func next() {

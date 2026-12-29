@@ -1310,7 +1310,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
 #[test]
 fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
     let root = repo_root();
-    let source = fs::read_to_string(root.join("apple/swift/FieldSubmit.swift")).unwrap();
+    let source = fs::read_to_string(root.join("apple/keyboard/FieldAccessory.swift")).unwrap();
     let start = source.find("  func updateFieldAccessory(").unwrap();
     let end = start + source[start..].find("\n  }").unwrap() + 4;
     let tmp = tempfile::tempdir().unwrap();
@@ -1348,7 +1348,7 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
     let original = fs::read_to_string(&method).unwrap();
     for (from, to, failure) in [
         (
-            "field.textContentType != .oneTimeCode, ",
+            "field.textContentType != .oneTimeCode,",
             "",
             "unexpected OTP toolbar",
         ),

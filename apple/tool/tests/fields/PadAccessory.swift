@@ -2,6 +2,7 @@ import UIKit
 
 enum SceneFlag { static let fieldSubmit: UInt32 = 1 }
 @MainActor final class SessionView {
+  func numberSign(_ id: UInt32) -> Selector? { nil }
   var snapshot: SessionView? { self }
   func node(_ id: UInt32) -> SessionView? { self }
   var flags = SceneFlag.fieldSubmit

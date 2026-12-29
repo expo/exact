@@ -1,0 +1,69 @@
+import UIKit
+
+extension UITextField {
+  @objc fileprivate func submitFromAccessory() {
+    guard isFirstResponder else { return }
+    _ = (textInputHost as UITextFieldDelegate? ?? delegate)?.textFieldShouldReturn?(self)
+  }
+}
+extension SessionView {
+  @inline(__always) private func numberSign<T>(_ id: T) -> Selector? { nil }
+  @objc func textFieldShouldBeginEditing(_ field: UITextField) -> Bool {
+    _ = updateFieldAccessory(field, refreshing: false)
+    return true
+  }
+  func updateFieldAccessory(_ field: UITextField, refreshing: Bool) -> Bool {
+    if refreshing && !field.isFirstResponder {
+      return false
+    }
+    let id = UInt32(clamping: field.tag)
+    let submits = (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit != 0
+    let sign = field.keyboardType == .decimalPad ? numberSign(id) : nil
+    let pad = [.numberPad, .decimalPad, .phonePad].contains(field.keyboardType)
+    guard field.inputView == nil, field.textContentType != .oneTimeCode,
+      sign != nil || (field.traitCollection.userInterfaceIdiom == .phone && pad && submits)
+    else {
+      guard field.inputAccessoryView != nil else { return false }
+      field.inputAccessoryView = nil
+      return true
+    }
+    let title = nextFieldTitle.flatMap { field.returnKeyType == .next ? $0 : nil }
+    var action: Selector { #selector(UITextField.submitFromAccessory) }
+    func submitButton() -> UIBarButtonItem {
+      guard let title else {
+        return UIBarButtonItem(barButtonSystemItem: .done, target: field, action: action)
+      }
+      let button = UIBarButtonItem(title: title, style: .plain, target: field, action: action)
+      button.accessibilityLabel = title
+      return button
+    }
+    // The keyboard window does not inherit the field's accent color.
+    if let accessory = field.inputAccessoryView as? UIToolbar,
+      accessory.items?.first?.action == sign,
+      (accessory.items?.last?.action == action) == submits
+    {
+      if accessory.tintColor != field.tintColor { accessory.tintColor = field.tintColor }
+      if nextFieldTitle != nil, var items = accessory.items,
+        let item = items.last, item.action == action, item.title != title
+      {
+        items[items.count - 1] = submitButton()
+        accessory.items = items
+      }
+      return false
+    }
+    let toolbar = UIToolbar()
+    toolbar.tintColor = field.tintColor
+    var items = [UIBarButtonItem]()
+    if let sign {
+      items.append(UIBarButtonItem(title: "−", style: .plain, target: field, action: sign))
+    }
+    if submits {
+      items.append(.init(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
+      items.append(submitButton())
+    }
+    toolbar.items = items
+    toolbar.sizeToFit()
+    field.inputAccessoryView = toolbar
+    return true
+  }
+}

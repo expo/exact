@@ -78,6 +78,9 @@ fn standalone_search_input_selects_native_hints_without_other_hints() {
         !exact_apple_tool::selection::native_hints(&compile(r#"type="text""#)),
         "ordinary text input without hints stays off native_hints"
     );
+    assert!(exact_apple_tool::selection::native_hints(&compile(
+        r#"type="number""#
+    )));
     let pw_toggle = compile(r#"type=(isSearch ? "text" : "password")"#);
     assert!(
         !exact_apple_tool::selection::search_field(&pw_toggle)
@@ -471,7 +474,11 @@ fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -
         development: false,
         reference: false,
     };
-    let app = build::build_app_from(options, name, &path)?;
+    let app = if name == "measured" {
+        build::build_app_core_from(options, name, &path)?
+    } else {
+        build::build_app_from(options, name, &path)?
+    };
     let mut device = Simulator::named(name)?;
     device.install(&app)?;
     let file = format!("{suite}.json");

@@ -609,6 +609,7 @@ impl Host {
                 selected: Some(carrier),
                 submit,
                 next: selection::next_on_pad(plan),
+                number: selection::number_field(plan),
                 completion: selection::field_completion(plan),
                 commands: self.command_drain,
                 autofocus: selection::autofocus(plan),
