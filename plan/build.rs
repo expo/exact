@@ -1033,6 +1033,7 @@ fn main() {
                 w,
                 "impl rows::Row for {p}Row {{ const WIDTH: usize = {width};"
             );
+            let _ = writeln!(w, "    #[inline] fn get(bytes: &[u8], i: usize) -> Option<Self> {{ Some(Self::read(bytes.as_chunks::<{width}>().0.get(i)?)) }}");
             let _ = writeln!(w, "    #[inline] fn read(bytes: &[u8]) -> Self {{");
             let _ = writeln!(
                 w,
