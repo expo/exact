@@ -277,13 +277,15 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot tell with `visitVisible()` whether a page is on screen. Move the task or request to the root component and compare `top(nav).name` in its `when`",
     },
     // A page's state is kept apart from its instance in a browser, and the clock that runs an
-    // instance's tasks reads only the instance. A screen's timer frame has no local slots.
+    // instance's tasks reads only the instance. The mount slot identifies a screen task.
     // For a child on the page, only the source map identifies its placement.
     AppleOnly {
         hosts: NATIVE,
         used: |plan| {
             plan.component_def_timers.iter().any(|row| {
-                plan.def_frame(row.def).is_some_and(|frame| frame.slots.is_empty())
+                plan.def_frame(row.def).is_some_and(|frame| {
+                    frame.slots.iter().any(|id| plan.str(plan.slot(id).name) == contract_lower::VISIT_TIMER_SLOT)
+                })
             })
         },
         site: |sites| sites.page_task,

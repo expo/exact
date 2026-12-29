@@ -154,7 +154,7 @@ pub mod termination;
 mod text_children;
 mod theme;
 mod timers;
-pub use timers::timer_interval;
+pub use timers::{timer_interval, VISIT_TIMER_SLOT};
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
