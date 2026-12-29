@@ -8,11 +8,15 @@ import UIKit
 
   init(_ visits: ExactHostVisits) { self.visits = visits }
 
-  func navigationController(_ nav: UINavigationController, willShow vc: UIViewController, animated: Bool) {
+  func navigationController(
+    _ nav: UINavigationController, willShow vc: UIViewController, animated: Bool
+  ) {
     visits.navigationController(nav, willShow: vc, animated: animated)
   }
 
-  func navigationController(_ nav: UINavigationController, didShow vc: UIViewController, animated: Bool) {
+  func navigationController(
+    _ nav: UINavigationController, didShow vc: UIViewController, animated: Bool
+  ) {
     visits.navigationController(nav, didShow: vc, animated: animated)
   }
 }
@@ -77,12 +81,16 @@ func check(_ condition: Bool, _ message: String) {
     }
     waitFor { nav.transitionCoordinator?.isInteractive == true && visits.transitioning }
     driver.update(0.35)
-    precondition(visits.transitioning && visits.accept(delayed) == nil && backs == 0 && visits.current === third)
+    precondition(
+      visits.transitioning && visits.accept(delayed) == nil && backs == 0
+        && visits.current === third)
     driver.cancel()
     waitFor { nav.transitionCoordinator == nil }
     delegate.interactiveAnimator = nil
     delegate.interactiveDriver = nil
-    precondition(nav.topViewController === third && backs == 0 && visits.current === third && third.title == "third draft")
+    precondition(
+      nav.topViewController === third && backs == 0 && visits.current === third
+        && third.title == "third draft")
     check(visits.refuse(delayed), "lost request after cancel")
     precondition(visits.accept(delayed) == nil)
     let discarded = visits.request(from: third, push: two)!

@@ -14,7 +14,9 @@ import UIKit
 
   private weak var stack: UINavigationController?
   private var pending: Request?
-  private let shownStack = NSHashTable<UIViewController>(options: [.weakMemory, .objectPointerPersonality])
+  private let shownStack = NSHashTable<UIViewController>(options: [
+    .weakMemory, .objectPointerPersonality,
+  ])
   public private(set) var transitioning = false
   public private(set) var current: UIViewController?
   public var onBack: ((UIViewController, UIViewController) -> Void)?
@@ -51,7 +53,8 @@ import UIKit
   }
 
   private func consume(_ request: Request) -> Bool {
-    guard !transitioning, pending === request, let current, request.source === current, current === stack?.topViewController
+    guard !transitioning, pending === request, let current, request.source === current,
+      current === stack?.topViewController
     else { return false }
     pending = nil
     return true
@@ -63,8 +66,11 @@ import UIKit
   ) {
     guard navigationController === stack else { return }
     transitioning = true
-    navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
-      guard context.isCancelled, let self, self.stack?.topViewController === self.current else { return }
+    navigationController.transitionCoordinator?.animate(alongsideTransition: nil) {
+      [weak self] context in
+      guard context.isCancelled, let self, self.stack?.topViewController === self.current else {
+        return
+      }
       self.transitioning = false
     }
   }
@@ -82,7 +88,9 @@ import UIKit
     let previous = current
     current = viewController
     pending = nil
-    if returning, let previous, !navigationController.viewControllers.contains(where: { $0 === previous }) {
+    if returning, let previous,
+      !navigationController.viewControllers.contains(where: { $0 === previous })
+    {
       onBack?(previous, viewController)
     }
   }
