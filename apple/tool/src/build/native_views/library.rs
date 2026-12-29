@@ -143,6 +143,7 @@ impl Library {
         host: Target,
         directory: PathBuf,
         inputs: BTreeSet<PathBuf>,
+        programs: &[&str],
     ) -> Result<Self, String> {
         Ok(Self {
             streams: schema
@@ -151,10 +152,12 @@ impl Library {
                 .map(|s| (s.name.clone(), s.contract))
                 .collect(),
             provider: Provider::new(directory, inputs)?,
-            api: codegen::generate_rust_provider(schema, host).map_err(|error| {
-                let folder = host.as_str();
-                format!("{error}. To keep the declaration, add a Swift provider in {folder}/")
-            })?,
+            api: codegen::generate_rust_provider_with_programs(schema, host, programs).map_err(
+                |error| {
+                    let folder = host.as_str();
+                    format!("{error}. To keep the declaration, add a Swift provider in {folder}/")
+                },
+            )?,
         })
     }
 

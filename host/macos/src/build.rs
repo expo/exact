@@ -421,6 +421,17 @@ impl From<String> for BuildError {
     }
 }
 
+/// The App Store sandbox rules out the grant even when the app makes no calls.
+pub fn store_grant_refusal(manifest: &serde_json::Value) -> Option<&'static str> {
+    let mut grants = manifest["grants"]
+        .as_array()?
+        .iter()
+        .filter_map(|g| g.as_str());
+    grants
+        .any(|line| line.split_whitespace().next() == Some(exact_module_schema::local::PROCESS_RUN))
+        .then_some("The Mac App Store sandbox restricts child programs. Remove process.run or build with --profile direct.")
+}
+
 /// The app's settings with the options that replace them.
 fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppConfig, BuildError> {
     let refused = |mut refusal: crate::MacosAdmissionRefusal| {
@@ -432,6 +443,12 @@ fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppCon
         BuildError::from(refusal)
     };
     let mut config = MacosAppConfig::load_mapped(app_dir, None).map_err(refused)?;
+    if options.profile == Some(exact_toolchain_api::DistributionProfile::AppStore) {
+        let manifest = contract::Manifest::read(app_dir).map_err(BuildError::Admission)?;
+        if let Some(reason) = store_grant_refusal(&manifest.json) {
+            return Err(BuildError::Admission(reason.into()));
+        }
+    }
     if let Some(id) = &options.bundle_id_override {
         config.bundle_id = id.clone();
     }
