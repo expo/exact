@@ -98,7 +98,7 @@ impl Resident {
         map: &contract::SourceMap,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
-        reject_if!(manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
+        reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
             Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
         reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
             Failure::check("Live queries from rust.module.package need the app’s Rust crate. Run from an Exact checkout on a Mac."));

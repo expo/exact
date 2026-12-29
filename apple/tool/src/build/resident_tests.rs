@@ -449,9 +449,6 @@ fn only_the_uikit_resident_admits_reorder_lists() {
 
 #[test]
 fn only_synced_watch_previews_need_the_phone_link() {
-    if !links_whole_apps() {
-        return;
-    }
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::write(
@@ -472,7 +469,11 @@ fn only_synced_watch_previews_need_the_phone_link() {
     };
     assert!(matches!(host(&manifest), InteractiveHost::Resident));
     manifest["watch"]["sync"] = serde_json::json!({"state":["reps"]});
-    assert!(
-        matches!(host(&manifest), InteractiveHost::Standalone(reason) if reason.contains("watch.sync"))
-    );
+    if links_whole_apps() {
+        assert!(
+            matches!(host(&manifest), InteractiveHost::Standalone(reason) if reason.contains("watch.sync"))
+        );
+    } else {
+        assert!(matches!(host(&manifest), InteractiveHost::Resident));
+    }
 }
