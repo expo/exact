@@ -66,12 +66,29 @@ extension ExactMacAppDelegate {
       settle()
     }
     if CommandLine.arguments.contains("--adjacent") {
-      let first = table.rect(ofRow: 1)
-      let next = table.rect(ofRow: 2)
-      click(table, NSRect(x: 10, y: first.maxY - 2, width: 2, height: 2))
-      click(table, NSRect(x: 10, y: next.minY, width: 2, height: 2), count: 2)
-      precondition(table.selectedRow == 2 && host.snapshot!.text(id("counts")) == "0/2")
-      precondition(host.snapshot!.text(id("edits")) == "0/")
+      func point(_ y: CGFloat, count: Int = 1) {
+        click(table, NSRect(x: 10, y: y, width: 0, height: 0), count: count)
+      }
+      func selected(_ row: Int, presses: Int) {
+        precondition(
+          table.selectedRow == row && host.snapshot!.text(id("counts")) == "0/\(presses)")
+        precondition(host.snapshot!.text(id("edits")) == "0/")
+      }
+      let middle = table.rect(ofRow: 1)
+      let last = table.rect(ofRow: 2)
+      // The first click misses the last row by one point.
+      point(last.maxY + 1)
+      point(last.maxY - 1, count: 2)
+      selected(2, presses: 1)
+      point(middle.maxY - 1)
+      point(last.minY + 1, count: 2)
+      selected(2, presses: 3)
+      // Removing the first target leaves the row above it selectable.
+      press("one-level")
+      point(middle.minY + 1)
+      precondition(table.numberOfRows == 1)
+      point(middle.minY - 1, count: 2)
+      selected(0, presses: 5)
       workspace.toggleTable()
       return
     }
@@ -251,6 +268,7 @@ extension ExactMacAppDelegate {
       click(table, rect, count: 2)
     }
     edits("0/")
+    click(table, table.rect(ofRow: 0))
     // The second mouse-down ends editing. The edit must see both change and blur.
     let draft = host.views[id("draft")] as! SceneTextField
     precondition(window.makeFirstResponder(draft))

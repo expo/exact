@@ -35,7 +35,7 @@ component App:
     blurred = true
   action select(key: string, meaning: string):
     selections = selections + 1
-    if oneLevel:
+    if oneLevel && removed == "":
       removed = key
     current = key
     detail = meaning

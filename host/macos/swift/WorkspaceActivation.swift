@@ -3,15 +3,15 @@ final class MacWorkspaceTable: NSTableView {
 
   override func mouseDown(with event: NSEvent) {
     let index = row(at: convert(event.locationInWindow, from: nil))
-    let source = delegate as? MacDataTable
-    if event.clickCount == 2, let first = press {
+    let row = (delegate as? MacDataTable)?.target(at: index)
+    let first = press
+    press = nil
+    if event.clickCount == 1 {
+      press = row.map { (index, $0) }
+    } else if event.clickCount == 2, let first, index == first.index {
       // Let AppKit select a neighbour, but ignore a replacement under the first click.
-      guard let current = source?.target(at: first.index), current == first.row else {
-        press = nil
-        return
-      }
-    } else {
-      press = source?.target(at: index).map { (index, $0) }
+      guard let row, row == first.row else { return }
+      press = first
     }
     super.mouseDown(with: event)
   }
