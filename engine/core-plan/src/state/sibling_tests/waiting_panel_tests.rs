@@ -71,8 +71,8 @@ component Counter
     count = count + 1
   view
     column
-      button press=add testId=`add-${i}`
-        text `${i}: ${count}`
+      button press=add testId=`add-${i}` aria-controls="panel-home"
+        text `${i}: ${count}` role=(count > 0 ? "note" : "none")
       Framed()
         text `twice ${count * 2}` role=(count > 2 ? "tab" : "note") aria-controls="panel-other"
 "##;

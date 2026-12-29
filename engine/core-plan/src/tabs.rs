@@ -419,18 +419,19 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     }))
 }
 
-// An id affects selection only on a panel. A dynamic role can become a panel on any turn.
+// Selection reads an id only on a panel, a back action only with a navigation
+// key, and aria-controls only on a tab or an aria-selected node.
 fn informs_tabs(p: &Plan, id: exact_plan::BindingsId) -> bool {
     let b = p.binding(id);
-    if b.kind != BindingKind::Prop {
-        return false;
+    if !b.is_prop(PropId::AccessibilityRole) {
+        return b.is_prop(PropId::NavigationKey) || b.is_prop(PropId::AccessibilitySelected);
     }
-    match READ.iter().position(|r| *r as u16 == b.id) {
-        Some(ROLE) => crate::direct(&p.code_at(b.expr), Opcode::Str)
-            .is_none_or(|s| matches!(p.str(StrId(s)), "tab" | "tablist" | "tabpanel")),
-        Some(ID) | None => false,
-        Some(_) => true,
+    let relevant = |role: &str| matches!(role, "tab" | "tablist" | "tabpanel");
+    if let Some(role) = b.direct_text(p) {
+        return relevant(role);
     }
+    crate::result_literals(p, b.expr)
+        .is_none_or(|values| values.iter().any(|v| v.as_str().is_some_and(relevant)))
 }
 
 /// Holds an unmade panel's children back; a panel made or asked for at its site is made.
