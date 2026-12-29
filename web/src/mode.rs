@@ -221,6 +221,7 @@ fn compose_at(
     let invalid = || "mode pin needs a declared axis and value in every arm".to_owned();
     let mut choices = scope.owner(plan, owner)?;
     choices.string_choices = true;
+    choices.finite_items = true;
     let (js, traps) = finite(plan, code, &choices, &mut |value| {
         let next = bridge::pinned(plan, value.as_str().ok_or_else(invalid)?, base);
         let next = next.ok_or_else(invalid)?;
@@ -389,8 +390,7 @@ pub(crate) fn ink_reach(plan: &Plan) -> Lowered<Vec<Ink>> {
         let mut themed = false;
         let tuples = varies
             .then(|| compose(plan, NodesId(site as u32), &Scope::at_arm(plan, node.arm)))
-            .transpose()
-            .map_err(|why| format!("Node {site} needs {why}"))?
+            .transpose()?
             .map_or_else(Tuples::new, |(_, set)| set);
         for (ancestor, token) in path.into_iter().rev() {
             let demand = &mut reach[ancestor];
