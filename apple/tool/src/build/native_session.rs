@@ -532,7 +532,8 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
-        swift_link::vertical_sources(files, plan, false);
+        let vertical = selection::vertical_text(plan);
+        swift_link::vertical_sources(files, vertical);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
         }
@@ -564,7 +565,7 @@ impl Host {
         files.swift(self.host_visits, "embedding/HostVisits");
         files.swift(self.title_sizing, "embedding/TitleSurface");
         files.swift(self.title_sizing, "embedding/TitleFit");
-        files.swift(self.title_sizing, "swift/FittingWidth");
+        files.swift(self.title_sizing || vertical, "swift/FittingWidth");
         hooks.layout_sources(hooks.field, files);
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(

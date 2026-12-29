@@ -80,7 +80,7 @@ pub(super) const LINKS: exact_core_plan::Links = {
         .with_orientationlock(cfg!(test));
     // Hostless tests take the sound operations without a player.
     if cfg!(not(exact_core_product)) {
-        links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_OBSERVER);
     }
     links
 };
@@ -457,6 +457,19 @@ const fn launch_tables(links: &exact_core_plan::Links) -> u128 {
     } else {
         exact_plan::table_id::ALL_MASK
     }
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn writing_mode_opens_in_the_development_archive() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    text "今日" height=130 writing-mode="vertical-rl"
+"#,
+    )
+    .unwrap();
+    Admission::new(&plan, LINKS.in_column(Column::Ios)).unwrap();
 }
 
 #[cfg(all(test, not(exact_core_product)))]

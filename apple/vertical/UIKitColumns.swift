@@ -7,13 +7,22 @@ func usesColumns(_ paragraph: ExactSceneMeasureParagraph) -> Bool {
 
 private func columns(
   _ text: NSAttributedString, _ font: CTFont, _ height: CGFloat?, _ length: CGFloat,
-  wrap: UInt32 = 0, ink: ((UIColor?) -> UIColor)? = nil
+  wrap: UInt32 = 0, direction: UInt32? = nil, ink: ((UIColor?) -> UIColor)? = nil
 ) -> VerticalText {
   // UILabel offsets a horizontal baseline within a fixed line box. Core Text
   // centers upright glyphs itself when it shapes a vertical line.
   let source = NSMutableAttributedString(attributedString: text)
   let all = NSRange(location: 0, length: source.length)
   source.removeAttribute(.baselineOffset, range: all)
+  // The worker supplies font runs without a paragraph style.
+  if let direction, source.length > 0,
+    source.attribute(.paragraphStyle, at: 0, effectiveRange: nil) == nil
+  {
+    let style = NSMutableParagraphStyle()
+    style.baseWritingDirection =
+      direction & 3 == SceneKernelDirection.rtl.rawValue ? .rightToLeft : .leftToRight
+    source.addAttribute(.paragraphStyle, value: style, range: all)
+  }
   if let ink {
     text.enumerateAttribute(.foregroundColor, in: all) { color, range, _ in
       source.addAttribute(.foregroundColor, value: ink(color as? UIColor), range: range)
@@ -29,7 +38,8 @@ func measureColumns(
 ) -> ExactSceneMetrics {
   let white = SceneKernelWhiteSpace(rawValue: paragraph.whitespace)
   let length = white == .nowrap || white == .pre ? CGFloat.infinity : CGFloat(offer)
-  let layout = columns(text, font, height, length, wrap: paragraph.wrap)
+  let layout = columns(
+    text, font, height, length, wrap: paragraph.wrap, direction: paragraph.direction)
   return ExactSceneMetrics(
     width: Float(layout.advance), height: Float(layout.extent),
     baseline: layout.lines.isEmpty ? 0 : Float(layout.pitch / 2))

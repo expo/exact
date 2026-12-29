@@ -82,7 +82,7 @@ final class TextMeasurementResources {
       return Float(ceil(value * scale) / scale)
     }
     let settings = paragraphSettings(p.clamp, p.overflow, p.whitespace)
-    let rtl = p.direction == SceneKernelDirection.rtl.rawValue
+    let rtl = p.direction & 3 == SceneKernelDirection.rtl.rawValue
     let minimum = width == 0 && width.sign == .minus
     let simple =
       textOnly && runs[0].style.spacing == 0 && !rtl

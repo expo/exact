@@ -757,6 +757,9 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
+    /// A resident UIKit session observes commands but cannot replace its listener.
+    pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         if self.record_commands
             && (matches!(key, "table.sounds" | "command.sendMIDI")

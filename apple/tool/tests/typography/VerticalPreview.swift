@@ -62,6 +62,7 @@ extension MultilineLineHeightMain {
     check(latin.height > latin.width && abs(latin.midX - 120) <= 1, "sideways ABC \(latin)")
     columnStyles()
     columnMeasurements()
+    columnDirection()
     print("VERTICAL_PASSED")
     exit(0)
   }
@@ -132,6 +133,28 @@ extension MultilineLineHeightMain {
     label.text = "Font size"
     let reused = previewInk(label).box
     check(reused.width > reused.height, "recycled horizontal label \(reused)")
+  }
+
+  static func columnDirection() {
+    let font = UIFont.systemFont(ofSize: 17)
+    let rtl = ExactSceneMeasureParagraph(direction: 5)
+    for word in ["אבV.", "V.אב"] {
+      let runs = [GapRun(text: word, family: 0, size: 17)]
+      let style = lineAttributes(font, nil, .natural, .byWordWrapping, 0, .rightToLeft)
+      let text = NSAttributedString(string: word, attributes: style)
+      let width = Float(VerticalText(text, font as CTFont, nil, 0, 130).advance)
+      for worker in [false, true] {
+        let m = gapMeasure(runs, rtl, worker: worker, width: 130)
+        check(
+          abs(m.width - width) < 0.01,
+          "vertical RTL \(word) measured \(m.width), expected \(width), worker \(worker)")
+      }
+    }
+    let runs = [GapRun(text: "ABC", family: 0, size: 17)]
+    _ = gapMeasure(runs, rtl, width: 0)
+    let bytes = StyledTextMeasurer.shared.byteCount
+    _ = gapMeasure(runs, rtl, width: 130)
+    check(StyledTextMeasurer.shared.byteCount > bytes, "vertical RTL reused natural width")
   }
 
   static func columnMeasurements() {

@@ -371,11 +371,10 @@ fn writing_mode_preview_names_the_property_and_repair() {
     let source = b"component App:\n  view:\n    text \"A\" writing-mode=\"horizontal-tb\"\n";
     let (out, _) = run("exact check --strict", &[("app.contract", source)]);
     let error = finding(&out, "style.writing_mode").unwrap();
-    assert!(error
-        .expected
-        .as_deref()
-        .unwrap()
-        .contains("Remove `writing-mode`"));
+    let repair = error.expected.as_deref().unwrap();
+    for word in ["Remove `writing-mode`", "web", "iOS", "macOS"] {
+        assert!(repair.contains(word), "{repair}");
+    }
 }
 
 #[test]
