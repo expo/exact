@@ -200,6 +200,7 @@ impl Recipe {
         let flags: Vec<_> = cfgs([
             (true, "exact_typography"),
             (true, "exact_native"),
+            (shared || app.button_subtitles, "exact_button_subtitles"),
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
@@ -256,6 +257,7 @@ impl Recipe {
             ),
             (shared || app.page, "exact_page"),
             (app.activities, "exact_activities"),
+            (app.widget_values, "exact_widget_values"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
@@ -700,6 +702,7 @@ pub(super) fn stamp_with<'a>(
             &host,
             options,
             surfaces,
+            false,
             super::canvas::Host::Resident(kind),
             &plan,
             None,

@@ -314,7 +314,7 @@ fn typescript_beside_a_read(
     }
 }
 
-const READ_IN_TYPESCRIPT: &str = "Use `lookup` from `local/cards` as a Contract resource. TypeScript can call only `async` and `present` operations.";
+const READ_IN_TYPESCRIPT: &str = "Use `lookup` from `local/cards` as a Contract resource. TypeScript can call only `async` operations.";
 
 #[test]
 fn a_namespace_import_refuses_only_the_read_it_reaches() {
@@ -364,6 +364,31 @@ fn an_export_star_refuses_only_the_read_it_reaches() {
     app("", &text).unwrap();
     let error = typescript_beside_a_read("module-star", "lookup", &[("app.ts", &text)]);
     assert_eq!(error.unwrap_err(), READ_IN_TYPESCRIPT);
+}
+
+#[test]
+fn a_present_operation_is_called_from_contract_and_not_typescript() {
+    let app = crate::diagnostics::App::new("module-present");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/cards"]}"#,
+    );
+    app.write(
+        "modules/cards/module.contract",
+        "module:\n  present choose() -> string\n",
+    );
+    let source = |import: &str, call: &str| {
+        format!("{import}component App:\n  mutation choice as shape string\n  action pick:\n    send choice = {call}()\n  view:\n    button \"Choose\" press=pick\n")
+    };
+    let direct = source("use choose from \"local/cards\"\n", "choose");
+    contract::compile_path(&app.write("app.contract", &direct)).unwrap();
+    app.write(
+        "app.ts",
+        "import {choose} from \"local/cards\";\nexport async function ask() { return await choose(); }\n",
+    );
+    let entry = app.write("app.contract", &source("", "ask"));
+    let error = contract::compile_path(&entry).unwrap_err();
+    assert_eq!(error.id, "contract-ts-press", "{error:?}");
 }
 
 #[test]

@@ -775,13 +775,13 @@ pub use origin::run_script_product as run_origin_script;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
-#[cfg(feature = "providers")]
-pub use start::run_providers;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(feature = "sends")]
 pub use start::run_sends;
 pub use start::{present, run};
+#[cfg(feature = "providers")]
+pub use start::{present_providers, run_providers, Embedded};
 
 include!("desktop_window.rs");
 
@@ -811,6 +811,10 @@ async fn session(
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
+    #[cfg(feature = "providers")]
+    if let Some((width, height)) = options.size {
+        window.set_default_size(width, height);
+    }
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
     let fixed = Fixed::new();
