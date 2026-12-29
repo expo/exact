@@ -90,6 +90,50 @@ fn android_app_rs_refuses_unsupported_combinations_and_admits_standalone() {
         "{:?}",
         legacy.findings
     );
+
+    // Standalone app.c passes check android; app.swift and duplicate compiled files are refused.
+    write("app.json", app_json);
+    write(
+        "app.c",
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+    );
+    let dup = run(&["check", "android"]);
+    assert_eq!(dup.result["ok"], false);
+    assert!(
+        dup.findings
+            .iter()
+            .any(|f| f.message.contains("only one compiled code file")),
+        "{:?}",
+        dup.findings
+    );
+    std::fs::remove_file(app.path().join("app.rs")).unwrap();
+    let c_ok = run(&["check", "android"]);
+    assert_eq!(c_ok.result["ok"], true, "{:?}", c_ok.findings);
+    let c_rel = run(&["check", "android", "--release"]);
+    assert_eq!(c_rel.result["ok"], true, "{:?}", c_rel.findings);
+
+    std::fs::remove_file(app.path().join("app.c")).unwrap();
+    write(
+        "app.swift",
+        "let exactApp = exactExport(Notes.self, \"greeting\")\n",
+    );
+    for verb in ["check", "build"] {
+        let swift = run(&[verb, "android"]);
+        assert_ne!(
+            swift.verdict,
+            exact_op::Verdict::Pass,
+            "{verb}: {:?}",
+            swift.findings
+        );
+        assert!(
+            swift
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.swift") && f.message.contains("Android")),
+            "{verb}: {:?}",
+            swift.findings
+        );
+    }
 }
 
 #[test]

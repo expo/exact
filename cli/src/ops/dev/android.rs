@@ -129,11 +129,15 @@ impl AndroidRunner {
             Ok(files) => self.code_files = files,
             Err(why) => return Some(Err(why)),
         }
+        let file = app_code::detect(&self.app)
+            .ok()
+            .flatten()
+            .map_or("app.rs", |(lang, _)| lang.file_name());
         self.generation += 1;
         let name = format!("{}-{}.so", std::process::id(), self.generation);
-        let sent = device.send(&installed.package, &library, &name);
+        let sent = device.send(&installed.package, &library, &name, file);
         if sent.is_ok() {
-            eprintln!("exact dev (Android): reloaded app.rs on {}", device.serial);
+            eprintln!("exact dev (Android): reloaded {file} on {}", device.serial);
         }
         Some(sent)
     }
@@ -164,7 +168,7 @@ impl AndroidRunner {
         if app_code::present(&self.app) {
             let manifest = Manifest::read(&self.app).map_err(refusal)?;
             let minimum = exact_android_tool::minimum_sdk(&manifest.json, manifest.draws_in_rust());
-            self.code_files = app_code::files(&work.join("app-code"), device.target());
+            self.code_files = app_code::files(&self.app, &work.join("app-code"), device.target());
             self.installed = Some(Installed {
                 package,
                 minimum: minimum.map_err(refusal)?,
@@ -249,7 +253,13 @@ impl Device {
 
     /// Writes the library where only the app and the shell of a debuggable app can, under a new
     /// name and read-only, and starts the app again.
-    fn send(&self, package: &str, library: &Path, name: &str) -> Result<(), String> {
+    fn send(
+        &self,
+        package: &str,
+        library: &Path,
+        name: &str,
+        file_label: &str,
+    ) -> Result<(), String> {
         let unread = |e: std::io::Error| format!("{}: {e}", library.display());
         let file = fs::File::open(library).map_err(unread)?;
         let size = file.metadata().map_err(unread)?.len();
@@ -264,7 +274,7 @@ impl Device {
         let mut adb = self.command(&["shell", "-T", "run-as", package, "sh", "-c"]);
         adb.arg(format!("'{write}' && {}", starting(package, true)))
             .stdin(file);
-        started(&output(adb, "send app.rs to the app")?.stdout)
+        started(&output(adb, &format!("send {file_label} to the app"))?.stdout)
     }
 
     fn start(&self, package: &str, again: bool) -> Result<(), String> {

@@ -319,7 +319,7 @@ has_app_code=0
 app_code_ts=0
 app_code_http=0
 app_code_dev=0
-if [ -f "$app_dir/app.rs" ]; then
+if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_pack=0
     if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then app_code_pack=1; fi
     host_tool exact-android-tool app-code-info \
