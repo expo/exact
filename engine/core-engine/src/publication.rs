@@ -928,7 +928,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some(src) = carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Src))
             {
                 #[cfg_attr(not(exact_android_frames), expect(unused_mut))]
+                #[cfg(not(exact_reader_fetch))]
                 let mut text = src.try_string().map_err(fault)?;
+                #[cfg(exact_reader_fetch)]
+                let text =
+                    crate::carried::reader_source(carried_ref.unwrap(), src).map_err(fault)?;
                 // The name of a partition can change at run time. It follows the address, which
                 // is one line beside a partition.
                 #[cfg(exact_android_frames)]

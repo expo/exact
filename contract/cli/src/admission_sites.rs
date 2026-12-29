@@ -130,8 +130,8 @@ fn middle_ellipsis_refusals(
 /// has not learned to report the display's corners is refused instead of showing a fallback for a
 /// value that its platform has.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    use exact_core_plan::BindingKey;
-    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings};
+    use exact_core_plan::{gaps_lines, node_bindings, BindingKey};
+    let follows_box = exact_core_plan::follows_box_test(plan);
     let reads_display_corner = exact_core_plan::display_corner_test(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
@@ -141,7 +141,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
             }
-            if corners && follows_box_around(plan, &b) {
+            if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
             }
             if target == "ios" && reads_display_corner(&b) {

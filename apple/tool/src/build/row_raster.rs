@@ -309,7 +309,7 @@ impl SwiftHooks {
 }
 
 /// Emit `Links.swift` for a list app with or without off-main row raster (`LLP 1238.000` D4).
-pub fn emit_row_raster_list_links(row_raster: bool) -> String {
+pub fn emit_row_raster_list_links(row_raster: bool, appearance: bool) -> String {
     let mut out = super::launch_hooks(false, false, false, false, false);
     out += "func appLinks(_ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n";
     out += "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
@@ -317,6 +317,7 @@ pub fn emit_row_raster_list_links(row_raster: bool) -> String {
     let mut hooks = SwiftHooks {
         row_recycle: true,
         row_raster,
+        appearance,
         scroll: true,
         ..Default::default()
     };

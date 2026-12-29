@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Swift that an app's own build links and the device template leaves out, for an app that the
 /// template accepts. Each row says why the app does not need it there, or what it goes without.
-const OWN_BUILD_ONLY: [(&str, &str); 20] = [
+const OWN_BUILD_ONLY: [(&str, &str); 19] = [
     ("apple/row-raster/", "draws rows ahead of a fast scroll"),
     (
         "apple/controls/SwitchHolder",
@@ -21,10 +21,6 @@ const OWN_BUILD_ONLY: [(&str, &str); 20] = [
     (
         "apple/worker/",
         "runs the engine of a simple app off the main thread",
-    ),
-    (
-        "apple/panes/SplitHost",
-        "shows a split; the template opens its routes as a stack (LLP 1212.000 D2)",
     ),
     ("apple/panes/ContentPane", "holds a pane of a split"),
     ("apple/panes/Inspector", "shows the inspector of a split"),
@@ -64,7 +60,7 @@ const OWN_BUILD_ONLY: [(&str, &str); 20] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 11] = [
+const STAND_INS: [&str; 12] = [
     "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
     "apple/fonts/FaceOptionsStub.swift",
@@ -76,6 +72,7 @@ const STAND_INS: [&str; 11] = [
     "apple/swift/NoLeftwardScrolls.swift",
     "apple/swift/NoTestIdentifiers.swift",
     "apple/swift/TextMeasureLabel.swift",
+    "apple/title/NoBackTitle.swift",
 ];
 
 /// An app that reads the frames of the bars and the keyboard.
@@ -212,6 +209,7 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     let options = Options::development(false);
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let template = Linked::of(template, options, &placeholder, &included).unwrap();
+    assert!(template.names.contains("apple/panes/SplitHost.swift"));
     let host = HostPackManifest::default_for(SdkTarget::Device);
 
     let app = tempfile::tempdir().unwrap();

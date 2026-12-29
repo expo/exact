@@ -843,6 +843,7 @@ where
 
 #[derive(Default)]
 struct Fuel {
+    sizes: bounds::Sizes,
     lists: usize,
     calls: usize,
     /// The deepest derive call since the innermost shared body began.
