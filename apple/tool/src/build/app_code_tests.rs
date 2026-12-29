@@ -397,3 +397,125 @@ int main(void) {
     let library = bundle.join(BUNDLED).display().to_string();
     crate::run("codesign", &strings(&["--verify", "--strict", &library])).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_simulator_and_device_build_c_and_swift_and_refuse_kotlin_or_duplicates() {
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:9"]});
+    for (file, body) in [("app.c", APP_C), ("app.swift", APP_SWIFT)] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(file), body).unwrap();
+        let parsed = contract::Manifest::default();
+        assert_eq!(
+            check_ios(dir.path(), &parsed, false, false).unwrap(),
+            ["notes", "addNote"]
+        );
+
+        let work = tempfile::tempdir().unwrap();
+        let sim_build = Build {
+            app: dir.path(),
+            manifest: &manifest,
+            work: work.path().join("sim"),
+            target: "aarch64-apple-ios-sim",
+            minimum: "16.0",
+        };
+        let bundle = work.path().join("Sim.app");
+        let files = sim_build.bundle(&bundle).unwrap();
+        let canonical = dir.path().canonicalize().unwrap().join(file);
+        assert!(
+            files
+                .iter()
+                .filter_map(|p| p.canonicalize().ok())
+                .any(|p| p == canonical),
+            "{file}: {files:?}"
+        );
+        let dylib = bundle.join(IOS_BUNDLED);
+        assert!(dylib.is_file(), "{file}: missing dylib");
+        let exported = crate::run(
+            "xcrun",
+            &strings(&["nm", "-gUj", &dylib.display().to_string()]),
+        )
+        .unwrap();
+        assert_eq!(
+            exported.lines().collect::<Vec<_>>(),
+            ["_exact_app_libraries"],
+            "{file}"
+        );
+
+        let device_build = Build {
+            app: dir.path(),
+            manifest: &manifest,
+            work: work.path().join("device"),
+            target: "aarch64-apple-ios",
+            minimum: "16.0",
+        };
+        let [entry, object] = device_build.objects(true).unwrap();
+        assert!(entry.is_file(), "{file}: missing entry");
+        let names = crate::run(
+            "xcrun",
+            &strings(&["nm", "-gUj", &object.display().to_string()]),
+        )
+        .unwrap();
+        assert_eq!(
+            names.lines().collect::<Vec<_>>(),
+            ["_exact_library_app"],
+            "{file}"
+        );
+    }
+
+    // Refusals on iOS: app.kt and two compiled files together.
+    let parsed = contract::Manifest::default();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.kt"),
+        "val exactApp = exactExport(::Notes, \"notes\")\n",
+    )
+    .unwrap();
+    let kt_err = check_ios(dir.path(), &parsed, false, false).unwrap_err();
+    assert!(
+        kt_err.contains("app.kt") && kt_err.contains("iOS"),
+        "{kt_err}"
+    );
+
+    fs::remove_file(dir.path().join("app.kt")).unwrap();
+    fs::write(dir.path().join("app.c"), APP_C).unwrap();
+    fs::write(dir.path().join("app.swift"), APP_SWIFT).unwrap();
+    let dup_err = check_ios(dir.path(), &parsed, false, false).unwrap_err();
+    assert!(
+        dup_err.contains("app.c") && dup_err.contains("app.swift"),
+        "{dup_err}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn resident_preflight_accepts_app_swift_as_compiled_app_code_not_loose_swift() {
+    use crate::build::resident::{InteractiveHost, Resident};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        "component App:\n  resource greeting = notes() as shape string\n  view:\n    text greeting\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("app.swift"), APP_SWIFT).unwrap();
+    let preview = Resident::preflight_interactive("test-swift", dir.path()).unwrap();
+    assert!(
+        matches!(preview.host, InteractiveHost::Resident),
+        "expected Resident host for app.swift, got {:?}",
+        preview.host
+    );
+
+    // Another loose .swift file beside app.contract is still rejected by the resident host.
+    fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
+    let preview = Resident::preflight_interactive("test-swift", dir.path()).unwrap();
+    assert!(
+        matches!(preview.host, InteractiveHost::Standalone(_)),
+        "loose Helper.swift should not use Resident host: {:?}",
+        preview.host
+    );
+}
