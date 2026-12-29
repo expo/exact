@@ -86,6 +86,8 @@ On account pages, avoid the name `then` for trusted sources. JavaScript calls th
 
 Avoid background work that outlives a named `app.ts` call. Named exports have no cleanup hook. If a source needs one, return a `destroy()` method from `implementation()` in `modules/web/index.mjs`. Use it to clear timers, unregister listeners, terminate workers and abort pending work when Exact retires the instance.
 
+To keep a client with sockets and timers between calls, name its sources in [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-the-web). A navigation reset then ends the client.
+
 ```ts
 export async function queueNote(text: string) {
   const { fs } = import.meta.storage
@@ -686,6 +688,10 @@ On Android, a command that does not apply, or whose result is longer than `maxle
 - `atoms` and `atomFaces`. Remove both to keep the Markdown styles, or remove `markup` to keep the pills of `prefix` tokens. [Atoms](../docs/site/pages/contract-grammar.md#atoms) lists the other limits.
 
 With `-exact-block-handles=true` on iOS and macOS, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
+
+On iOS and macOS, a `textarea` with `markup="markdown"` shows a checkbox in place of the `- [ ]` or `- [x]` of each task, with or without block handles. A press changes only the character between the brackets and keeps the focus and the selection. One Undo restores it. VoiceOver reads the words of the task's first line and whether it is checked. A `readonly` or `disabled` field shows the boxes and ignores a press. So does a field whose source is longer than its `maxlength`.
+
+Android refuses `markup="markdown"` on a `textarea`. Remove `markup` there to edit the source, or show a preview in a `text` with `markup="markdown"`. Windows refuses `markup="markdown"` on both `textarea` and `text`. Leave it out there, and both show the source.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

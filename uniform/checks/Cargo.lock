@@ -1106,6 +1106,7 @@ dependencies = [
  "exact-uniform",
  "exact-uniform-android",
  "exact-uniform-apple",
+ "exact-uniform-linux",
  "exact-uniform-text",
  "exact-vector",
  "objc2",
@@ -1116,6 +1117,20 @@ dependencies = [
  "objc2-metal",
  "objc2-quartz-core",
  "png",
+]
+
+[[package]]
+name = "exact-uniform-linux"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-vulkan",
+ "exact-painted",
+ "exact-scene",
+ "exact-uniform",
+ "exact-vector",
 ]
 
 [[package]]

@@ -1019,7 +1019,7 @@ fn an_ios_menu_reads_the_image_alternative() {
 }
 
 #[test]
-fn the_web_and_android_show_a_file_and_the_other_hosts_name_the_command() {
+fn show_file_checks_hosts_and_read_grants() {
     let source = r#"component App:
   action show:
     showFile(PATH)
@@ -1041,27 +1041,90 @@ fn the_web_and_android_show_a_file_and_the_other_hosts_name_the_command() {
     };
     let granted = r#""fs.read app:/data""#;
     let plan = r#""app:/data/plan.pdf", title="Plan.pdf""#;
-    for host in ["android", "web"] {
+    for host in ["android", "web", "ios", "macos", "windows"] {
         let out = check(host, plan, granted);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    let key = "command.showFile";
-    let out = check("android", r#""app:/cache/plan.pdf""#, granted);
-    assert_eq!(finding_sites(&out, key), [("app.contract", 3)]);
-    for (host, says) in [
-        ("ios", "can open the file in Quick Look"),
-        ("macos", "can open the file in Quick Look"),
-        ("linux", "show a `link` to the web address"),
-        ("windows", "show a `link` to the web address"),
-    ] {
-        let out = check(host, plan, granted);
-        let said = format!("{:?}", out.findings);
+    for host in ["android", "macos", "ios", "windows"] {
+        for (path, grants) in [
+            (r#""app:/cache/plan.pdf""#, granted),
+            (r#""app:/data/../plan.pdf""#, granted),
+            (plan, ""),
+        ] {
+            let out = check(host, path, grants);
+            assert_eq!(
+                finding_sites(
+                    &out,
+                    if matches!(host, "ios" | "windows") {
+                        "[command.showFile]"
+                    } else {
+                        "command.showFile"
+                    }
+                ),
+                [("app.contract", 3)],
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+    let collection = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  action show:
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view:
+    column:
+      button "Show" press=show
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          text note.title
+"#;
+    let files: Files = &[
+        ("app.contract", collection.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.plan","name":"Plan"},"grants":["fs.read app:/data"]}"#,
+        ),
+    ];
+    for host in ["ios", "macos"] {
+        let out = run(&format!("exact check {host}"), files).0;
         assert_ne!(out.exit_code, 0, "{host}");
-        assert!(
-            said.contains("showFile") && said.contains(says),
-            "{host}: {said}"
+        assert_eq!(
+            finding_sites(&out, "command.showFile"),
+            [("app.contract", 6)],
+            "{host}: {:?}",
+            out.findings
+        );
+        assert!(out
+            .findings
+            .iter()
+            .any(|f| f.message.contains("standalone") && f.message.contains("web link")));
+    }
+    let world = source.replace("PATH", plan).replace(
+        "    button",
+        "    column:\n      canvas surface=world() width=40 height=20\n      button",
+    );
+    let files: Files = &[
+        ("app.contract", world.as_bytes()),
+        ("app.json", br#"{"app":{"id":"org.example.plan","name":"Plan"},"worlds":{"world":"chronobounce"},"grants":["fs.read app:/data"]}"#),
+    ];
+    for host in ["ios", "macos"] {
+        let out = run(&format!("exact check {host}"), files).0;
+        assert_eq!(
+            finding_sites(&out, "command.showFile"),
+            [("app.contract", 3)],
+            "{host}: {:?}",
+            out.findings
         );
     }
+    let out = check("linux", plan, granted);
+    let said = format!("{:?}", out.findings);
+    assert_ne!(out.exit_code, 0);
+    assert!(
+        said.contains("showFile") && said.contains("show a `link` to the web address"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1200,7 +1263,7 @@ component App:
 
 /// `width` and `height` keep the refusal from being about the whole viewport.
 #[test]
-fn only_the_web_and_android_say_how_the_screen_is_turned() {
+fn graphical_hosts_say_how_the_screen_is_turned() {
     for field in ["orientationType: string", "orientationAngle: number"] {
         let source = |fields: &str| {
             format!("type Screen = {{ {fields} }}\ncomponent App:\n  resource v = exactViewport() as shape Screen\n  view:\n    text `${{v.width}}`\n")
@@ -1220,17 +1283,70 @@ fn only_the_web_and_android_say_how_the_screen_is_turned() {
             };
             assert_eq!(check(&sized).exit_code, 0, "{host}");
             let out = check(&turned);
-            if ["web", "android"].contains(&host) {
+            if ["web", "android", "ios", "macos"].contains(&host) {
                 assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
                 continue;
             }
             assert_eq!(out.findings.len(), 1, "{host}: {:?}", out.findings);
             let message = &out.findings[0].message;
             assert!(
-                message.contains("Only the web and Android answer `orientationType` and `orientationAngle` so far.")
+                message.contains("The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far.")
                     && message.contains("`width > height`"),
                 "{host}: {message}"
             );
+        }
+    }
+}
+
+#[test]
+fn apple_collections_refuse_screen_turns_by_name() {
+    let plain = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    let account = include_bytes!("../../../contract/tests/fixtures/account/app.json");
+    for (manifest, partition, resource) in [
+        (plain.as_slice(), "", ""),
+        (
+            account.as_slice(),
+            "  partition account keep-sealed\n",
+            "  resource account = exactAccount() as shape Account\n",
+        ),
+    ] {
+        for (field, ty) in [
+            ("width", "number"),
+            ("orientationType", "string"),
+            ("orientationAngle", "number"),
+        ] {
+            let source = format!(
+                r#"type Note = {{ id: string, title: string }}
+type Account = {{ state: string, subject: string, error: string }}
+type Screen = {{ {field}: {ty} }}
+collection notes: Note key id origin:
+  order (title)
+{partition}component App:
+{resource}  resource screen = exactViewport() as shape Screen
+  view:
+    column:
+      text `${{screen.{field}}}`
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#
+            );
+            for host in ["ios", "macos"] {
+                let files: Files = &[("app.contract", source.as_bytes()), ("app.json", manifest)];
+                let out = run(&format!("exact check {host}"), files).0;
+                if field == "width" {
+                    assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                } else {
+                    assert!(
+                        out.exit_code != 0
+                            && out.findings.iter().any(|f| f.message.contains(field)
+                                && f.message.contains("width > height")),
+                        "{host} {partition} {field}: {:?}",
+                        out.findings
+                    );
+                }
+            }
         }
     }
 }

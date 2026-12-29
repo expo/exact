@@ -91,9 +91,10 @@ impl Condition {
     }
 
     pub(super) fn branch(&self, yes: &str, no: &str) -> String {
-        let body = format!("if({}){{{yes}}}else{{{no}}}", self.js);
+        let between = if no.is_empty() { "" } else { "}else{" };
+        let body = ["if(", &self.js, "){", yes, between, no, "}"].concat();
         match &self.subject {
-            Some(s) => format!("{{const {}={};{body}}}", s.name, s.argument),
+            Some(s) => ["{const ", &s.name, "=", &s.argument, ";", &body, "}"].concat(),
             None => body,
         }
     }
@@ -103,14 +104,18 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     let negated = condition
         .strip_prefix("(!")
         .and_then(|test| test.strip_suffix(')'));
-    // A known right side that decides nothing leaves the left side.
+    // The short arm supplies a literal. Older plans repeat the left operand.
+    if yes == "true" && no == "false" {
+        return condition.into();
+    }
     if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
         return no.into();
     }
-    // A short-circuit branch keeps its left operand on the stack.
-    // Read it once even when the first test decides the result.
-    if condition == no {
-        return format!("({no}&&{yes})");
+    if no == "false" || condition == no {
+        return format!("({condition}&&{yes})");
+    }
+    if yes == "true" {
+        return format!("({condition}||{no})");
     }
     if negated == Some(no) {
         return format!("({no}||{yes})");
@@ -560,7 +565,7 @@ pub(super) fn list_work(ops: &[Instruction]) -> ListWork {
 
 // Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
 // a resource has a limit on the size of a value.
-pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String {
+pub(super) fn list_budget(plan: &Plan, ops: &[Instruction], page: bool, each: bool) -> String {
     let mut out = String::new();
     let work = list_work(ops);
     if work != ListWork::None {
@@ -569,19 +574,22 @@ pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String
         );
     }
     if work == ListWork::Callbacks && each {
-        out.push_str(concat!(
-            "const $each=(items,filter,fn)=>{let size;const kept=[];",
-            "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
-            "if(filter&&!v)continue;const item=filter?items[i]:v;",
-            "size=pageSize(item,size);kept.push(item)}return kept};"
-        ));
+        if page {
+            out.push_str(concat!(
+                "const $each=(items,filter,fn)=>{let size;const kept=[];",
+                "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
+                "if(filter&&!v)continue;const item=filter?items[i]:v;",
+                "size=pageSize(item,size);kept.push(item)}return kept};"
+            ));
+        } else {
+            Helper::ActionEach.require(plan);
+            out.push_str("const $each=(a,f,g)=>$ae($step,a,f,g);");
+        }
     }
     if page {
         return out;
     }
     out.replace("pageSteps", &MAX_LIST_STEPS.to_string())
-        .replace("let size;", "")
-        .replace("size=pageSize(item,size);", "")
 }
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {

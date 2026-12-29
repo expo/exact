@@ -190,6 +190,7 @@ fn admits(event: EventKind, name: &str) -> bool {
                     | E::Copy
                     | E::Cut
                     | E::Paste
+                    | E::Dragenter
             )
         || name == "stopPropagation" && matches!(event, E::Focusin | E::Focusout)
 }
@@ -204,6 +205,9 @@ fn inert(event: EventKind, name: &str) -> bool {
         event,
         E::Hover | E::Focus | E::Blur | E::Focusin | E::Focusout | E::Scroll | E::Close | E::Toggle
     ) || name == "stopPropagation" && matches!(event, E::Copy | E::Cut | E::Paste)
+        // The receiver already canceled the drop before reading any files. A leave cannot
+        // be canceled and can even be a report made while entering another target.
+        || name == "preventDefault" && matches!(event, E::Drop | E::Dragleave)
 }
 
 fn unlowered(name: &str) -> String {
@@ -630,6 +634,11 @@ pub(crate) fn gated(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool
 fn reached(plan: &Plan, codes: Vec<Code>, name: &str) -> bool {
     plan.any_instruction(codes, |op| {
         op.op == Opcode::Command && plan.str(exact_plan::StrId(op.args[0] as u32)) == name
+    })
+}
+pub(crate) fn cancels_drag_entry(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| {
+        h.event == EventKind::Dragenter && event_commands(plan, h.action).contains("preventDefault")
     })
 }
 pub(crate) fn handles_key(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {

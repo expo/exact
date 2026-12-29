@@ -181,7 +181,8 @@ impl PresentedApp {
         let manifest = contract::Manifest::read(app)?;
         copy_dir_recursive(&app.join("assets"), &dir.join("assets"))?;
         manifest.omit_assets(app, "macos", &dir, &self.plan)?;
-        exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
+        exact_apple_stamp::stamp::bake_svg_images(&dir, &self.plan, &self.map)
+            .map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
         exact_apple_tool::build::stage_file_reads(&dir, &self.plan, &self.map, None)?;
         let icon = manifest.png_icon(app, "any")?;
@@ -190,6 +191,12 @@ impl PresentedApp {
             write(crate::plist::ICON, &icns)?;
         }
         let mut config = config.clone();
+        if exact_core_plan::show_file_required(&self.plan) {
+            let reads = contract::file_commands::show_file(&self.plan, &manifest.json)?;
+            config
+                .info_keys
+                .insert("ExactShowFileReads".into(), reads.into());
+        }
         let languages = exact_apple_stamp::plist::languages(app, &manifest, &mut config.info_keys)?;
         let plist = render_plan_plist(
             &config,

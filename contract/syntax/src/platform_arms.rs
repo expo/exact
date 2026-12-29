@@ -34,6 +34,41 @@ type Facts = BTreeMap<String, Fact>;
 struct Platform<'a> {
     name: &'a str,
     known: &'a [&'a str],
+    predicates: BTreeMap<u32, Facts>,
+}
+
+impl<'a> Platform<'a> {
+    fn new<'f>(
+        name: &'a str,
+        known: &'a [&'a str],
+        files: impl IntoIterator<Item = &'f File>,
+    ) -> Self {
+        let mut target = Self {
+            name,
+            known,
+            predicates: BTreeMap::new(),
+        };
+        // Judge each body with only its parameter in scope. Collect before installing
+        // the results so recursive calls and declaration order cannot affect them.
+        let mut predicates = BTreeMap::<u32, Facts>::new();
+        for function in files.into_iter().flat_map(|file| &file.fns) {
+            let [param] = function.params.as_slice() else {
+                continue;
+            };
+            if !target.compares(&function.body) {
+                continue;
+            }
+            let facts = Facts::from([(param.name.clone(), Fact::Page)]);
+            if let Some(answer @ Fact::Is(_)) = target.fact(&function.body, &facts) {
+                predicates
+                    .entry(function.span.source_id)
+                    .or_default()
+                    .insert(function.name.clone(), answer);
+            }
+        }
+        target.predicates = predicates;
+        target
+    }
 }
 
 /// A merged program before normalization, with only what `platform` shows. `None` if it compares
@@ -60,10 +95,7 @@ pub fn select_platform(
 /// Whether the program that `files` hold compares the device's platform with one of the `known`
 /// names, `platform` being one.
 pub fn compares_platform(files: &[&File], platform: &str, known: &[&str]) -> bool {
-    let target = Platform {
-        name: platform,
-        known,
-    };
+    let target = Platform::new(platform, known, files.iter().copied());
     known.contains(&platform) && !files.iter().any(|file| answered(file)) && target.compared(files)
 }
 
@@ -75,10 +107,7 @@ pub fn select_platform_files(
     known: &[&str],
     started: &[&str],
 ) -> bool {
-    let target = Platform {
-        name: platform,
-        known,
-    };
+    let target = Platform::new(platform, known, files.iter());
     // The whole program is normalized too, and reports a fragment that cannot expand.
     let mut expanded = files.iter_mut();
     expanded.all(|file| crate::normalize_vnext::expand_local_fragments(file).is_ok())
@@ -87,10 +116,7 @@ pub fn select_platform_files(
 
 /// The view of `root`, an expanded root of `file`, with only what `platform` shows.
 pub fn platform_view(file: &File, root: &Component, platform: &str, known: &[&str]) -> Vec<Node> {
-    let target = Platform {
-        name: platform,
-        known,
-    };
+    let target = Platform::new(platform, known, [file]);
     let mut view = root.view.clone();
     if known.contains(&platform) && !answered(file) {
         let components: Vec<_> = file.components.iter().map(|c| (file, c)).collect();
@@ -110,10 +136,7 @@ pub fn platform_closes(
     platform: &str,
     known: &[&str],
 ) -> bool {
-    let target = Platform {
-        name: platform,
-        known,
-    };
+    let target = Platform::new(platform, known, [file]);
     if !known.contains(&platform) || answered(file) {
         return false;
     }
@@ -233,6 +256,12 @@ impl Platform<'_> {
 
     fn compares(&self, expr: &Expr) -> bool {
         expr.walk().any(|expr| {
+            if let Expr::Call(name, _, span) = expr {
+                return self
+                    .predicates
+                    .get(&span.source_id)
+                    .is_some_and(|local| local.contains_key(name));
+            }
             let Expr::Binary(BinOp::Eq | BinOp::Ne, left, right, _) = expr else {
                 return false;
             };
@@ -404,6 +433,11 @@ impl Platform<'_> {
     fn fact(&self, expr: &Expr, facts: &Facts) -> Option<Fact> {
         match expr {
             Expr::Ident(name, _) => facts.get(name).copied(),
+            Expr::Call(name, args, span) => {
+                let [arg] = args.as_slice() else { return None };
+                let answer = self.predicates.get(&span.source_id)?.get(name)?;
+                (self.fact(arg, facts)? == Fact::Page).then_some(*answer)
+            }
             Expr::Member(page, field, _) if field == "platform" => {
                 (self.fact(page, facts)? == Fact::Page).then_some(Fact::Platform)
             }
@@ -951,6 +985,28 @@ component Count:
             assert_eq!(shown(&file, platform).as_deref(), Some(texts));
         }
         assert_eq!(shown(&file, "watch"), None);
+    }
+
+    #[test]
+    fn a_page_predicate_reads_only_its_argument() {
+        let file = crate::parse(
+            r#"type Page = { platform: string }
+fn onWeb(p: Page) -> bool = p.platform == "web"
+component App:
+  resource page = exactPage() as shape Page
+  state rows: Page[] = [Page(platform="ios")]
+  view:
+    column:
+      if onWeb(page):
+        text "device"
+      for page in rows key=page.platform:
+        if onWeb(page):
+          text "row"
+"#,
+        )
+        .unwrap();
+        assert_eq!(shown(&file, "web").as_deref(), Some("device if row"));
+        assert_eq!(shown(&file, "ios").as_deref(), Some("if row"));
     }
 
     #[test]

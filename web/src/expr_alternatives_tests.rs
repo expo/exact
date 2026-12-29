@@ -74,6 +74,12 @@ fn nested_choices_exhaust_credential_budget_and_stay_conservative() {
     outer.spend(7).unwrap();
     assert!(constant(&plan, code, &scope).is_none());
     assert_eq!(spent.get(), 7);
+
+    // Constant probes read locals by name. The chain fits a fresh budget,
+    // but a child must still stop when its parent has spent the allowance.
+    assert!(constant(&plan, code, &outer).is_none());
+    assert!(spent.get() > 7 && spent.get() < BUDGET);
+    outer.spend(BUDGET - spent.get()).unwrap();
     assert!(constant(&plan, code, &outer).is_none());
     assert!(spent.get() > BUDGET);
 }
@@ -348,8 +354,9 @@ fn guard_probes_fold_shared_derives_and_keep_dynamic_arms() {
     );
     let spent = scope.budget.as_ref().unwrap();
     let first = spent.get();
-    assert!(crate::expr::id_text(&plan, code, &scope).is_some());
-    assert!(spent.get() - first < first);
+    use crate::projection::props::idref::reserved_alert_id;
+    assert!(!reserved_alert_id(&plan, &scope, None, code));
+    assert!((1..first).contains(&(spent.get() - first)));
 }
 
 #[test]
@@ -437,4 +444,27 @@ fn an_item_of_a_literal_list_is_one_of_its_literals() {
         "css-start,css-center,css-end,css-justify,css-end,css-justify",
         "{js}"
     );
+}
+
+#[test]
+fn joined_bound_value_requires_a_binding_at_the_requested_depth() {
+    let compiled = contract::compile("component App:\n  view:\n    text \"a\"\n").unwrap();
+    let mut builder = PlanBuilder::from_plan(compiled);
+    let mut body = Asm::new();
+    body.load_bound(1);
+    let code = builder.code(body);
+    let raw = builder.finish().unwrap();
+    let plan = Plan::new(&raw);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.indexed.set(true).unwrap();
+    let nested = |outer: Scope| outer.with(Some("v".into()), Some("x".into()), false);
+    let scope = nested(Scope::default().with(Some("outer".into()), None, false));
+    assert_eq!(crate::expr::lower(&plan, code, &scope).unwrap(), "items[2]");
+    let missing = Scope::default();
+    let unbound = missing
+        .with(Some("farther".into()), None, false)
+        .with(None, None, false);
+    let refused =
+        [missing, unbound].map(|outer| crate::expr::lower(&plan, code, &nested(outer)).is_err());
+    assert_eq!(refused, [true, true]);
 }

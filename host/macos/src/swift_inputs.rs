@@ -120,6 +120,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
                 || s.video
                 || s.audio
                 || s.drag_files
+                || s.archive_plan.mac_show_file
                 || s.archive_plan.app_upload
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",
@@ -132,6 +133,11 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (
             s.archive_plan.playback.audio_level,
             "apple/video/AudioLevel.swift",
+        ),
+        (s.video_poster, "apple/video/VideoPoster.swift"),
+        (
+            s.video_poster && s.video_controls,
+            "apple/video/VideoPosterControls.swift",
         ),
         (s.video_part, "apple/video/VideoPart.swift"),
         (s.video_picture, "apple/video/VideoPicture.swift"),
@@ -266,5 +272,29 @@ component App:
             select_for_plan(&plan, &config, true),
             Some(super::local::macos(&plan, app).unwrap()),
         );
+    }
+}
+
+#[test]
+fn only_a_poster_links_the_video_image_and_its_overlay() {
+    use crate::{build::emit_links, select::select_for_plan, MacosAppConfig};
+
+    let config = MacosAppConfig::defaults_for("Film");
+    for (props, poster, overlay) in [
+        ("controls=true", false, false),
+        ("poster=\"assets/cover.png\"", true, false),
+        ("poster=\"assets/cover.png\" controls=true", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    video src=\"assets/clip.mp4\" {props} width=160 height=90\n"
+        )).unwrap();
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            let sources = host_sources(&selected, Path::new("."), false);
+            let has = |file: &str| sources.iter().any(|p| p.ends_with(file));
+            assert_eq!(has("VideoPoster.swift"), poster);
+            assert_eq!(has("VideoPosterControls.swift"), overlay);
+            assert_eq!(emit_links(&selected).1.contains("vid.showPoster("), poster);
+        }
     }
 }
