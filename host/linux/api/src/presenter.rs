@@ -160,6 +160,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if reads_formats(plan) {
         protocol.push_str("-formats");
     }
+    if super::remote::asks_by_post(plan) {
+        protocol.push_str("-posts");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }

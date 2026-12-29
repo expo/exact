@@ -188,8 +188,8 @@ fn the_carrier_refuses_a_header_that_admission_refuses() {
     }
 }
 
-/// Typing replaces the question while its request is out. The late answer stays away, and the
-/// carrier keeps no record of a write (LLP 1231.000 D16).
+/// Typing replaces the question while its request is out. The late answer stays away. The carrier
+/// keeps no record of a question, and asks one while a write is out (LLP 1231.000 D16).
 #[cfg(feature = "web-writes")]
 #[test]
 fn a_resource_reads_with_a_json_post_and_drops_a_late_answer() {
@@ -210,16 +210,24 @@ fn a_resource_reads_with_a_json_post_and_drops_a_late_answer() {
   method "POST"
   body json
   readonly
+source save(text: string) -> string:
+  url "http://{at}/save"
+  method "POST"
+  body json
 
 component App:
   state draft = "first"
   resource shown = preview(draft)
+  mutation saved as shape string
+  action keep:
+    send saved = save("kept")
   action edit:
     draft = "mutation rate"
   view:
     column:
       text (failed(shown) ? "failed" : shown) testId="shown"
       button "Edit" press=edit testId="edit"
+      button "Keep" press=keep testId="keep"
 "#
     ))
     .unwrap();
@@ -244,13 +252,13 @@ component App:
         let _ = wake.send(());
     }));
     let deadline = Instant::now() + WAIT;
-    let asked = || {
+    let asked = |path: &str| {
         let stream = connections.recv_timeout(WAIT).expect("no request arrived");
         stream.set_read_timeout(Some(WAIT)).unwrap();
         let mut reader = BufReader::new(&stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
-        assert_eq!(line, "POST /preview HTTP/1.1\r\n");
+        assert_eq!(line, format!("POST {path} HTTP/1.1\r\n"));
         let mut length = 0;
         loop {
             line.clear();
@@ -276,11 +284,16 @@ component App:
         .unwrap();
     };
     host.frame().unwrap();
-    let (body, first) = asked();
+    let (body, first) = asked("/preview");
     assert_eq!(body, r#"{"query":"first"}"#);
+    assert!(record.lock().unwrap().is_none());
+    host.press(host.find("keep").unwrap()).unwrap();
+    host.frame().unwrap();
+    let (_, _unanswered) = asked("/save");
+    assert!(record.lock().unwrap().is_some());
     host.press(host.find("edit").unwrap()).unwrap();
     host.frame().unwrap();
-    let (body, second) = asked();
+    let (body, second) = asked("/preview");
     assert_eq!(body, r#"{"query":"mutation rate"}"#);
     // A wake after this point means that the first answer arrived.
     while woken.try_recv().is_ok() {}
@@ -297,5 +310,4 @@ component App:
         host.frame().unwrap();
         assert_ne!(host.text("shown").as_deref(), Some("old"));
     }
-    assert!(record.lock().unwrap().is_none());
 }

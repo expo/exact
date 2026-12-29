@@ -28,6 +28,16 @@ pub fn names_client(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a resource sends a `POST` that is no GraphQL document. A presenter can predate that.
+pub fn asks_by_post(plan: &Plan) -> bool {
+    plan.fetches.iter().any(|request| {
+        let source = plan.sources.get(request.source.0 as usize);
+        plan.str(request.method) == "POST"
+            && plan.str(request.body) != "graphql"
+            && source.is_some_and(|s| plan.resources.iter().any(|r| r.source == s.name))
+    })
+}
+
 /// Whether a desktop window can send each header that `request` declares: the client
 /// identifier, and the content type of a JSON body. The compiler refuses a repeated header.
 pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
@@ -192,14 +202,20 @@ component App:
             .unwrap();
             plan.app_id.clone_from(&app.id);
             network(&app, &plan)
+                .map(|()| crate::presenter::package_protocol(&app, &plan).ends_with("-posts"))
         };
-        for lines in [
-            "  method \"POST\"\n  body json\n  readonly\n",
-            "  method \"POST\"\n  body json\n",
-            "  method \"POST\"\n",
-            "  graphql \"query Find($excerpt: String) { find(text: $excerpt) }\"\n",
+        // A presenter that sends only GraphQL for a resource refuses the marked package.
+        for (lines, marked) in [
+            ("  method \"POST\"\n  body json\n  readonly\n", true),
+            ("  method \"POST\"\n  body json\n", true),
+            ("  method \"POST\"\n", true),
+            (
+                "  graphql \"query Find($excerpt: String) { find(text: $excerpt) }\"\n",
+                false,
+            ),
+            ("  method \"GET\"\n", false),
         ] {
-            assert_eq!(check(lines), Ok(()), "{lines}");
+            assert_eq!(check(lines), Ok(marked), "{lines}");
         }
         for lines in [
             "  method \"PATCH\"\n  body json\n",

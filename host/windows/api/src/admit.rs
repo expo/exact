@@ -462,6 +462,7 @@ const STANDARD: &[&str] = &[
     "links to the browser",
     "search tabs",
     "a client header to loopback",
+    "a page that asks with POST",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.

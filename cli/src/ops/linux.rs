@@ -475,6 +475,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || plan.reads_focus_pairs()
         || plan.reads_event_facts()
         || api::names_client(plan)
+        || api::asks_by_post(plan)
         || api::reads_formats(plan)
 }
 
