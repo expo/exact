@@ -230,7 +230,7 @@ With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept
 
 The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
-The actor returns one answer per call. Save anything you need after a restart separately.
+On iOS and macOS and in `exact test`, the actor returns one answer per call. Save anything you need after a restart separately.
 
 A source that `dataActor` names can call `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval`. Use them to try a request again after a pause or to refresh a token before it expires, here with a `refresh` function of your own:
 
@@ -267,7 +267,7 @@ export function latest(): string {
 Name `latest` in `dataActor.sources`. The socket is the one of the web, with its events, `readyState`, `bufferedAmount`, `send` and `close`:
 
 - A message is text or an `ArrayBuffer`, never a `Blob`, and takes at most 1 MiB. A longer one from the server ends the connection.
-- Each event is one turn, in the order it arrived. A new message changes the screen when a source next returns it, so ask again, for example with a [task](contract-grammar.md#tasks).
+- Each event is one turn, in the order it arrived. For a source like `latest`, ask again to show a new message, for example with a [task](contract-grammar.md#tasks).
 - An actor can have eight sockets open. The next `new WebSocket` throws a `RangeError`.
 - Without a grant for the origin, the socket fires `error` and `close`, and nothing leaves the device. The `message` of the `error` event names the grant to add.
 - Everything that discards the client closes its sockets with code 1000, and no handler runs for what arrives later. The system can close a socket while the app is suspended. Its `close` event then runs when the app returns.
@@ -297,15 +297,22 @@ In the browser, `app.ts` cannot import npm packages or send HTTP requests unless
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-The same client from `convex/browser` runs on the web and in standalone iOS and macOS development apps. Install `convex` in the app and use your deployment and generated API. Only the web needs `"modules": ["app-sources"]`.
+On the web, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. A mutation or a page of results still takes one answer.
+
+When the resource leaves the page, its arguments change or navigation resets, Exact calls `return()` even if `next()` is waiting. Unsubscribe before the first `await` in `return()`. An async generator waiting for a message can delay its `finally` block until that message arrives.
+
+For example, install `convex` in the app. Set `CONVEX_URL` to your deployment URL before building and grant the matching WebSocket origin in `app.ts`. This setting is public. Keep credentials out of it.
 
 ```json
 {
   "app": { "id": "com.example.messages", "name": "Messages" },
   "modules": ["app-sources"],
-  "dataActor": { "scope": "session-reset", "sources": ["messages"] }
+  "env": ["CONVEX_URL"],
+  "dataActor": { "scope": "session-reset", "sources": ["messages", "send"] }
 }
 ```
+
+Here `messages.list` returns an array of strings. Both the query and the mutation take a channel. Use your generated API in `app.ts`.
 
 ```ts
 import { ConvexClient } from "convex/browser"
@@ -315,21 +322,74 @@ export const grants = `net.websocket wss://happy-animal-123.convex.cloud
 clock
 crypto.random`
 
-let client: ConvexClient | undefined
-let latest: string[] = []
+const url = import.meta.env.CONVEX_URL
+if (!url) throw Error("Set CONVEX_URL before building")
+const client = new ConvexClient(url, { unsavedChangesWarning: false })
 
-export function messages(): string[] {
-  if (!client) {
-    client = new ConvexClient("https://happy-animal-123.convex.cloud", { unsavedChangesWarning: false })
-    client.onUpdate(api.messages.list, {}, (rows) => { latest = rows.map((row) => row.body) })
+export function messages(channel: string): AsyncIterator<string[]> {
+  let stop: () => void
+  const reader = new ReadableStream<string[]>({
+    start(stream) {
+      stop = client.onUpdate(api.messages.list, { channel },
+        (rows: string[]) => stream.enqueue(rows),
+        error => stream.error(error))
+    }
+  }).getReader()
+  return {
+    async next(): Promise<IteratorResult<string[]>> {
+      const { done, value } = await reader.read()
+      return done ? { done, value: undefined } : { done, value }
+    },
+    async return() {
+      stop()
+      await reader.cancel()
+      return { done: true, value: undefined }
+    }
+  }
+}
+
+export async function send(channel: string) {
+  await client.mutation(api.messages.send, { channel })
+  return "ok"
+}
+```
+
+In `app.contract`, a change from another window updates `list` without a `refresh`.
+
+```contract
+component App:
+  state channel = "general"
+  resource list = messages(channel) as shape string[] else empty()
+  mutation sent as shape string
+  action post:
+    send sent = send(channel)
+  view:
+    column:
+      text `rows=${list.length}` testId="rows"
+      button("Send", press=post, testId="post")
+```
+
+With `unsavedChangesWarning: false`, the client skips a page listener that a reset cannot remove. The client connects again after a drop.
+
+In standalone iOS and macOS development apps, omit `app-sources`. The same client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
+
+On those hosts and in `exact test`, replace the iterator above with a function that returns the latest result and use `refresh list` to read it again.
+
+```ts
+let current: string | undefined
+let latest: string[] = []
+let stop: (() => void) | undefined
+
+export function messages(channel: string): string[] {
+  if (channel !== current) {
+    stop?.()
+    latest = []
+    stop = client.onUpdate(api.messages.list, { channel }, rows => { latest = rows })
+    current = channel
   }
   return latest
 }
 ```
-
-The native client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
-
-Without `unsavedChangesWarning: false`, the package adds a listener to the page that a reset cannot remove. The client connects again after a drop. To show a new message, ask `messages` again, for example with a [task](contract-grammar.md#tasks).
 
 ### Read a reply as it arrives
 

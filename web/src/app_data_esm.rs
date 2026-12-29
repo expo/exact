@@ -1200,14 +1200,18 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start) = if owned {
+    let (stream, retire_stream, start) = if owned || module.client.is_some() {
         (
-            include_str!("source-stream.js"),
+            crate::routes::select_template(
+                include_str!("source-stream.js"),
+                "client",
+                module.client.is_some(),
+            ),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )
     } else {
-        ("", "", "settle(true,v)")
+        (String::new(), "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
@@ -1272,7 +1276,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                 format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}")
             },
             "",
-            String::new(),
+            pick(module.client.is_some(), ",true").to_owned(),
         )
     };
     let keeps_records = plan.facts.keeps_records.get()
