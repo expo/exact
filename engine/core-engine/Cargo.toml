@@ -78,6 +78,8 @@ contact-input = ["form-controls", "pointer-events", "exact-engine-api/contact-in
 # The declarations that a host reads when it samples transitions and keyframes itself.
 painted-motion = []
 canvas-draw = ["dep:exact-canvas"]
+# A host that draws the transforms of boxes, scrolls its page itself and says where it shows what is over it.
+placed-boxes = []
 
 [dependencies]
 exact-core = { path = "../core" }

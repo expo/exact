@@ -172,6 +172,19 @@ does not align blocks with `justify-self`, and where it differs from both the li
   `min-height: 100%` and `repeat(auto-fit, minmax(30px, 1fr))` columns is 60px wide there, and 40px here and
   in Firefox. With `min-height: 80px`, the same size, it is 40px wide in Chromium too.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
+- Open, not intended: a grid of `min-height: 100%` in a row that grows in a column and is not stretched
+  across it takes its width from the ratio of a box in it.
+
+  ```html
+  <div style="display: flex; flex-direction: column; height: 112px; align-items: center">
+    <div style="display: flex; flex-grow: 1; align-items: flex-start">
+      <div style="display: grid; min-height: 100%; grid-template-columns: 1fr">
+        <div style="aspect-ratio: 2/1"></div>
+  ```
+
+  The grid and the row are 224px wide here, and 0px in Chromium and in Firefox. Chromium gives 224px too
+  with `height: 112px` on the row in place of `flex-grow`, with `height: 100%` on the grid, or with
+  `align-items: flex-start` on the column and none on the row. Firefox gives 0px in these as well.
 - An image keeps its natural size where no limit changes it (CSS 2.2 §§10.3.2, 10.6.2), also when that
   is a fraction of a pixel, as in some SVG files. Chromium takes the width back from the rounded height,
   and in some containers the height from the rounded width first. An image of 40 by 30.01px in a block is

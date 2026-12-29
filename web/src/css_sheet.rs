@@ -4,6 +4,7 @@ use crate::events::Template;
 use crate::{plan::Plan, projection::styles, viewport_pointer};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, NodesId};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -99,18 +100,24 @@ pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
     }
 }
 
+fn css_literal(part: &str) -> Option<Cow<'_, str>> {
+    let part = part.trim_matches([' ', '\t', '\r', '\n']);
+    let inner = part.strip_prefix('"')?.strip_suffix('"')?;
+    if inner.bytes().any(|b| b < 0x20 || matches!(b, b'\\' | b'"')) {
+        return serde_json::from_str(part).ok().map(Cow::Owned);
+    }
+    Some(Cow::Borrowed(inner))
+}
+
 fn literal_css(parts: &[String]) -> Option<String> {
-    parts
-        .iter()
-        .map(|part| serde_json::from_str::<String>(part).ok())
-        .collect()
+    parts.iter().map(|part| css_literal(part)).collect()
 }
 
 /// Quote adjacent literals together, including an explicit empty string.
 fn style_expression(parts: Vec<String>, mut pending: Option<String>) -> String {
     let mut terms = Vec::new();
     for part in parts {
-        if let Ok(lit) = serde_json::from_str::<String>(&part) {
+        if let Some(lit) = css_literal(&part) {
             pending.get_or_insert_default().push_str(&lit);
         } else {
             if let Some(css) = pending.take() {

@@ -157,6 +157,7 @@ fn route_workers_compute_each_script_once() {
         }
         assert_eq!(prepared.files, uncached.files, "{threads} threads");
         let cache = census.activation_cache.as_ref().unwrap().lock();
+        assert!(cache.entries.is_empty(), "projection retained scripts");
         (cache.hits, cache.misses)
     });
     assert_eq!(counts[0], counts[1]);
@@ -351,4 +352,36 @@ fn a_failed_script_wakes_the_waiting_workers() {
         assert_eq!(failed.is_err(), panics);
         assert_eq!(waited.recv_timeout(limit), Ok(true), "panics: {panics}");
     }
+}
+
+#[test]
+fn cache_hits_share_the_original_script_until_a_route_edits_it() {
+    let compiled = contract::compile(
+        r#"component App
+  state n = 0
+  action inc
+    n = n + 1
+  view
+    button press=inc
+      text `${n}`
+"#,
+    )
+    .unwrap();
+    let cache = Arc::new(SharedActivationCache::default());
+    let project = || {
+        let plan = Plan::new(&compiled);
+        let mut census = Census::default();
+        census.activation_cache = Some(cache.clone());
+        let mut page = Page::default();
+        ActivationCache::run(&plan, &mut page, &mut census).unwrap();
+        page
+    };
+    let first = project();
+    let mut second = project();
+    assert!(!first.activation.is_empty());
+    assert!(Arc::ptr_eq(&first.activation, &second.activation));
+    second.row_helpers = "const route = 2;".into();
+    crate::control::activate(&Plan::new(&compiled), &mut second).unwrap();
+    assert_ne!(first.activation, second.activation);
+    assert!(Arc::ptr_eq(&first.activation, &project().activation));
 }

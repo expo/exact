@@ -43,6 +43,8 @@ pub(super) struct PlacedGridItem {
     pub(super) obs_serial: u64,
     /// What an automatic column read of the item, and the `enough` it asked with.
     pub(super) widths: Option<(MinMaxSizes, LayoutUnit)>,
+    /// The automatic column takes the room, whatever the item contains.
+    pub(super) leaves_room: bool,
 }
 
 impl PlacedGridItem {
@@ -363,30 +365,6 @@ pub(super) fn fits_unwrapped(
         left -= i64::from(width.raw()) + i64::from(gap.raw());
     }
     (left >= 0, held)
-}
-
-/// The room for the only column that is not fixed, in a grid of a given width. The column gets
-/// that room, or its content's width if that is less, whatever its minimums are within the room
-/// (CSS Grid 2 §12.5, §12.6).
-pub(super) fn room_for_only_column(
-    cols: &[crate::tracks::Track],
-    gap: LayoutUnit,
-    width: LayoutUnit,
-) -> Option<LayoutUnit> {
-    use crate::tracks::Breadth;
-    let mut room = i64::from(width.raw()) + i64::from(gap.raw());
-    let mut automatic = 0;
-    for col in cols {
-        room -= i64::from(gap.raw());
-        match (col.min, col.max) {
-            (_, Breadth::Auto) => automatic += 1,
-            (_, Breadth::Fixed(_)) if col.limit() == col.base => {
-                room -= i64::from(col.base.raw());
-            }
-            _ => return None,
-        }
-    }
-    (automatic == 1).then(|| crate::unit(room.max(0)))
 }
 
 /// Whether a flexible column in `spanned` is wider than its exact share, by the part of a unit
@@ -1131,7 +1109,7 @@ pub(super) fn intrinsic_inline_bounds(
 /// The minimum contribution an item's own sizes give: its preferred width, or else its
 /// minimum (CSS Grid 2 §6.6). `None` in it: the automatic minimum, from the content.
 #[inline]
-fn own_minimum(style: &BoxStyle, calc: &CalcTable) -> Option<Option<LayoutUnit>> {
+pub(super) fn own_minimum(style: &BoxStyle, calc: &CalcTable) -> Option<Option<LayoutUnit>> {
     let (edges, min, max) = intrinsic_inline_bounds(style, calc)?;
     let preferred = resolve_length(style.size[0], None, calc).ok()?;
     if preferred.is_none() && style.automatic_content_minimum(0) {
