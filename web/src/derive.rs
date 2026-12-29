@@ -148,20 +148,20 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     let (_, start, _, _) = scope.component_def.unwrap();
                     format!("$p[{}]", id - start)
                 }
-                Opcode::LoadDerive
-                    if !conditional
-                        && page_derive(plan, id as usize).is_none()
-                        && !lazy_input(plan, id)
-                        && scope.component_def.is_none() =>
-                {
-                    call(plan, id, scope)?
-                }
                 Opcode::LoadDerive => {
                     let body = plan.derives[id as usize].body;
-                    if effects(plan, body).nonliteral {
-                        pending.push(body);
+                    if !effects(plan, body).nonliteral {
+                        continue;
                     }
-                    continue;
+                    if conditional
+                        || page_derive(plan, id as usize).is_some()
+                        || lazy_input(plan, id)
+                        || scope.component_def.is_some()
+                    {
+                        pending.push(body);
+                        continue;
+                    }
+                    call(plan, id, scope)?
                 }
                 op => match request_input(plan, op, id) {
                     Some(value) => value,
@@ -323,7 +323,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     }
     let joined = d.owner.is_some() && crate::routes::joined(plan);
     let args = if joined {
-        let offset = owner.shift();
+        let offset = owner.route_depth(0);
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         if crate::expr::indexed(plan) {
             format!("items{slice},indices{slice}")
@@ -345,6 +345,24 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
         if d.owner.is_none() { "''" } else { "k" },
         if args.is_empty() { "" } else { "," }
     ))
+}
+
+// Finite style probes replace some calls with literal CSS. Check the remaining
+// dN(...) calls once. A match inside quoted text can only keep an extra body.
+pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(), String> {
+    if pending.borrow().is_empty() {
+        return Ok(());
+    }
+    let calls: BTreeSet<u32> = js
+        .split('(')
+        .filter_map(|prefix| prefix.rsplit_once('d')?.1.parse().ok())
+        .collect();
+    for &id in pending.borrow().iter() {
+        if calls.contains(&id) && !plan.facts.derive_functions.borrow().contains_key(&id) {
+            define(plan, id)?;
+        }
+    }
+    Ok(())
 }
 
 // A body needs only the names of its callees. Queue them in read order so

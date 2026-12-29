@@ -296,7 +296,7 @@ struct Fact {
     /// parent. `direct` when that ancestor is its parent.
     up: Option<u32>,
     direct: bool,
-    strings: [Option<String>; 5],
+    strings: [Option<Value>; 5],
     selected: bool,
     /// The site of a panel.
     site: Option<String>,
@@ -419,18 +419,19 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     }))
 }
 
-// An id affects selection only on a panel. A dynamic role can become a panel on any turn.
+// Selection reads an id only on a panel, a back action only with a navigation
+// key, and aria-controls only on a tab or an aria-selected node.
 fn informs_tabs(p: &Plan, id: exact_plan::BindingsId) -> bool {
     let b = p.binding(id);
-    if b.kind != BindingKind::Prop {
-        return false;
+    if !b.is_prop(PropId::AccessibilityRole) {
+        return b.is_prop(PropId::NavigationKey) || b.is_prop(PropId::AccessibilitySelected);
     }
-    match READ.iter().position(|r| *r as u16 == b.id) {
-        Some(ROLE) => crate::direct(&p.code_at(b.expr), Opcode::Str)
-            .is_none_or(|s| matches!(p.str(StrId(s)), "tab" | "tablist" | "tabpanel")),
-        Some(ID) | None => false,
-        Some(_) => true,
+    let relevant = |role: &str| matches!(role, "tab" | "tablist" | "tabpanel");
+    if let Some(role) = b.direct_text(p) {
+        return relevant(role);
     }
+    crate::result_literals(p, b.expr)
+        .is_none_or(|values| values.iter().any(|v| v.as_str().is_some_and(relevant)))
 }
 
 /// Holds an unmade panel's children back; a panel made or asked for at its site is made.
@@ -491,7 +492,7 @@ impl Gate for Waiting<'_> {
             return Stand::Free;
         }
         if previous.made(path) || writes.contains_key(path) {
-            live.make(path.to_owned());
+            live.make(path);
             return Stand::Open;
         }
         self.sites.push(path.to_owned());
@@ -562,7 +563,7 @@ fn render(
                 gated::render(forest, p, scope, previous, &now, &mut gate, hook)?
             };
             if tabbed.root {
-                live.make(ROOT.to_owned());
+                live.make(ROOT);
             }
             (rows, live)
         };
@@ -572,7 +573,7 @@ fn render(
                 .siblings()
                 .is_some_and(|(parts, _)| !parts.is_empty() && (selects || !parts.is_partial()))
             {
-                live.make(ALL_MADE.to_owned());
+                live.make(ALL_MADE);
             }
             return Ok((rows, live));
         }
@@ -1027,7 +1028,7 @@ fn facts_of(
 struct Entry {
     /// A panel set back to waiting, whose contents the selection does not read.
     reset: bool,
-    strings: [Option<String>; 5],
+    strings: [Option<Value>; 5],
     selected: bool,
     /// The nodes it reads below it, whose nearest such ancestor it is; `direct` where it is
     /// a node's parent.
@@ -1041,14 +1042,14 @@ struct Entry {
 impl Entry {
     #[inline]
     fn str(&self, i: usize) -> Option<&str> {
-        self.strings[i].as_deref()
+        self.strings[i].as_ref().and_then(Value::as_str)
     }
     #[inline]
     fn read(&mut self, i: usize, value: Option<&Value>) {
         if i == READ.len() - 1 {
             self.selected = matches!(value, Some(Value::Bool(true)));
         } else {
-            self.strings[i] = value.and_then(Value::as_str).map(str::to_owned);
+            self.strings[i] = value.filter(|v| v.is_str()).cloned();
         }
     }
 }

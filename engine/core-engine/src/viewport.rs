@@ -422,7 +422,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         split: bool,
     ) {
         if self.session.is_some() && (changed || split) {
-            if DATA && self.window.points.is_some() {
+            let settles = DATA && self.window.points.is_some();
+            // A page that the new width shows or hides starts or stops its timers and requests.
+            #[cfg(exact_visit_visible)]
+            let settles = settles || self.plan.covered_slot().is_some();
+            if settles {
                 self.work_events();
                 #[cfg(not(exact_core_no_std))]
                 self.retire_clock_arm();

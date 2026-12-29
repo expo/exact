@@ -42,11 +42,11 @@ pub(crate) use calls::{
     arithmetic_call, arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function,
     opcode, scalar_math, CallCheck,
 };
-use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, conditional, event_arguments, fold_function, fold_values, page_read, primitive,
-    primitive_arity, print, request_expr, request_refusal,
+    action_arguments, can_refuse, conditional, event_arguments, fold_function, fold_values,
+    page_read, primitive, primitive_arity, print, request_expr, request_refusal,
 };
+use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
 #[path = "dataset.rs"]
@@ -89,6 +89,8 @@ pub(crate) struct Scope {
     fn_arity: u16,
     /// The script lands beside the page's functions, so it can call them.
     pub(crate) shares_fns: bool,
+    /// A shared function uses the action's list counter.
+    pub(crate) inherits_steps: bool,
     initializing: bool,
     pub turns: bool,
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
