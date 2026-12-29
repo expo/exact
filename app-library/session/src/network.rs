@@ -43,8 +43,13 @@ impl Drop for Closes {
         state.waiting.clear();
         let wanted = std::mem::take(&mut state.wanted);
         drop(state);
-        drop(wanted);
+        wanted.values().for_each(end);
     }
+}
+
+/// Cancels the request. Its thread can hold the handle for a moment, and must not start it then.
+fn end(call: &Arc<HttpCalls<()>>) {
+    call.retain(|()| false);
 }
 
 impl Network {
@@ -106,7 +111,7 @@ impl Services for Network {
 
     fn stop(&mut self, token: Token) {
         let stopped = self.0.state.lock().unwrap().wanted.remove(&token);
-        drop(stopped);
+        stopped.iter().for_each(end);
     }
 }
 
@@ -159,5 +164,22 @@ impl Shared {
                 | CarrierError::HeapBudgetExceeded(why)
                 | CarrierError::Transport(why) => why,
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_that_was_ended_does_not_start() {
+        let call = Arc::new(HttpCalls::default());
+        call.issue(0, ());
+        // Its thread is between finding the call and starting it.
+        let held = call.clone();
+        end(&call);
+        drop(call);
+        let started = HttpCalls::start(&Arc::downgrade(&held), || (), |()| panic!("it started"));
+        assert!(started.is_err());
     }
 }

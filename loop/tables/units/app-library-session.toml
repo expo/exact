@@ -1,7 +1,7 @@
-check = "cargo test -p exact-library-session"
-measured_ms = 210
+check = "cargo test -p exact-library-session --features http"
+measured_ms = 199
 budget_ms = 500
-readings_ms = [169, 210, 198, 196, 189]
+readings_ms = [186, 179, 184, 199, 190]
 gate = true
 package = "exact-library-session"
-reason = "The session that every native host shares compiles by itself. The tests of the hosts run it."
+reason = "A request that the session ended does not start, although its thread still holds it. The tests of the hosts run the rest of the session, which every native host shares (LLP 1279)."

@@ -217,6 +217,8 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         let bytes = io(fs::read(dir.join(name)), "read staged DEX")?;
         game::collect_dex_classes(&bytes, &mut dex)?;
     }
+    reject_if!(dex.contains(crate::app_code::DEV_CLASS) =>
+        "Play cannot take an app that loads edited code");
     check_play_providers(stage, &dex)?;
     library::check_stage(stage, &plan, &dex, |entry| {
         let library = stage.join(entry);
@@ -1225,7 +1227,7 @@ fn verify_folder(
         TARGET_SDK,
         activity,
     )?;
-    verify::debuggable(&badge, dex_classes.contains(crate::app_code::DEV_CLASS))?;
+    verify::debuggable(&badge, options.expect_app_code_dev)?;
     if let Some(manifest) = &expected.manifest {
         options.apk_version(manifest)?.verify(&tree)?;
     }

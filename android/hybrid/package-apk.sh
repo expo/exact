@@ -197,6 +197,7 @@ fi
 if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
 if [ "$has_delivery" = 1 ]; then set -- "$@" --expect-delivery; fi
 if [ "$profile" = host-dev ]; then set -- "$@" --host-dev; fi
+if [ "$app_code_dev" = 1 ]; then set -- "$@" --expect-app-code-dev; fi
 if [ "$dev_host" = 1 ]; then set -- "$@" --all-features; fi
 check_offline_apk
 host_tool exact-android-tool "$@"

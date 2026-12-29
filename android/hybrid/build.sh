@@ -183,8 +183,8 @@ if [ -n "$play_input" ] && [ -e "$play_input" ]; then
     echo "Remove $play_input before you export Play inputs to it" >&2
     exit 2
 fi
-if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set" != "release:1:0:0" ]; then
-    echo "Play needs a core release without cleartext traffic or a local origin" >&2
+if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set:$development" != "release:1:0:0:0" ]; then
+    echo "Play needs a core release without cleartext traffic, a local origin or development features" >&2
     exit 2
 fi
 
@@ -372,7 +372,7 @@ done
 if [ "$has_app_code" = 1 ]; then
     has_ibc=$app_code_ts
     # An app to give to someone opens only the library in its APK.
-    app_code_dev=$development
+    if [ "$development$profile$installed$export_kit" = 1host-dev0 ]; then app_code_dev=1; fi
 fi
 app_ibc=$has_ibc app_vectors=$has_vectors
 dev_host=0

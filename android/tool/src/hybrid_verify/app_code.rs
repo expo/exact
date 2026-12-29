@@ -18,8 +18,8 @@ pub(super) fn check(
     android_exports: &HashSet<&str>,
     tools: &dyn HybridTools,
 ) -> Result<Option<Vec<String>>> {
-    reject_if!(!options.host_dev && dex.contains(DEV_CLASS) =>
-        "DEX has {DEV_CLASS}, which only a development build may have");
+    reject_if!(dex.contains(DEV_CLASS) != options.expect_app_code_dev =>
+        "DEX must have {DEV_CLASS} in a development build that takes edits of app.rs, and in no other");
     let app_has_code = options.app_dir.as_deref().is_some_and(app_code::present);
     let Some(lib) = entries.get(LIB).copied() else {
         reject_if!(app_has_code =>
@@ -149,6 +149,19 @@ mod tests {
         assert!(check(&options, &empty, &dev, &no_exports, &tools)
             .unwrap_err()
             .contains("development build"));
+        let shared = HybridVerifyOptions {
+            app_dir: options.app_dir.clone(),
+            host_dev: true,
+            ..Default::default()
+        };
+        assert!(check(&shared, &empty, &dev, &no_exports, &tools).is_err());
+        let edits = HybridVerifyOptions {
+            app_dir: options.app_dir.clone(),
+            expect_app_code_dev: true,
+            ..Default::default()
+        };
+        assert!(check(&edits, &empty, &dev, &no_exports, &tools).is_ok());
+        assert!(check(&edits, &empty, &no_dex, &no_exports, &tools).is_err());
 
         // With app.rs: missing libexact_app_code.so fails; valid lib + DEX + JNI passes.
         std::fs::write(

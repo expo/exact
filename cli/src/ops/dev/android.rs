@@ -242,13 +242,18 @@ impl Device {
     /// Writes the library where only the app and the shell of a debuggable app can, under a new
     /// name and read-only, and starts the app again.
     fn send(&self, package: &str, library: &Path, name: &str) -> Result<(), String> {
+        let unread = |e: std::io::Error| format!("{}: {e}", library.display());
+        let file = fs::File::open(library).map_err(unread)?;
+        let size = file.metadata().map_err(unread)?.len();
+        // `cat` also succeeds when the connection ends early.
         let write = format!(
             "set -e; mkdir -p code_cache/exact-app-code; cd code_cache/exact-app-code; \
-             cat > {name}; chmod 400 {name}; echo {name} > next; mv next current; \
+             cat > {name}; [ $(wc -c < {name}) -eq {size} ] || \
+             {{ rm -f {name}; echo The device got a part of the library. >&2; exit 1; }}; \
+             chmod 400 {name}; echo {name} > next; mv next current; \
              for old in *.so; do [ $old = {name} ] || rm -f $old; done"
         );
         let mut adb = self.command(&["shell", "-T", "run-as", package, "sh", "-c"]);
-        let file = fs::File::open(library).map_err(|e| format!("{}: {e}", library.display()))?;
         adb.arg(format!("'{write}' && {}", starting(package, true)))
             .stdin(file);
         started(&output(adb, "send app.rs to the app")?.stdout)

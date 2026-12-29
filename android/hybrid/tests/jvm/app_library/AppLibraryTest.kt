@@ -82,6 +82,8 @@ fun main(args: Array<String>) {
     check(editedAppCode(context) == null) { "The app takes the library in its APK until an edit" }
     val folder = File(context.codeCacheDir, "exact-app-code").apply { mkdirs() }
     File(folder, "current").writeText("7-2.so\n")
+    check(editedAppCode(context) == null) { "A library that Android cleared is not the last edit" }
+    File(folder, "7-2.so").writeText("")
     check(editedAppCode(context) == File(folder, "7-2.so").path) { "It takes the library that current names" }
 }
 

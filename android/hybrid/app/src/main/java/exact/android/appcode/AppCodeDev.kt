@@ -13,7 +13,9 @@ internal const val APP_CODE_DEV = true
 internal fun editedAppCode(context: Context): String? {
     val folder = File(context.codeCacheDir, "exact-app-code")
     val current = File(folder, "current")
-    return if (current.isFile) File(folder, current.readText().trim()).path else null
+    if (!current.isFile) return null
+    // Android can clear the folder in part when storage runs out.
+    return File(folder, current.readText().trim()).takeIf { it.isFile }?.path
 }
 
 internal fun keptPage(context: Context): PageSlot? = PageSlot(context)
