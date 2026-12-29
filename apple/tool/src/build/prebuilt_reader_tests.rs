@@ -109,7 +109,7 @@ impl Linked {
         let files = sources.iter().filter_map(|p| p.strip_prefix(root()).ok());
         self.names = files.map(|p| p.display().to_string()).collect();
         assert_eq!(
-            own.config.title_group,
+            own.config.uikit.title_group,
             self.names.contains("apple/title/TitleGroup.swift")
         );
         let elsewhere = [

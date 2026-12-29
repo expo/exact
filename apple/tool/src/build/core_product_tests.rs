@@ -820,7 +820,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.uikit.leading_titles = !enabled;
         own.config.uikit.title_editor = enabled;
         own.config.title_segments = enabled;
-        own.config.title_group = enabled;
+        own.config.uikit.title_group = enabled;
         own.config.uikit.sheet_stops = enabled;
         own.config.uikit.shared_elements = enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);

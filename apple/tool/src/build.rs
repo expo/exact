@@ -538,9 +538,10 @@ fn build_at(
         );
         let wordmark = flags.nav_chrome && images && (reloadable || header_controls.wordmark);
         sources.swift(wordmark, "title/Wordmark");
-        own.config.title_group = flags.nav_chrome && (reloadable || header_controls.title_group);
-        sources.swift(own.config.title_group, "title/TitleGroup");
-        let title_view = own.config.title_group
+        own.config.uikit.title_group =
+            flags.nav_chrome && (reloadable || header_controls.title_group);
+        sources.swift(own.config.uikit.title_group, "title/TitleGroup");
+        let title_view = own.config.uikit.title_group
             || wordmark
             || own.config.title_segments
             || own.config.uikit.leading_titles;
