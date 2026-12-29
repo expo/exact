@@ -245,15 +245,7 @@ impl Library {
             .map_err(|e| format!("{}: {e}", ctx.cache.display()))?;
         let (archive, libraries) = self.archive(module, &cache, target, minimum)?;
         let object = ctx.out.join(format!("{module}Rust.o"));
-        let streams: &[_] = match self.has_streams() {
-            true => &["start", "next", "stop", "free"],
-            false => &[],
-        };
-        let calls = ["call", "cancel", "close", "open"].iter().chain(streams);
-        let calls: Vec<_> = calls
-            .map(|n| format!("_exact_module_{module}_{n}"))
-            .collect();
-        isolate(&archive, target, minimum, &calls, &object)?;
+        isolate(&archive, target, minimum, &self.calls(module), &object)?;
         let mut link = vec![object.display().to_string()];
         // A library name such as -language-mode can also be a Swift driver option.
         link.extend(swift_args("-Xlinker", libraries.split_whitespace()));
@@ -312,6 +304,18 @@ impl Library {
         let libraries =
             fs::read_to_string(&libraries).map_err(|e| format!("{}: {e}", libraries.display()))?;
         Ok((archive, libraries))
+    }
+
+    /// The symbols that the app calls.
+    fn calls(&self, module: &str) -> Vec<String> {
+        let streams: &[_] = match self.has_streams() {
+            true => &["start", "next", "stop", "free"],
+            false => &[],
+        };
+        let calls = ["call", "cancel", "close", "open"].iter().chain(streams);
+        calls
+            .map(|name| format!("_exact_module_{module}_{name}"))
+            .collect()
     }
 }
 

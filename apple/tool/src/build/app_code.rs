@@ -194,3 +194,7 @@ fn run(mut command: Command, what: &str) -> Result<(), String> {
     }
     Err(format!("{what}:\n{}", String::from_utf8_lossy(&out.stderr)))
 }
+
+#[cfg(test)]
+#[path = "app_code_tests.rs"]
+mod tests;

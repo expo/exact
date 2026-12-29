@@ -323,3 +323,7 @@ void exact_mac_calls_close(void *);
 "#] else "func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
     }
 }
+
+#[cfg(test)]
+#[path = "calls_tests.rs"]
+mod tests;

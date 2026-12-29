@@ -154,6 +154,7 @@ pub struct MacosAppConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_package: Option<String>,
     /// `app.rs` lies beside `app.contract`.
+    #[serde(default)]
     pub app_code: bool,
     /// Allow the engine worker when the release plan supports it.
     #[serde(default = "default_worker_engine")]
