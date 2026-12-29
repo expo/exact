@@ -143,15 +143,20 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     assert!(encode(&app, &plan).is_err());
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"original worker").unwrap();
-    live::pin(&mut app, Some("a1".into()));
+    live::pin(&mut app, Some("a1".into()), "secret.keep one".into());
     live::seal(&mut app, &plan, &file).unwrap();
     let bytes = encode(&app, &plan).unwrap();
     let (read, _) = live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
     let pinned = live::receipt(&read).unwrap().app_lock.as_deref();
     assert_eq!(pinned, Some("a1"));
-    for other in [None, Some("b2".into())] {
+    assert_eq!(live::grants(&read), "secret.keep one");
+    for (lock, grants) in [
+        (None, "secret.keep one"),
+        (Some("b2"), "secret.keep one"),
+        (Some("a1"), "secret.keep two"),
+    ] {
         let mut app = app.clone();
-        live::pin(&mut app, other);
+        live::pin(&mut app, lock.map(Into::into), grants.into());
         let bytes = encode(&app, &plan).unwrap();
         assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
     }
@@ -192,7 +197,8 @@ fn seeded_live_worker_delivers_through_the_engine_and_retires() {
     );
     std::fs::write(&file, script).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let (calls, thread) = exact_linux::live::Queries::start(file).unwrap();
+    let (calls, thread) =
+        exact_linux::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
     let plan = contract::compile(SOURCE).unwrap();
     let mut host: exact_linux::Host<_, ()> = exact_linux::Host::boot_product(
         plan,
@@ -247,7 +253,8 @@ fn a_wake_between_queries_reads_the_live_resources_again() {
     );
     std::fs::write(&file, script).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let (calls, thread) = exact_linux::live::Queries::start(file).unwrap();
+    let (calls, thread) =
+        exact_linux::live::Queries::start(file, Box::new(exact_engine_carrier::Nothing)).unwrap();
     let mut host: exact_linux::Host<_, ()> = exact_linux::Host::boot_product(
         contract::compile(SOURCE).unwrap(),
         "/",

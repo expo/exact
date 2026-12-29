@@ -3,7 +3,7 @@
 use crate::test_driver::CompileMode;
 use crate::test_faults::Faults;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
-use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
+use exact_engine_carrier::{Answered, Asked, Carrier, Given, Heard, Nothing, SourceHost};
 use exact_session_host::HostWake;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -168,6 +168,8 @@ pub(crate) struct Carried<C> {
     /// The call just asked, if its HTTP reply is withheld. It never gets an answer.
     withheld: Option<C>,
     write_failure: Option<String>,
+    /// What a query of the carrier may ask for.
+    host: Box<dyn SourceHost + Send>,
     inbox: Arc<Inbox>,
     #[cfg(test)]
     work: tests::Work,
@@ -207,6 +209,7 @@ impl<C> Carried<C> {
             sent: BTreeMap::new(),
             withheld: None,
             write_failure: None,
+            host: Box::new(Nothing),
             inbox: Arc::default(),
             #[cfg(test)]
             work: tests::Work::default(),
@@ -260,6 +263,16 @@ impl<C> Carried<C> {
             Heard::Answered(a) => self
                 .remove(a.key)
                 .map_or_else(Vec::new, |(capability, _)| vec![(capability, a.reply)]),
+            Heard::Needs(key, need) => {
+                let given = match self.sent.contains_key(&key) {
+                    true => self.host.give(need),
+                    false => Given::Dropped,
+                };
+                if let Running::Process(process) = running {
+                    drop(process.give(given));
+                }
+                vec![]
+            }
             Heard::Woke => vec![],
             Heard::WriteFailed(why) => {
                 self.write_failure = Some(why);
@@ -273,6 +286,12 @@ impl<C> Carried<C> {
                 self.ended(why)
             }
         }
+    }
+
+    /// Serve what the queries of a carrier process ask for.
+    pub fn serving(mut self, host: impl SourceHost + Send + 'static) -> Self {
+        self.host = Box::new(host);
+        self
     }
 
     /// Forget a call and any queued answer to it.
@@ -441,7 +460,7 @@ impl Wake {
                 *slot = Some(self.serial);
             }
             Heard::Ended(_) => self.ended = true,
-            Heard::WriteFailed(_) => {}
+            Heard::WriteFailed(_) | Heard::Needs(..) => {}
             Heard::Woke => self.woken = true,
         }
         true
@@ -894,6 +913,19 @@ fn answers(
 /// requests and keeps its secrets.
 fn keeps_secrets(faults: Option<&Faults>, mode: CompileMode) -> bool {
     faults.is_some() || mode.is_verification()
+}
+
+/// The carrier of an app's data crate. Without a test, its queries get no secrets.
+pub(crate) fn for_process(
+    starts: Result<Starts, String>,
+    faults: Option<&Faults>,
+    mode: CompileMode,
+) -> Hostless {
+    let carried = Hostless::new(starts, CarrierStarts::default());
+    match keeps_secrets(faults, mode) {
+        true => carried.serving(crate::test_faults::KeptSecrets(faults.cloned())),
+        false => carried,
+    }
 }
 
 /// The verifier withholds each HTTP reply to a script, as it does for a Contract source.

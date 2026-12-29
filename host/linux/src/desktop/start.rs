@@ -61,12 +61,31 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
         return Err("wrong Linux query launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
-    let (calls, supervisor) = crate::live::Queries::start(file)?;
+    let (calls, supervisor) = crate::live::Queries::start(file, query_needs(&app)?)?;
     let result = facts::resource_window(app, plan, entry, dev, catalogue, calls);
     supervisor
         .join()
         .map_err(|_| "Linux query supervisor failed")?;
     result
+}
+
+/// What the live queries of `app` may ask for.
+#[cfg(feature = "queries")]
+fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
+    #[cfg(feature = "query-secrets")]
+    if api::live::keeps_secrets(app) {
+        let space = if app.dev { "dev" } else { "apps" };
+        let (root, id) = (data_root()?.join("secrets").join(space), app.id.clone());
+        let open = move || exact_secrets::LinuxStore::open_service(&root, &id);
+        return Ok(Box::new(crate::live::Kept::new(
+            api::live::grants(app),
+            open,
+        )));
+    }
+    if api::live::keeps_secrets(app) {
+        return Err(api::live::SECRETS_REPAIR.into());
+    }
+    Ok(Box::new(exact_engine_carrier::Nothing))
 }
 
 #[cfg(feature = "providers")]

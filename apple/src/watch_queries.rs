@@ -4,7 +4,7 @@ use exact_engine_api::{Engine, Reply};
 use std::ffi::c_void;
 
 // The driver serializes turns but can resume on a different executor thread.
-pub type Queries = Box<dyn FnMut(&str, &[u8]) -> Reply + Send>;
+pub type Queries = Box<dyn FnMut(&str, &[u8], &dyn Fn() -> bool) -> Reply + Send>;
 
 #[cfg(all(exact_live_queries, target_os = "watchos"))]
 #[no_mangle]
@@ -46,7 +46,7 @@ pub unsafe extern "C" fn exact_watch_queries_run(
                 pump(context, std::ptr::from_mut(session).cast());
             }
         },
-        runtime,
+        |name, args| runtime(name, args, &|| true),
     );
     session.record(result)
 }

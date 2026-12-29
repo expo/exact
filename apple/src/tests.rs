@@ -669,7 +669,7 @@ fn fixture_case(seed: bool) -> bool {
     true
 }
 
-fn pressed(session: &mut Session, test_id: &str) -> Verdict {
+pub(crate) fn pressed(session: &mut Session, test_id: &str) -> Verdict {
     let engine = session.engine().unwrap();
     let node = match engine.sync(Question::Find {
         test_id: test_id.into(),

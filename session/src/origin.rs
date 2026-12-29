@@ -411,7 +411,7 @@ fn collection<D: Door + 'static>(
             Some(inline) => Some(inline),
             None => {
                 let starts = (carriers.process)(app)?;
-                Some(carried::Hostless::new(Ok(starts), CarrierStarts::default()))
+                Some(carried::for_process(Ok(starts), faults, begun.compile_mode))
             }
         }
     };

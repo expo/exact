@@ -36,6 +36,12 @@ extern "C" {
         value_callbacks: *const c_void,
     ) -> CFTypeRef;
     fn CFRelease(value: CFTypeRef);
+    #[cfg(feature = "live-queries")]
+    fn CFBundleGetMainBundle() -> CFTypeRef;
+    #[cfg(feature = "live-queries")]
+    fn CFBundleGetIdentifier(bundle: CFTypeRef) -> CFTypeRef;
+    #[cfg(feature = "live-queries")]
+    fn CFStringGetCString(text: CFTypeRef, out: *mut u8, size: CFIndex, encoding: u32) -> u8;
     #[cfg(test)]
     fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
 }
@@ -87,6 +93,25 @@ impl Drop for Owned {
 fn string(text: &str) -> Owned {
     // SAFETY: the bytes are valid for their length; the result is owned.
     Owned(unsafe { CFStringCreateWithBytes(null(), text.as_ptr(), text.len() as _, UTF8, 0) })
+}
+
+/// The identifier of the running app's bundle.
+#[cfg(feature = "live-queries")]
+pub fn bundle_identifier() -> Option<String> {
+    // A bundle identifier is ASCII and at most 155 characters long.
+    let mut text = [0u8; 256];
+    // SAFETY: both references are borrowed from the main bundle, which lives as long as the
+    // process, and the call writes at most `text.len()` bytes with a final zero.
+    let copied = unsafe {
+        let main = CFBundleGetMainBundle();
+        let id = match main.is_null() {
+            true => null(),
+            false => CFBundleGetIdentifier(main),
+        };
+        !id.is_null() && CFStringGetCString(id, text.as_mut_ptr(), text.len() as _, UTF8) != 0
+    };
+    let text = std::ffi::CStr::from_bytes_until_nul(&text).ok()?;
+    copied.then(|| text.to_str().ok().map(str::to_owned))?
 }
 
 fn data(bytes: &[u8]) -> Owned {

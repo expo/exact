@@ -148,36 +148,69 @@ fn read_literals(path: &Path) -> Option<Vec<literals::Lit>> {
     literals::literals(&text, path.extension().is_some_and(|e| e == "ts"))
 }
 
+/// The one grant literal of these files. Nothing if there is another number of them, or if more
+/// text joins it.
+fn grant_literal(files: &[std::path::PathBuf], typescript: bool) -> Option<String> {
+    let mut allowed = files
+        .iter()
+        .filter_map(|file| read_literals(file))
+        .flatten()
+        .filter(|lit| lit.grant && !lit.joined);
+    let literal = allowed.next()?;
+    let only = allowed.next().is_none();
+    only.then(|| literals::decode_grant(&literal.text, typescript))?
+}
+
+/// The grants of the app's Rust data crate as written, or why they cannot be read without
+/// running it.
+fn rust_grants(root: &Path) -> Result<String, String> {
+    let mut files = Vec::new();
+    sources(&root.join("data/src"), 0, &mut files);
+    if let Some(text) = grant_literal(&files, false) {
+        return Ok(text);
+    }
+    let declares = |file: &std::path::PathBuf| {
+        std::fs::read_to_string(file).is_ok_and(|text| text.contains("fn grants("))
+    };
+    match files.iter().any(declares) {
+        true => Err("data: write the grants as one string, such as fn grants(&self) -> &str { \"secret.keep token\" }".into()),
+        false => Ok(String::new()),
+    }
+}
+
+/// The lines of the grants of the app's Rust data crate that its host serves: the secrets it
+/// keeps. Or why the host cannot serve them.
+pub fn data_grants(root: &Path) -> Result<String, String> {
+    let text = rust_grants(root)?;
+    let grants = exact_data_seam::grants::parse(&text)
+        .map_err(|errors| format!("data: {}", exact_data_seam::grants::refusal(&errors)))?;
+    if let Some((name, _)) = grants.presence().next() {
+        return Err(format!("data: a Rust data source cannot lock secret {name} behind the person's presence. Write `secret.keep {name}` alone."));
+    }
+    let names: Vec<_> = grants
+        .secrets()
+        .map(|name| format!("secret.keep {name}"))
+        .collect();
+    Ok(names.join("\n"))
+}
+
 /// Kept secret names declared as literal data-module grants.
 pub fn kept_names(root: &Path) -> Vec<String> {
     let entry = root.join("app.ts");
-    let (entry, typescript) = if entry.is_file() {
-        (entry, true)
+    let text = if entry.is_file() {
+        // Only app.ts takes these two lines; the data-module grammar would refuse the whole set.
+        grant_literal(&[entry], true).map(|text| {
+            text.lines()
+                .filter(|line| !matches!(line.trim(), "clock" | "crypto.random"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     } else if root.join("data/Cargo.toml").is_file() {
-        (root.join("data/src/lib.rs"), false)
+        rust_grants(root).ok()
     } else {
-        return Vec::new();
+        None
     };
-    let allowed = read_literals(&entry)
-        .into_iter()
-        .flatten()
-        .filter(|lit| lit.grant && !lit.joined)
-        .collect::<Vec<_>>();
-    let [literal] = allowed.as_slice() else {
-        return Vec::new();
-    };
-    let Some(mut text) = literals::decode_grant(&literal.text, typescript) else {
-        return Vec::new();
-    };
-    // Only app.ts takes these two lines; the data-module grammar would refuse the whole set.
-    if typescript {
-        text = text
-            .lines()
-            .filter(|line| !matches!(line.trim(), "clock" | "crypto.random"))
-            .collect::<Vec<_>>()
-            .join("\n");
-    }
-    exact_data_seam::grants::parse(&text)
+    exact_data_seam::grants::parse(&text.unwrap_or_default())
         .map(|grants| grants.secrets().map(str::to_owned).collect())
         .unwrap_or_default()
 }

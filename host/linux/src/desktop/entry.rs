@@ -202,8 +202,17 @@ fn protocol(provider: api::Provider) -> String {
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
     let context = cfg!(feature = "context-menus").then_some(api::CONTEXT);
+    #[cfg(feature = "query-secrets")]
+    let secrets = Some(api::live::SECRETS);
+    #[cfg(not(feature = "query-secrets"))]
+    let secrets = None::<&str>;
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
-    let linked: String = parts.chain(streams).chain(sockets).chain(clock).collect();
+    let linked: String = parts
+        .chain(streams)
+        .chain(sockets)
+        .chain(clock)
+        .chain(secrets)
+        .collect();
     format!("{}{linked}", provider.protocol())
 }
 

@@ -7,6 +7,7 @@ use exact_core_plan::clipboard_identity;
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
+use exact_engine_carrier::{Given, Need};
 use exact_js_value::Shape;
 use exact_session_api::ReplySelector;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1168,7 +1169,8 @@ fn secret_unmet(name: &str, span: Span) -> (Span, String) {
     (span, why)
 }
 
-/// The store the app's `exact:secrets` import reaches in a hostless test. A `fail secret`
+/// The store that the app's `exact:secrets` import or its Rust data source reaches in a
+/// hostless test. A `fail secret`
 /// fails the next operation on its name and leaves the value as it is. The verifier's walk
 /// has no table: it asks for each call once, so its store is always empty and keeps no write.
 pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
@@ -1199,6 +1201,24 @@ impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
     ) -> Result<bool, String> {
         let table = self.table(name)?;
         Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
+    }
+}
+
+impl exact_engine_carrier::SourceHost for KeptSecrets {
+    fn give(&mut self, need: Need) -> Given {
+        use exact_js_ibex::capsec_secrets::SecretStore;
+        let given = match need {
+            Need::Read(names) => names
+                .into_iter()
+                .filter_map(|name| Some(self.read(&name).transpose()?.map(|value| (name, value))))
+                .collect::<Result<_, _>>()
+                .map(Given::Secrets),
+            Need::Keep(writes) => writes
+                .iter()
+                .try_for_each(|(name, value)| self.write(name, None, value.as_deref()).map(drop))
+                .map(|()| Given::Kept),
+        };
+        given.unwrap_or_else(Given::Refused)
     }
 }
 

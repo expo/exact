@@ -1,5 +1,5 @@
 //! A data source that can ask its session to read its live queries again.
-use crate::Adapter;
+use crate::{Adapter, Nothing, SourceHost};
 use exact_data_seam::{DataSource, Native};
 use exact_engine_api::Reply;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,8 +37,13 @@ impl<D: DataSource> Waking<D> {
 
     /// As [`Adapter::answer`].
     pub fn answer(&mut self, source: &str, args: &[u8]) -> Reply {
+        self.answer_with(source, args, &mut Nothing)
+    }
+
+    /// As [`Adapter::answer_with`].
+    pub fn answer_with(&mut self, source: &str, args: &[u8], host: &mut dyn SourceHost) -> Reply {
         self.woken.store(false, Ordering::Release);
-        self.adapter.answer(source, args)
+        self.adapter.answer_with(source, args, host)
     }
 }
 

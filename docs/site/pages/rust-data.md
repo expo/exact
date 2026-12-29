@@ -369,9 +369,51 @@ Store the value before you wake, and return what is stored from `query`. Several
 
 In `exact test`, wait for a value in real time with `clock until state unread == 3 within 5000`.
 
+### Keep a secret
+
+A source can keep small strings, such as a sign-in token, in the secret store of the device. Name each one with a `secret.keep` line in `grants`, and implement `answer` in place of `query`. Its `Store` holds what the device keeps:
+
+```rust
+use exact_data_seam::{Answer, DataError, DataSource, Store, Value};
+
+pub struct Reader;
+
+impl DataSource for Reader {
+    fn grants(&self) -> &str {
+        "secret.keep reader.token"
+    }
+
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(&mut self, store: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+        match source {
+            "signedIn" => {
+                if store.get("reader.token").is_none() {
+                    store.set("reader.token", &new_token()?)?;
+                }
+                Ok(Value::Bool(true).into())
+            }
+            other => self.query(other, &[]).map(Answer::Now),
+        }
+    }
+}
+```
+
+`set` keeps a value and `forget` removes it. The host keeps the changes when `answer` returns a value. If it returns an error, or the app no longer waits for this query because an argument changed or the window closed, nothing changes.
+
+- **Write the grants as one string,** because the build reads them without running your code. A name outside them fails the query with `secret reader.token is not granted`.
+- **iOS and macOS** use the Keychain, under the `app.id` in `app.json`. For a Mac app, [sign it as for `exact:secrets`](platforms/macos.md#keep-a-secret-on-the-mac).
+- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities or signed updates cannot keep a secret in Rust.
+- **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.
+- **`exact open`, Android and Apple Watch** refuse the grant or the query by name. On Android, keep the secret from [`app.ts`](typescript.md#keep-a-secret).
+
+A policy after the name, such as `user-presence`, works only in `app.ts`.
+
 ## What a query can do
 
-- **Exact calls `query`, and `native` once for [wakes](#show-values-as-they-arrive).** The `DataSource` trait has other methods, and an app's crate gets none of them: no requests, storage or secrets from Exact.
+- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls none of them for a live query. `answer` returns a value, so `Answer::Later` fails the query.
 - **A query returns when it is done.** There is no `async` form. A slow one delays the queries after it, and the screen stays responsive.
 - **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. Avoid panics in a query.
 

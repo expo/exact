@@ -45,7 +45,9 @@ pub fn select(
     if native_views::local::has_calls(plan) {
         return Err(format!("rust.module.package `{package}` cannot also dispatch local module calls. Export the sources from app.ts instead."));
     }
-    live::resource_queries(app, package, plan, origin)
+    let mut selected = live::resource_queries(app, package, plan, origin)?;
+    selected.grants = contract::data_grants(app)?;
+    Ok(selected)
 }
 
 /// A live export names the source even when its implementation is in another module.
@@ -59,18 +61,40 @@ pub(crate) fn drawing_module(
     }
 }
 
+/// The crates that serve what the source may ask for.
+pub(super) fn hosts<'a>(selected: Option<&Selection>) -> Option<(&'a str, &'a str, &'a [&'a str])> {
+    let secrets = selected.is_some_and(Selection::keeps_secrets);
+    let keychain = (
+        "exact-apple-keychain",
+        "apple/keychain",
+        &["live-queries"][..],
+    );
+    secrets.then_some(keychain)
+}
+
 pub(super) const LIBRARY: &str = "exact_query_product";
 
 /// The entry of a generated crate that opens the data source on a session's worker.
 pub(super) fn open(selected: &Selection) -> String {
     let make = exact_engine_carrier::construct(&selected.constructor);
+    let host = match selected.keeps_secrets() {
+        true => format!(
+            "exact_apple_keychain::KeptQueries::of_app({:?})",
+            selected.grants
+        ),
+        false => "exact_engine_carrier::Nothing".into(),
+    };
     format!(
         r#"#[no_mangle]
 pub fn exact_open_queries(
     wake: exact_apple_session::mac_calls::QueryWake,
 ) -> exact_apple_session::mac_calls::Queries {{
     let mut source = exact_engine_carrier::Waking::new({make}, wake);
-    Box::new(move |name, args| source.answer(name, args))
+    let mut host = {host};
+    Box::new(move |name, args, waits| {{
+        let mut host = exact_engine_carrier::While(&mut host, waits);
+        source.answer_with(name, args, &mut host)
+    }})
 }}
 "#
     )
@@ -106,6 +130,7 @@ pub(super) fn command(
     if piece != "session" {
         crates.push((package, &folder, &[]));
     }
+    crates.extend(hosts(Some(selected)));
     let generated = Generated {
         head: "[package]\nname = \"exact-query-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[lib]\npath = \"link.rs\"\n",
         crates: &crates,
@@ -130,4 +155,50 @@ pub(super) fn command(
         inputs,
     };
     shim.cargo(target, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_that_keeps_a_secret_links_the_keychain_for_its_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().canonicalize().unwrap().join("app");
+        let file = |path: &str, text: &str| {
+            let path = app.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        file(
+            "app.contract",
+            "component App:\n  resource token = token() as shape string\n  view:\n    text token\n",
+        );
+        file(
+            "app.json",
+            r#"{"app":{"id":"com.example.keeps","name":"Keeps"},"rust":{"module":{"package":"keeps-logic"}}}"#,
+        );
+        file("logic/Cargo.toml", "[package]\nname = \"keeps-logic\"\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nkeeps-data = { path = \"../data\" }\nexact-logic-abi = { path = \"../../sdk/logic/abi\" }\n");
+        file(
+            "logic/src/lib.rs",
+            "exact_logic_abi::export!(keeps_data::Account, keeps_data::Account);",
+        );
+        file("data/Cargo.toml", "[package]\nname = \"keeps-data\"\n[dependencies]\nexact-data-seam = { path = \"../../sdk/data/seam\" }\n");
+        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let select = |grants: &str| {
+            file(
+                "data/src/lib.rs",
+                &format!("fn grants(&self) -> &str {{\n    {grants}\n}}\n"),
+            );
+            select(&app, "keeps-logic", &plan, false)
+        };
+        let keeps = select("\"secret.keep token\"").unwrap();
+        assert!(open(&keeps).contains("KeptQueries::of_app(\"secret.keep token\")"));
+        assert_eq!(hosts(Some(&keeps)).unwrap().0, "exact-apple-keychain");
+        let plain = select("\"\"").unwrap();
+        assert!(open(&plain).contains("exact_engine_carrier::Nothing"));
+        assert!(hosts(Some(&plain)).is_none() && hosts(None).is_none());
+        let refusal = select("GRANTS").unwrap_err();
+        assert!(refusal.contains("one string"), "{refusal}");
+    }
 }

@@ -4,7 +4,7 @@ use crate::{
     Answer, Calls,
 };
 use exact_engine_api::{CallFailure, Reply};
-use exact_engine_carrier::{Asked, Carrier, Heard};
+use exact_engine_carrier::{Asked, Carrier, Heard, SourceHost, While};
 use exact_plan::Value;
 use std::{
     collections::VecDeque,
@@ -39,6 +39,8 @@ enum Next {
 #[derive(Default)]
 struct Queue {
     requests: Mutex<Option<VecDeque<Request>>>,
+    /// The query that runs, while its window waits for it. Lock `requests` first.
+    running: Mutex<Option<u64>>,
     wake: Condvar,
     /// The source asks to be read again.
     woken: AtomicBool,
@@ -46,11 +48,19 @@ struct Queue {
     probe: Option<Probe>,
 }
 
+#[cfg(feature = "query-needs")]
+mod secrets;
+#[cfg(feature = "query-needs")]
+pub use secrets::Kept;
+
+/// Serves the needs of the queries, on the supervisor's thread.
+pub type Needs = Box<dyn SourceHost + Send>;
+
 pub struct Queries(Arc<Queue>);
 
 impl Queries {
-    pub fn start(file: PathBuf) -> Result<(Self, thread::JoinHandle<()>), String> {
-        Self::spawn(file, Queue::default())
+    pub fn start(file: PathBuf, host: Needs) -> Result<(Self, thread::JoinHandle<()>), String> {
+        Self::spawn(file, host, Queue::default())
     }
 
     #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
@@ -60,6 +70,7 @@ impl Queries {
     ) -> Result<(Self, thread::JoinHandle<()>), String> {
         Self::spawn(
             file,
+            Box::new(exact_engine_carrier::Nothing),
             Queue {
                 probe: Some(probe),
                 ..Default::default()
@@ -67,7 +78,11 @@ impl Queries {
         )
     }
 
-    fn spawn(file: PathBuf, initial: Queue) -> Result<(Self, thread::JoinHandle<()>), String> {
+    fn spawn(
+        file: PathBuf,
+        host: Needs,
+        initial: Queue,
+    ) -> Result<(Self, thread::JoinHandle<()>), String> {
         let queue = Arc::new(Queue {
             requests: Mutex::new(Some(VecDeque::new())),
             ..initial
@@ -75,7 +90,7 @@ impl Queries {
         let owner = queue.clone();
         let supervisor = thread::Builder::new()
             .name("exact-queries".into())
-            .spawn(move || supervise(&file, owner))
+            .spawn(move || supervise(&file, host, owner))
             .map_err(|e| e.to_string())?;
         Ok((Self(queue), supervisor))
     }
@@ -100,6 +115,7 @@ impl Calls for Queries {
     fn cancel(&mut self, key: u64) {
         if let Some(queue) = self.0.requests.lock().unwrap().as_mut() {
             queue.retain(|r| r.call.key != key);
+            self.0.running.lock().unwrap().take_if(|k| *k == key);
         }
     }
 
@@ -130,6 +146,7 @@ impl Queue {
         let mut guard = self.requests.lock().unwrap();
         loop {
             if let Some(request) = guard.as_mut()?.pop_front() {
+                *self.running.lock().unwrap() = Some(request.call.key);
                 return Some(Next::Query(request));
             }
             if self.woken.swap(false, Ordering::AcqRel) {
@@ -137,6 +154,11 @@ impl Queue {
             }
             guard = self.wake.wait(guard).unwrap();
         }
+    }
+
+    fn waits_for(&self, key: u64) -> bool {
+        let open = self.requests.lock().unwrap();
+        open.is_some() && *self.running.lock().unwrap() == Some(key)
     }
 
     fn reread(&self) {
@@ -182,6 +204,7 @@ impl Generation {
     fn answer(
         &mut self,
         call: &Asked,
+        host: &mut Needs,
         owner: &Queue,
     ) -> Result<(Result<Vec<u8>, CallFailure>, bool), String> {
         self.child.ask(call)?;
@@ -203,6 +226,10 @@ impl Generation {
                     return Ok((reply, draining));
                 }
                 Ok(Heard::Answered(_)) => return Err("unexpected Linux query key".into()),
+                Ok(Heard::Needs(_, need)) => {
+                    let waits = || owner.waits_for(call.key);
+                    self.child.give(While(&mut **host, &waits).give(need))?;
+                }
                 Ok(Heard::Woke) => unreachable!("the reader keeps a wake"),
                 Ok(Heard::WriteFailed(_)) => {
                     self.child.interrupt();
@@ -219,7 +246,7 @@ impl Generation {
     }
 }
 
-fn supervise(file: &Path, owner: Arc<Queue>) {
+fn supervise(file: &Path, mut host: Needs, owner: Arc<Queue>) {
     let mut generation = None::<Generation>;
     let mut starts = VecDeque::new();
     let mut mailbox = Weak::new();
@@ -260,7 +287,10 @@ fn supervise(file: &Path, owner: Arc<Queue>) {
                 }
             }
         }
-        let result = generation.as_mut().unwrap().answer(&call, &owner);
+        let result = generation
+            .as_mut()
+            .unwrap()
+            .answer(&call, &mut host, &owner);
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
         if let Some(p) = &owner.probe {
             if matches!(result, Ok((Ok(_), false))) {
