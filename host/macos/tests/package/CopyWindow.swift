@@ -6,11 +6,6 @@ extension NSPasteboard {
   @objc class func fixtureBoard() -> NSPasteboard {
     NSPasteboard(name: .init(fixtureBoardName))
   }
-
-  @objc dynamic func prepareLocalCopy(with options: ContentsOptions) -> Int {
-    guard options.contains(.currentHostOnly) else { fatalError("missing currentHostOnly") }
-    return prepareLocalCopy(with: options)
-  }
 }
 
 extension ExactMacAppDelegate {
@@ -57,34 +52,43 @@ extension ExactMacAppDelegate {
       require(paste.terminationStatus == 0, "the other process did not paste")
       return try! JSONDecoder().decode([String: String].self, from: data)
     }
+    // AppKit has no getter for the options of a copy. Record them at the call.
+    var options: [NSPasteboard.ContentsOptions] = []
+    let selector = #selector(NSPasteboard.prepareForNewContents(with:))
+    let method = class_getInstanceMethod(NSPasteboard.self, selector)!
+    typealias Prepare = @convention(c) (NSPasteboard, Selector, UInt) -> Int
+    let prepare = unsafeBitCast(method_getImplementation(method), to: Prepare.self)
+    let record: @convention(block) (NSPasteboard, UInt) -> Int = { board, raw in
+      options.append(.init(rawValue: raw))
+      return prepare(board, selector, raw)
+    }
+    method_setImplementation(method, imp_implementationWithBlock(record))
     /// Copies with a button, and compares the forms with what the other process finds.
-    func copy(_ id: String, _ expected: [String: String]) {
+    /// Only a `local` copy stays on this Mac.
+    func copy(_ id: String, local: Bool = false, _ expected: [String: String]) {
       let before = board.changeCount
+      options = []
       require(host.performAccessiblePress(node(id)!), id)
       until("\(id) did not copy") {
         board.changeCount != before
           && Set(board.pasteboardItems![0].types.map(\.rawValue))
             == Set(expected.keys)
       }
+      require(options == [local ? .currentHostOnly : []], "\(id): options \(options)")
       let found = pasted()
       require(found == expected, "\(id): \(found) is not \(expected)")
     }
     until("no first look") { label("offered") == "nothing" }
 
-    // AppKit has no getter for the options of a copy. Observe them at the call.
-    let prepare = class_getInstanceMethod(
-      NSPasteboard.self, #selector(NSPasteboard.prepareForNewContents(with:)))!
-    let local = class_getInstanceMethod(
-      NSPasteboard.self, #selector(NSPasteboard.prepareLocalCopy(with:)))!
-    method_exchangeImplementations(prepare, local)
-    copy("note", ["public.utf8-plain-text": "Tea at four"])
+    let concealed = "org.nspasteboard.ConcealedType"
+    copy("note", ["public.utf8-plain-text": "Tea at four", concealed: ""])
     let meta = #"<meta charset="utf-8">"#
     copy(
-      "styled",
+      "styled", local: true,
       [
-        "public.html": meta + "<b>Tea</b> at six", "public.utf8-plain-text": "*Tea* at six",
+        concealed: "", "public.html": meta + "<b>Tea</b> at six",
+        "public.utf8-plain-text": "*Tea* at six",
       ])
-    method_exchangeImplementations(prepare, local)
     until("no answer") { label("copied") == "<b>Tea</b> at six" }
     copy(
       "derived",

@@ -43,16 +43,6 @@ component AdaptivePanel:
       RootChecks(name="popover-adaptive", box=box, chain=chain)
       PresenterChecks(name="popover-adaptive", title="Panel", chain=chain, probe=probe)
 
-component SentencePanel:
-  state sentence = "😀漢字  あいうえおかきくけこ漢字\n三\n四\n五\n六\n七"
-  action reading(start: number, end: number):
-    showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end)
-  view:
-    column id="sentence-panel" popover="manual" width=240 height=200 padding=12:
-      textarea id="sentence" testId="sentence" aria-label="Sentence" bind=sentence width=180 height=100 font-size=24
-      button "Second occurrence" press=reading(16, 18) testId="edit-reading"
-      button "Done" popovertarget="sentence-panel" popovertargetaction="hide"
-
 component ReadingPanel:
   view:
     column id="reading" popover="auto" width=200 height=100:

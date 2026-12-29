@@ -1,0 +1,3 @@
+module:
+  view hosted-page:
+    prop url: string

@@ -98,3 +98,13 @@ pub mod work {
     pub const AGAIN: u8 = 6;
     pub const REOPEN: u8 = 7;
 }
+
+/// Host imports of the plain WebAssembly interface (LLP 1279 D2).
+#[cfg(target_arch = "wasm32")]
+pub mod wasm {
+    #[link(wasm_import_module = "exact")]
+    extern "C" {
+        pub fn wake(opening: u64);
+        pub fn read(handle: u64, from: usize, length: usize, into: *mut u8) -> i32;
+    }
+}

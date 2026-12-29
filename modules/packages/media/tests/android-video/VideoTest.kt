@@ -200,7 +200,16 @@ private class Screen(private val app: App) {
         listener.onSurfaceTextureAvailable(texture, preview.width, preview.height)
     }
 
-    fun picture() = listener.onSurfaceTextureUpdated(texture)
+    fun picture() {
+        check(app.camera.targets.any { it.texture === texture }) { "No repeating preview request" }
+        listener.onSurfaceTextureUpdated(texture)
+    }
+
+    fun stop() {
+        val reply = app.call("stopVideoRecording")
+        picture()
+        reply()!!.getOrThrow()
+    }
     fun turn() = finder.setProps(mapOf("facingMode" to "user"))
 
     fun close() {
@@ -233,7 +242,7 @@ private fun openingPreview() {
     screen.picture()
     start()!!.getOrThrow()
     check(app.camera === camera && camera.targets.size == 2 && Handler.timers.isEmpty())
-    app.stop().getOrThrow()
+    screen.stop()
     screen.close()
 }
 
@@ -254,7 +263,7 @@ private fun promptSwitch() {
     }
     app.start("environment")()!!.getOrThrow()
     check(rear.closed && app.camera.id == "1" && app.camera.targets.size == 2) { "Recorded a stale lens" }
-    app.stop().getOrThrow()
+    screen.stop()
     screen.close()
 }
 
@@ -283,7 +292,7 @@ private fun delayedSwitch() {
     screen.close()
 }
 
-private fun delayedRestore() {
+private fun delayedRestore(restart: Boolean) {
     val app = App()
     app.activity.granted.add(CAMERA)
     val screen = Screen(app)
@@ -292,17 +301,58 @@ private fun delayedRestore() {
     app.start()()!!.getOrThrow()
     val posted = ArrayDeque<Runnable>()
     app.activity.mainExecutor = Executor { posted.addLast(it) }
-    app.stop().getOrThrow()
+    val stop = app.call("stopVideoRecording")
+    check(stop() == null) { "Stop answered before preview configuration" }
     posted.removeFirst().run()
+    // A queued texture update from the recording cannot satisfy the stop.
+    screen.listener.onSurfaceTextureUpdated(screen.texture)
+    check(stop() == null)
+    val second = if (restart) app.start() else null
+    check(second?.invoke() == null) { "Borrowed before preview restoration finished" }
+    posted.removeFirst().run()
+    check(stop() == null) { "Stop answered before the first preview picture" }
     screen.picture()
-    val second = app.start()
-    check(second() == null) { "Borrowed before preview restoration finished" }
-    while (posted.isNotEmpty()) posted.removeFirst().run()
+    stop()!!.getOrThrow()
     app.activity.mainExecutor = Executor { it.run() }
+    if (second == null) {
+        app.call("takePhoto")()!!.getOrThrow()
+    } else {
+        second()!!.getOrThrow()
+        check(app.camera.targets.size == 2)
+        screen.stop()
+    }
+    screen.close()
+}
+
+private fun missingPicture() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val screen = Screen(app)
+    screen.open()
     screen.picture()
-    second()!!.getOrThrow()
-    check(app.camera.targets.size == 2)
-    app.stop().getOrThrow()
+    app.start()()!!.getOrThrow()
+    val stop = app.call("stopVideoRecording")
+    check(stop() == null)
+    Handler.timers.keys.single().run()
+    check((stop()?.exceptionOrNull() as ExactCallFailure).code == "CameraUnavailable")
+    screen.picture()
+    screen.close()
+}
+
+private fun refusedPair() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val screen = Screen(app)
+    screen.open()
+    screen.picture()
+    val camera = app.camera
+    camera.refusePair = true
+    check(app.start()()?.isFailure == true)
+    check(app.camera === camera && !camera.closed)
+    screen.picture()
+    camera.refusePair = false
+    app.start()()!!.getOrThrow()
+    screen.stop()
     screen.close()
 }
 
@@ -334,9 +384,10 @@ private fun behindPreview() {
     camera.onConfigure = { restored = app.recorder.state }
     app.recorder.inform(MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED)
     check(!camera.closed && camera.targets.single() === screen)
+    preview.picture()
     check(app.stop().getOrThrow().bytes == 4096L)
     record()
-    app.stop().getOrThrow()
+    preview.stop()
     check(!camera.closed && camera.targets.single() === screen)
     record()
     val pending = mutableListOf<Runnable>()
@@ -421,7 +472,10 @@ fun main() {
     delayedSwitch()
     openingPreview()
     promptSwitch()
-    delayedRestore()
+    delayedRestore(restart = false)
+    delayedRestore(restart = true)
+    refusedPair()
+    missingPicture()
 
     val before = app.files
     MediaRecorder.pictures = 0

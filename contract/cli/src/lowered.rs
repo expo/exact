@@ -518,10 +518,13 @@ fn compile_loaded_once(
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
     if manifest.json["renderer"] == "uniform"
-        && !matches!(host, None | Some("android" | "ios" | "linux" | "macos"))
+        && !matches!(
+            host,
+            None | Some("android" | "ios" | "linux" | "macos" | "windows")
+        )
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS, Android and Linux hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
+            "Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -688,6 +691,15 @@ fn compile_loaded_once(
     let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
+        if manifest.json["renderer"] == "uniform"
+            && matches!(host, Some("ios" | "macos"))
+            && exact_core_plan::image_fade(plan)
+        {
+            return Err(invalid_manifest(
+                "The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.".into(),
+                &app_root.join("app.json"),
+            ));
+        }
         if plan.publishes_handoff() {
             if host.is_some_and(|target| target != "ios") || account {
                 return Err(invalid_manifest(
@@ -960,10 +972,10 @@ fn compile_loaded_once(
     if !surface.is_empty() {
         return Err(surface);
     }
-    // Only an account partition can select the door that fills sealed headers.
+    // Check hosts without a partition before publishing the plan.
     let finish_without_account = |plan: &mut Plan| {
         if let Some(host) = host {
-            manifest::auth::check_unsealed_headers(host, &file, &sources)?;
+            manifest::auth::check_unsealed_headers(host, &file, &sources, manifest, plan)?;
         }
         finish(plan, false)
     };

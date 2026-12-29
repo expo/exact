@@ -62,7 +62,55 @@ async function visit(name, sourceCode, dev, check) {
   }
 }
 
+// The value that each length has when `points` is 12, 20 and 16.
+const lengths = [
+  ['number', 'points >= 16 ? points : 4', ['4px', '20px', '16px']],
+  ['unit', 'points >= 16 ? "1rem" : "50%"', ['50%', '1rem', '1rem']],
+  ['number-unit', 'points >= 16 ? "1rem" : points', ['12px', '1rem', '1rem']],
+  ['percent', 'points >= 16 ? "1rem" : `${points}%`', ['12%', '1rem', '1rem']],
+  ['pixels', 'points >= 16 ? "50%" : `${points}px`', ['12px', '50%', '50%']],
+  ['rem', 'points >= 16 ? `${points}rem` : "4px"', ['4px', '20rem', '16rem']],
+  ['templates', 'points >= 16 ? `${points}%` : `${points}px`', ['12px', '20%', '16%']],
+];
+
+function sample(uses) {
+  const texts = lengths.map(([id, value]) => `      text "Sample" padding-left=(${value}) testId="${id}"`).join('\n');
+  return `component App:
+  state size = 12
+  action grow:
+    size = 20
+  view:
+    column width=400:
+      button "Grow" press=grow
+${uses.map(points => `      Sample(points=${points})`).join('\n')}
+
+component Sample(points: number):
+  view:
+    column:
+${texts}
+`;
+}
+
 for (const dev of [false, true]) {
+  test(`a component used twice keeps the lengths it has when used once (dev=${dev})`, async () => {
+    for (const uses of [['size'], ['size', 16]]) {
+      await visit(`sample-${uses.length}`, sample(uses), dev, async page => {
+        const check = async state => {
+          const actual = await page.evaluate(ids => ids.map(id =>
+            [...document.querySelectorAll(`[data-testid="${id}"]`)]
+              .map(node => [node.style.paddingLeft, getComputedStyle(node).paddingLeft])
+          ), lengths.map(([id]) => id));
+          const computed = value => parseFloat(value) * (value.endsWith('%') ? 4 : value.endsWith('rem') ? 16 : 1) + 'px';
+          const points = [state, 2].slice(0, uses.length);
+          expect(actual, `${uses.length} uses`).toEqual(lengths.map(([, , values]) => points.map(i => [values[i], computed(values[i])])));
+        };
+        await check(0);
+        await page.getByText('Grow').click();
+        await check(1);
+      });
+    }
+  }, 60000);
+
   test(`a numeric slot in each length unit matches its literal in Chrome (dev=${dev})`, async () => {
     await visit('units', source(), dev, async page => {
       const widths = kind => page.locator(`[data-testid^="${kind}-"]`).evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().width));

@@ -68,8 +68,8 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
             "screenbrightness",
             &[
                 "The brightest displayed request wins",
-                "The person's own setting stays as it is",
-                "Only Android has it so far",
+                "returns to the person's own setting",
+                "Android and standalone iOS apps have it",
             ][..],
         ),
         (

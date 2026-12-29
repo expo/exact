@@ -216,7 +216,7 @@ impl Publication {
             || Output::claim(out),
             source,
             &self.data_app,
-            false,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             Some(prebuilt::Edit {
                 previous: self,
@@ -772,6 +772,7 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
 
 /// Strip the linked executable, verify any exported provider hooks survive stripping,
 /// write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_bundle(
     out: &Path,
     bundle: PathBuf,
@@ -780,6 +781,7 @@ pub(super) fn finalize_bundle(
     plist: &str,
     device: Option<DeviceSigning<'_>>,
     exported_hooks: &[String],
+    app_code: Option<&app_code::Build<'_>>,
 ) -> Result<Product> {
     let exe = executable.display().to_string();
     // Bare `strip` removes global exports from an executable's dyld export trie.
@@ -794,6 +796,9 @@ pub(super) fn finalize_bundle(
     if device.is_none() {
         native_views::sign_frameworks(&bundle, "-", false)?;
         sign_simulator(&bundle)?;
+        if let Some(code) = app_code {
+            code.bundle(&bundle).map_err(Failure::check)?;
+        }
     }
     record_product(out, bundle, executable, identifier, device)
 }

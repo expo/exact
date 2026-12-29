@@ -1,0 +1,9 @@
+prepare = "bun install --frozen-lockfile"
+check = "bun test app-library/web/tests/carrier.test.mjs app-library/web/tests/browser.test.mjs"
+gate = false
+hourly_seconds = 30.0
+package = "exact-library-carrier"
+paths = ["app-library/abi", "app-library/fixtures", "app-library/sdk", "app-library/web", "tools/browser"]
+builds = "The tests compile the small libraries for WebAssembly."
+exclusive = ["browser", "build-directory", "bun-install"]
+reason = "The web carrier answers the cases of the native carrier, with libraries in Rust and in C, and ends a library that traps or gives a wrong batch (LLP 1279 D1). Chrome loads the same files."

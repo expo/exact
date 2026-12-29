@@ -469,8 +469,8 @@ impl<
     fn address(&self, mut request: HttpRequest) -> HttpRequest {
         if request.method == "socket" {
             let mut owners = self.resources.iter().filter(|r| r.source == request.url);
-            if let Some(SampleKind::Socket(id)) = owners.next().map(|r| &r.sample) {
-                request.url = alloc::string::ToString::to_string(id);
+            if let Some(SampleKind::Socket(id)) = owners.next().map(|r| r.sample.get()) {
+                request.url = alloc::string::ToString::to_string(&id);
             }
         }
         request

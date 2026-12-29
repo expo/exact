@@ -14,6 +14,7 @@ struct MacInlineRuns: Hashable {
     let light, dark, link: UInt32?
     let pill: MacRunPill
     let room: RunRoom
+    let lineInk: TextLineInk
     let language: TextLanguage
     let hover, symbol: UInt32?
   }
@@ -62,6 +63,7 @@ struct MacInlineRuns: Hashable {
       let ink = own.map { ($0.light, $0.dark) } ?? (link == nil ? nil : snapshot.textInk(child))
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
+      let lineInk = symbol ? TextLineInk() : TextLineInk(snapshot, child)
       let room = standalone ? RunRoom() : readRoom(snapshot, child)
       let hover = standalone ? nil : hoveredElement(snapshot, child, in: id)
       var spans = markdown.makeIterator()
@@ -85,7 +87,8 @@ struct MacInlineRuns: Hashable {
               font: font, spacing: spacing,
               decoration: symbol ? 0 : span?.decoration ?? style?.decoration ?? 0,
               light: ink?.0, dark: ink?.1, link: link, pill: pill, room: room,
-              language: textLanguage(snapshot, styled), hover: hover, symbol: symbol ? child : nil))
+              lineInk: lineInk, language: textLanguage(snapshot, styled),
+              hover: hover, symbol: symbol ? child : nil))
         }
         remaining -= scalar.utf16.count
         let byte = scalar.value
@@ -130,6 +133,7 @@ struct MacInlineRuns: Hashable {
       if macosHasLinks, let link = run.link { attrs[Self.linkKey] = link }
       if let pill = macPillRun(run.pill, run.font) { attrs[MacPillRun.key] = pill }
       markRoom(&attrs, run.room)
+      run.lineInk.mark(&attrs, dark: dark)
       markLanguage(&attrs, run.language)
       markHover(&attrs, run.hover)
       markSymbol(&attrs, run.symbol)

@@ -13,14 +13,17 @@ private enum ToolFailure: LocalizedError {
   }
 }
 
-@MainActor private func toolHost() -> SessionView? {
-  let screens = UIApplication.shared.connectedScenes.compactMap {
-    ($0.delegate as? SceneDelegate)?.window?.rootViewController as? ScreenController
+@MainActor private func toolHost(start: Bool = false) -> SessionView? {
+  guard let app = UIApplication.shared.delegate as? AppDelegate else { return nil }
+  let scenes = UIApplication.shared.connectedScenes.compactMap { $0.delegate as? SceneDelegate }
+  guard scenes.count <= 1 else { return nil }
+  if let pending = app.pendingSession { return pending }
+  let window = scenes.first?.window
+  // UIKit can connect a background scene without laying out its first window.
+  if let screen = window?.rootViewController as? ScreenController, !screen.sessions.isEmpty {
+    return screen.soleSession
   }
-  guard screens.count == 1, let host = screens.first?.soleSession, host.session != nil else {
-    return nil
-  }
-  return host
+  return start ? app.windowlessSession() : nil
 }
 
 private struct ToolArguments {
@@ -63,20 +66,21 @@ extension ForegroundContinuableIntent {
   )
     async throws -> (Double, Bool)
   {
-    if toolHost() == nil {
+    try Task.checkCancellation()
+    if toolHost(start: true)?.session == nil {
       if #available(iOS 26.0, *) {
         try await continueInForeground(alwaysConfirm: false)
       } else {
         try await requestToContinueInForeground()
       }
+      let deadline = ContinuousClock.now + .seconds(10)
+      while toolHost()?.session == nil && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      try Task.checkCancellation()
     }
-    let deadline = ContinuousClock.now + .seconds(10)
-    while toolHost() == nil && ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(50))
-    }
-    try Task.checkCancellation()
     guard let host = toolHost() else { throw ToolFailure.unavailable }
-    // Queue behind the window's posted input turns and keep the call bound to this window.
+    // Queue behind posted input turns and keep the call bound to this session.
     return try await withCheckedThrowingContinuation { reply in
       DispatchQueue.main.async { [weak host] in
         guard let host, host === toolHost(), let session = host.session else {
@@ -94,9 +98,34 @@ extension ForegroundContinuableIntent {
         case 2: return reply.resume(throwing: ToolFailure.missingEntity)
         default: return reply.resume(throwing: ToolFailure.invalid)
         }
-        host.take()
+        if host.window != nil {
+          host.take()
+        } else {
+          finishWindowlessTurn(host)
+        }
         reply.resume(returning: (value, failed))
       }
     }
   }
 }
+
+@MainActor private func saveWidgetValues<T>(_: T, immediately: Bool) {}
+
+@MainActor private func finishWindowlessTurn(_ host: SessionView) {
+  #if CLOCK && !RESIDENT
+    host.wake.rearm(host)
+  #endif
+  saveWidgetValues(host, immediately: true)
+}
+
+#if CLOCK && !RESIDENT
+  func finishWindowlessWake(_ host: SessionView) -> Bool {
+    MainActor.assumeIsolated {
+      guard (UIApplication.shared.delegate as? AppDelegate)?.pendingSession === host else {
+        return false
+      }
+      finishWindowlessTurn(host)
+      return true
+    }
+  }
+#endif

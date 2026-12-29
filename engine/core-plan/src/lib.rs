@@ -176,6 +176,8 @@ pub const PASTES: bool = cfg!(any(
     exact_core_dynamic,
     exact_paste
 ));
+/// Whether a fixed product can validate sheets and publish dialog rows.
+pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -185,14 +187,15 @@ pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
     closes_bound_dialog, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
-    haptic_commands_required, has_app_sources, has_focus_stops, hears_paste, list_seek_required,
-    lossless_changes, lossless_stream, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, opens_find, paste_html_required, reads_points, root_font_command_required,
-    route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
-    share_required, share_results_required, shares_stream, shares_streams, show_file_required,
-    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_results, uses_motion_transaction, uses_range_frame,
-    uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
+    frame_partition, frame_veto, haptic_commands_required, has_app_sources, has_focus_stops,
+    hears_paste, list_seek_required, lossless_changes, lossless_stream, modal_back_required,
+    needs_dialogs, never_wakes, open_url_required, opens_find, paste_html_required, reads_points,
+    root_font_command_required, route_sheets, routes_keys, secret_header_names,
+    share_html_required, share_preview_required, share_required, share_results_required,
+    shares_stream, shares_streams, show_file_required, shows_time, sounds_required,
+    surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
+    uses_motion_results, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
+    uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -204,7 +207,9 @@ mod regions;
 mod runs;
 mod sites;
 mod state;
-pub use exact_core::layout_seam::{measured_button_size, read_border};
+pub use exact_core::layout_seam::{
+    measured_button_size, read_border, CHECKBOX_FACE, SELECT_FACE, SELECT_RTL_FACE,
+};
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::{kinds, native_controls, plan_uses_inline_controls, plan_uses_text_control};
@@ -215,13 +220,13 @@ pub use sites::{
     clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
     file_input, file_inputs, follows_box_test, gaps_lines, handles, hosts_spinbutton,
     is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
-    names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
-    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, pinches,
-    plain_line, pointer_events, pressed_look, pressed_row, pressed_rows, range_input, range_inputs,
-    reads_orientation, reads_pointers, relative_paths, scroll_drags, selection_events,
-    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields,
-    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
+    names_shortcut, needs_checkbox, needs_clips, needs_date_picker, needs_popup, needs_slider_text,
+    needs_switch, needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title,
+    pinches, plain_line, pointer_events, popup_button, pressed_look, pressed_row, pressed_rows,
+    range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, scroll_drags,
+    selection_events, shrinking_titles, shrinks_one_line, sizing_titles, snap_changes,
+    takes_load_size, text_fields, unkept_date_step, uses_display_corner, vertical_input,
+    BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -353,8 +358,8 @@ pub use links::{
 };
 pub(crate) use links::{forest, held};
 pub use regions::{
-    option_groups, option_lines, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks,
-    RegionTree,
+    option_groups, option_lines, paragraph_regions, refreshes_leaves, select_mounts,
+    DescriptionMargins, RegionLinks, RegionTree,
 };
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
@@ -786,7 +791,7 @@ pub fn atom_faces(plan: &Plan) -> bool {
 
 /// Whether a text can have room between lines that keep their height.
 pub fn line_room(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| gaps_lines(plan, &b))
+    plan.bindings.iter().any(gaps_lines(plan))
 }
 
 /// Whether a text can show Markdown.
@@ -1077,6 +1082,15 @@ impl Links {
                 && self
                     .native
                     .is_some_and(|tables| tables.windows_display == Some(true));
+            if host == AdmissionHost::Portable
+                && self.windows_display()
+                && matches!(
+                    key,
+                    "command.scrollBy" | "command.scrollBy.page" | "stdlib.scrollMetrics"
+                )
+            {
+                return Some(Lower::Metadata);
+            }
             #[cfg(feature = "web-links")]
             if windows_fields
                 && key == "command.showFile"
@@ -1145,7 +1159,7 @@ impl Links {
             }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {
-                return metadata(authored || host == AdmissionHost::AndroidCanvas);
+                return metadata(authored || apple || host == AdmissionHost::AndroidCanvas);
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
@@ -1183,7 +1197,7 @@ impl Links {
                 .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key == "command.removeAllRanges"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
@@ -1390,7 +1404,8 @@ use rows::Sources;
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{
-    fixed_position, href, mount_order, uses_fixed, uses_safe_alignment, valid_href_scheme,
+    fixed_position, href, mount_order, out_of_flow_binding, uses_fixed, uses_safe_alignment,
+    valid_href_scheme,
 };
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

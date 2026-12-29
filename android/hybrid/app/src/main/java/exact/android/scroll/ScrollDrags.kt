@@ -34,7 +34,10 @@ internal class ScrollDrags(private val view: ExactCanvasView, private val scene:
         var top = node.scrollY
         if (fling != null) if (across) left = fling.finalX / density else top = fling.finalY / density
         // Core can have moved the rows under this finger. The canvas's own offset follows later.
-        if (LIST_PLACEMENT) top = scene.placements.shownScrollY(scene, node, top)
+        if (LIST_PLACEMENT) {
+            if (node.placesAcross) left = scene.placements.shown(scene, node, left)
+            else top = scene.placements.shown(scene, node, top)
+        }
         // Zero, not minus zero, when the finger rests.
         val speed = velocity / density / 1000f + 0f
         val release = if (across) "$speed,0" else "0,$speed"

@@ -231,6 +231,7 @@ pub(super) fn account_archive<'a>(
         origin,
         update_script: hooks.checks_script(),
         button_hints: hooks.button_hints,
+        pointer_titles: hooks.pointer_titles,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
         route_motion: hooks.route_motion,
@@ -248,6 +249,7 @@ pub(super) fn account_archive<'a>(
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
+        box_transforms: hooks.box_transforms,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -290,7 +292,7 @@ pub(super) fn command(
         || hooks.access_focus;
     // Native controls also carry typography, including the line height for system gaps.
     let supported = (!needs_native || flags.contains(&"exact_native"))
-        && (!(selected.system_spacing || selected.text_language)
+        && (!(selected.system_spacing || selected.text_language || selected.text_line_ink)
             || flags.contains(&"exact_typography"));
     reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
         "The iOS collection host needs the shown or inputs archive, but this plan selects {catalogue}/{piece}.");
@@ -334,6 +336,11 @@ pub(super) fn command(
         ),
         (hooks.popover_rect, "-popover-rect", "exact_popover_rect"),
         (
+            hooks.box_transforms,
+            "-box-transforms",
+            "exact_box_transforms",
+        ),
+        (
             hooks.background_layers,
             "-background-layers",
             "exact_background_layers",
@@ -341,7 +348,12 @@ pub(super) fn command(
         (hooks.pointer_events, "-pointer", "exact_pointer_events"),
         (hooks.pointer_samples, "-samples", "exact_pointer_samples"),
         (hooks.context_events, "-context", "exact_context_events"),
-        (hooks.button_hints, "-advisory", "exact_advisory"),
+        (
+            hooks.button_hints || hooks.pointer_titles,
+            "-advisory",
+            "exact_advisory",
+        ),
+        (hooks.pointer_titles, "-titles", "exact_pointer_titles"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
         (hooks.route_motion, "-route-motion", "exact_route_motion"),
@@ -369,6 +381,8 @@ pub(super) fn command(
         (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
         (selected.hover_look, "-hover-look", "exact_hover_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
+        (selected.image_fade, "-image-fade", "exact_image_fade"),
+        (selected.text_line_ink, "-line-ink", "exact_text_line_ink"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,

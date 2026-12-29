@@ -513,14 +513,22 @@ fn a_driver_dropped_at_any_unfinished_return_of_its_other_operations_leaks_nothi
     dropped(&ops, driver);
 }
 
-/// A removal holds its box out of the tree, with the references its record will own.
+/// The tree owns the box during the walk and the removal cursor owns it after detachment.
 #[test]
 fn a_job_dropped_inside_a_removal_releases_the_box() {
-    let mut page = Page::new();
-    page.job.begin_txn();
-    page.job.txn_remove_begin(page.wide);
-    assert!(!page.job.txn_remove_step());
-    page.drop_bounded();
+    for detached in [false, true] {
+        let mut page = Page::new();
+        page.job.begin_txn();
+        page.job.txn_remove_begin(page.wide);
+        assert!(!page.job.txn_remove_step());
+        assert!(page.job.tree().contains(page.wide));
+        if detached {
+            while page.job.tree().contains(page.wide) {
+                assert!(!page.job.txn_remove_step());
+            }
+        }
+        page.drop_bounded();
+    }
 }
 
 /// A root a turn removed is held until a flush has reported its layout's boxes gone.

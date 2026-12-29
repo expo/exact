@@ -275,6 +275,7 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
         video_seeked: false,
         video_policy: true,
         part: false,
+        video_start: false,
         poster: false,
         audio_part: true,
         picture: false,
@@ -285,6 +286,7 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     .swift();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
     let audio = player(Some("playback"));
+    let resolution = include_str!("../../../video/VideoResolution.swift");
     let video = include_str!("../../../video/VideoView.swift")
         .split_once("extension SessionView {")
         .unwrap()
@@ -293,7 +295,7 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let clip = include_bytes!("../../../../host/macos/tests/mail/clip.mp4");
     let probe =
         include_str!("../BackgroundPlayback.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
-    let host = format!("{policy}{files}\n{audio}\n{video}\n{controls}")
+    let host = format!("{policy}{files}\n{audio}\n{resolution}\n{video}\n{controls}")
         .replace(".setActive(true)", ".recordActivation()")
         .replace("MPNowPlayingInfoCenter.default()", "checkedCenter()")
         .replace(".removeTarget(self)", ".unregister(self)");

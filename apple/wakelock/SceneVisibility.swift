@@ -9,12 +9,16 @@
       ]
     }
 
-    static func foreground(_ view: SessionView) -> Bool {
+    static func scene(_ view: SessionView) -> UIWindowScene? {
       var window = view.window
       #if NAVIGATION
         window = window ?? view.modals.presentedWindow
       #endif
-      guard let state = window?.windowScene?.activationState else { return false }
+      return window?.windowScene
+    }
+
+    static func foreground(_ view: SessionView) -> Bool {
+      guard let state = scene(view)?.activationState else { return false }
       return state == .foregroundActive || state == .foregroundInactive
     }
   }

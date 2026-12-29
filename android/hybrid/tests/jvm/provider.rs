@@ -157,3 +157,9 @@ pub(super) fn widgets() {
     collect_files(&hybrid.join("tests/jvm/widgets"), "kt", None, &mut sources);
     check("WidgetsTest", "exact.android", &sources);
 }
+
+#[test]
+#[ignore = "compiles the installed Kotlin provider and its session context"]
+fn kv_storage_keeps_drafts_in_the_session_and_preferences_in_app_files() {
+    run("kv-storage", "KvStorage");
+}

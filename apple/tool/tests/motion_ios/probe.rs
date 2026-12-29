@@ -618,6 +618,8 @@ func runProbe() {{
   }}
   checkKeyframeShadows(session, snap, enterWire, pausedWire, negDelayExpiredWire, premulBgWire)
   let host = MotionHost.attached(to: session)!
+  checkListPixels()
+  checkListMotion(session, host)
 
   for (id, wire, suffix, path) in [
     (UInt32(301), enterWire, "opacity", "opacity"),
@@ -1301,7 +1303,7 @@ MainActor.assumeIsolated {{ runProbe() }}
     let wire_swift = tmp.path().join("MotionWire.swift");
     let bin = tmp.path().join("motion_probe");
     fs::write(&main_swift, harness).expect("write main.swift");
-    fs::write(&wire_swift, exact_scene::VIEW_MOTION_SWIFT).expect("write MotionWire.swift");
+    fs::write(&wire_swift, exact_scene::VIEW_LIST_MOTION_SWIFT).expect("write MotionWire.swift");
 
     let motion_host = repo_root().join("apple/motion/MotionHost.swift");
     let shadow_exit = repo_root().join("apple/motion/ShadowExit.swift");
@@ -1367,6 +1369,12 @@ MainActor.assumeIsolated {{ runProbe() }}
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../controls/LinkFeedbackControl.swift"
+            ),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/BoxList.swift"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/ListHit.swift"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/motion_ios/ListPixels.swift"
             ),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),

@@ -451,8 +451,11 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     fn settle(&mut self) -> Result<(), String> {
-        let now = self.wall.origin.elapsed().as_secs_f64() * 1000.;
-        wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
+        // Before the window shows an engine, `timed` is not known.
+        if self.timed || self.born.is_none() {
+            let now = self.wall.origin.elapsed().as_secs_f64() * 1000.;
+            wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
+        }
         launching_with(launch(&self.wall), || self.pump())
     }
 
@@ -500,12 +503,11 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         #[cfg(feature = "providers")]
         if press {
             // The replies that `settle` delivers can make calls that are not of this press.
-            let generation = self.door.generation();
             if let Some(engine) = self.door.engine() {
                 while engine.run() != exact_engine_api::Verdict::Idle {}
+                let made = from..next(engine);
                 if let Calls::Linked(calls) = &mut self.calls {
-                    let made = from..next(engine);
-                    calls.press(generation, engine, made);
+                    calls.press(&mut self.door, made);
                 }
             }
             launching_with(launch(&self.wall), || self.release())?;
@@ -514,18 +516,27 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     fn deadline(&mut self) -> Option<f64> {
-        let due = self
+        let door = self
             .door
             .deadline()
             .map(|at| at.saturating_duration_since(self.wall.origin).as_secs_f64() * 1000.);
-        if self.timed && self.born.is_some() {
+        // An engine has its live clock once the window shows it.
+        let Some(engine) = self.door.engine_ref().filter(|_| self.born.is_some()) else {
+            return door;
+        };
+        let timer = engine.timer_deadline().map(|(at, _)| at);
+        let due = door.into_iter().chain(timer).reduce(f64::min);
+        if self.timed {
             self.wall.deadline(due)
         } else {
             due
         }
     }
 
-    fn wake(&mut self, _: f64) -> Result<(), String> {
+    fn wake(&mut self, now: f64) -> Result<(), String> {
+        if let Some(engine) = self.door.engine().filter(|_| self.born.is_some()) {
+            wall::run_timers(self.timed.then_some(&mut self.wall), now, engine)?;
+        }
         self.settle()
     }
 
@@ -635,23 +646,22 @@ fn opener(
     })
 }
 
-fn run<B: LeasedBackend + 'static>(
+/// Open the door and the first page, which the window does not show yet.
+fn start<'a, B: LeasedBackend + 'static>(
     config: DoorConfig,
-    store: &SharedStore<B>,
+    store: &'a SharedStore<B>,
     authorize: Authorize,
     font: text::Font,
-    #[cfg_attr(not(feature = "event-streams"), allow(unused_mut))] mut channels: worker::Channels,
+    channels: &mut worker::Channels,
     size: (u32, u32),
     dev: bool,
     answers: Answers,
-) -> Result<(), String> {
+) -> Result<Session<'a, B>, String> {
     Transport::for_issuer(&config.auth.issuer)?;
     let calls = answers.open(&channels.input)?;
     let transport = Arc::new(ServiceTransport::new(&config.auth));
     let issuer = config.auth.issuer.clone();
     let wall = WallPoll::start(wall::read)?;
-    let zero = wall.origin;
-    let row = font.row;
     #[cfg(feature = "event-streams")]
     let streams = streams::Streams::new(std::mem::take(&mut channels.streams));
     #[cfg(feature = "event-streams")]
@@ -699,6 +709,31 @@ fn run<B: LeasedBackend + 'static>(
         streams,
     };
     session.settle()?;
+    Ok(session)
+}
+
+fn run<B: LeasedBackend + 'static>(
+    config: DoorConfig,
+    store: &SharedStore<B>,
+    authorize: Authorize,
+    font: text::Font,
+    mut channels: worker::Channels,
+    size: (u32, u32),
+    dev: bool,
+    answers: Answers,
+) -> Result<(), String> {
+    let row = font.row;
+    let session = start(
+        config,
+        store,
+        authorize,
+        font,
+        &mut channels,
+        size,
+        dev,
+        answers,
+    )?;
+    let zero = session.wall.origin;
     worker::drive::<false, _>(
         session,
         Default::default(),

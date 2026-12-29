@@ -13,7 +13,10 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
         theme: Some(pango::FontDescription::from_string("Sans 10")),
     }
     .measurer();
-    for spacing in [0.0, 0.8, 1., 2.5] {
+    for (spacing, clamp) in [0.0, 0.8, 1., 2.5]
+        .into_iter()
+        .flat_map(|spacing| [0, 1, 2].map(|clamp| (spacing, clamp)))
+    {
         let style = ResolvedStyle {
             font_size: 12.,
             font_weight: 700,
@@ -21,10 +24,12 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
             ..ResolvedStyle::initial()
         };
         let runs = [TextRun::new("Matches", style)];
+        let mut paragraph = Paragraph::initial(style);
+        paragraph.line_clamp = clamp;
         let measure = |width| {
             font.measure(&Measurement {
                 runs: &runs,
-                paragraph: Paragraph::initial(style),
+                paragraph: paragraph.clone(),
                 width,
                 height: AxisOffer::MaxContent,
                 exclusions: &[],
@@ -36,11 +41,12 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
         assert_eq!(roomy.width, natural.width);
         let offered = measure(AxisOffer::Definite(natural.width));
         assert_eq!(
-            offered.height, natural.height,
-            "spacing {spacing}, width {}",
+            offered, natural,
+            "spacing {spacing}, clamp {clamp}, width {}",
             natural.width
         );
-        assert!(measure(AxisOffer::Definite(natural.width / 2.)).height > natural.height);
+        let half = measure(AxisOffer::Definite(natural.width / 2.));
+        assert_eq!(half.height > natural.height, clamp != 1);
     }
 }
 
@@ -682,18 +688,18 @@ fn shown(text: &str, wraps: bool) -> Shown {
         run.apply(&attrs, at);
         at = run.end;
     }
+    let item = view.snapshot.item(node).unwrap().node;
     let size = |attrs: Option<&pango::AttrList>| {
         let layout = pango::Layout::new(&context);
         layout.set_text(&title);
         layout.set_attributes(attrs);
         if wraps {
             layout.set_wrap(pango::WrapMode::WordChar);
-            layout.set_width(units(300.));
+            layout.set_width(units(item.width));
         }
         layout.pixel_size()
     };
     let (drawn, plain) = (size(Some(&attrs)), size(None));
-    let item = view.snapshot.item(node).unwrap().node;
     Shown {
         links: parts.links,
         runs,
@@ -788,4 +794,28 @@ fn a_markdown_run_inside_a_text_stays_plain_and_keeps_its_padding() {
     assert_eq!(text.title, "Before \u{2060}A link\u{2060} after");
     assert_eq!((text.runs.len(), text.links.len()), (3, 0));
     assert!(text.drawn.0 as f32 <= text.measured.0);
+}
+
+#[test]
+fn a_soft_hyphen_breaks_the_lines_that_it_breaks_when_measured() {
+    for (hyphens, shy) in [("none", '\u{34f}'), ("manual", '\u{ad}')] {
+        let style = format!(r#"hyphens="{hyphens}" width=110 font-size=16 testId="line""#);
+        let words = "one extra\u{ad}ordinary one";
+        let heights = [
+            format!(r#"text "{words}" {style}"#),
+            format!(r#"text "{words}" markup="markdown" {style}"#),
+            format!("text {style}:\n        text \"{words}\""),
+        ]
+        .map(|text| {
+            let text = shown(&text, true);
+            assert_eq!(text.drawn.1 as f32, text.measured.1, "{hyphens}");
+            assert_eq!(text.title, words.replace('\u{ad}', &shy.to_string()));
+            text.drawn.1
+        });
+        let one = shown(r#"text "one" font-size=16 testId="line""#, true)
+            .drawn
+            .1;
+        let lines = if hyphens == "none" { 3 } else { 2 };
+        assert_eq!(heights, [lines * one; 3], "{hyphens}");
+    }
 }

@@ -266,6 +266,7 @@ pub(crate) fn attach(
     document_files: &BTreeSet<String>,
     files: &mut BTreeMap<String, Vec<u8>>,
     custom: bool,
+    links_wasm: bool,
     workers: crate::chunk_api::Workers,
 ) -> Result<(), String> {
     let mut modules = BTreeMap::new();
@@ -327,7 +328,7 @@ pub(crate) fn attach(
             inline_style_digests: &style_refs,
             allow_self_scripts: true,
             caps: crate::chunk_api::ChunkCapabilities {
-                links_wasm: workers.verified,
+                links_wasm: links_wasm || workers.verified,
                 links_verified_workers: workers.verified,
             },
             ..Default::default()

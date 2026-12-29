@@ -6,6 +6,8 @@ use exact_core_scene::{NativeEvent, Observation, Observed, Phase};
 mod arrival_tests;
 #[path = "navigation_tests.rs"]
 mod navigation_tests;
+#[path = "typing_tests.rs"]
+mod typing_tests;
 
 struct Fixed;
 impl Platform for Fixed {

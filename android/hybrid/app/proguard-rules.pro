@@ -234,3 +234,6 @@
 -keep class exact.android.NativeMeasurement {
     public static native <methods>;
 }
+-keep class exact.android.SlotNative {
+    public static native <methods>;
+}

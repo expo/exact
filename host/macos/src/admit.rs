@@ -99,6 +99,7 @@ pub(crate) fn collection_product(
         local::has_views(plan),
         local::has_calls(plan),
         true,
+        false,
     );
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
@@ -436,15 +437,24 @@ pub(super) fn plan_refusals(
                 "Use a text field or an app-owned native view for this control.",
             );
         }
-        if last_prop(plan, &node, PropId::AccessibilityAction)
+        if let Some(action) = last_prop(plan, &node, PropId::AccessibilityAction)
             .and_then(|b| literal_string(plan, b.expr))
-            == Some(exact_schema::AccessibilityAction::MagicTap.name())
+            .and_then(exact_schema::AccessibilityAction::from_name)
         {
-            refuse(
-                "host.macos.magic-tap".into(),
-                "AppKit cannot handle Magic Tap.".into(),
-                r#"Remove `-exact-accessibility-action="magic-tap"` and keep the visible button."#,
-            );
+            use exact_schema::AccessibilityAction;
+            match action {
+                AccessibilityAction::Escape => {}
+                AccessibilityAction::MagicTap => refuse(
+                    "host.macos.magic-tap".into(),
+                    "AppKit cannot handle Magic Tap.".into(),
+                    r#"Remove `-exact-accessibility-action="magic-tap"` and keep the visible button."#,
+                ),
+                AccessibilityAction::PageNext => refuse(
+                    "host.macos.page-next".into(),
+                    "AppKit cannot turn pages during continuous reading.".into(),
+                    r#"Remove `-exact-accessibility-action="page-next"` and keep the visible button."#,
+                ),
+            }
         }
         let Some(binding) = last_prop(plan, &node, PropId::AccessibilityRole) else {
             continue;
@@ -522,9 +532,7 @@ pub(super) fn plan_refusals(
             });
         }
     }
-    if exact_core_plan::any_command(plan, |name, _| name == "showPicker")
-        && (is_origin || !file_picker_targets(plan))
-    {
+    if exact_core_plan::uses_show_picker(plan) && (is_origin || !file_picker_targets(plan)) {
         out.push(keyed(
             "command.showPicker",
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
@@ -567,7 +575,7 @@ pub(super) fn plan_refusals(
     }
     out.extend(refusals.into_values());
     out.extend(audio_level_refusal(plan, is_origin));
-    if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
+    if exact_core_plan::calls_command(plan, "fastSeek") {
         let refusal = if !exact_core_link::plan_uses_video(plan)
             && !exact_core_plan::native_tables::uses_audio(plan)
         {
@@ -584,6 +592,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_start(plan) {
+            out.push(keyed(
+                "video.-exact-video-start",
+                "Remove `-exact-video-start` or build a standalone Mac app.",
+            ));
+        }
         if exact_core_plan::native_tables::video_poster(plan) {
             out.push(keyed(
                 "video.poster",
@@ -829,6 +843,15 @@ fn has_drag_strip(plan: &Plan) -> bool {
     true
 }
 
+pub(super) fn check_widget_account(
+    packages: &local::Packages,
+    account: bool,
+) -> Result<(), String> {
+    reject_if!(account && packages.declared_widgets().is_some() =>
+        "Mac widgets cannot publish account collection data. Remove the Mac widget families.".into());
+    Ok(())
+}
+
 // Scroll selection changes only node kinds. Reuse the manifest and preflight
 // for one plan, then check workspace roles and product links on each variant.
 fn macos_checker<'a>(
@@ -869,19 +892,20 @@ fn macos_checker<'a>(
                 if is_origin && contract::Manifest::read(app_dir).map_err(general)?.maps_spotlight() {
                     return Err(general("app.spotlight needs a standalone Mac app. Remove the provider or build without collections.".into()));
                 }
-                local::check_macos(plan, app_dir).map_err(|errors| {
+                let packages = local::check_macos(plan, app_dir, map).map_err(|errors| {
                     errors
                         .into_iter()
                         .map(|e| refusal(e.message, e.node))
                         .collect::<Vec<_>>()
                 })?;
+                check_widget_account(&packages, account).map_err(general)?;
                 // Give the playback remedy before the general refusal for calls in a collection.
                 if is_origin {
                     if let Some(refusal) = audio_level_refusal(plan, true) {
                         return Err(vec![refusal]);
                     }
                 }
-                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release)
+                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release, packages.declared_widgets())
                     .map_err(|refusal| vec![refusal])?;
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;

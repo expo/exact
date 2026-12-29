@@ -384,7 +384,7 @@ fn seeded_data_actor_admission() {
         for mode in [
             &["--release"][..],
             &["--host-pack", "pack"],
-            &["--profile", "app-store"],
+            &["--release", "--profile", "app-store"],
             &["--profile", "app-drop"],
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());
