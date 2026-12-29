@@ -360,7 +360,9 @@ extension SessionView {
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
       let presented = withMeters(
-        withLanguages(withImageArrivals(revision.presented, revision), revision), revision)
+        withLanguages(
+          withLineInks(withImageArrivals(revision.presented, revision), revision), revision),
+        revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -1174,7 +1176,8 @@ extension SessionView {
         tightening: tightens(clampInfo.numeric),
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
-        smoothing: MacSmoothing(snapshot, id), language: textLanguage(snapshot, id))
+        smoothing: MacSmoothing(snapshot, id), lineInk: TextLineInk(snapshot, id),
+        language: textLanguage(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
@@ -1430,3 +1433,4 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }

@@ -277,6 +277,7 @@ selection_flags! {
         page_scroll: true from exact_core_link::plan_uses_page_scroll(plan),
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true [input] from presentation::has_swipe_toggles(plan),
+        text_line_ink: true from exact_core_plan::decoration_ink(plan),
         text_language: true from exact_core_plan::text_language(plan),
         shared_labels: true from selection::shared_labels(plan),
         scroll_clip: true from exact_core_plan::scroll_clip_margin(plan),
@@ -345,6 +346,7 @@ selection_flags! {
         access_options: true from exact_core_plan::access_options(plan),
         accessibility_actions: true from exact_core_plan::accessibility_actions(plan),
         invokers: true,
+        pinch: true [input] from exact_core_plan::pinches(plan),
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         show_picker: true from exact_core_plan::any_command(plan, |name, _| name == "showPicker"),
@@ -1104,6 +1106,7 @@ pub(crate) fn select_with_modules(
         || selection::appkit_viewport(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = s.reorder
+        || s.archive_plan.pinch
         || s.swipes
         || s.wheel
         || s.history_swipe

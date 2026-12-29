@@ -455,7 +455,7 @@ fn seeded_ios_swift_blocked_link_offers_only_the_plan() {
     let dir = app.path();
     let entry = dir.join("app.contract");
     let source = fs::read_to_string(&entry).unwrap();
-    let unsupported = "    button touch-action=\"pan-left pan-y\"";
+    let unsupported = "    button touch-action=\"pan-left pinch-zoom\"";
     fs::write(entry, source.replace("    button", unsupported)).unwrap();
     let refusal = swift_refusal(dir);
     assert!(refusal.findings[0].message.contains("touch-action"));
