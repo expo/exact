@@ -24,10 +24,12 @@ import UIKit
     }
   }
 
-  func settle(_ host: SessionView, to next: String) {
+  func settle(_ host: SessionView, to next: String? = nil) {
     guard let left else { return }
     self.left = nil
-    if let event = left.event { host.nativeInput(event, .blur, value: next) }
+    if let event = left.event {
+      host.nativeInput(event, .blur, value: next ?? host.focusedNode(after: event.target.node))
+    }
   }
 }
 
@@ -36,9 +38,9 @@ extension SessionView {
     snapshot?.node(id).map { "\(id) \($0.generation)" } ?? ""
   }
 
-  /// The element that has the focus now, or the nearest one around it.
-  fileprivate var focusedNode: String {
-    var view = window.flatMap { KeyboardHost.firstResponder(in: $0) }
+  /// A fullscreen route detaches the session view. The field stays in the presented window.
+  fileprivate func focusedNode(after id: UInt32) -> String {
+    var view = (views[id]?.window ?? window).flatMap { KeyboardHost.firstResponder(in: $0) }
     while let shown = view {
       if let id = UInt32(exactly: shown.tag), views[id] === shown { return focusNode(id) }
       view = shown.superview
@@ -48,8 +50,7 @@ extension SessionView {
 }
 
 @MainActor func settleFocusLoss(_ host: SessionView) {
-  guard let pairs = FocusPairs.of(host), pairs.left != nil else { return }
-  pairs.settle(host, to: host.focusedNode)
+  FocusPairs.of(host)?.settle(host)
 }
 
 /// Sends the focus event of a field with its other element. `target` is nil if nothing hears it.

@@ -64,5 +64,16 @@ extension ExactMacAppDelegate {
     move("outside")
     until("the popup closes") { text("popup") == "Popup closed" }
     hear("", "the popup")
+    let dialogs = MacDialogHost(background: false)
+    dialogs.host = host
+    host.dialogHostStorage = dialogs
+    guard host.performAccessiblePress(find("options")!) else { fatalError("no Options") }
+    until("sheet") { find("from").flatMap { host.views[$0]?.window?.sheetParent } === window }
+    let button = host.views[find("from")!]!
+    let sheet = button.window!
+    precondition((sheet is NSPanel) == expectsWorker)
+    precondition(sheet.makeFirstResponder(button))
+    precondition(sheet.makeFirstResponder(host.views[find("to")!]))
+    until("a move from a button in a sheet") { text("log").hasSuffix(" +to<from") }
   }
 }

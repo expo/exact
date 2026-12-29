@@ -724,6 +724,14 @@ final class SessionView: SessionViewBase {
   func responderChanged(in owner: NSWindow) {
     guard macInputWindow(self) === owner else { return }
     let next = activeFocusedMacNodeId()
+    // Toolbar search can install its editor directly, without calling the field's focus delegate.
+    if macFocusPairs, let next, let search = appSearchField(self, next) {
+      let left = flushPendingFocusOut(to: next)
+      // The blur handler can move the search field back into the page.
+      guard appSearchField(self, next) === search else { return }
+      deliverMacNodeFocus(next, focused: true, other: left)
+      return
+    }
     // Fields schedule their own blur when editing ends. Leave it pending until
     // the next input or focus delivery, even when the window becomes responder.
     if let previous = fieldFocus, previous.node != next,
@@ -769,7 +777,7 @@ final class SessionView: SessionViewBase {
       let same = fieldFocus?.node == nodeId && fieldFocus?.generation == node.generation
       if focused {
         guard allowed, !same else { return }
-        if (macFocusEvents || node.flags & SceneFlag.fieldPolicy != 0)
+        if !macFocusPairs && (macFocusEvents || node.flags & SceneFlag.fieldPolicy != 0)
           && node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) == 0
         {
           return

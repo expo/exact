@@ -279,12 +279,17 @@ fn each_appkit_focus_event_names_the_other_element() {
     ) + r#"      list virtualized=true listStyle="none" height=80 estimated-item-height=40
         for i in rows key=`r${i}`
           text `Row ${i}`
+      button "Options" commandfor="sheet" command="show-modal" testId="options"
+      dialog id="sheet" aria-label="Options" width=300 height=200:
+        button "From" id="from" testId="from" press=end
+        input id="to" testId="to" aria-label="To" focus=gained
 "#;
-    for worker in [false, true] {
+    let glass = page.replace("width=300", r#"width=300 backgroundMaterial="glass""#);
+    for (worker, fixture) in [(false, page), (true, glass)] {
         super::exercise_list_fixture(
             worker,
             "FocusPairs",
-            &page,
+            &fixture,
             include_str!("FocusPairsWindow.swift"),
         );
     }

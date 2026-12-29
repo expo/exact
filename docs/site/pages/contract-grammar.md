@@ -1875,7 +1875,7 @@ A browser offers Undo only while the field has an edit of its own to undo. When 
 | `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
 | `accessibilityfocuschange` | Any element | `within: bool` | | iOS. See [when it runs](accessibility.md#know-when-voiceover-is-in-a-group). |
 
-On the web, iOS, macOS, Android and Linux, use `within` to close a popup only when focus leaves it. Tabbing from First to Last keeps this popup open. Tabbing to Outside closes it.
+On the web, iOS, macOS, Android and Linux, use `within` to close a popup only when focus leaves it. Moving from First to Last keeps this popup open. Moving to Outside closes it.
 
 ```contract
 component App
@@ -1887,9 +1887,9 @@ component App
     column
       if open
         column focusout=left
-          input aria-label="First"
-          input aria-label="Last"
-      input aria-label="Outside"
+          input aria-label="First" placeholder="First"
+          input aria-label="Last" placeholder="Last"
+      input aria-label="Outside" placeholder="Outside"
 ```
 
 On `focusout` and `blur`, the other element is where focus goes. On `focusin` and `focus`, it is where focus came from. Each listener gets `within = true` if that element is the listener itself or one of its descendants. This follows the document tree even for popovers and dialogs. No IDs are needed. If there is no other element, `within` is false. A move between two elements sends the loss first, and each of the two events names the other element.

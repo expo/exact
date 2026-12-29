@@ -203,7 +203,7 @@ fn keyboard_context_restores_each_role_on_the_next_card() -> Result<()> {
 #[test]
 #[ignore = "moves the focus between fields and a box in two builds on an owned simulator"]
 fn each_uikit_focus_event_names_the_other_element() -> Result<()> {
-    let source = root().join("apple/tool/tests/fields/focus-pairs.contract");
+    let source = root().join("apple/tool/tests/fields/focus-fullscreen.contract");
     let products = [false, true].map(|development| {
         let options = Options {
             simulator: true,
@@ -216,6 +216,9 @@ fn each_uikit_focus_event_names_the_other_element() -> Result<()> {
         Simulator::named_for_automation(&format!("focus-pairs-{}", std::process::id()))?;
     let result = products.into_iter().try_for_each(|product| {
         let product = product?;
+        // A reused simulator can restore the fullscreen route from the last run.
+        let _ =
+            exact_apple_tool::simulator::simctl(&["uninstall", &device.id, &product.identifier]);
         device.install(&product)?;
         let test = include_str!("fields/FocusPairs.swift")
             .replace("PRODUCT_IDENTIFIER", &product.identifier);

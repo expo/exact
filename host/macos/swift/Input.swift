@@ -573,6 +573,19 @@ func macModifierIsDown(_ event: NSEvent) -> Bool? {
 }
 
 extension NSWindow {
+  // A field can report its gain during AppKit's call. Other controls report it on return.
+  func changeResponder(
+    to responder: NSResponder?, in session: @autoclosure () -> SessionView?, _ change: () -> Bool
+  ) -> Bool {
+    guard macFocusEvents else { return change() }
+    let host = macFocusPairs ? session() : nil
+    let outer = host?.beginFocusMove(to: responder)
+    defer { if let outer { host?.fieldViews.focusOrigin = outer } }
+    guard change() else { return false }
+    session()?.responderChanged(in: self)
+    return true
+  }
+
   // A dialog or popover has a plain window, which would order the controls by position.
   func moveFocus(from view: NSView, backward: Bool, _ host: SessionView?) {
     host?.rebuildKeyViewLoopIfNeeded()
@@ -628,10 +641,9 @@ final class ExactWindow: NSWindow {
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }
-    let outer = macFocusPairs ? sessionView?.beginFocusMove(to: responder) : nil
-    defer { if let outer { sessionView?.fieldViews.focusOrigin = outer } }
-    let accepted = super.makeFirstResponder(responder)
-    if accepted && macFocusEvents { sessionView?.responderChanged(in: self) }
+    let accepted = changeResponder(to: responder, in: sessionView) {
+      super.makeFirstResponder(responder)
+    }
     syncAppEditorKeys(self)
     return accepted
   }

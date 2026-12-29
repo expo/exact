@@ -10,12 +10,12 @@ final class Observe: XCTestCase {
       app.descendants(matching: .any)[label].firstMatch
         .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
-    let page = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Log:'")).firstMatch
+    var page = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Log:'")).firstMatch
     XCTAssertTrue(page.waitForExistence(timeout: 10), app.debugDescription)
     var log = "Log:"
     func hear(_ events: String, _ label: String, line: UInt = #line) {
       log += events
-      let shown = app.staticTexts[log].waitForExistence(timeout: 5)
+      let shown = page.wait(for: \.label, toEqual: log, timeout: 5)
       XCTAssertTrue(shown, "\(label): wanted \(log), read \(page.label)", line: line)
     }
     tap("First")
@@ -46,5 +46,24 @@ final class Observe: XCTestCase {
     tap("Outside")
     XCTAssertTrue(app.staticTexts["Popup closed"].waitForExistence(timeout: 5))
     hear("", "the popup")
+    tap("Via pad")
+    hear(" +first<pad", "an unobserved move through a key box")
+    tap("Outside")
+    hear(" -first>outside", "leaving the field")
+    tap("Reset")
+    hear(" +first<none", "a new visit after explicit blur")
+    tap("Fullscreen")
+    log = "Edit:"
+    page = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Edit:'")).firstMatch
+    XCTAssertTrue(page.waitForExistence(timeout: 5))
+    tap("Line")
+    app.typeText("a")
+    tap("Area")
+    hear(" <none a >area+ <line+", "a changed line")
+    app.typeText("b")
+    tap("Keys")
+    hear(" b >keys+", "a changed text area in a fullscreen route")
+    tap("Line")
+    hear(" <keys+", "a move from a fullscreen box")
   }
 }
