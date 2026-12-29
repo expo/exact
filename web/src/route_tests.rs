@@ -743,6 +743,17 @@ fn static_documents_carry_only_their_rendered_control_paint() {
     let page = |path: &str| std::str::from_utf8(&site.files[path]).unwrap();
     assert!(!page("index.html").contains(":hover{"));
     let links = page("links/index.html");
+    let markers: Vec<_> = links
+        .split(" data-exact-control=\"")
+        .skip(1)
+        .map(|tail| tail.split_once('"').unwrap().0)
+        .collect();
+    assert_eq!(markers.len(), 3);
+    assert_eq!(markers[0], markers[1]);
+    assert_ne!(markers[0], markers[2]);
+    for marker in markers {
+        assert!(links.contains(&format!(r#"[data-exact-control="{marker}"]"#)));
+    }
     let rules: Vec<_> = links
         .split(":hover{")
         .skip(1)
@@ -771,9 +782,8 @@ fn scripted_documents_carry_the_paint_of_controls_shown_later() {
     let site = prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert_eq!(html.matches(":hover{").count(), 2, "{html}");
-    let owners = html.split_once(":is([data-exact-control=").unwrap().1;
-    let owners = owners.split_once(')').unwrap().0;
-    assert_eq!(owners.matches(",[data-exact-control=").count(), 2, "{html}");
+    // The hidden card and both linked cards use one selector. The notice has its own.
+    assert_eq!(html.matches("[data-exact-control=").count(), 2, "{html}");
 }
 
 #[test]
