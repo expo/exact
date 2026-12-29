@@ -3,11 +3,9 @@ import AppKit
 /// The view under the extension, with a page that takes the scrolls named in `pans`.
 class Recorder: NSView {
   let handle = OpaquePointer(bitPattern: 1)
-  var pans = 0
+  var pans: UInt32 = 0
   var passed = 0
-  func leaves(_ direction: CGPoint) -> Bool {
-    pans & (abs(direction.x) > abs(direction.y) ? 1 : 2) != 0
-  }
+  // SurfaceView.leaves
   override var isFlipped: Bool { true }
   override func scrollWheel(with event: NSEvent) { passed += 1 }
   override func rightMouseDown(with event: NSEvent) {}
@@ -90,7 +88,7 @@ func hears(_ view: Recorder) -> Bool {
   view.mouseUp(with: mouse())
   view.scrollWheel(with: scroll(0, -1))
   // Up and down stay with the page, with the momentum of such a scroll in any direction.
-  view.pans = 2
+  view.pans = 12
   view.scrollWheel(with: scroll(0, -5, .began))
   view.scrollWheel(with: scroll(0, -5, .changed))
   view.scrollWheel(with: scroll(-3, 0, momentum: .began))
@@ -121,7 +119,33 @@ func hears(_ view: Recorder) -> Bool {
     ]
 }
 
+func routesScroll(_ view: Recorder) -> Bool {
+  let deltas: [(CGFloat, CGFloat)] = [(3, 0), (-3, 0), (0, 3), (0, -3)]
+  for (index, delta) in deltas.enumerated() {
+    view.pans = 1 << index
+    for (direction, move) in deltas.enumerated() {
+      (view.passed, heard) = (0, [])
+      view.scrollWheel(with: scroll(0, 0, .began))
+      view.scrollWheel(with: scroll(0, 0, .changed))
+      view.scrollWheel(with: scroll(move.0, move.1, .changed))
+      view.scrollWheel(with: scroll(-delta.0, -delta.1, .changed))
+      view.scrollWheel(with: scroll(0, 0, .ended))
+      view.scrollWheel(with: scroll(-move.0, -move.1, momentum: .began))
+      if index == direction {
+        guard view.passed == 5, heard.isEmpty else { return false }
+      } else {
+        guard view.passed == 0, heard.count == 5,
+          heard[0].hasPrefix("wheel 0 false"), heard[1].hasPrefix("wheel 1 false"),
+          heard[4].hasPrefix("wheel 0 true")
+        else { return false }
+      }
+    }
+  }
+  return true
+}
+
 for (index, view) in views.enumerated() {
-  let right = hears(view)
-  precondition(right == (index == 0), "\(type(of: view)): \(heard) passed \(view.passed)")
+  let right = hears(view) && routesScroll(view)
+  precondition(
+    right == (index == 0), "\(type(of: view)): \(heard) passed \(view.passed) pans \(view.pans)")
 }

@@ -73,7 +73,12 @@ pub(super) fn covered(
 
 /// Whether a turn moves the router or hides a pane.
 fn moves(plan: &Plan, moved: impl Fn(SlotsId) -> bool) -> bool {
-    plan.router.is_some_and(&moved) || plan.pane_slots().any(|(_, slot)| moved(slot))
+    plan.router.is_some_and(|router| {
+        moved(router)
+            || (exact_core_eval::routes::PANES
+                && !plan.route_splits.is_empty()
+                && plan.pane_slots().any(|(_, slot)| moved(slot)))
+    })
 }
 
 impl State {
@@ -105,10 +110,11 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     /// Whether the turn that wrote `written` left the covered visits to [`Self::cover_visits`].
     /// A turn for these alone ends here, since a request that waits for them can ask again.
     pub(super) fn covers_anew(&self, written: &[SlotsId]) -> bool {
-        self.plan
-            .covered_slot()
-            .is_some_and(|slot| written != [slot])
-            && self.state.as_ref().is_some_and(State::covers_late)
+        self.state.as_ref().is_some_and(State::covers_late)
+            && self
+                .plan
+                .covered_slot()
+                .is_some_and(|slot| written != [slot])
             && (self.pane_requests_changed() || moves(&self.plan, |slot| written.contains(&slot)))
     }
 

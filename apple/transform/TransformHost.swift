@@ -393,17 +393,28 @@ extension SessionView {
 @MainActor
 class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
   static func interruptsContact(_ old: UInt32, _ next: UInt32) -> Bool {
-    (old ^ next) & 63 != 0
+    old.panContact != next.panContact
   }
 
   var policy: UInt32 = 0
+  weak var touchedView: UIView?
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if policy & 0x300 != 0, touchedView == nil { touchedView = touches.first?.view }
+    super.touchesBegan(touches, with: event)
+  }
+
+  override func reset() {
+    touchedView = nil
+    super.reset()
+  }
 
   func accepts(_ direction: CGPoint) -> Bool {
-    switch policy & 3 {
-    case 2: return abs(direction.y) > abs(direction.x)
-    case 3: return abs(direction.x) > abs(direction.y)
-    default: return policy & 3 == 1
-    }
+    guard policy.blocksScroll(direction) else { return false }
+    guard policy & 0x300 != 0 else { return true }
+    // A policy above a scroller still counts on the other axis.
+    let axis: UInt32 = abs(direction.x) > abs(direction.y) ? 1 : 2
+    return !hasInnerScroll(touchedView, view, axis)
   }
 
   @discardableResult func retire() -> (() -> Void)? { nil }
@@ -418,8 +429,8 @@ class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
   ) -> Bool { canPrevent(other) }
 
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-    let v = velocity(in: nil)
-    return accepts(v == .zero ? translation(in: nil) : v)
+    let delta = translation(in: nil)
+    return accepts(delta == .zero ? velocity(in: nil) : delta)
   }
 
   func gestureRecognizer(
@@ -497,7 +508,7 @@ private final class PresentationPolicy {
       background?.configure(row.background_timing)
     }
     view = target
-    if let target, row.touch_action & 7 != 0, pan == nil {
+    if let target, row.touch_action & 0x307 != 0, pan == nil {
       let gate = makePolicyPan(row.touch_action, in: host, node: row.node)
       gate.delegate = gate
       gate.cancelsTouchesInView = row.touch_action & 4 != 0

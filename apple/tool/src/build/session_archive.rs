@@ -69,6 +69,7 @@ pub(super) struct SessionArchive {
     pub scroll_clip: bool,
     pub hover_look: bool,
     pub scroll_zoom: bool,
+    pub image_fade: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
@@ -169,6 +170,7 @@ impl SessionArchive {
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
             hover_look: exact_core_plan::hover_looks(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
+            image_fade: exact_core_plan::image_fade(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
@@ -346,6 +348,7 @@ impl SessionArchive {
             (self.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
             (self.hover_look, "-hover-look", "exact_hover_look"),
             (self.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
+            (self.image_fade, "-image-fade", "exact_image_fade"),
             (self.inset_clip, "-inset-clip", "exact_inset_clip"),
             (self.text_size_limit, "-text-size", "exact_text_size_limit"),
             (

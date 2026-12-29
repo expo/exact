@@ -418,6 +418,8 @@ impl Selected {
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.box_transforms = !has_canvas
             && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_lists(plan));
+        self.config.image_fade =
+            resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
