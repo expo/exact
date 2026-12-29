@@ -40,6 +40,7 @@ extension DialogHost {
   _ controller: UIViewController?, _ opener: SheetOpener?, in host: SessionView
 ) -> Bool {
   guard let opener = opener as? RectOpener else { return true }
+  guard host.snapshot?.inert(opener.mount.node) == false else { return false }
   guard let panel = controller as? AnchoredPanel, let popover = panel.popoverPresentationController,
     let view = opener.view(in: host), let window = view.window,
     let shown = opener.visible(view, in: window)

@@ -18,7 +18,9 @@ import UIKit
 }
 
 @MainActor func stopFollowingAnchor(_ controller: UIViewController) {
-  (controller as? AnchoredPanel)?.stop()
+  guard let panel = controller as? AnchoredPanel else { return }
+  panel.stop()
+  panel.opener = nil
 }
 
 @MainActor func placePopover(

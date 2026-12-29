@@ -789,7 +789,8 @@ final class Snapshot {
   }
   func name(_ id: UInt32) -> String { "Action" }
   func text(_ id: UInt32) -> String { "Body" }
-  func inert(_ id: UInt32) -> Bool { false }
+  var inertSource: UInt32?
+  func inert(_ id: UInt32) -> Bool { id == inertSource }
   func nativeTarget(_ id: UInt32) -> NativeTarget? {
     NativeTarget(target: ExactSceneTarget(revision: 1, node: id, generation: 1))
   }
@@ -1111,12 +1112,40 @@ extension DialogHost {
           root.presentedViewController == nil && !d.moving
         }) else { return }
 
+        let opener = RectOpener(
+          host.snapshot!.nativeTarget(50)!.target, CGRect(x: 8, y: 2, width: 64, height: 18))
+        host.snapshot?.inertSource = 50
+        d.show(2, animated: false, fromRect: opener)
+        check(!d.stands(2), "opened from an inert source")
+        host.snapshot?.inertSource = nil
+        root.skipOnce = true
+        d.show(2, animated: false, fromRect: opener)
+        check(!d.stands(2) && !root.skipOnce, "presentation was not declined")
+        d.show(2, invoker: 50, animated: false)
+        guard await require("plain retry", { root.presentedViewController != nil && !d.moving })
+        else { return }
+        check(d.controllers[2]?.popoverPresentationController?.sourceItem === anchor,
+              "plain retry inherited sourceRect")
+        d.close(2)
+        guard await require("plain dismissal", { root.presentedViewController == nil && !d.moving })
+        else { return }
+        d.show(2, animated: false, fromRect: opener)
+        guard await require("compact rectangle", { root.presentedViewController != nil && !d.moving }),
+              let compact = d.controllers[2] else { return }
+        let adapted = compact.view.convert(compact.view.bounds, to: w)
+        d.close(2)
+        guard await require("compact dismissal", { root.presentedViewController == nil && !d.moving })
+        else { return }
+
         // 5. Sheet presentation with delegate attached before present must not recurse in UIKit.
         d.show(3, animated: false)
         guard await require("sheet present", {
           guard let s = d.controllers[3] else { return false }
           return root.presentedViewController === s && s.viewIfLoaded?.window === w && !d.moving
         }) else { return }
+        let sheet = d.controllers[3]!.view!
+        let standard = sheet.convert(sheet.bounds, to: w)
+        check(adapted == standard, "compact rectangle did not adapt to a sheet: \(adapted) vs \(standard)")
         d.close(3)
         guard await require("sheet dismiss", { root.presentedViewController == nil && !d.moving })
         else { return }
@@ -1201,6 +1230,11 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     let stale_rect_seed = dialogs_src.replacen("      popover.sourceRect = .null\n", "", 1);
     let seeds = vec![
         (
+            "compact-rect",
+            dialogs_src.replace(" && !hasSourceRect(controller.presentedViewController)", ""),
+            "compact rectangle did not adapt to a sheet",
+        ),
+        (
             "early-focus",
             dialogs_src.replace("actionSheetOpeners[id] == nil,", "true,"),
             "the sheet released focus before dismissal",
@@ -1245,7 +1279,6 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         "PopoverAnchor.swift",
         "PopoverRect.swift",
     ];
-    let files = &files[..if pad { 5 } else { 2 }];
     let seeds: Vec<_> = if pad {
         apps::placement_seeds(read)
     } else {
