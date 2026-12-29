@@ -649,7 +649,6 @@ impl Step {
 
 #[derive(Default)]
 struct Evaluation {
-    scratch: Scratch,
     callbacks: Vec<callback::Callback>,
     fuel: Fuel,
 }
@@ -677,14 +676,15 @@ impl<'a> Frame<'a> {
         steps: &'a [Step],
         plan: &'a Plan,
         scope: &'a mut dyn Scope,
+        scratch: &'a mut Scratch,
         eval: &'a mut Evaluation,
     ) -> Self {
         Self {
             steps,
             plan,
             scope,
-            stack: &mut eval.scratch.stack,
-            locals: &mut eval.scratch.locals,
+            stack: &mut scratch.stack,
+            locals: &mut scratch.locals,
             callbacks: &mut eval.callbacks,
             fuel: &mut eval.fuel,
             next: 0,
@@ -760,15 +760,11 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let mut eval = Evaluation {
-            scratch: core::mem::take(self),
-            ..Evaluation::default()
-        };
-        let result = execute(&mut Frame::new(steps, plan, scope, &mut eval))?;
-        eval.scratch.stack.clear();
-        eval.scratch.locals.clear();
-        *self = eval.scratch;
-        Ok(result)
+        let mut eval = Evaluation::default();
+        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
+        self.stack.clear();
+        self.locals.clear();
+        result
     }
 }
 
@@ -789,9 +785,12 @@ pub fn run_at_depth(
     scope: &mut dyn Scope,
     depth: usize,
 ) -> Result<Value, Trap> {
+    let mut scratch = Scratch {
+        stack: Vec::with_capacity(steps.len().min(16)),
+        locals: Vec::new(),
+    };
     let mut eval = Evaluation::default();
-    eval.scratch.stack = Vec::with_capacity(steps.len().min(16));
-    let mut f = Frame::new(steps, plan, scope, &mut eval);
+    let mut f = Frame::new(steps, plan, scope, &mut scratch, &mut eval);
     f.depth = depth;
     execute(&mut f)
 }
@@ -803,9 +802,12 @@ pub fn run_with_locals(
     scope: &mut dyn Scope,
     locals: &[Value],
 ) -> Result<Value, Trap> {
+    let mut scratch = Scratch {
+        stack: Vec::new(),
+        locals: locals.to_vec(),
+    };
     let mut eval = Evaluation::default();
-    eval.scratch.locals = locals.to_vec();
-    execute(&mut Frame::new(steps, plan, scope, &mut eval))
+    execute(&mut Frame::new(steps, plan, scope, &mut scratch, &mut eval))
 }
 
 /// Run `steps` while observing marked bytecode offsets (`markers`, ascending) in the outer frame.
@@ -822,8 +824,8 @@ pub fn run_marked<F>(
 where
     F: FnMut(usize, &mut dyn Scope, &[Value], bool) -> Result<Option<Value>, Trap>,
 {
-    let mut eval = Evaluation::default();
-    let mut f = Frame::new(steps, plan, scope, &mut eval);
+    let (mut scratch, mut eval) = <(Scratch, Evaluation)>::default();
+    let mut f = Frame::new(steps, plan, scope, &mut scratch, &mut eval);
     execute_with(&mut f, |f, step| {
         if f.callbacks.is_empty() {
             if let Ok(index) = markers.binary_search(&(step.pc as u32)) {
@@ -938,11 +940,11 @@ pub mod op {
         id: u32,
         depth: usize,
     ) -> Result<Value, Trap> {
-        let mut eval = Evaluation::default();
+        let (mut scratch, mut eval) = <(Scratch, Evaluation)>::default();
         if id as usize >= plan.derives.len() {
             return Err(Trap::Malformed { pc: 0 });
         }
-        let mut frame = Frame::new(&[], plan, scope, &mut eval);
+        let mut frame = Frame::new(&[], plan, scope, &mut scratch, &mut eval);
         frame.depth = depth;
         derive_value::<false>(&mut frame, id, 0)
     }
@@ -990,7 +992,7 @@ pub mod op {
         }
         let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
         // A derive starts above the caller's values and suspended callbacks.
-        // The outer evaluation owns the storage and discards it on a trap.
+        // Whoever began the evaluation clears the storage, after a trap too.
         let mut child = Frame {
             stack_base: f.stack.len(),
             locals_base: f.locals.len(),

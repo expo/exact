@@ -46,16 +46,12 @@ impl Pixels {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Option<[f64; 2]> {
-        let mut eval = Evaluation {
-            scratch: core::mem::take(scratch),
-            ..Evaluation::default()
-        };
-        let mut frame = Frame::new(&self.0, plan, scope, &mut eval);
+        let mut eval = Evaluation::default();
+        let mut frame = Frame::new(&self.0, plan, scope, scratch, &mut eval);
         let y = execute(&mut frame);
         let x = frame.stack.pop();
         frame.stack.clear();
         frame.locals.clear();
-        *scratch = eval.scratch;
         match (x, y) {
             (Some(Value::Number(x)), Ok(Value::Number(y))) => Some([x, y]),
             _ => None,
