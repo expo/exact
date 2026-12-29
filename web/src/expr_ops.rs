@@ -116,6 +116,9 @@ pub(super) fn lower_ops(
     }
     let mut joins: Vec<Join> = vec![];
     let mut found_at = None;
+    // An operand can still read a local after DropLocal. Give each emitted
+    // binding a fresh number even when the stack slot is reused.
+    let mut bindings = 0;
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Slots, String, usize, bool)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
@@ -317,7 +320,8 @@ pub(super) fn lower_ops(
                         && reused(&ops[at + 1..], locals.len())
                     {
                         if ordered {
-                            materialize(format!("l{}", i.pc), &mut value, &mut statements);
+                            materialize(format!("l{bindings}"), &mut value, &mut statements);
+                            bindings += 1;
                         } else {
                             let name = format!("l{}", locals.len());
                             value.binding = Some((value.js, statements.len()));
@@ -523,12 +527,12 @@ pub(super) fn lower_ops(
                     let d = &plan.derives[id as usize];
                     let option = is_option(d.ty);
                     let mut read = crate::derive::call(plan, id, scope)?;
-                    // The root cannot change during a derive. Wait for the
-                    // first taken read so empty lists and short circuits
-                    // retain their refusal boundary.
+                    // A callback changes its arguments but keeps the enclosing
+                    // row. Read lazily so an empty list or skipped branch cannot
+                    // refuse. Development charges each read of a row's list steps.
                     if scope.pending_derives.is_some()
                         && !callbacks.is_empty()
-                        && d.owner.is_none()
+                        && (d.owner.is_none() || !plan.facts.development)
                         && !option
                     {
                         let name = format!("$d{id}");
@@ -731,9 +735,10 @@ pub(super) fn lower_ops(
                         item
                     })
                 }
-                Opcode::LoadIndex if scope.uses_route_frames(plan) => {
-                    Some(entry(format!("indices[{}]", id + scope.shift), true))
-                }
+                Opcode::LoadIndex if scope.uses_route_frames(plan) => Some(entry(
+                    format!("indices[{}]", scope.route_depth(i.args[0])),
+                    true,
+                )),
                 Opcode::LoadIndex => Some(entry(
                     frame.and_then(|f| f.1.clone()).ok_or_else(unlowered)?,
                     true,
@@ -761,7 +766,7 @@ pub(super) fn lower_ops(
                     let js = if (scope.flat || scope.shift > 0 || id > 0)
                         && scope.uses_route_frames(plan)
                     {
-                        format!("items[{}]", id + scope.shift)
+                        format!("items[{}]", scope.route_depth(i.args[0]))
                     } else {
                         name.clone().unwrap()
                     };
