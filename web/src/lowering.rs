@@ -429,8 +429,9 @@ impl Body {
 #[derive(Default)]
 struct Lowering {
     used: BTreeMap<usize, usize>,
-    // Include depth so reuse cannot bypass the expansion limit.
-    pure: HashMap<(u32, usize), Expr>,
+    // Cache pure values and refusals. A refusal stops the enclosing body,
+    // so there are no stages to replay. Depth keeps the expansion limit.
+    memo: HashMap<(u32, usize), Checked<Expr>>,
     live: bool,
 }
 
@@ -438,8 +439,8 @@ pub(crate) fn lower(plan: &Plan, code: Code) -> Checked<Body> {
     lower_at(plan, code, None, 0, &mut Lowering::default())
 }
 
-/// The witness lowers all derives without arguments. Share pure expressions at
-/// the same depth, but give each body its own temporary names.
+/// The witness lowers all derives without arguments. Reuse pure values and
+/// refusals at the same depth. Give each body its own temporary names.
 pub(crate) fn derive_bodies<'a>(
     plan: &'a Plan,
 ) -> impl Iterator<Item = (&'a exact_plan::DerivesRow, Checked<Body>)> + 'a {
@@ -769,15 +770,18 @@ fn lower_at(
                 .cloned()
                 .ok_or("unbound action parameter")?,
             Opcode::LoadDerive => {
-                if let Some(value) = ctx.pure.get(&(id, depth)) {
-                    frame.stack.push(Rc::new(value.clone()));
+                if let Some(value) = ctx.memo.get(&(id, depth)) {
+                    frame.stack.push(Rc::new(value.clone()?));
                     continue;
                 }
                 let derive = &plan.derives[id as usize];
-                let body = lower_at(plan, derive.body, args, depth + 1, ctx)?;
+                let body =
+                    lower_at(plan, derive.body, args, depth + 1, ctx).inspect_err(|why| {
+                        ctx.memo.insert((id, depth), Err(why.clone()));
+                    })?;
                 reject_if(!body.writes.is_empty(), "derive writes state")?;
                 if body.checks.is_empty() && body.staging.is_empty() {
-                    ctx.pure.insert((id, depth), body.value.clone());
+                    ctx.memo.insert((id, depth), Ok(body.value.clone()));
                 }
                 frame.checks.extend(body.checks);
                 frame.staging.extend(body.staging);
