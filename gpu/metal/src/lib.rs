@@ -613,6 +613,11 @@ impl MetalDevice {
     pub fn commands_in_flight(&self) -> usize {
         self.flight.len()
     }
+    /// Monotonic serial of the last command buffer committed on this device, and the highest
+    /// serial the GPU has signaled complete.
+    pub fn completion_serial(&self) -> (u64, u64) {
+        (self.serial, self.event.signaledValue())
+    }
     /// The absolute host time by which pending work is polled: one cadence
     /// after the first reading while work is pending, and unmoved until the
     /// device is polled. Only an executor reads it.
