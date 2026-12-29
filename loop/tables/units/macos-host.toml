@@ -55,6 +55,7 @@ paths = [
     "apple/controls/FieldSpans.swift",
     "apple/fonts/AtomPill.swift",
     "apple/fonts/AtomPress.swift",
+    "apple/fonts/EditorLines.swift",
     "apple/fonts/FaceOptions.swift",
     "apple/fonts/FaceOptionsStub.swift",
     "apple/fonts/FieldAtoms.swift",
