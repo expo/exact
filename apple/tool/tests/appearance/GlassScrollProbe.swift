@@ -36,7 +36,9 @@ struct GlassScrollProbe {
   // The stationary box in the admission hint keeps its material over the viewport.
   static func checkScrollWrapper() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
-    let panel = SceneBox(frame: host.bounds)
+    let scroll = SceneScroll(frame: host.bounds)
+    let panel: UIView =
+      CommandLine.arguments.contains("direct") ? scroll : SceneBox(frame: host.bounds)
     panel.tag = 1
     host.addSubview(panel)
     host.views[1] = panel
@@ -49,8 +51,7 @@ struct GlassScrollProbe {
     host.snapshot!.materials[1] = material
     host.syncMaterialFace(1)
     let glass = panel.subviews[0] as! UIVisualEffectView
-    let scroll = SceneScroll(frame: panel.bounds)
-    host.materialMountTarget(for: panel).addSubview(scroll)
+    if panel !== scroll { host.materialMountTarget(for: panel).addSubview(scroll) }
     scroll.contentSize = CGSize(width: 120, height: 400)
     let row = UIView(frame: CGRect(x: 0, y: 230, width: 120, height: 20))
     scroll.addSubview(row)
