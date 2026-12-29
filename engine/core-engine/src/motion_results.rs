@@ -3,13 +3,24 @@
 use super::*;
 use exact_scene::{Revision, Side};
 
+/// Where the update of a motion is.
+#[cfg(feature = "motion-results")]
+#[derive(Clone, Copy, PartialEq)]
+enum Update {
+    /// It has no revision, so it starts nothing.
+    Still,
+    /// The host has its revision and has yet to show it.
+    InFlight,
+    Shown,
+}
+
 pub(super) struct Motion {
     ticket: u32,
     node: u32,
     generation: u32,
-    /// Until the host has asked with `take_awaited_motions`: whether a revision can start it.
+    /// Until the host has asked with `take_awaited_motions`.
     #[cfg(feature = "motion-results")]
-    awaited: Option<bool>,
+    awaited: Option<Update>,
     /// The id of a card that this update removed, and the parent that shows its exit.
     exit: Option<(String, Option<u32>)>,
     /// The last later revision that changed the element.
@@ -114,7 +125,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ticket,
                 node,
                 #[cfg(feature = "motion-results")]
-                awaited: Some(false),
+                awaited: Some(Update::Still),
                 generation: item.map_or(0, |item| item.node.generation),
                 exit: (node != 0 && item.is_none()).then(exit),
                 changed: 0,
@@ -124,30 +135,44 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The ticket and the element of each motion that an action awaits since the last call. The
-    /// host has shown the revision that starts it. Element 0 plays nothing.
+    /// host has shown the revision that starts it, and a later one can already be in flight.
+    /// Element 0 plays nothing.
     #[cfg(feature = "motion-results")]
     pub fn take_awaited_motions(&mut self) -> Vec<(u32, u32)> {
-        if self.view.status.in_flight() {
-            return Vec::new();
-        }
         // No revision resolves an action that changes nothing.
         let mut pending = self.window.pending_host_commands.iter();
-        if pending.any(|c| matches!(c, crate::HostCommand::AwaitMotion(..))) {
+        if !self.view.status.in_flight()
+            && pending.any(|c| matches!(c, crate::HostCommand::AwaitMotion(..)))
+        {
             self.resolve_host_commands();
         }
         let motions = self.window.motions.iter_mut();
-        let asked = motions.filter_map(|m| Some((m.ticket, m.node, m.awaited.take()?)));
-        asked
-            .map(|(ticket, node, starts)| (ticket, if starts { node } else { 0 }))
-            .collect()
+        let asked = motions.filter_map(|m| {
+            let update = m.awaited.take_if(|update| *update != Update::InFlight)?;
+            Some((m.ticket, if update == Update::Shown { m.node } else { 0 }))
+        });
+        asked.collect()
     }
 
-    /// The host shows this revision, and with it the motions that the turn awaits.
+    /// The host takes a revision, and with it the motions that the turn awaits.
     #[cfg(feature = "motion-results")]
     pub(super) fn start_motions(&mut self) {
+        self.move_motions(Update::Still, Update::InFlight);
+    }
+
+    /// The host shows the revision in flight.
+    #[cfg(feature = "motion-results")]
+    pub(super) fn show_motions(&mut self) {
+        self.move_motions(Update::InFlight, Update::Shown);
+    }
+
+    #[cfg(feature = "motion-results")]
+    fn move_motions(&mut self, from: Update, to: Update) {
         let motions = self.window.motions.iter_mut();
-        for starts in motions.filter_map(|m| m.awaited.as_mut()) {
-            *starts = true;
+        for update in motions.filter_map(|m| m.awaited.as_mut()) {
+            if *update == from {
+                *update = to;
+            }
         }
     }
 
@@ -214,7 +239,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         for motion in self
             .window
             .motions
-            .extract_if(.., |m| m.awaited == Some(true))
+            .extract_if(.., |m| m.awaited == Some(Update::InFlight))
         {
             if let Some(session) = &mut self.session {
                 session.forget_motion(motion.ticket);

@@ -289,6 +289,7 @@ fn an_action_runs_at_once_with_animations_off() {
         live.press("go");
         assert_eq!(live.ended(), 1);
     }
+    settings.set_gtk_enable_animations(true);
 }
 
 #[gtk4::test]

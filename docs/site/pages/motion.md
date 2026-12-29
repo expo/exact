@@ -118,7 +118,7 @@ component Deck:
       button "Next card" id="next" press=grade
 ```
 
-The web, Linux and standalone iOS and macOS apps run it. On Android and Windows, `exact check` refuses it. There, call the action directly if it can run before the motion ends.
+The web, Linux and standalone iOS and macOS apps run it. On Android (`command.motion.then`) and Windows, `exact check` refuses it. There, call the action directly if it can run before the motion ends.
 
 - It waits for every `transition`, finite `animation`, layout change and exit animation that the action starts or redirects on that element, and for a spring until it rests.
 - It does not wait for an animation without an end, for a motion that was already under way, or for another element.

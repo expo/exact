@@ -106,6 +106,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else if self.view.scene.acknowledge(&shown).is_err() {
             return Verdict::OutOfOrder;
         }
+        #[cfg(feature = "motion-results")]
+        if present {
+            self.show_motions();
+        }
         #[cfg(not(exact_native))]
         let released = 1;
         #[cfg(exact_native)]
