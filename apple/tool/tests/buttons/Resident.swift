@@ -17,23 +17,22 @@ func exact_session_date_languages(
 
 @main @MainActor
 struct Resident {
-  static var observers = 0
   static func main() throws {
     let view = SessionView()
     view.traitOverrides.displayScale = 2
     let empty = Startup(acceptsMetrics: false)
     try ButtonEnvironment.install(view, empty.raw, false)
-    precondition(empty.measurement == nil && observers == 0)
+    precondition(empty.measurement == nil && view.observers == 0)
     let failed = Startup(refusal: "invalid plan")
     do {
       try ButtonEnvironment.install(view, failed.raw, false)
       fatalError("accepted a failed session")
     } catch let error as NSError {
-      precondition(error.domain == "invalid plan" && observers == 0)
+      precondition(error.domain == "invalid plan" && view.observers == 0)
     }
     let dated = Startup()
     try ButtonEnvironment.install(view, dated.raw, false)
-    precondition(dated.measurement != nil && observers == 1)
+    precondition(dated.measurement != nil && view.observers == 1)
     print("Resident dates passed")
   }
 }

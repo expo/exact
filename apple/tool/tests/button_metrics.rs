@@ -119,7 +119,7 @@ fn button_metrics_match_independent_controls_before_mount() {
         &environment,
         source.replace(
             observe,
-            &format!("Resident.observers += 1\n      {observe}"),
+            &format!("view.observers += 1\n      {observe}"),
         ),
     )
     .unwrap();
