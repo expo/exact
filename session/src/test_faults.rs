@@ -288,6 +288,26 @@ pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = Stri
     calls(plan, plan.modules.iter().filter(answers))
 }
 
+/// The platforms on which the app has the call of `step`, as the remedy for a run without it.
+pub(super) fn platforms_with_call(step: &Step, app: &Path) -> String {
+    let has = |target: &&'static str| {
+        let mode = crate::test_driver::CompileMode::AuthoredFor(target);
+        let compiled = mode.compile_ported(&crate::test_driver::entry(app));
+        compiled.is_ok_and(|compiled| {
+            let plan = crate::test_driver::test_plan(&compiled);
+            let step = std::slice::from_ref(step);
+            crate::test_driver::undeclared_call(step, plan, module_calls(plan)).is_none()
+        })
+    };
+    let on: Vec<_> = (contract::MODULE_TARGETS.iter().copied())
+        .filter(has)
+        .collect();
+    on.first().map_or_else(String::new, |first| {
+        let all = on.join(", ");
+        format!(". The app has this call on {all}: add `--target {first}`")
+    })
+}
+
 /// The same calls in a page's plan, which has the package names without `local/`.
 pub(super) fn browser_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     let answers = |m: &&exact_plan::ModulesRow| {
