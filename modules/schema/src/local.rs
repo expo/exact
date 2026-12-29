@@ -359,9 +359,8 @@ fn child(base: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(next)
 }
 
-// A versioned Mac framework exposes its current contents through a fixed set of
-// relative aliases. Walk the real version directories once and pin the alias
-// destinations separately, even when two versions have identical bytes.
+// Walk the physical version once. Pin each alias separately so a change
+// of version counts even when the bytes match.
 pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     let invalid = || format!("{}: invalid versioned framework alias", path.display());
     let dir = path.parent().ok_or_else(invalid)?;
@@ -397,12 +396,12 @@ pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     if current {
         return Ok(version);
     }
-    if name != stem && !matches!(name, "Resources" | "Headers" | "PrivateHeaders" | "Modules") {
-        return Err(invalid());
-    }
     let alias = path.read_link().map_err(|_| invalid())?;
+    let target = child(&physical, name)?;
+    let directory = matches!(name, "Resources" | "Headers" | "PrivateHeaders" | "Modules");
     if alias.as_os_str() != Path::new("Versions/Current").join(name).as_os_str()
-        || child(&physical, name)?.is_file() != (name == stem)
+        || (name == stem && !target.is_file())
+        || (directory && !target.is_dir())
     {
         return Err(invalid());
     }
