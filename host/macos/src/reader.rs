@@ -36,6 +36,10 @@ pub(crate) fn emit(selected: &crate::build::SelectedPlan, header: &mut String, s
     let scripted = !messages.is_empty();
     let links = selected.archive_plan.reader_links;
     let place = selected.archive_plan.reader_place;
+    swift_sources!(swift; selected.archive_plan.reader_selection => [
+        include_str!("../../../apple/reader/ReaderSelection.swift"),
+        include_str!("../swift/ReaderMenu.swift")
+    ]);
     swift_sources!(swift; links => [include_str!("../../../apple/reader/ReaderLinkGate.swift")]);
     swift_sources!(swift; place => [include_str!("../../../apple/reader/ReaderPlace.swift")]);
     swift_sources!(swift; selected.prewarm_reader => [
@@ -111,20 +115,6 @@ struct MacFrameCommands {
   guard doc != 0 else { reader.detach(); return true }
   let source = snapshot.sideText(id, .webviewsource)
 "#);
-    if selected.archive_plan.reader_fetch {
-        use exact_pkg_webview::artifact_jail::{READER_IMAGE_POLICY, READER_IMAGE_RULES};
-        swift.push_str("  reader.illustrations = nil\n  switch doc {\n");
-        for (doc, operation, path) in &selected.illustrations {
-            writeln!(swift, r#"  case {doc}:
-    reader.illustrations = {{ [weak host] in
-      ReaderImages(policy: {READER_IMAGE_POLICY:?}, rules: {READER_IMAGE_RULES:?}) {{ [weak host] path in
-        guard let host, !host.retired, host.session == session else {{ throw CancellationError() }}
-        return try await host.readerImage(sessionID, id, node.generation, {operation:?}, source, {path:?}, path)
-      }}
-    }}"#).unwrap();
-        }
-        swift.push_str("  default: break\n  }\n");
-    }
     swift_sources!(swift; edges => [r#"  let edges: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
   (reader as? AppReader)?.covered = edges.map {
     NSEdgeInsets(
@@ -139,6 +129,7 @@ struct MacFrameCommands {
         format!("      if {sizes} {{\n        host.take()\n      }}\n      return true\n")
     };
     Reader {
+        illustrations: selected.illustrations.clone(),
         loads: selected.reader_loads.clone(),
         navigations: selected.reader_navigations.clone(),
         losses: selected.reader_losses.clone(),
@@ -165,6 +156,6 @@ struct MacFrameCommands {
     swift.push_str("  return true\n}\n");
     swift_sources!(swift; selected.archive_plan.reader_fetch => [
         include_str!("../../../modules/packages/webview/swift/reader/ReaderImages.swift"),
-        include_str!("../swift/ReaderProvider.swift")
+        include_str!("../../../apple/reader/ReaderProvider.swift")
     ]);
 }

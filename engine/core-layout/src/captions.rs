@@ -2,6 +2,14 @@
 //! says, and the box a caption gets when it leaves its button.
 use super::*;
 
+pub(super) fn captions_children(kind: LayoutKind) -> bool {
+    matches!(
+        kind,
+        LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video
+    ) || kind.is_form_control()
+        || (!cfg!(exact_native_slots) && kind == LayoutKind::NativeView)
+}
+
 impl CoreLayoutDriver {
     /// Find the native button or pop-up whose size depends on this caption.
     pub(super) fn owning_button_slot(&self, mut slot: SlotId) -> Option<SlotId> {

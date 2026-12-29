@@ -324,11 +324,12 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
 }
 
 /// Whether this build can window a horizontal list.
-pub(crate) const ACROSS: bool = exact_list_index::GAPS;
+pub const ACROSS: bool = exact_list_index::GAPS;
 
-fn windows_across(links: &crate::Links, host: AdmissionHost) -> bool {
+fn windows_across(p: &Plan, id: NodesId, links: &crate::Links, host: AdmissionHost) -> bool {
     let presents = match host {
         AdmissionHost::UIKit => true,
+        AdmissionHost::AppKit => crate::handles(p, &p.node(id), EventKind::Reorderdrop),
         #[cfg(any(not(exact_core_product), exact_android_placement))]
         AdmissionHost::AndroidHybrid => true,
         _ => false,
@@ -342,7 +343,7 @@ pub fn uses_strip(p: &Plan) -> bool {
         .any(|id| enabled(p, id) && runs_across(p, id))
 }
 
-/// Whether a windowed list is one row of items that starts at the left and keeps the order of
+/// Whether a windowed list is one row of items that keeps the order of
 /// its keys (LLP 1070).
 pub fn runs_across(p: &Plan, id: NodesId) -> bool {
     let word = |key, word: &str| {
@@ -352,10 +353,9 @@ pub fn runs_across(p: &Plan, id: NodesId) -> bool {
     word(StyleId::Display, "flex") == Some(true)
         && word(StyleId::FlexDirection, "row") != Some(false)
         && word(StyleId::FlexWrap, "nowrap") != Some(false)
-        && !scrolls_left(p)
+        && (!scrolls_left(p) || crate::handles(p, &p.node(id), EventKind::Reorderdrop))
         && !has_style(p, id)
         && !(ACROSS && orders_rows(p, id))
-        && !crate::handles(p, &p.node(id), EventKind::Reorderdrop)
 }
 
 /// Whether a flex row places an item apart from its neighbours in the collection.
@@ -365,21 +365,25 @@ fn orders_rows(p: &Plan, id: NodesId) -> bool {
 
 /// What a windowed list declares that its host does not window. A host without horizontal
 /// windows refuses the axis alone, since the rest of such a list depends on it.
-fn window_gap(
-    p: &Plan,
-    across: bool,
-    b: &BindingsRow,
+fn window_gap<'a>(
+    p: &'a Plan,
+    id: NodesId,
     links: &crate::Links,
     host: AdmissionHost,
     end: bool,
-) -> Option<&'static str> {
-    if across && !windows_across(links, host) {
-        return b.is_style(StyleId::Display).then_some("list.window-axis");
+) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
+    let across = runs_across(p, id);
+    let unsupported = across && !windows_across(p, id, links, host);
+    let padding = places_vertical_padding(host, links);
+    move |b| {
+        if unsupported {
+            return b.is_style(StyleId::Display).then_some("list.window-axis");
+        }
+        if !across && unsupported_window_inset(p, b, padding) {
+            return Some("list.window-insets");
+        }
+        window_policy_gap(p, b, across, end)
     }
-    if !across && unsupported_window_inset(p, b, places_vertical_padding(host, links)) {
-        return Some("list.window-insets");
-    }
-    window_policy_gap(p, b, across, end)
 }
 
 #[inline(always)]
@@ -484,8 +488,8 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> boo
     let hostless = links.regions.is_some_and(|r| r.hostless_lists());
     let host = links.admission_host();
     let end = hostless || places_end(host);
-    let across = runs_across(p, id);
-    bindings(p, id).any(|b| window_gap(p, across, &b, links, host, end).is_some())
+    let gap = window_gap(p, id, links, host, end);
+    bindings(p, id).any(|b| gap(&b).is_some())
 }
 
 pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
@@ -1022,9 +1026,9 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
-        let across = runs_across(p, id);
+        let gap = window_gap(p, id, &links, host, places_end(host));
         for (site, b) in binding_sites(p, id) {
-            if let Some(r) = window_gap(p, across, &b, &links, host, places_end(host)) {
+            if let Some(r) = gap(&b) {
                 count(r.into(), site);
             }
         }
@@ -1163,7 +1167,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. The web, standalone UIKit and Android apps and the test runner window one row, from left to right, without `reorderdrop`"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. Use one unwrapped row in key order. Only standalone iOS and macOS apps reorder a strip. On macOS, a virtualized strip requires `reorderdrop`"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
