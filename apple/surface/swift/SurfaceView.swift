@@ -26,7 +26,7 @@ final class SurfaceView: SessionView.SurfaceBase {
   func attach(to host: SessionView, _ node: UInt32) {
     (self.host, self.node) = (host, node)
     if isShader {
-      picture = SessionView.ShaderPicture()
+      if picture == nil { picture = SessionView.ShaderPicture() }
     } else {
       listen()
     }
@@ -38,6 +38,26 @@ final class SurfaceView: SessionView.SurfaceBase {
       return pans & (direction.x < 0 ? 1 : 2) != 0
     }
     return pans & (direction.y < 0 ? 4 : 8) != 0
+  }
+
+  #if os(macOS)
+    override func viewDidMoveToSuperview() {
+      super.viewDidMoveToSuperview()
+      picture?.lifecycle()
+    }
+  #else
+    override func didMoveToSuperview() {
+      super.didMoveToSuperview()
+      picture?.lifecycle()
+    }
+  #endif
+
+  override func syncVisibility() {
+    if let picture {
+      picture.lifecycle()
+    } else {
+      super.syncVisibility()
+    }
   }
 
   override func mountIfNeeded() {

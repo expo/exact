@@ -36,7 +36,7 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         between("  private func drawablePixels", "  var windowVisible"),
         between("  var pictureScale", "  override func viewDidHide"),
         between(
-            "  private func wakeAfterDisplayChange",
+            "  var shaderVisible",
             "  private func removeLifecycleObservers",
         ),
     ]
@@ -55,7 +55,13 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     ]
     .join("\n")
     .replace("  // World view methods", &methods)
-    .replace("NSAccessibility.post(", "note(");
+    .replace("NSAccessibility.post(", "note(")
+    .replace("CACurrentMediaTime()", "heard.now")
+    .replace("NSApp.isActive", "heard.active")
+    .replace(
+        "NSWorkspace.shared.accessibilityDisplayShouldReduceMotion",
+        "heard.reduced",
+    );
     // Each is the source with one fault, under names of its own.
     let variants = [
         ("Whole", "", ""),
@@ -96,16 +102,26 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "running < Self.most + 1",
         ),
         (
-            "DrawOutside",
+            "UIKitClipping",
             "view.bounds.intersects(view.visibleRect)",
             "true",
         ),
+        (
+            "DrawOutside",
+            "rect = rect.intersection(parent.bounds)",
+            "break",
+        ),
+        ("ResetOnStyle", "if picture == nil", "if true"),
+        ("RunSuspended", "visible && !suspended", "visible"),
+        ("RunInactive", "shown && active", "shown"),
+        ("IgnoreMotion", "&& !reduced", ""),
+        ("IgnoreAlpha", "watch(\\.alphaValue)", ""),
         ("JumpAtBind", "(now - at) * rate", "(now - at) * next"),
         ("FullSize", "scale = max", "scale = 1 + 0 * max"),
         (
             "FullSizeOnWake",
             "if visible { updateDrawable(force: true) }",
-            "if visible { exact_world_resize(handle, 200, 100, 1) }",
+            "if visible, let handle { exact_world_resize(handle, 200, 100, 1) }",
         ),
         (
             "ReadTwice",
@@ -141,6 +157,10 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     for (name, from, to) in variants {
         assert!(source.contains(from), "{from}");
         let mut seeded = source.replacen(from, to, 1);
+        // UIKit relies on ancestor clipping alone. Exercise it without AppKit's visibleRect.
+        if name == "DrawOutside" {
+            seeded = seeded.replace("view.bounds.intersects(view.visibleRect)", "true");
+        }
         let own = [
             "SurfaceView",
             "SurfaceInput",
@@ -152,7 +172,7 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             seeded = seeded.replace(word, &format!("{word}{name}"));
         }
         add(name, &seeded);
-        let right = name == "Whole";
+        let right = matches!(name, "Whole" | "UIKitClipping");
         runs += &format!("  precondition(panesAreApart{name}() == {right}, \"{name}\")\n");
     }
     let drawing = include_str!("../swift/Text.swift");

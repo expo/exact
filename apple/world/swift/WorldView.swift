@@ -415,13 +415,21 @@ class WorldView: UIView, WorldGamepadHost {
   private func setFocused(_ next: Bool) {
     guard sceneFocused != next else { return }
     sceneFocused = next
+    if isShader { syncVisibility() }
     if let handle { exact_world_set_focus(handle, next) }
     updateActivity()
+  }
+
+  var shaderVisible: Bool { window != nil && !suspended }
+
+  func syncVisibility() {
+    if let handle { exact_world_set_visible(handle, window != nil) }
   }
 
   private func setSuspended(_ next: Bool) {
     guard suspended != next else { return }
     suspended = next
+    if isShader { syncVisibility() }
     if !next && memoryPressure > 0 {
       memoryPressure = 0
       pushPressure(force: true)
@@ -497,14 +505,14 @@ class WorldView: UIView, WorldGamepadHost {
     if let window {
       mountIfNeeded()
       if let handle {
-        exact_world_set_visible(handle, true)
+        syncVisibility()
         if !sceneFocused { exact_world_set_focus(handle, false) }
         if suspended { exact_world_set_suspended(handle, true) }
       }
       installLifecycleObservers(for: window)
       setNeedsLayout()
-    } else if let handle {
-      exact_world_set_visible(handle, false)
+    } else {
+      syncVisibility()
     }
     updateActivity()
   }

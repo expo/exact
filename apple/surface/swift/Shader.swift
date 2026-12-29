@@ -20,72 +20,90 @@ final class ShaderPicture: NSObject {
   private var arguments = [UInt8]()
   private weak var view: SurfaceView?
   private var visible: Bool?
-  private var inactive = false
+  #if os(macOS)
+    private typealias CanvasView = NSView
+    private let workspace = NSWorkspace.shared.notificationCenter
+    deinit { workspace.removeObserver(self) }
+  #else
+    private typealias CanvasView = UIView
+  #endif
   private var observations = [NSKeyValueObservation]()
-
-  private func listen(
-    _ name: Notification.Name, _ object: Any? = nil,
-    center: NotificationCenter = .default
-  ) {
-    center.addObserver(self, selector: #selector(refresh), name: name, object: object)
-  }
 
   private func observe(_ view: SurfaceView) {
     self.view = view
-    observations.append(
-      view.observe(\.window) { [weak self] _, _ in
-        MainActor.assumeIsolated { self?.refresh() }
-      })
-    var parent = view.superview
-    while let ancestor = parent {
-      observations.append(
-        ancestor.observe(\.bounds) { [weak self] _, _ in
-          MainActor.assumeIsolated { self?.refresh() }
-        })
-      observations.append(
-        ancestor.observe(\.isHidden) { [weak self] _, _ in
-          MainActor.assumeIsolated { self?.refresh() }
-        })
-      parent = ancestor.superview
+    func listen(_ name: Notification.Name, center: NotificationCenter = .default) {
+      center.addObserver(self, selector: #selector(refresh), name: name, object: nil)
     }
     #if os(macOS)
       listen(NSApplication.didResignActiveNotification)
       listen(NSApplication.didBecomeActiveNotification)
-      listen(NSWindow.didChangeOcclusionStateNotification, view.window)
-      listen(
-        NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-        center: NSWorkspace.shared.notificationCenter)
+      listen(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, center: workspace)
     #else
-      listen(UIScene.willDeactivateNotification, view.window?.windowScene)
-      listen(UIScene.didActivateNotification, view.window?.windowScene)
       listen(UIAccessibility.reduceMotionStatusDidChangeNotification)
     #endif
+    watchHierarchy()
+  }
+
+  private func watchHierarchy() {
+    observations.removeAll()
+    var current: CanvasView? = view
+    while let child = current {
+      func watch<Value>(_ key: KeyPath<CanvasView, Value>) {
+        observations.append(
+          child.observe(key) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.refresh() }
+          })
+      }
+      watch(\.bounds)
+      watch(\.frame)
+      watch(\.isHidden)
+      #if os(macOS)
+        watch(\.alphaValue)
+      #else
+        watch(\.alpha)
+        watch(\.center)
+      #endif
+      current = child.superview
+    }
+  }
+
+  func lifecycle() {
+    watchHierarchy()
+    refresh()
+  }
+
+  private func onScreen(_ view: SurfaceView) -> Bool {
+    guard view.shaderVisible else { return false }
+    #if os(macOS)
+      guard view.bounds.intersects(view.visibleRect) else { return false }
+    #endif
+    var rect = view.bounds
+    var current: CanvasView? = view
+    while let child = current {
+      if child.isHidden { return false }
+      #if os(macOS)
+        if child.alphaValue == 0 { return false }
+      #else
+        if child.alpha == 0 { return false }
+      #endif
+      guard let parent = child.superview else { break }
+      rect = child.convert(rect, to: parent)
+      if parent.clipsToBounds || parent.superview == nil {
+        rect = rect.intersection(parent.bounds)
+      }
+      current = parent
+    }
+    return !rect.isEmpty
   }
 
   @objc private func refresh(_ notification: Notification? = nil) {
     guard let view, let handle = view.handle else { return }
+    let shown = onScreen(view)
     #if os(macOS)
-      let shown =
-        view.windowVisible
-        && !view.isHiddenOrHasHiddenAncestor && view.bounds.intersects(view.visibleRect)
       let active = NSApp.isActive
       let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     #else
-      var rect = view.bounds
-      var current: UIView? = view
-      while let child = current {
-        if child.isHidden || child.alpha == 0 { rect = .null }
-        guard let parent = child.superview else { break }
-        rect = child.convert(rect, to: parent)
-        if parent.clipsToBounds || parent === view.window {
-          rect = rect.intersection(parent.bounds)
-        }
-        current = parent
-      }
-      let shown = view.window != nil && !rect.isEmpty
-      if notification?.name == UIScene.willDeactivateNotification { inactive = true }
-      if notification?.name == UIScene.didActivateNotification { inactive = false }
-      let active = !inactive && view.window?.windowScene?.activationState == .foregroundActive
+      let active = view.acceptsInput
       let reduced = UIAccessibility.isReduceMotionEnabled
     #endif
     // Hide before posting the paused binding. On return, bind before waking the frame thread.
