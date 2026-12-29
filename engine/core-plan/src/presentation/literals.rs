@@ -115,6 +115,16 @@ fn supported<const SELECT: u32>(
     links: Links,
 ) -> bool {
     use translate::Binding::*;
+    // A shared UIKit session captures the date button at each reachable limit on open.
+    #[cfg(exact_date_metrics)]
+    if crate::BindingKey::is_style(binding, exact_schema::StyleId::MaxTextSize)
+        && plan.nodes.iter().any(|node| {
+            crate::sites::control_box(plan, &node)
+                == Some(exact_core::layout_seam::LayoutKind::Date)
+        })
+    {
+        return false;
+    }
     let Some(rule) = crate::rule_of(binding, links.selected_columns::<SELECT>()) else {
         return false;
     };
