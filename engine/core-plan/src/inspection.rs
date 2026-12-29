@@ -473,6 +473,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     } else if !c.computed
                         && !dynamic_field_type
                         && !b.is_prop(PropId::KeepMounted)
+                        && !b.is_prop(PropId::FontShorthand)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style

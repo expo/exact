@@ -47,7 +47,8 @@ fn computed_headings_link_both_title_weights_on_apple_hosts() {
   view:
     column:
       text "Title" role=(active ? "heading" : "none")
-      text "Section" role=(active ? "heading" : "none") aria-level=3
+      if active:
+        text "Section" role=(active ? "heading" : "none") aria-level=3
 "#,
     )
     .unwrap();

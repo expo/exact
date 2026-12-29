@@ -206,7 +206,7 @@ impl crate::Lowerer<'_> {
         bindings.push(crate::style_row(StyleId::FontSize, expr, crate::IMPLIED));
         // The style is the heading's as a `font` shorthand names one: its
         // weight and leading beat an inherited one (LLP 1115.000 D12.2).
-        let marked = self.b.constant(&exact_plan::Value::Bool(true));
+        let marked = self.expr_code(&implied(Expr::Bool(true, span)), scope, locals)?;
         bindings.push(crate::prop_row(
             exact_kernel_style::PropId::FontShorthand,
             marked,

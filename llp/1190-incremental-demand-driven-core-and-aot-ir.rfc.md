@@ -231,6 +231,10 @@ wins over the name from the repeated row. The display retains its own copy.
 Display extraction reads the published row's string fields in place. It
 copies strings that the result owns while the row still holds the source.
 Heading typography requires the entire role value to equal `heading`.
+When a computed role stops naming a heading, clear its implied font
+shorthand along with its size and weight. A bare named size then takes
+the surrounding weight and leading. The shorthand flag is a Boolean
+property even in a repeated row, so it needs no CSS value parser.
 For a text node the displayed text takes precedence over an input value.
 An empty displayed string contributes no text. The retained snapshot and
 a later edit are checked by `display_text_and_roles_follow_the_published_row`.

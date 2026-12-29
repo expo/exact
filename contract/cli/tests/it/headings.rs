@@ -258,6 +258,7 @@ fn computed_heading_takes_and_releases_its_text_style() {
       button "Toggle" press=toggle testId="toggle"
       text "Title" role=(active ? "heading" : "none") testId="title"
       text "Title" role=(active ? "heading" : "none") aria-level=3 font-size=20 testId="custom"
+      text "Body" role=(active ? "heading" : "none") font-size="-exact-body" testId="body"
 "#;
     let mut r = Runner::boot(
         contract::compile(source).unwrap(),
@@ -282,6 +283,11 @@ fn computed_heading_takes_and_releases_its_text_style() {
         assert_eq!(
             number(&r, "custom", StyleId::FontWeight),
             if active { 600. } else { 300. }
+        );
+        assert_eq!(
+            number(&r, "body", StyleId::FontWeight),
+            if active { 700. } else { 300. },
+            "a named size inherits weight again when the heading turns off"
         );
         r.dispatch(toggle, crate::exact_runner::Event::Press)
             .unwrap();
