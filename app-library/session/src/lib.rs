@@ -203,6 +203,7 @@ impl<Cap> Libraries<Cap> {
             }
             return;
         }
+        #[cfg_attr(not(exact_app_library), allow(unused_mut))]
         for mut call in std::mem::take(calls) {
             if self.owner(&call.source).is_none() {
                 #[cfg(exact_app_library)]
