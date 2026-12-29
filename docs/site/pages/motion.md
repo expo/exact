@@ -844,7 +844,7 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 | `tap(taps=1, slop=4, max-duration=0.35, gap=0.30)` | `dblclick`, with `taps` of 2 to 5 | An optional `TapEvent` |
 | `long-press(duration=0.4, slop=10, scroll=block)` | `longpress` | Nothing |
 | `pan(x\|y\|any, slop=4, cross-slop=…, pointers=1)` | `panrelease` | Horizontal and vertical velocity, then an optional [`PanEvent`](#tell-one-pan-from-another) |
-| `pinch(min-delta=0.05)` | `pinch`, `pinchrelease` on [the web and Android](#pinch-a-grid-or-a-map) | Scale, x, y |
+| `pinch(min-delta=0.05)` | `pinch`, `pinchrelease` on [the web, Android and iOS](#pinch-a-grid-or-a-map) | Scale, x, y |
 | `rotate(min-deg=5)` | None yet | |
 
 On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. On the web, a gesture inside a button does not run when the button has a `gesture` of its own, so put the `long-press` on the button.
@@ -970,7 +970,7 @@ A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linu
 
 ### Pinch a grid or a map
 
-On the web and Android, `gesture="pinch(...)"` with a `pinch` action lets two fingers change something that your app draws: the columns of a photo grid, or the scale of a map or a chart. `pinch` runs while the fingers move, at most once per frame. `pinchrelease` runs once at the end. In this grid, spreading the fingers makes the photos larger:
+On the web, Android and iOS, `gesture="pinch(...)"` with a `pinch` action lets two fingers change something that your app draws: the columns of a photo grid, or the scale of a map or a chart. `pinch` runs while the fingers move, at most once per frame. `pinchrelease` runs once at the end. In this grid, spreading the fingers makes the photos larger:
 
 ```contract
 component App:
@@ -1007,7 +1007,7 @@ component App:
 
 To zoom a single photo, use [`-exact-max-zoom`](interactions.md#zoom-a-photo) instead. The `scroll` then zooms around the fingers and moves over the enlarged photo by itself, and a double tap works too.
 
-`exact check` refuses `pinch` and `pinchrelease` for iOS, macOS, Linux and Windows. Keep the buttons there.
+`exact check` refuses `pinch` and `pinchrelease` for macOS, Linux and Windows. Keep the buttons there.
 
 ## Drag handles
 

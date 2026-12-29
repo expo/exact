@@ -296,6 +296,7 @@ pub unsafe extern "C" fn exact_gesture_set_still(raw: *mut c_void, still: bool) 
 pub struct GestureRegistration {
     primary: u32,
     photo: bool,
+    pinch: bool,
     press_only: bool,
     handoff: bool,
     minimum: f64,
@@ -322,6 +323,15 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
             .and_then(|id| session.runtime.primary_gesture_id(*id))
             .map_or(0, |id| id.0),
         photo: parsed.has_photo_transform(),
+        pinch: parsed.clauses.iter().any(|c| {
+            matches!(
+                c,
+                exact_motion::gesture::GestureClause::Recognizer {
+                    spec: exact_motion::gesture::GestureSpec::Pinch { .. },
+                    ..
+                }
+            )
+        }),
         press_only: parsed.press_only(),
         handoff: bounds.is_some(),
         minimum: bounds.map_or(0.0, |(minimum, _)| minimum),

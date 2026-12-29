@@ -763,6 +763,29 @@ fn native_archive_args(app: &exact_plan::Plan, hints: bool) -> Vec<String> {
 }
 
 #[test]
+fn only_a_pinch_handler_links_its_reports() {
+    for handler in ["", "pinch=zoom", "pinchrelease=zoom"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state size = 1
+  action zoom(scale: number, x: number, y: number):
+    size = scale
+  view:
+    column gesture="pinch" {handler}:
+      text `${{size}}`
+"#
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, false);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_pinch")),
+            !handler.is_empty(),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn only_a_foreground_event_links_the_emission_entry() {
     let fixtures = root().join("modules/packages/notifications/tests");
     for (fixture, hears) in [("shows", true), ("clicks", false)] {

@@ -51,6 +51,7 @@ final class GestureSessionHost {
   }
   private var touches: [ObjectIdentifier: Contact] = [:]
   private var nextTouchId: UInt32 = 1
+  private var pinches = PinchFrames()
   private var displayLink: CADisplayLink?
   private var deadlineTimer: Timer?
   let onCommit: ((UInt64, UInt32, String) -> Void)?
@@ -128,6 +129,21 @@ final class GestureSessionHost {
 
   func unregister(_ bridge: ExactGestureBridge, replacing: Bool) {
     if bridges[bridge.nodeId] === bridge { bridges.removeValue(forKey: bridge.nodeId) }
+    if bridge.measuresPinch {
+      pinches.remove(bridge.nodeId)
+      // Removing a declaration cancels its contacts during scene application.
+      // Post the release after this revision, provided the same node survives.
+      let id = UInt32(bridge.nodeId)
+      let generation = sessionView?.snapshot?.node(id)?.generation
+      for (node, wire, value) in gestureCommits() {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, let generation,
+            sessionView?.snapshot?.node(id)?.generation == generation
+          else { return }
+          onCommit?(node, wire, value)
+        }
+      }
+    }
     gestureEnded(self, bridge.nodeId)
     if let raw {
       if replacing {
@@ -250,6 +266,7 @@ final class GestureSessionHost {
 
   fileprivate func tickDisplayLink(_ link: CADisplayLink) {
     guard raw != nil else { return setDisplayLink(false) }
+    flushPinches()
     display(at: link.timestamp)
   }
 
@@ -266,6 +283,12 @@ final class GestureSessionHost {
     playGestureHaptic(kind, in: view)
   }
 
+  private func flushPinches() {
+    for (node, value) in pinches.take() {
+      onCommit?(node, SceneNativeEvent.pinch.rawValue, value)
+    }
+  }
+
   func drainCommits() {
     guard raw != nil, let onCommit else { return }
     for (node, wire, payload) in gestureCommits() {
@@ -277,7 +300,11 @@ final class GestureSessionHost {
         // A swipe commits after its contact is gone.
         target.cancelPress()
       }
-      onCommit(node, wire, payload)
+      if pinches.update(node, wire, payload) {
+        setDisplayLink(true)
+      } else {
+        onCommit(node, wire, payload)
+      }
     }
   }
 
@@ -382,6 +409,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private let hostSession: GestureSessionHost
   let nodeId: UInt64
   private(set) var dsl: String
+  fileprivate var measuresPinch: Bool { pinchesEnabled && registration.pinch }
   private var registration = ExactGestureRegistration()
   private var lastTime: Double = 0
   private var currentTy: Double = 0
@@ -637,13 +665,15 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   /// contacts. UIKit asks the views of a touch in no fixed order.
   fileprivate func target(for touch: UITouch) -> ExactGestureBridge? {
     guard let origin = touch.view else { return self }
-    let drags = !registration.photo && !registration.pressOnly
+    let drags = !registration.photo && !measuresPinch && !registration.pressOnly
     var inner: ExactGestureBridge?
     for v in sequence(first: origin, next: \.superview) {
       for case let bridge as ExactGestureBridge in v.gestureRecognizers ?? [] where bridge.isEnabled
       {
         let mine = bridge.hostSession === hostSession
-        if mine && bridge.registration.photo { return bridge === self ? inner ?? self : nil }
+        if mine && (bridge.registration.photo || bridge.measuresPinch) {
+          return bridge === self ? inner ?? self : nil
+        }
         guard mine && bridge.registration.pressOnly else {
           return drags || inner === self ? self : nil
         }
@@ -670,7 +700,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       let winPt = touch.location(in: window)
       var rawPt = winPt
-      if !registration.handoff, let view = visual, let parent = view.superview {
+      if measuresPinch {
+        rawPt = touch.location(in: hostSession.sessionView)
+      } else if !registration.handoff, let view = visual, let parent = view.superview {
         if phase == 0 && dragOriginCenter == nil { dragOriginCenter = view.center }
         let anchor = dragOriginCenter ?? view.center
         let p = touch.location(in: parent)
@@ -725,7 +757,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       // BRIDGE_TAKES_PRESS in apple/src/gestures.rs.
       if nextState & 8 != 0 {
-        if registration.photo { hostSession.cancelPresses(self) } else { cancelPress() }
+        if registration.photo || measuresPinch {
+          hostSession.cancelPresses(self)
+        } else {
+          cancelPress()
+        }
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
       // A scroll view waits for the press that this photo delivers.
@@ -733,6 +769,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         exact_gesture_node_failed(raw, target.nodeId)
       {
         target.state = .failed
+      }
+      if measuresPinch && state == .possible && nextState & 7 == 1 {
+        stopPinchScroll(touch.view)
       }
       applyState(nextState & 7, phase: phase)
     }
@@ -838,6 +877,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     guard let raw = hostSession.raw, let scroll = other.view as? UIScrollView,
       scroll.panGestureRecognizer === other
     else { return 0 }
+    if measuresPinch { return 1 }
     let axes = gestureScrollAxes(scroll)
     return axes == 0 ? 0 : exact_gesture_scroll_arbitration(raw, registration.primary, axes)
   }

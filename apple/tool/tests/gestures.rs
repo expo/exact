@@ -10,6 +10,12 @@ use std::{fs, time::Instant};
 mod ui;
 
 #[test]
+#[ignore = "pinches a grid and scrolls it on an owned simulator"]
+fn pinch_grid() -> Result<()> {
+    drag_test("gestures/d2-pinch-rest", "d2-pinch-rest", "testPinchGrid")
+}
+
+#[test]
 #[ignore = "checks accessible zoom and fitted image geometry on an owned simulator"]
 fn a_zoomed_photo_keeps_its_name_and_focus() -> Result<()> {
     let dir = tempfile::tempdir()?;

@@ -2,7 +2,7 @@
 use super::{finding, run, run_app};
 
 #[test]
-fn the_web_and_android_hear_a_pinch_and_the_other_hosts_name_it() {
+fn supported_hosts_hear_a_pinch_and_the_others_name_it() {
     let check = |host: &str, gesture: &str| {
         let source = format!(
             r#"component App:
@@ -29,11 +29,11 @@ fn the_web_and_android_hear_a_pinch_and_the_other_hosts_name_it() {
         )
         .0
     };
-    for host in ["web", "android"] {
+    for host in ["web", "android", "ios"] {
         let out = check(host, r#"gesture="pinch(min-delta=0.05)""#);
         assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }
-    for host in ["ios", "macos", "linux"] {
+    for host in ["macos", "linux"] {
         let out = check(host, r#"gesture="pinch(min-delta=0.05)""#);
         for event in ["handlers.event.pinch", "handlers.event.pinchrelease"] {
             let hint = finding(&out, event)

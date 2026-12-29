@@ -1002,3 +1002,43 @@ fn a_grid_measures_scrolled_boxes_and_moves_a_sibling_across_the_break() {
         exact_gesture_session_free(raw);
     }
 }
+
+#[test]
+fn pinch_reports_the_midpoint_and_resets_on_cancel() {
+    use PointerPhase::*;
+    let mut s = AppleGestureSession::new();
+    s.register_dsl(5, "pinch(min-delta=0.05)").unwrap();
+    for (i, (id, phase, x)) in [
+        (1, Down, 50.),
+        (2, Down, 150.),
+        (2, Move, 154.),
+        (2, Move, 156.),
+        (1, Cancel, 50.),
+        (2, Up, 156.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.step_pointer(
+            PointerSample::new(id, phase, x, 120., i as f64 * 0.01),
+            &[5],
+        )
+        .unwrap();
+        if i == 2 {
+            assert!(s.take_commits().is_empty());
+        }
+    }
+    let reports: Vec<_> = s
+        .take_commits()
+        .into_iter()
+        .map(|c| {
+            let GestureCommitKind::Pinch(p) = c.kind else {
+                panic!()
+            };
+            p.parts()
+        })
+        .collect();
+    assert_eq!(reports.last(), Some(&([1., 103., 120.], true)));
+    assert_eq!(reports[0], ([1.06, 103., 120.], false));
+    assert_eq!(reports.iter().filter(|r| r.1).count(), 1);
+}
