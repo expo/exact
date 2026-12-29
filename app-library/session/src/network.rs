@@ -1,21 +1,24 @@
 //! Requests of the app's libraries, with the grants, redirects and address checks of `exact:http`.
-use crate::url_session::Sender;
-use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier, HttpCalls};
+use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier, HttpCalls, HttpTransport};
 use exact_js_ibex::CapSecSession;
-use exact_library_carrier::{Replies, Reply, Request, Services, Table, Token};
+use exact_library_carrier::{abi, Replies, Reply, Request, Services, Table, Token};
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, Weak},
 };
 
 /// The checks block their thread until the reply is complete. A request above this number waits.
 const AT_ONCE: usize = 16;
 
+/// Gives the host's own way to send, which a dropped handle cancels.
+pub type MakeTransport =
+    dyn Fn(Weak<HttpCalls<()>>) -> Result<Arc<dyn HttpTransport>, String> + Send + Sync;
+
 pub struct Network(Arc<Shared>);
 
 struct Shared {
     session: CapSecSession,
-    sender: Arc<OnceLock<Sender<()>>>,
+    transport: Arc<MakeTransport>,
     replies: Replies,
     state: Arc<Mutex<State>>,
 }
@@ -40,14 +43,19 @@ impl Drop for Closes {
         state.waiting.clear();
         let wanted = std::mem::take(&mut state.wanted);
         drop(state);
-        drop(wanted);
+        wanted.values().for_each(end);
     }
+}
+
+/// Cancels the request. Its thread can hold the handle for a moment, and must not start it then.
+fn end(call: &Arc<HttpCalls<()>>) {
+    call.retain(|()| false);
 }
 
 impl Network {
     pub fn new(
         grants: &str,
-        sender: Arc<OnceLock<Sender<()>>>,
+        transport: Arc<MakeTransport>,
     ) -> Result<(impl FnOnce(Replies) -> Self, Closes), String> {
         // Other grants, such as the ones of modules, are not for requests.
         let fetch: Vec<_> = grants
@@ -65,7 +73,7 @@ impl Network {
         let network = move |replies| {
             Self(Arc::new(Shared {
                 session,
-                sender,
+                transport,
                 replies,
                 state,
             }))
@@ -103,7 +111,7 @@ impl Services for Network {
 
     fn stop(&mut self, token: Token) {
         let stopped = self.0.state.lock().unwrap().wanted.remove(&token);
-        drop(stopped);
+        stopped.iter().for_each(end);
     }
 }
 
@@ -127,16 +135,8 @@ impl Shared {
         }
     }
 
-    fn fetch(
-        &self,
-        call: &std::sync::Weak<HttpCalls<()>>,
-        request: Request,
-    ) -> Result<Reply, String> {
-        let sender = self
-            .sender
-            .get()
-            .ok_or("the host installed no HTTP sender")?;
-        let sender = Arc::new(sender.owned_by(call.clone()));
+    fn fetch(&self, call: &Weak<HttpCalls<()>>, request: Request) -> Result<Reply, String> {
+        let sender = (self.transport)(call.clone())?;
         let body = request
             .body
             .map_or_else(Vec::new, |body| body.bytes().to_vec());
@@ -147,7 +147,8 @@ impl Shared {
                 &request.method,
                 request.headers,
                 body,
-                usize::MAX,
+                // A turn takes no more than this.
+                abi::limit::BYTES,
             )
             .map(|reply| Reply {
                 status: reply.status,
@@ -163,5 +164,22 @@ impl Shared {
                 | CarrierError::HeapBudgetExceeded(why)
                 | CarrierError::Transport(why) => why,
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_that_was_ended_does_not_start() {
+        let call = Arc::new(HttpCalls::default());
+        call.issue(0, ());
+        // Its thread is between finding the call and starting it.
+        let held = call.clone();
+        end(&call);
+        drop(call);
+        let started = HttpCalls::start(&Arc::downgrade(&held), || (), |()| panic!("it started"));
+        assert!(started.is_err());
     }
 }

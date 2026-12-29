@@ -41,6 +41,8 @@ mod links;
 mod app_files;
 #[path = "jvm/app_http.rs"]
 mod app_http;
+#[path = "jvm/app_library.rs"]
+mod app_library;
 #[path = "jvm/app_surface.rs"]
 mod app_surface;
 #[path = "jvm/event_streams.rs"]
