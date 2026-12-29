@@ -13,8 +13,9 @@ const HOOKS: [&str; 4] = [
 const START: &str = "if(document.prerendering)document.addEventListener('prerenderingchange',startClock,{once:true});else startClock();";
 
 const ARM_TEST_FRAME: &str = "if(t.frame)armTestFrame(t,n);";
+const SELECT_TASK: &str = "D=T.reduce((a,b)=>a.at>b.at?b:a)";
 /// The delay of the timer that `clock.js` sets.
-const WAIT: &str = "Math.min(2**31-1,Math.ceil(t.at-n))";
+const WAIT: &str = "Math.min(2**31-1,Math.ceil(D.at-n))";
 
 /// The timer that a deadline of the app sets. A development session finds the next deadline by it.
 pub(crate) fn deadline(development: bool) -> &'static str {
@@ -229,19 +230,19 @@ pub(crate) fn wire(
     // `s` is the deadline that the timeout `h` waits for, or -1. A turn that does not move it leaves `h`
     // alone, and a `change` task (`d` is 0) whose key changes again keeps its place. Otherwise turns
     // that follow each other faster than a timeout comes due would put off every task.
-    // The earliest task can change while its deadline stays the same. The callback reads
-    // the current winner and holds it through the turn, which can itself arm another task.
+    // The first task D can change even when s stays the same. The callback keeps a local
+    // copy because the turn can arm another task before an interval updates its phase.
     let mut helper = String::from(include_str!("clock.js"));
     helper.patch("setTimeout", deadline(plan.facts.development))?;
     if plan.facts.development {
         // The clock of a browser test runs each task at its exact time.
         helper.patch(
             WAIT,
-            &format!("{WAIT},globalThis.exactClock?t.at:Math.ceil(t.at-n)"),
+            &format!("{WAIT},globalThis.exactClock?D.at:Math.ceil(D.at-n)"),
         )?;
     }
     if instances {
-        helper.before("const t=T.reduce", "if(clockRunning)return;")?;
+        helper.before(SELECT_TASK, "if(clockRunning)return;")?;
         helper.patch(
             "t.at=Infinity;turn(t.f);",
             "clockRun(t,t=>{t.at=Infinity;turn(t.f);});",
@@ -258,7 +259,7 @@ pub(crate) fn wire(
     helper.push_if(intervals, include_str!("clock-interval.js"));
     if frames {
         helper.before("t.k=k;", "if(t.frame)t.epoch++;")?;
-        helper.before("const t=T.reduce", "syncFrames();")?;
+        helper.before(SELECT_TASK, "syncFrames();")?;
         let mut frame = String::from(include_str!("clock-frame.js"));
         if plan.facts.development {
             // The clock of a browser test has no display. A frame task runs on it at 60 Hz from
@@ -314,7 +315,7 @@ pub(crate) fn wire(
     }
     // A page with a single fixed task needs no search for the next one.
     if root == 1 && !instances {
-        helper.patch("T.reduce((a,b)=>a.at>b.at?b:a)", "T[0]")?;
+        helper.patch(SELECT_TASK, "D=T[0]")?;
     }
     let origin = optional(reads_clock, || {
         format!(
@@ -377,7 +378,7 @@ fn interval(source: &str) -> Result<String, String> {
     crate::active::events::replace_once(
         source,
         "t.at=Infinity;turn(t.f);",
-        "const at=t.at,key=t.k;t.at=t.repeat?at+t.d:Infinity;turn(t.f);if(t.repeat&&t.k===key&&t.at===at+t.d&&!globalThis.exactClock)t.at=at+(Math.floor((c.now()-at)/t.d)+1)*t.d;",
+        "const {at,k}=t;t.at=t.repeat?at+t.d:Infinity;turn(t.f);if(t.repeat&&t.k===k&&t.at===at+t.d&&!globalThis.exactClock)t.at=at+(Math.floor((c.now()-at)/t.d)+1)*t.d;",
     )
 }
 
