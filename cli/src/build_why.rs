@@ -17,9 +17,12 @@ pub fn revision() -> Result<String, String> {
     }
     let error = |e| format!("Cannot identify the toolchain revision: {e}");
     let path = std::env::current_exe().map_err(error)?;
-    let mut file = std::fs::File::open(path).map_err(error)?;
+    file_digest(&path).map_err(error)
+}
+
+fn file_digest(path: &Path) -> std::io::Result<String> {
     let mut hash = Sha256::new();
-    std::io::copy(&mut file, &mut hash).map_err(error)?;
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
     Ok(format!("{:x}", hash.finalize()))
 }
 
@@ -101,5 +104,22 @@ pub fn why(request: &Request) -> Outcome {
             Outcome::new(json!({"subject": subject, "why": why, "text": text}), text)
         }
         Err(message) => Outcome::refused(vec![build_record::refusal(message)]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_file_digest_covers_every_byte() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for len in [0, 1, 8191, 8192, 8193, 300_001] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            std::fs::write(file.path(), &bytes).unwrap();
+            assert_eq!(
+                super::file_digest(file.path()).unwrap(),
+                exact_toolchain::digest(&bytes),
+                "{len} bytes"
+            );
+        }
     }
 }
