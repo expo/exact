@@ -547,6 +547,7 @@ for option in \
     "$has_show_picker:--cfg exact_show_picker" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_motion_results:--cfg exact_motion_results --cfg exact_reveal_results" \
+    "$((has_motion_results * gestures)):--cfg exact_motion_tracks" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_markdown_field:--cfg exact_markdown_field" \

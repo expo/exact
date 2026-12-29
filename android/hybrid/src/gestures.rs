@@ -959,7 +959,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
     Some((lists, handles))
 }
 
-#[cfg(any(test, exact_motion_results))]
+#[cfg(any(test, exact_motion_tracks))]
 mod tracks;
 
 #[cfg(test)]

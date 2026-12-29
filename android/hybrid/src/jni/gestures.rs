@@ -476,7 +476,7 @@ session_jni!(Java_exact_android_KeyframesNative_fill(
 });
 
 // `starting` is null, or the row of keyframes that the box has yet to start.
-#[cfg(exact_motion_results)]
+#[cfg(exact_motion_tracks)]
 session_jni!(Java_exact_android_MotionResultsNative_tracks(
     env, session: &mut HybridGestureSession,
     node: JLong,

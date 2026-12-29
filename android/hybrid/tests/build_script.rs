@@ -383,7 +383,7 @@ rust_queries=0
 has_motion_results=1
 gestures=0
 {flags}
-if grep -q MotionResultsNative "$stage/jni.map"; then
+if grep -q MotionResultsNative "$stage/jni.map" || echo "$rustflags" | grep -q exact_motion_tracks; then
     echo "a motion with no gesture player exported its track reader" >&2
     exit 1
 fi
@@ -444,6 +444,7 @@ gestures=1
 set +u
 {flags}
 grep -q MotionResultsNative "$stage/jni.map"
+echo "$rustflags" | grep -q exact_motion_tracks
 set -u
 query_library
 )
