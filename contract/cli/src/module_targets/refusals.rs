@@ -61,6 +61,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot read a computed `accept` in a file input. On Android, iOS and macOS, write one list, or put a file input with its own list in each branch of an `if`",
     },
     AppleOnly {
+        hosts: APPLE,
+        used: exact_core_plan::visibility_priority,
+        site: |sites| sites.visibility_priority,
+        message: "cannot prioritize toolbar buttons. Remove `-exact-visibility-priority` and use an explicit menu for less frequent commands",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::bar_axis,
         site: |sites| sites.bar_axis,

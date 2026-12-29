@@ -146,6 +146,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
+        P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),

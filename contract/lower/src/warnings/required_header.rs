@@ -15,7 +15,7 @@ type Route<'a> = (&'a [Attr], &'a [Node]);
 pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
     let axis = any(
         view,
-        &|node| matches!(node, Node::Element { attrs, .. } if has(attrs, AXIS)),
+        &|node| matches!(node, Node::Element { attrs, .. } if has(attrs, AXIS) || has(attrs, PRIORITY)),
     );
     if !axis && !any(view, &|node| asks(node, &file.styles).is_some()) {
         return Vec::new();
@@ -119,6 +119,7 @@ impl Spot {
     }
 }
 
+const PRIORITY: &str = "-exact-visibility-priority";
 const AXIS: &str = "-exact-bar-axis";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -153,12 +154,16 @@ impl Check<'_> {
         else {
             return Items::None;
         };
-        if let Some(axis) = attrs.iter().find(|a| a.name == AXIS) {
+        for attr in attrs
+            .iter()
+            .filter(|a| matches!(a.name.as_str(), AXIS | PRIORITY))
+        {
+            let name = &attr.name;
             if parent == Items::None || !header_bar::action(node, self.styles) {
                 self.out.push(LowerError {
                     id: "lower-route-bar",
-                    message: format!("Use `{AXIS}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere."),
-                    span: axis.span,
+                    message: format!("Use `{name}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere."),
+                    span: attr.span,
                 });
             }
         }

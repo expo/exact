@@ -1016,6 +1016,48 @@ fn a_selection_action_follows_the_editor_it_names() {
 }
 
 #[test]
+fn bar_priority_requires_an_apple_bar_button() {
+    let view = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action undo:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Edit"
+            button "Undo" -exact-visibility-priority="high" press=undo
+"#;
+    let path = app("bar-priority", "", "", view);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    for &host in contract::MODULE_TARGETS {
+        if matches!(host, "ios" | "macos") {
+            check(host).unwrap();
+        } else {
+            let errors = check(host).err().expect("unsupported priority");
+            assert!(
+                errors[0].message.contains("-exact-visibility-priority"),
+                "{errors:?}"
+            );
+        }
+    }
+    for invalid in [
+        view.replace("high", "urgent"),
+        view.replace("header:", "column:"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        let errors = check("ios").err().expect("invalid bar priority");
+        assert!(
+            errors[0].message.contains("-exact-visibility-priority"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn bar_axis_requires_an_ios_bar_item() {
     let view = r#"routes nav:
   home "/"

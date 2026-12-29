@@ -268,6 +268,8 @@ pub struct Sites {
     pub folder_input: Option<Span>,
     /// First file input whose `accept` the app computes.
     pub computed_accept: Option<Span>,
+    /// First bar button with a visibility preference.
+    pub visibility_priority: Option<Span>,
     /// First bar button with an axis preference.
     pub bar_axis: Option<Span>,
     /// First route or navigation root that chooses how Back looks.

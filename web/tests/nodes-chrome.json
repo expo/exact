@@ -768,6 +768,10 @@
   {
    "property": "listRotor",
    "reason": "Remove `-exact-rotor` outside iOS."
+  },
+  {
+   "property": "visibilityPriority",
+   "reason": "Remove `-exact-visibility-priority` outside iOS and macOS."
   }
  ],
  "View": {

@@ -138,6 +138,21 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
+        if let Some(priority) = expanded
+            .iter()
+            .find(|a| a.name == "-exact-visibility-priority")
+        {
+            if let Some(sites) = &mut self.sites {
+                sites.visibility_priority.get_or_insert(priority.span);
+            }
+            if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: "Use `-exact-visibility-priority` on a header button or an iOS bottom toolbar button.".into(),
+                    span: priority.span,
+                });
+            }
+        }
         if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {
             if let Some(sites) = &mut self.sites {
                 sites.bar_axis.get_or_insert(axis.span);

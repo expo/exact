@@ -563,9 +563,9 @@ component App:
         column navigationKey=`${e.id}`:
           header:
             h2 "Review"
-            button "12 of 40" testId="count" press=play -exact-bar-axis="horizontal-only"
+            button "12 of 40" testId="count" press=play -exact-bar-axis="horizontal-only" -exact-visibility-priority=(reset ? "standard" : "high")
           row role="toolbar" toolbarPlacement="bottom":
-            button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")
+            button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred") -exact-visibility-priority="low"
 "#,
     );
     let count = host.node("count");
@@ -573,6 +573,8 @@ component App:
     for expected in [2, 0, 2] {
         let axis = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 18) & 3;
         assert_eq!((axis(count), axis(play)), (1, expected));
+        let priority = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 21) & 3;
+        assert_eq!((priority(count), priority(play)), (expected, 1));
         assert!(host.apply(&Op::Press("play")).contains("Accepted"));
         host.apply(&Op::Present);
     }

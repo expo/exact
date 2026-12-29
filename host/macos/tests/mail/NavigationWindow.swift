@@ -1360,6 +1360,14 @@ extension ExactMacAppDelegate {
     checkPresentation(window.makeFirstResponder(previewLink))
     checkPresentation(host.performAccessiblePress(find("open-preview")!))
     until("document preview") { mounted("preview")?.window === window }
+    let actions = window.toolbar!.items
+    checkPresentation(actions.map(\.visibilityPriority) == [.low, .standard, .high])
+    checkPresentation(actions.map(\.isEnabled) == [false, true, true])
+    let originalSize = window.frame
+    window.setContentSize(NSSize(width: 320, height: originalSize.height))
+    window.layoutIfNeeded()
+    checkPresentation(window.toolbar!.visibleItems!.contains(actions[2]))
+    window.setFrame(originalSize, display: true)
     let preview = mounted("preview")!
     checkPresentation(host.performAccessiblePress(find("open-tools")!))
     until("tools presented") { mounted("tools")?.window != nil }
@@ -1368,7 +1376,7 @@ extension ExactMacAppDelegate {
       let content = sheet.contentView as? AppRoutePane
     else { fatalError("Sheet over a fullscreen route lost its native window") }
     checkPresentation(!preview.isHiddenOrHasHiddenAncestor && list.isHiddenOrHasHiddenAncestor)
-    checkPresentation(window.toolbar?.items.map(\.label) == ["Finish"])
+    checkPresentation(window.toolbar?.items.map(\.label) == ["Archive", "Share", "Finish"])
     checkPresentation(sheet.toolbar?.items.map(\.label) == ["Close"])
     sheet.setContentSize(allocation.size)
     content.additionalSafeAreaInsets = NSEdgeInsets(top: 19, left: 0, bottom: 0, right: 0)

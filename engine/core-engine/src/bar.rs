@@ -47,7 +47,15 @@ fn bar_flags(columns: Option<&dyn exact_core::scene_delta::columns::Set>) -> u32
         }),
         _ => 0,
     };
-    role | (axis << 18)
+    let priority = match columns.and_then(|c| c.get(PropId::VisibilityPriority as u16)) {
+        Some(Value::Str(s)) => s.with_str(|word| match word {
+            "low" => 1,
+            "high" => 2,
+            _ => 0,
+        }),
+        _ => 0,
+    };
+    role | (axis << 18) | (priority << 21)
 }
 
 #[cfg_attr(not(exact_native), allow(dead_code))]

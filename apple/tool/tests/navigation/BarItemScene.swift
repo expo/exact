@@ -573,6 +573,19 @@ struct ChromeBarItemsMain {
 
     checkConfirmation(session, snap)
 
+    if #available(iOS 27, *) {
+      snap.chromeItems[23]?.flags = 1 | 2 << 21
+      snap.chromeItems[24]?.flags = 3 | 1 << 21
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      let right = detailVC.navigationItem.rightBarButtonItems ?? []
+      check(
+        right.count == 2 && right[0].visibilityPriority == .low && !right[0].isEnabled
+          && right[1].visibilityPriority == .high && right[1].isEnabled
+          && leftItems[0].visibilityPriority == .standard, "incorrect toolbar priorities")
+      snap.chromeItems[23]?.flags = 1
+      snap.chromeItems[24]?.flags = 1
+      session.applyNavigationChrome(changed: true, coverage: [21])
+    }
     // Trailing items preserve left-to-right visual order via UIKit rightBarButtonItems reversal:
     // index 0 is rightmost (Settings gear), index 1 is to its left (Restore).
     let rightItems = detailVC.navigationItem.rightBarButtonItems ?? []
