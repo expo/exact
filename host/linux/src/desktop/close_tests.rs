@@ -30,18 +30,20 @@ component Notebook:
 "#;
 
 /// Run `check` on the worker of a window that shows `source`.
-fn page_worker(source: &str, check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages)) {
-    let root = tempfile::tempdir().unwrap();
+pub(super) fn page_worker(
+    source: &str,
+    check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages),
+) {
     let plan = contract::compile(source).unwrap();
-    let images = api::describe(root.path(), &plan, false).unwrap().images;
     let (channels, mut pages) = channels(
         LaunchUrl::default(),
         #[cfg(feature = "commands")]
         false,
     );
     let input = channels.input.clone();
-    let work =
-        worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
+    let work = worker::work::<false, _, ()>(plan, false, Default::default(), |_| {
+        Ok((Default::default(), (), ()))
+    });
     let font = text::Font {
         row: 20.,
         edges: 0.,

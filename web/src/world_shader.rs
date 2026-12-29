@@ -95,6 +95,7 @@ pub(super) fn init(
             },
             messages: BTreeMap::new(),
             worker: false,
+            mixer: false,
         });
     }
     plan.facts.worlds = worlds;

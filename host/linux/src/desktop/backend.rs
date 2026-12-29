@@ -254,7 +254,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
-        self.engine.take_surface_messages()
+        std::mem::take(&mut self.messages)
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {

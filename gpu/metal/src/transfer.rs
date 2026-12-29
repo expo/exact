@@ -249,7 +249,7 @@ impl<'a> Blit<'a> {
             }
             if t.desc.samples != SampleCount::One {
                 self.end();
-                clear_multisample(self.scope, t, count)?;
+                clear::clear_multisample(self.scope, t, count)?;
             } else if let Some(atlas) = &t.sparse {
                 // Unmapped tiles already read as zero.
                 let resident = atlas.residency.resident();
@@ -262,7 +262,7 @@ impl<'a> Blit<'a> {
                     }
                 }
             } else {
-                clear_texture_mip(self.get(count)?, zeros, t, level);
+                clear::clear_texture_mip(self.get(count)?, zeros, t, level);
             }
         }
         Ok(())
@@ -367,6 +367,7 @@ impl Transfers {
         let mut last_texture_writes = None;
         let mut uploads = None;
         let mut blit = Blit::new(scope);
+        let mut direct = direct::Direct::new(device, &frame.commands);
         // Committed with the frame: a frame that fails to encode leaves it.
         let mut discarded = std::mem::take(&mut device.discarded_scratch);
         discarded.clear();
@@ -469,6 +470,7 @@ impl Transfers {
                         },
                         &mut device.count,
                     )?;
+                    direct.renders(pass, commands, iter.len(), &r);
                     iter.nth(end);
                     let keep_discarded = is_seeded!(device, KeepDiscarded);
                     let stores = pass.colors.iter().map(|a| (a.view, a.store, a.resolve));
@@ -494,6 +496,7 @@ impl Transfers {
                     }
                 }
                 Command::BeginComputePass(pass) => {
+                    direct.uses_any();
                     if !discarded.is_empty() {
                         for view in pass.reads.iter().chain(&pass.writes) {
                             let vd = r.view_data(view.index);
@@ -582,10 +585,10 @@ impl Transfers {
                     }
                     if t.desc.samples != SampleCount::One {
                         blit.end();
-                        clear_multisample(scope, t, &mut device.count)?;
+                        clear::clear_multisample(scope, t, &mut device.count)?;
                         continue;
                     }
-                    if uploads.is_none() && !frame.bytes.is_empty() && upload_candidate(t) {
+                    if uploads.is_none() && upload_candidate(t) {
                         uploads = Some(initial_uploads(iter.as_slice(), &r));
                     }
                     for level in 0..t.levels {
@@ -596,7 +599,12 @@ impl Transfers {
                         {
                             continue;
                         }
-                        clear_texture_mip(blit.get(&mut device.count)?, &device.zeros, t, level);
+                        if t.is_shared() {
+                            ffi::zero_texture(&t.raw, &t.desc, &device.zeros)?;
+                        } else {
+                            let blit = blit.get(&mut device.count)?;
+                            clear::clear_texture_mip(blit, &device.zeros, t, level);
+                        }
                         #[cfg(test)]
                         self.creation_clears.push((h.index, level));
                     }
@@ -608,6 +616,12 @@ impl Transfers {
                 } if bytes.length > 0 => {
                     let dst = r.buffer(buffer.index);
                     let data = arena(frame, *bytes)?;
+                    if direct.writes_buffer(&r, buffer.index, dst) {
+                        ffi::write(dst, *offset as usize, data)?;
+                        device.count.upload_bytes_logical(data.len() as u64);
+                        continue;
+                    }
+                    direct.uses(dst);
                     for (i, run) in data.chunks(RUN).enumerate() {
                         let (chunk, start) = self.reserve(
                             &device.raw,
@@ -641,10 +655,16 @@ impl Transfers {
                     define_mips!(h.index, t, level..level.saturating_add(1));
                     let (_, bh) = t.desc.format.block_size();
                     let row = t.desc.format.row_bytes(rect.width) as usize;
-                    let pitch = row.next_multiple_of(256);
                     let src_pitch = *source_pitch as usize;
                     let data = arena(frame, *bytes)?;
                     let block_rows = t.desc.format.block_rows(rect.height) as usize;
+                    if direct.writes_texture(&r, h.index, t, row * block_rows) {
+                        ffi::write_texture(&t.raw, rect, data, src_pitch);
+                        device.count.upload_bytes_logical((row * block_rows) as u64);
+                        continue;
+                    }
+                    direct.uses(&*t.raw);
+                    let pitch = row.next_multiple_of(256);
                     let rows = (RUN / pitch).max(1);
                     for first in (0..block_rows).step_by(rows) {
                         let count = rows.min(block_rows - first);
@@ -690,6 +710,7 @@ impl Transfers {
                     picture = Some(*surface);
                     let source = r.texture(texture.index);
                     define_mips!(texture.index, source, 0..1);
+                    direct.uses(&*source.raw);
                     let at = frame.commands.len() - iter.len();
                     // A picture converted into the layer's format is read by a
                     // kernel, so from the surface's snapshot, which it may read.
@@ -757,8 +778,11 @@ impl Transfers {
                 } => {
                     let t = r.texture(target.index);
                     define_mips!(target.index, t, *mip..*mip + 1);
+                    let src = r.buffer(source.index);
+                    direct.uses(src);
+                    direct.uses(&*t.raw);
                     ffi::TextureCopy {
-                        buffer: r.buffer(source.index),
+                        buffer: src,
                         offset: *offset as usize,
                         pitch: *bytes_per_row as usize,
                         texture: &t.raw,
@@ -771,9 +795,12 @@ impl Transfers {
                 Command::CopyBlocks { source, target } => {
                     let t = r.texture(target.index);
                     define_mips!(target.index, t, 0..1);
+                    let src = r.buffer(source.index);
+                    direct.uses(src);
+                    direct.uses(&*t.raw);
                     let Size { width, height } = t.desc.size;
                     ffi::TextureCopy {
-                        buffer: r.buffer(source.index),
+                        buffer: src,
                         offset: 0,
                         pitch: t.desc.format.row_bytes(width) as usize,
                         texture: &t.raw,
@@ -798,7 +825,9 @@ impl Transfers {
                     // A discarded target is zeroed too: the copy leaves the
                     // rest of it as the reference does.
                     for h in [source, target] {
-                        define_mips!(h.index, r.texture(h.index), 0..1);
+                        let t = r.texture(h.index);
+                        define_mips!(h.index, t, 0..1);
+                        direct.uses(&*t.raw);
                     }
                     ffi::copy_region(
                         blit.get(&mut device.count)?,
@@ -811,6 +840,7 @@ impl Transfers {
                 Command::ReadTexture { texture, into } => {
                     let t = r.texture(texture.index);
                     define_mips!(texture.index, t, 0..1);
+                    direct.uses(&*t.raw);
                     self.read_drawable(
                         &device.raw,
                         &mut device.count,
@@ -829,9 +859,11 @@ impl Transfers {
                     let len = *size as usize;
                     device.count.allocations(1);
                     let staging = shared(&device.raw, len)?;
+                    let src = r.buffer(buffer.index);
+                    direct.uses(src);
                     ffi::copy_buffer(
                         blit.get(&mut device.count)?,
-                        r.buffer(buffer.index),
+                        src,
                         *offset as usize,
                         &staging,
                         0,
@@ -1139,12 +1171,12 @@ fn stage_texture_read(
 }
 
 fn upload_candidate(t: &TextureData) -> bool {
-    !t.layer_backed
-        && t.desc.shape() == TextureShape::D2
-        && t.desc.usage.contains(TextureUsage::COPY_DST)
+    t.desc.shape() == TextureShape::D2
+        && (t.desc.usage.contains(TextureUsage::COPY_DST)
+            || t.desc.usage.contains(TextureUsage::RENDER_ATTACHMENT))
 }
 
-fn mip_size(t: &TextureData, level: u32) -> Size {
+pub(super) fn mip_size(t: &TextureData, level: u32) -> Size {
     Size {
         width: (t.desc.size.width >> level).max(1),
         height: (t.desc.size.height >> level).max(1),
@@ -1153,13 +1185,14 @@ fn mip_size(t: &TextureData, level: u32) -> Size {
 
 enum MipUpload {
     Full,
+    Clear,
     Rows(Box<[bool]>),
 }
 
 impl MipUpload {
     fn complete(&self) -> bool {
         match self {
-            Self::Full => true,
+            Self::Full | Self::Clear => true,
             Self::Rows(rows) => !rows.contains(&false),
         }
     }
@@ -1168,25 +1201,49 @@ impl MipUpload {
 // Scan once from the end. Each possible use rules out later uploads to that
 // mip. Validation forbids reusing destroyed handles and bounds every write,
 // so a full-width write starts at x = 0 and a full-height one at y = 0.
+// A `ColorLoad::Clear` or `DepthLoad::Clear` on a newly staged single-layer 2D
+// render target likewise defines `base_mip` without a creation blit zero; Metal
+// applies `MTLLoadActionClear` to the full attachment regardless of scissor or
+// other attachments' load actions.
 fn initial_uploads(commands: &[Command], r: &Resources<'_>) -> HashMap<(u32, u32), MipUpload> {
     use Command::*;
     let mut uploads = HashMap::new();
-    for command in commands.iter().rev() {
-        let mut forget = |id| {
-            if uploads.is_empty() {
-                return;
-            }
-            for level in 0..r.texture(id).levels {
-                uploads.remove(&(id, level));
+    let clearable = |tex: u32| {
+        matches!(
+            r.staged.get(&(Kind::Texture as u32, tex)),
+            Some(Object::Texture(t))
+                if t.desc.shape() == TextureShape::D2
+                    && t.desc.layers == 0
+                    && t.desc.samples == SampleCount::One
+        )
+    };
+    let forget = |uploads: &mut HashMap<(u32, u32), MipUpload>, id| {
+        if uploads.is_empty() {
+            return;
+        }
+        for level in 0..r.texture(id).levels {
+            uploads.remove(&(id, level));
+        }
+    };
+    let forget_non_clear =
+        |uploads: &mut HashMap<(u32, u32), MipUpload>, id, range: std::ops::Range<u32>| {
+            for level in range {
+                if !matches!(uploads.get(&(id, level)), Some(MipUpload::Clear)) {
+                    uploads.remove(&(id, level));
+                }
             }
         };
+    for command in commands.iter().rev() {
         match command {
             WriteTexture(h, rect, ..) | WriteTextureMip(h, rect, ..) => {
                 let Some(Object::Texture(t)) = r.staged.get(&(Kind::Texture as u32, h.index))
                 else {
                     continue;
                 };
-                if !upload_candidate(t) {
+                if t.layer_backed
+                    || t.desc.shape() != TextureShape::D2
+                    || !t.desc.usage.contains(TextureUsage::COPY_DST)
+                {
                     continue;
                 }
                 let level = if let WriteTextureMip(.., level) = command {
@@ -1208,21 +1265,57 @@ fn initial_uploads(commands: &[Command], r: &Resources<'_>) -> HashMap<(u32, u32
                     written[rect.y as usize..(rect.y + rect.height) as usize].fill(true);
                 }
             }
-            // Attachments and compute bindings require an earlier view.
-            CreateTextureView(_, h) => forget(h.index),
+            // Attachments and compute bindings require an earlier view. View creation
+            // does not observe texels, so a later render-pass `Clear` still defines the
+            // attachment while `WriteTexture` entries after a view remain forgotten.
+            CreateTextureView(_, h) => {
+                forget_non_clear(&mut uploads, h.index, 0..r.texture(h.index).levels);
+            }
             CreateTextureViewMip {
                 texture,
                 base_mip,
                 mip_count,
                 ..
             } => {
-                for level in *base_mip..*base_mip + *mip_count {
-                    uploads.remove(&(texture.index, level));
-                }
+                forget_non_clear(
+                    &mut uploads,
+                    texture.index,
+                    *base_mip..*base_mip + *mip_count,
+                );
             }
             BeginRenderPass(pass) => {
+                for a in &pass.colors {
+                    let vd = r.view_data(a.view.index);
+                    let key = (vd.texture, vd.base_mip);
+                    if matches!(a.load, ColorLoad::Clear(_)) && clearable(vd.texture) {
+                        uploads.insert(key, MipUpload::Clear);
+                    } else {
+                        uploads.remove(&key);
+                    }
+                    if let Some(res) = a.resolve {
+                        let rd = r.view_data(res.index);
+                        uploads.remove(&(rd.texture, rd.base_mip));
+                    }
+                }
+                if let Some(d) = &pass.depth {
+                    let vd = r.view_data(d.view.index);
+                    let key = (vd.texture, vd.base_mip);
+                    if matches!(d.load, DepthLoad::Clear(_)) && clearable(vd.texture) {
+                        uploads.insert(key, MipUpload::Clear);
+                    } else {
+                        uploads.remove(&key);
+                    }
+                }
                 for h in &pass.reads {
-                    forget(h.index);
+                    forget(&mut uploads, h.index);
+                }
+            }
+            BeginComputePass(pass) => {
+                for v in pass.reads.iter().chain(&pass.writes) {
+                    let vd = r.view_data(v.index);
+                    for level in vd.base_mip..vd.base_mip + vd.mip_count {
+                        uploads.remove(&(vd.texture, level));
+                    }
                 }
             }
             CopyTexture { source, target, .. } => {
@@ -1238,7 +1331,7 @@ fn initial_uploads(commands: &[Command], r: &Resources<'_>) -> HashMap<(u32, u32
             | ReadTexture { texture, .. } => {
                 uploads.remove(&(texture.index, 0));
             }
-            Present { target } => forget(target.texture().index),
+            Present { target } => forget(&mut uploads, target.texture().index),
             _ => {}
         }
     }
@@ -1348,74 +1441,4 @@ pub(super) fn clear_atlas_tile(
         level: 0,
     }
     .encode(blit, false);
-}
-
-pub(super) fn clear_texture_mip(
-    blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
-    zeros: &ProtocolObject<dyn MTLBuffer>,
-    t: &TextureData,
-    level: u32,
-) {
-    let (_, bh) = t.desc.format.block_size();
-    let Size { width, height } = mip_size(t, level);
-    let pitch = (t.desc.format.row_bytes(width) as usize).next_multiple_of(256);
-    let block_rows = t.desc.format.block_rows(height) as usize;
-    let rows = (zeros.length() / pitch).max(1);
-    for layer in 0..t.desc.slices(level) {
-        for first in (0..block_rows).step_by(rows) {
-            let count = rows.min(block_rows - first);
-            let y = (first * bh as usize) as u32;
-            let rect = Rect {
-                x: 0,
-                y,
-                width,
-                height: (height - y).min((count * bh as usize) as u32),
-            };
-            ffi::TextureCopy {
-                buffer: zeros,
-                offset: 0,
-                pitch,
-                texture: &t.raw,
-                rect,
-                layer,
-                level,
-            }
-            .encode(blit, false);
-        }
-    }
-}
-fn clear_multisample(
-    scope: &ffi::EncoderScope<'_>,
-    t: &TextureData,
-    count: &mut MetalCounters,
-) -> Result<(), String> {
-    let pass = ffi::pass_descriptor()?;
-    if t.desc.format.is_depth() {
-        let a = ffi::pass_depth(&pass)?;
-        a.setTexture(Some(&t.raw));
-        a.setLoadAction(MTLLoadAction::Clear);
-        a.setClearDepth(0.);
-        a.setStoreAction(MTLStoreAction::Store);
-    } else {
-        let a = ffi::pass_color(&pass, 0)?;
-        a.setTexture(Some(&t.raw));
-        a.setLoadAction(MTLLoadAction::Clear);
-        a.setClearColor(MTLClearColor {
-            red: 0.,
-            green: 0.,
-            blue: 0.,
-            alpha: 0.,
-        });
-        a.setStoreAction(MTLStoreAction::Store);
-    }
-    scope
-        .open(
-            scope
-                .cmd
-                .renderCommandEncoderWithDescriptor(&pass)
-                .ok_or("Metal clear encoder allocation failed")?,
-        )
-        .end();
-    count.encoders_opened(1);
-    Ok(())
 }

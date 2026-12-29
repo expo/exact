@@ -5,3 +5,4 @@ type Snapshot = { left: number, top: number, width: number, height: number, poin
 module:
   requires device.screen-capture
   async captureScreens() -> Snapshot
+  async releaseScreens() -> bool
