@@ -26,6 +26,9 @@ fn source(copy: &str) -> String {
   action message:
     writeText(text="replaced by the HTML")
     send copied = {copy}
+  action both:
+    send copied = {copy}
+    writeText(text="after the HTML")
   action paste:
     send pasted = readText()
   action follow:
@@ -36,6 +39,7 @@ fn source(copy: &str) -> String {
     );
     let shown = r#"    column gap=8:
       button "Copy a message" press=message testId="copy"
+      button "Copy both" press=both
       button "Paste" press=paste testId="paste"
       button `Follows ${follows}` press=follow testId="follow"
       button `Draft ${draft}`
@@ -218,19 +222,45 @@ fn app_ts_copies_for_each_login() {
 const MESSAGE: &str = r#"writeHtml(html="<b>Tea</b>", text="*Tea*")"#;
 
 #[test]
-fn a_press_reads_the_clipboard_once_the_store_is_free() {
+fn presses_use_the_clipboard_in_order_once_the_store_is_free() {
     opened(&source(MESSAGE), None, "", |input, pages, sent, store| {
         let mut shown = first(input, pages);
         press(input, pages, &mut shown, "Sign in", "Profile north");
         sent.call(CHANGES);
         sent.call(CHANGES);
-        let paste = target(&shown, "Paste").unwrap();
         let held = store.lease().unwrap();
-        input.send(Action::Press(paste)).unwrap();
+        for button in ["Paste", "Copy both"] {
+            let button = target(&shown, button).unwrap();
+            input.send(Action::Press(button)).unwrap();
+        }
+        // The window has answered both presses once it shows this one.
         press(input, pages, &mut shown, "Follows true", "Follows false");
+        assert!(sent.none());
         drop(held);
         sent.call(READ_TEXT).finish(Ok(json!({"text": "Milk"})));
+        sent.call(WRITE_HTML);
+        assert_eq!(sent.text(), "after the HTML");
         show(input, pages, &mut shown, "Milk");
+    });
+}
+
+#[test]
+fn a_login_that_ends_while_the_store_is_busy_copies_nothing() {
+    opened(&source(MESSAGE), None, "", |input, pages, sent, store| {
+        let mut shown = first(input, pages);
+        press(input, pages, &mut shown, "Sign in", "Profile north");
+        sent.call(CHANGES);
+        sent.call(CHANGES);
+        let held = store.lease().unwrap();
+        let copy = target(&shown, "Copy a message").unwrap();
+        input.send(Action::Press(copy)).unwrap();
+        press(input, pages, &mut shown, "Follows true", "Follows false");
+        store.backend().set_locked(true);
+        drop(held);
+        // The page outside asks for the kinds as it opens.
+        sent.call(CHANGES);
+        wait_for(input, pages, |f| target(f, "Profile north").is_none());
+        assert!(sent.none());
     });
 }
 
@@ -265,13 +295,13 @@ fn the_door_withholds_a_read_that_no_press_made_and_a_cancelled_call() {
         from..engine.engine().next_ticket()
     };
     let mut release = |door: &mut AccountDoor<_>, copied: Option<std::ops::Range<Ticket>>| {
-        let press = copied.is_some();
         if let Some(copied) = copied {
-            linked.press(door.generation(), copied);
+            linked.press(door.generation(), door.engine().unwrap(), copied);
         }
         let calls = door.take_outbound().calls;
+        let withheld = door.contended();
         let cancelled = door.engine().unwrap().take_cancelled();
-        linked.dispatch(door, calls, cancelled, press);
+        linked.dispatch(door, calls, cancelled, withheld);
     };
     let held = store.lease().unwrap();
     // It ends the kinds that the page has asked for.
@@ -301,4 +331,25 @@ fn an_account_with_an_event_stream_ends_the_calls_that_its_page_left() {
         sent.call(CHANGES);
         assert!(!follows.live());
     });
+}
+
+#[test]
+fn an_installed_app_with_other_features_asks_to_be_reinstalled() {
+    use sha2::{Digest, Sha256};
+    let fixture = fixture::notebook(fixture::NOTES).unwrap();
+    let (root, auth) = (fixture.data.path(), &fixture.config.auth);
+    let envelope = fixture.config.envelope.clone();
+    let (app, plan) =
+        api::account::prepare(root, envelope, auth.clone(), false, None, None, "").unwrap();
+    let installed = api::encode(&app, &plan).unwrap();
+    product::signs_in_alike(&installed, &app.id, auth).unwrap();
+    // This stands for the record of a build whose features this one lacks.
+    let field = b"\n{\"auth\":";
+    let at = installed.windows(field.len()).position(|w| w == field);
+    let mut body = installed[32..].to_vec();
+    let at = at.unwrap() - 32 + 2;
+    body.splice(at..at, *b"\"later\":1,");
+    let installed = [Sha256::digest(&body).to_vec(), body].concat();
+    let refused = product::signs_in_alike(&installed, &app.id, auth).unwrap_err();
+    assert!(refused.starts_with("Rebuild and reinstall"), "{refused}");
 }

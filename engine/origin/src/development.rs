@@ -58,11 +58,8 @@ impl Collecting {
     }
 
     #[cfg(feature = "clipboard-order")]
-    pub fn take_ordered_clipboard_writes<C>(
-        &mut self,
-        calls: &mut Vec<Call<C>>,
-    ) -> Vec<(Vec<Call<C>>, String)> {
-        self.engine.take_ordered_clipboard_writes(calls)
+    pub fn take_ordered_clipboard_writes(&mut self) -> Vec<exact_core_engine::ClipboardWrite> {
+        self.engine.take_ordered_clipboard_writes()
     }
 
     /// Show the value of a module's stream, as [`CoreEngine::publish_module_value`] does.

@@ -784,11 +784,11 @@ impl<
             let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
             if press && turn == 0 {
-                for (earlier, text) in self.engine.take_ordered_clipboard_writes(&mut calls) {
-                    for call in &earlier {
+                for write in self.engine.take_ordered_clipboard_writes() {
+                    for call in &write.take_earlier(&mut calls) {
                         self.ask(call, true);
                     }
-                    self.calls.write_text(&text);
+                    self.calls.write_text(&write.text);
                 }
             }
             #[cfg(any(

@@ -176,7 +176,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         &mut self,
         #[allow(unused_mut)] mut work: Vec<exact_engine_api::Call<DoorCapability>>,
         #[cfg_attr(not(feature = "providers"), allow(unused_variables))] cancelled: Vec<Ticket>,
-        #[cfg_attr(not(feature = "providers"), allow(unused_variables))] press: bool,
+        #[cfg_attr(not(feature = "providers"), allow(unused_variables))] withheld: bool,
     ) -> Result<(), String> {
         #[cfg(any(feature = "script", feature = "providers"))]
         {
@@ -188,7 +188,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             #[cfg(feature = "script")]
             Calls::Script(calls) => calls.dispatch(self.door.generation(), work, &self.input),
             #[cfg(feature = "providers")]
-            Calls::Linked(calls) => calls.dispatch(&mut self.door, work, cancelled, press),
+            Calls::Linked(calls) => calls.dispatch(&mut self.door, work, cancelled, withheld),
             Calls::None if !work.is_empty() => return Err("Unsupported account source".into()),
             Calls::None => {}
         }
@@ -220,12 +220,13 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         if let Some(streams) = &mut self.streams {
             streams.hear(&mut self.door);
         }
-        self.release(false)
+        self.release()
     }
 
-    /// Send what the shown engine asks for. Only a `press` copies the texts of its actions.
-    fn release(&mut self, press: bool) -> Result<(), String> {
+    /// Send what the shown engine asks for.
+    fn release(&mut self) -> Result<(), String> {
         let outbound = self.door.take_outbound();
+        let withheld = self.door.contended();
         let attempt = self.door.attempt();
         if let Some((_, ended)) = self.asking.take_if(|(asked, _)| Some(&*asked) != attempt) {
             ended.cancel();
@@ -244,7 +245,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             // represent a partition that failed to open.
             self.born = None;
             self.view = origin::Display::default();
-            return self.dispatch_calls(Vec::new(), Vec::new(), false);
+            return self.dispatch_calls(Vec::new(), Vec::new(), withheld);
         }
         // The engine tells once which calls ended, and stops their streams as it does.
         let engine = self.door.engine();
@@ -307,7 +308,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         if again {
             let _ = self.input.send(Action::Wake);
         }
-        self.dispatch_calls(outbound.calls, cancelled, press)?;
+        self.dispatch_calls(outbound.calls, cancelled, withheld)?;
         if self.door.failure().is_some() {
             return Err("Cannot open the account view".into());
         }
@@ -497,10 +498,11 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
             if let Some(engine) = self.door.engine() {
                 while engine.run() != exact_engine_api::Verdict::Idle {}
                 if let Calls::Linked(calls) = &mut self.calls {
-                    calls.press(generation, from..next(engine));
+                    let made = from..next(engine);
+                    calls.press(generation, engine, made);
                 }
             }
-            launching_with(launch(&self.wall), || self.release(true))?;
+            launching_with(launch(&self.wall), || self.release())?;
         }
         self.settle()
     }

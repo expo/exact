@@ -601,6 +601,7 @@ fn app_ts_beside_the_clipboard_keeps_the_controls_with_commands() {
     write("app.json", manifest);
     write("app.ts", "export const trimmed = (s: string) => s.trim();");
     let page = "  resource page = exactPage() as shape Page\n";
+    let clear = "  action clear:\n    removeAllRanges()\n";
     for (facts, control) in [
         (
             "",
@@ -612,6 +613,7 @@ fn app_ts_beside_the_clipboard_keeps_the_controls_with_commands() {
         ),
         ("", "button \"Copy\" title=\"Copy the tea\" press=copy"),
         ("", "text words pointerdown=copy"),
+        (clear, "button \"Clear\" press=clear"),
         (page, "text (page.hasFocus ? \"In front\" : \"Behind\")"),
     ] {
         let source = format!(

@@ -9,9 +9,12 @@ pub(super) struct Linked {
     calls: CollectionCalls<DoorCapability>,
     /// The login that made the calls.
     generation: u64,
-    /// The tickets of the last press that made calls. While another process holds the store, the
-    /// door withholds them, and what an edit asked can leave with a later press.
-    pressed: Range<Ticket>,
+    /// The tickets of the presses whose calls the door can still hold, and of the last one. While
+    /// another process holds the store, the door withholds them, and what an edit asked can leave
+    /// with those of a press.
+    pressed: Vec<Range<Ticket>>,
+    /// The texts that wait with them, by the tickets of their press.
+    copied: Vec<(Range<Ticket>, Vec<script::Copied>)>,
     /// The cancelled tickets whose calls the door can still hold.
     cancelled: Vec<Ticket>,
 }
@@ -21,7 +24,8 @@ impl Linked {
         Self {
             calls: CollectionCalls::linked(services, input),
             generation: 0,
-            pressed: 0..0,
+            pressed: Vec::new(),
+            copied: Vec::new(),
             cancelled: Vec::new(),
         }
     }
@@ -30,17 +34,22 @@ impl Linked {
     fn follow(&mut self, generation: u64) {
         if self.generation != generation {
             self.generation = generation;
-            self.pressed = 0..0;
+            self.pressed.clear();
+            self.copied.clear();
             self.cancelled.clear();
             self.calls.retire(|_| true);
         }
     }
 
-    /// Allow the calls with these tickets to use the clipboard.
-    pub fn press(&mut self, generation: u64, made: Range<Ticket>) {
+    /// Allow the calls with these tickets to use the clipboard, and copy the texts of the press.
+    pub fn press(&mut self, generation: u64, engine: &mut Collecting, made: Range<Ticket>) {
         self.follow(generation);
+        let copied = script::copied(engine);
+        if !copied.is_empty() {
+            self.copied.push((made.clone(), copied));
+        }
         if !made.is_empty() {
-            self.pressed = made;
+            self.pressed.push(made);
         }
     }
 
@@ -66,23 +75,44 @@ impl Linked {
         door: &mut AccountDoor<'_, B>,
         mut sent: Vec<Call<DoorCapability>>,
         cancelled: Vec<Ticket>,
-        press: bool,
+        withheld: bool,
     ) {
         self.follow(door.generation());
         self.cancelled.extend(cancelled);
         let Some(engine) = door.engine() else {
             return;
         };
+        // No press made the texts that are left.
+        drop(script::copied(engine));
         let ticket = |capability: &DoorCapability| Collecting::info(capability.engine()).ticket;
         let ended = |capability: &DoorCapability| self.cancelled.contains(&ticket(capability));
         // An action can cancel the call that it has just sent.
         sent.retain(|call| !ended(&call.capability));
         self.calls.retire(ended);
-        let pressed = |capability: &DoorCapability| self.pressed.contains(&ticket(capability));
-        self.calls.send(engine, sent, press, pressed, |_| None);
+        if withheld {
+            return;
+        }
+        let pressed = |capability: &DoorCapability| {
+            let ticket = ticket(capability);
+            self.pressed.iter().any(|made| made.contains(&ticket))
+        };
+        // The calls of several presses can leave together.
+        for (made, copied) in std::mem::take(&mut self.copied) {
+            let split = |calls: Vec<Call<DoorCapability>>, end| -> (Vec<_>, Vec<_>) {
+                let calls = calls.into_iter();
+                calls.partition(|call| ticket(&call.capability) < end)
+            };
+            let (before, rest) = split(sent, made.start);
+            let (own, later) = split(rest, made.end);
+            self.calls.send(Vec::new(), before, pressed, |_| None);
+            self.calls.send(copied, own, pressed, |_| None);
+            sent = later;
+        }
+        self.calls.send(Vec::new(), sent, pressed, |_| None);
         // A door that waits for the store is not settled.
         if door.settled() {
             self.cancelled.clear();
+            self.pressed.drain(..self.pressed.len().saturating_sub(1));
         }
     }
 }

@@ -34,13 +34,23 @@ pub(super) fn verify_install(id: &str, login: &package_api::AuthConfig) -> Resul
             "Install the {id} Debian package to enable browser sign-in."
         ));
     }
-    let app = package_api::decode(&bytes(&path)?)?;
-    if app.id != id || app.dev || &package_api::get(&app)?.auth != login {
-        return Err(format!(
-            "Rebuild and reinstall {id} with the matching sign-in settings."
-        ));
-    }
-    Ok(())
+    signs_in_alike(&bytes(&path)?, id, login)
+}
+
+pub(super) fn signs_in_alike(
+    installed: &[u8],
+    id: &str,
+    login: &package_api::AuthConfig,
+) -> Result<(), String> {
+    // This build cannot read the record of one that links other features.
+    let app = package_api::decode(installed).ok();
+    let alike = app.is_some_and(|app| {
+        let account = package_api::get(&app);
+        app.id == id && !app.dev && account.is_ok_and(|account| &account.auth == login)
+    });
+    alike.then_some(()).ok_or_else(|| {
+        format!("Rebuild and reinstall {id} with the features and sign-in settings of this build.")
+    })
 }
 
 pub fn run(commands: bool) -> Result<(), String> {

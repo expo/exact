@@ -525,7 +525,12 @@ impl Device {
         calls.retire(|capability| cancelled.contains(&Collecting::info(capability).ticket));
         let kind = |capability: &_| Some(Collecting::info(capability).kind);
         #[cfg(feature = "providers")]
-        calls.send(engine, sent, press, |_| press, kind);
+        {
+            // Only a press copies a text.
+            let copied = script::copied(engine);
+            let copied = if press { copied } else { Vec::new() };
+            calls.send(copied, sent, |_| press, kind);
+        }
         #[cfg(not(feature = "providers"))]
         calls.dispatch(sent, |_| press, kind);
     }

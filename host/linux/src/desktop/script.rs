@@ -151,6 +151,32 @@ pub(super) struct CollectionCalls<C> {
     next: u64,
 }
 
+/// A text that an action copies.
+#[cfg(all(feature = "origin", feature = "clipboard", feature = "clipboard-read"))]
+pub(super) type Copied = exact_core_engine::ClipboardWrite;
+#[cfg(all(
+    feature = "origin",
+    feature = "providers",
+    not(all(feature = "clipboard", feature = "clipboard-read"))
+))]
+pub(super) type Copied = String;
+
+/// Take the texts that the actions of `engine` copied.
+#[cfg(all(feature = "origin", feature = "providers"))]
+#[cfg_attr(not(feature = "clipboard"), allow(unused_variables))]
+pub(super) fn copied(engine: &mut exact_engine_origin::Collecting) -> Vec<Copied> {
+    #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
+    return engine.take_ordered_clipboard_writes();
+    #[cfg(all(feature = "clipboard", not(feature = "clipboard-read")))]
+    {
+        let mut texts = Vec::new();
+        engine.take_clipboard_writes(|text| texts.push(text.to_owned()));
+        texts
+    }
+    #[cfg(not(feature = "clipboard"))]
+    Vec::new()
+}
+
 #[cfg(feature = "origin")]
 impl<C: Clone> CollectionCalls<C> {
     #[cfg(feature = "providers")]
@@ -249,35 +275,31 @@ impl<C: Clone> CollectionCalls<C> {
         }
     }
 
-    /// Send the calls that `engine` released, with the texts that its actions copy between them.
-    /// Only a `press` copies a text, and only `activated` calls can use the clipboard.
+    /// Send `calls` with the texts that their actions copy between them. Only `activated` calls
+    /// can use the clipboard.
     #[cfg(feature = "providers")]
+    #[cfg_attr(not(feature = "clipboard"), allow(unused_variables))]
     #[cfg_attr(
         not(all(feature = "clipboard", feature = "clipboard-read")),
-        allow(unused_mut, unused_variables)
+        allow(unused_mut)
     )]
     pub(super) fn send(
         &mut self,
-        engine: &mut exact_engine_origin::Collecting,
-        mut sent: Vec<exact_engine_api::Call<C>>,
-        press: bool,
+        copied: Vec<Copied>,
+        mut calls: Vec<exact_engine_api::Call<C>>,
         activated: impl Fn(&C) -> bool + Copy,
         kind: impl Fn(&C) -> Option<exact_engine_api::Kind> + Copy,
     ) {
-        #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
-        for (earlier, text) in engine.take_ordered_clipboard_writes(&mut sent) {
-            self.dispatch(earlier, activated, kind);
-            if press {
-                self.write_text(&text);
-            }
+        #[cfg(feature = "clipboard")]
+        for text in copied {
+            #[cfg(feature = "clipboard-read")]
+            let text = {
+                self.dispatch(text.take_earlier(&mut calls), activated, kind);
+                text.text
+            };
+            self.write_text(&text);
         }
-        #[cfg(all(feature = "clipboard", not(feature = "clipboard-read")))]
-        engine.take_clipboard_writes(|text| {
-            if press {
-                self.write_text(text);
-            }
-        });
-        self.dispatch(sent, activated, kind);
+        self.dispatch(calls, activated, kind);
     }
 
     #[cfg(feature = "clipboard")]
