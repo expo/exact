@@ -1,4 +1,5 @@
 //! Shared Cargo package builder for `app.rs` beside `app.contract` (LLP 1279 D2, D5).
+pub mod direct;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -24,40 +25,7 @@ pub fn sources(app: &Path) -> Result<Vec<String>, String> {
 
 /// The same from the text of an `app.rs`.
 pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
-    const EXPORT: &str = "exact_app::export!(";
-    let mut starts = text.match_indices(EXPORT).map(|(at, _)| at);
-    let names = starts
-        .find(|at| {
-            let line = text[..*at].rfind('\n').map_or(0, |end| end + 1);
-            text[line..*at].trim().is_empty()
-        })
-        .and_then(|at| {
-            let lines = text[at + EXPORT.len()..].lines();
-            let code = lines.map(|line| line.split("//").next().unwrap_or_default());
-            let code = code.collect::<Vec<_>>().join("\n");
-            let (_, names) = code.split_once(");")?.0.rsplit_once(':')?;
-            Some(names.to_owned())
-        })
-        .ok_or("app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
-    let mut sources: Vec<String> = Vec::new();
-    for name in names
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-    {
-        if sources.iter().any(|source| source == name) {
-            return Err(format!(
-                "app.rs names `{name}` twice in exact_app::export!. Name each source once."
-            ));
-        }
-        sources.push(name.to_owned());
-    }
-    if sources.is_empty() {
-        return Err(
-            "app.rs exports no source. Name one in exact_app::export!, or remove app.rs.".into(),
-        );
-    }
-    Ok(sources)
+    Ok(direct::parse_export_header(text)?.sources)
 }
 
 /// The grants of an app, one on each line. Its library reads them as it opens, so a wrong one is
@@ -184,15 +152,22 @@ impl Package<'_> {
         } else {
             "opt-level = 3\nlto = true\ncodegen-units = 1"
         };
+        let sdk_path = self.root.join("app-library/sdk");
+        let generated = direct::generate_for_package(&app, &package, &sdk_path)?;
+        let types_dep = if generated.has_types_crate {
+            "\nexact-types = { path = \"types\" }"
+        } else {
+            ""
+        };
         let manifest = format!(
             "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
              [lib]\npath = {}\ncrate-type = [\"{}\"]\n\n\
-             [dependencies]\nexact-app = {{ path = {} }}\n\n\
+             [dependencies]\nexact-app = {{ path = {} }}{types_dep}\n\n\
              [profile.dev]\ndebug = \"line-tables-only\"\n\n\
              [profile.release]\n{release_profile}\n\n[workspace]\n",
             path(&app.join(FILE))?,
             self.crate_type.as_str(),
-            path(&self.root.join("app-library/sdk"))?,
+            path(&sdk_path)?,
         );
         let file = package.join("Cargo.toml");
         write_changed(&file, &manifest)?;
@@ -211,6 +186,9 @@ impl Package<'_> {
             .env("CARGO_ENCODED_RUSTFLAGS", "")
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "");
+        if let Some(direct_file) = &generated.direct_file {
+            cargo.env("EXACT_APP_DIRECT", direct_file);
+        }
         for &(key, value) in self.env {
             cargo.env(key, value);
         }

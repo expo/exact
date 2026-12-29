@@ -1,4 +1,8 @@
-use crate::{abi, runtime, Error};
+use crate::{
+    abi, runtime,
+    slab::{Row, Rows},
+    Error,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::ops::Deref;
 use std::{
@@ -37,6 +41,17 @@ impl Table {
     /// After the first `await` that waited, because the address was good for one turn only.
     pub fn read<T>(&self, read: impl FnOnce(&[u8]) -> T) -> T {
         self.read_range(.., read)
+    }
+
+    /// Validates this table as typed `R` rows and reads them in place without copying.
+    ///
+    /// # Panics
+    /// As `read` does.
+    pub fn rows<R: Row, T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> Result<T, Error> {
+        self.read(|bytes| {
+            let rows = Rows::<R>::open(bytes).map_err(|why| Error::code("E_TABLE", why))?;
+            Ok(read(rows))
+        })
     }
 
     /// Reads `range` of the table: slices in place on native hosts, copies only `range` on wasm32.
@@ -108,6 +123,14 @@ impl Kept {
 
     pub fn read<T>(&self, read: impl FnOnce(&[u8]) -> T) -> T {
         self.read_range(.., read)
+    }
+
+    /// Validates this kept table as typed `R` rows and reads them in place.
+    pub fn rows<R: Row, T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> Result<T, Error> {
+        self.read(|bytes| {
+            let rows = Rows::<R>::open(bytes).map_err(|why| Error::code("E_TABLE", why))?;
+            Ok(read(rows))
+        })
     }
 
     pub fn read_range<T>(
