@@ -5,7 +5,7 @@
 **Systems:** App sources, the TypeScript carrier, grants, host services, platform builders, delivery, the web publisher
 **Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000, LLP 1279.001
 **Scope:** The foundations for app code in languages other than TypeScript: how it is compiled and run, how it exchanges data with Exact and TypeScript, and what an edit costs in time and disk. LLP 1279.000 says what such code can do. Implementer: the app-code lane. First consumer: `apps/caltrain`. Games and per-frame drawing stay as they are.
-**Governs:** `app-library/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `apple/src/mac_calls/library/`
+**Governs:** `app-library/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `apple/src/mac_calls/library/`, `web/src/app_data_code.rs`
 
 ## Properties
 
@@ -120,6 +120,9 @@ the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls 
 
 **On a Pixel 10 Pro XL,** the same example as a program in the shell, three runs. A direct call from TypeScript cost 0.08 to 0.23 µs more than the function alone. A source answered in 26 to 283 µs, or
 130 to 670 µs at the 95th percentile, because the phone lets a waiting core sleep. With 1,000 calls at once it was 1.6 to 4.0 µs for each.
+
+**Swift, Kotlin and a browser,** on the same Mac with the same example. A source answered in 7.8 µs in Swift, and in 17 to 24 µs in Kotlin through JNI. A direct function in Kotlin cost 0.14 to 0.44 µs more than the function alone.
+In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct function returned in 0.3 µs.
 
 *Settled by:* step 1, which repeats this on an iPhone and on the web. It then sets the limit for a turn.
 

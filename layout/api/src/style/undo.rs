@@ -10,6 +10,7 @@ use crate::{
 };
 use admission::BitmapEdit;
 use alloc::rc::Rc;
+use row_users::is_row_picture;
 
 /// Why a column as tall as its content was laid out without an item's reading of its height.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -664,6 +665,7 @@ impl SimpleTree {
         mut crossed: Option<&mut impl FnMut(NodeKey)>,
     ) -> NodeKey {
         let style = computed(style);
+        self.holds_row_pictures |= is_row_picture(&style);
         if let Some(p) = parent {
             self.node(p);
         }
@@ -791,6 +793,7 @@ impl SimpleTree {
         if let Some(on_crossed) = crossed.as_deref_mut() {
             self.tell_row_users(k, on_crossed);
         }
+        self.holds_row_pictures |= is_row_picture(&style);
         let readers = self.height_readers(k);
         let excused = excuses(self.style(k));
         let left = excuses(&style);

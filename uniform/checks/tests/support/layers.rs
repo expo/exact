@@ -3,6 +3,7 @@ use super::device::open;
 use exact_gpu_device::*;
 use exact_uniform::{Page, Picture, Renderer, Tiles};
 use exact_uniform_apple::{
+    Lease,
     display::{DISPLAY_WGSL, srgb},
     layers::Host,
 };
@@ -27,6 +28,8 @@ pub struct Layers {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     seen: Retained<ProtocolObject<dyn MTLTexture>>,
     size: [u32; 2],
+    /// Whether the GPU reads a picture where the CPU wrote it, as an app's view has it.
+    pub lends: bool,
 }
 
 impl Layers {
@@ -98,6 +101,7 @@ impl Layers {
             queue,
             seen,
             size,
+            lends: false,
         }
     }
 
@@ -115,8 +119,15 @@ impl Layers {
                 break;
             }
             for key in plan.wanted {
-                self.tiles
-                    .give(key, key.resample(&pictures[key.picture as usize]));
+                let picture = &pictures[key.picture as usize];
+                if !self.lends {
+                    self.tiles.give(key, key.resample(picture));
+                    continue;
+                }
+                let lease = Lease::new(&key, picture).unwrap();
+                if let Some(texture) = self.tiles.lend(key, lease.is_opaque()) {
+                    self.host.lend(texture, lease);
+                }
             }
             std::thread::sleep(Duration::from_millis(1));
         }

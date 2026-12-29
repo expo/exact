@@ -245,7 +245,12 @@ fn render(
         config.transport_security.allows_arbitrary_loads,
     );
     if languages.is_empty() {
-        string_entry(&mut xml, "CFBundleDevelopmentRegion", &config.lang);
+        let region = config
+            .info_keys
+            .get(exact_module_schema::local::LOCALIZATIONS)
+            .and_then(|tags| tags.as_array()?.first()?.as_str())
+            .unwrap_or(&config.lang);
+        string_entry(&mut xml, "CFBundleDevelopmentRegion", region);
     }
     write_info_keys(&mut xml, &language_keys(languages));
     write_info_keys(&mut xml, &config.info_keys);
