@@ -599,9 +599,9 @@ export async function engine({
           } else if (ev.type === 'commit') {
             if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 78 && targetEl?.isConnected/*}else{*//*}pinch*/) {
               const v = ev.values;
-              /*knee{*/// A smaller knee can commit on release without another presentation.
+              /*retune{*//*knee{*/// A smaller knee can commit on release without another move.
               if ((ev.wireKind === 9 || ev.wireKind === 10) && sample?.isTrusted && targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
-              /*}else{*//*}knee*/if (ev.wireKind === 9) targetEl.$swipe?.();
+              /*}else{*//*}knee*//*}else{*//*}retune*/if (ev.wireKind === 9) targetEl.$swipe?.();
               else if (ev.wireKind === 10) targetEl.$swipeleft?.();
               else if (ev.wireKind === 11 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$detentrelease?.(v[0], v[1]);
               else if (ev.wireKind === 12 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$heightrelease?.(v[0], v[1]);
@@ -834,9 +834,10 @@ export async function engine({
       const next = /*liveKnee{*/withKnee(dsl, el.$swipeWidth) || /*}else{*//*}liveKnee*/dsl;
       if (!w.m_gp_retune(id, put(programText(old) + '\0' + programText(next)))) return false;
       /*rules{*/const updated = rulesOf(next, 0).values();
-      for (const rule of rules.get(id).values()) {
+      for (const [pid, rule] of rules.get(id)) {
         const value = updated.next().value;
-        /*haptic{*/if (rule.knee !== value.knee || String(rule.sides) !== String(value.sides)) {
+        /*knee{*/if (el.$live?.translate?.[0] === pid) el.$began = !value.takesPress;
+        /*}else{*//*}knee*//*haptic{*/if (rule.knee !== value.knee || String(rule.sides) !== String(value.sides)) {
           rule.zones = null;
           if (rule.position != null) crossings(value, rule.position);
         }
