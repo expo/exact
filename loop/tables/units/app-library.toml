@@ -1,7 +1,7 @@
 check = "cargo test -p exact-library-carrier -p exact-app"
-measured_ms = 47633
-budget_ms = 95266
-readings_ms = [47633, 270, 296, 305, 323]
+measured_ms = 301
+budget_ms = 1500
+readings_ms = [301, 235, 233, 243, 228]
 gate = true
 package = "exact-library-carrier"
 paths = ["app-library", "js/value", "plan"]
