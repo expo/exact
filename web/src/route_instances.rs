@@ -83,13 +83,17 @@ pub(crate) fn instances(
         .iter()
         .enumerate()
         .filter(|(_, s)| s.owner.is_some());
-    let delayed =
-        plan.direct_local_defaults() || local_slots.clone().any(|(id, _)| plan.delayed_slot(id));
+    let mutations = plan.conditional_mutations();
+    let initializers = local_slots.clone().any(|(id, _)| plan.delayed_slot(id))
+        || plan.direct_local_defaults()
+            && reached
+                .iter()
+                .any(|&id| plan.slots[id as usize].owner.is_some() && !mutations.contains_key(&id));
     let snapshot = slots.snapshot(plan);
-    let mut runtime = kept::instances(plan, development, delayed, startup, slots);
+    let mut runtime = kept::instances(plan, development, initializers, startup, slots);
     let own = slots.keeps();
     let graph = plan.facts.binding_graph.get();
-    let observers = !plan.conditional_mutations().is_empty();
+    let observers = !mutations.is_empty();
     if graph {
         runtime = crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()));
         if observers {
@@ -124,7 +128,7 @@ pub(crate) fn instances(
         };
         runtime.patch("JSON.parse(key||'[]').slice(0,routeDepth[slot])", &prefix)?;
     }
-    if delayed {
+    if initializers {
         if own {
             runtime.patch("keptValue(slot,key)", "keptValue(slot,key,init)")?;
         }
