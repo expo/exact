@@ -692,59 +692,24 @@ fn only_motion_actions_override_vector_timing_after_creation() {
     }
 }
 
+#[path = "../../../../kernel/schema/tests/support/title_groups.rs"]
+mod title_groups;
+
 #[test]
 fn title_buttons_link_only_for_a_group_with_an_inline_heading() {
     let app = tempfile::tempdir().unwrap();
     let source = app.path().join("app.contract");
-    let group = r#"role="group""#;
-    for (role, heading, action, selected) in [
-        (group, "h2", "press=next", true),
-        ("", "h2", "press=next", false),
-        (group, "h1", "press=next", false),
-        (group, "h3", "press=next", false),
-        (group, r#"text date role="heading""#, "press=next", true),
-        (
-            group,
-            r#"text date role=(date == "Today" ? "heading" : "status")"#,
-            "press=next",
-            false,
-        ),
-        (group, "h2", r#"popovertarget="more""#, false),
-        (group, "h2", r#"press=next contextPopover="more""#, false),
-    ] {
-        let heading = if heading.starts_with('h') {
-            format!("{heading} date")
-        } else {
-            heading.into()
-        };
-        let menu = if action.contains("more") {
-            r#"          column id="more" popover="auto" role="menu":
-            button "Later" press=next popovertarget="more" popovertargetaction="hide"
-"#
-        } else {
-            ""
-        };
-        fs::write(
-            &source,
-            format!(
-                r#"routes nav:
-  home "/"
-component App:
-  state date = "Today"
-  action next:
-    date = "Tomorrow"
-  view:
-    main:
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${{e.id}}`:
-          header:
-            row {role}:
-              {heading}
-              button "Next" {action}
-{menu}"#
-            ),
-        )
-        .unwrap();
+    title_groups::cases(|app, selected| {
+        // UIKit admission refuses an empty target before linking.
+        if app.contains(r#"popovertarget="""#) {
+            let plan = contract::compile(app).unwrap();
+            assert_eq!(
+                crate::selection::headers::controls(&plan).title_group,
+                selected
+            );
+            return;
+        }
+        fs::write(&source, app).unwrap();
         let linked = Linked::of(
             BuildAction::LinkOwn(Own::Core),
             Options::release(false),
@@ -755,10 +720,10 @@ component App:
         assert_eq!(
             linked.names.contains("apple/title/TitleGroup.swift"),
             selected,
-            "{role} {heading} {action}"
+            "{app}"
         );
         if selected {
             assert!(linked.names.contains("apple/title/TitleView.swift"));
         }
-    }
+    });
 }

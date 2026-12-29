@@ -621,43 +621,52 @@ pub(super) fn toolbar_items(nodes: &[Node], styles: &[StyleDecl]) -> bool {
 }
 
 fn warn_title_group(header: &Node, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
-    for group in kids(header) {
+    'groups: for group in kids(header) {
         let Node::Element { attrs, .. } = group else {
             continue;
         };
-        if literal(attrs, "role") != Some("group")
-            || has_press(group)
-            || matches!(part(group, styles), Part::Hidden)
-            || !kids(group)
-                .iter()
-                .any(|child| matches!(part(child, styles), Part::Pressable))
-        {
+        if literal(attrs, "role") != Some("group") || !matches!(part(group, styles), Part::Box) {
             continue;
         }
+        let mut heading = None;
+        let mut button = false;
         for child in kids(group) {
             let Node::Element { tag, attrs, .. } = child else {
-                continue;
+                continue 'groups;
             };
-            if matches!(part(child, styles), Part::Heading)
-                && tag != "h2"
-                && (matches!(tag.as_str(), "h1" | "h3" | "h4" | "h5" | "h6")
-                    || attrs.iter().any(|a| a.name == "aria-level"))
-                && !matches!(
-                    attrs
-                        .iter()
-                        .rev()
-                        .find(|a| a.name == "aria-level")
-                        .map(|a| &a.value),
-                    Some(Expr::Number(2.0, _))
-                )
-                && literal(attrs, "aria-level") != Some("2")
-            {
-                out.push(LowerError {
-                    id: "lower-header-unplaced",
-                    message: "On iOS, buttons in a title group need an inline heading. Set `aria-level=2` or use `h2`. A large title leaves the buttons at the edges of the bar.".into(),
-                    span: child.span(),
-                });
+            match part(child, styles) {
+                Part::Hidden => continue,
+                Part::Heading => {
+                    let Some(level) = attrs.iter().rev().find(|a| a.name == "aria-level") else {
+                        continue 'groups;
+                    };
+                    if matches!(level.value, Expr::Number(1.0 | 3.0 | 4.0 | 5.0 | 6.0, _))
+                        || matches!(
+                            literal(attrs, "aria-level"),
+                            Some("1" | "3" | "4" | "5" | "6")
+                        )
+                    {
+                        heading = Some(child.span());
+                    }
+                }
+                Part::Pressable
+                    if (tag == "button" || literal(attrs, "role") == Some("button"))
+                        && literal(attrs, "toolbarPlacement") != Some("search")
+                        && !["href", "popovertarget", "commandfor", "contextPopover"]
+                            .iter()
+                            .any(|key| has(attrs, key) && literal(attrs, key) != Some("")) =>
+                {
+                    button = true
+                }
+                _ => continue 'groups,
             }
+        }
+        if let (Some(span), true) = (heading, button) {
+            out.push(LowerError {
+                id: "lower-header-unplaced",
+                message: "On iOS, buttons stay beside the heading only at level two. Set `aria-level=2` or use `h2`.".into(),
+                span,
+            });
         }
     }
 }

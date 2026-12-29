@@ -3,10 +3,12 @@
 use super::bars::{bottom_toolbar, is_header, search_fields};
 use super::{has_prop, literal_string, may_return_word, names_role, node_styles};
 use exact_apple_stamp::popovers::last_prop;
-use exact_core_plan::{handles, literal_text, literal_value, BindingKey, ComponentCache, Mounts};
+use exact_core_plan::{
+    enclosing_row, handles, literal_text, literal_value, BindingKey, ComponentCache, Mounts,
+};
 use exact_plan::{EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
 pub(super) use exact_core_plan::native_bars as bars;
@@ -147,7 +149,7 @@ pub fn controls(plan: &Plan) -> Controls {
         .flat_map(|node| around(&node))
         .collect();
     let mut groups = BTreeSet::new();
-    let mut inline = BTreeSet::new();
+
     let mut pairs = BTreeSet::new();
     let mut grouped_selects = BTreeSet::new();
     mounts.visit_child_sites(|id, parent, _| {
@@ -166,29 +168,19 @@ pub fn controls(plan: &Plan) -> Controls {
             && !never(&node)
         {
             pairs.insert(parent);
-            if last_prop(plan, &node, PropId::AccessibilityHeadingLevel)
-                .is_none_or(|b| matches!(literal_value(plan, &b), None | Some(Value::Number(2.0))))
-            {
-                inline.insert(parent);
-            }
         }
     });
     let mut wordmark = false;
-    let mut buttons = BTreeSet::new();
-    let mut excluded = BTreeSet::new();
+    let mut candidates = BTreeMap::new();
     mounts.visit_child_sites(|id, parent, _| {
         let node = plan.node(id);
-        if groups.contains(&parent)
-            && inline.contains(&parent)
-            && is(&plan.node(parent), PropId::AccessibilityRole, "group")
-            && !never(&node)
-            && !is(&node, PropId::AccessibilityRole, "heading")
-        {
-            if title_button(plan, &node) {
-                buttons.insert(parent);
-            } else if node.arm == plan.node(parent).arm && shown(&node) {
-                excluded.insert(parent);
-            }
+        if groups.contains(&parent) && !never(&node) {
+            let group = plan.node(parent);
+            let optional = node.arm != group.arm || !shown(&node);
+            candidates
+                .entry(parent)
+                .or_insert_with(Vec::new)
+                .push((title_facts(plan, &node, "button"), optional));
         }
         wordmark |= groups.contains(&parent)
             && pairs.contains(&parent)
@@ -205,7 +197,11 @@ pub fn controls(plan: &Plan) -> Controls {
     let mut nodes = (0..).map(NodesId).zip(plan.nodes.iter());
     Controls {
         wordmark,
-        title_group: buttons.difference(&excluded).next().is_some(),
+        title_group: candidates.into_iter().any(|(id, children)| {
+            let group = plan.node(id);
+            !never(&group)
+                && exact_schema::bars::title_group(title_facts(plan, &group, "group"), children)
+        }),
         action: nodes.any(|(id, node)| {
             if keeps(id) {
                 return false;
@@ -256,20 +252,54 @@ fn bar_action(plan: &Plan, node: &NodesRow, title: bool) -> bool {
         || role("button") && prop(Disabled).is_some_and(|b| !off(b))
 }
 
-fn title_button(plan: &Plan, node: &NodesRow) -> bool {
+fn title_facts(plan: &Plan, node: &NodesRow, possible_role: &str) -> u32 {
     use exact_schema::bars::fact;
-    use PropId::{AccessibilityRole, Commandfor, ContextPopover, Disabled, Href, Popovertarget};
+    use PropId::{
+        AccessibilityHeadingLevel, AccessibilityRole, Commandfor, ContextPopover, Disabled, Href,
+        Id, NavigationBack, Popover, Popovertarget, SemanticTag, ToolbarPlacement,
+    };
     let prop = |key| last_prop(plan, node, key);
-    let named = |key| prop(key).is_some_and(|b| literal_string(plan, b.expr) != Some(""));
-    fact::BarAttrs {
-        role: prop(AccessibilityRole).and_then(|b| literal_string(plan, b.expr)),
-        opens: named(Commandfor) || named(Popovertarget),
+    let word = |key| prop(key).and_then(|b| literal_string(plan, b.expr));
+    let named = |key| word(key).is_some_and(|s| !s.is_empty());
+    let node_type = NodeType::from_wire(node.node_type);
+    // Dynamic values can take the spelling that admits a title.
+    let role = prop(AccessibilityRole).map(|b| {
+        literal_string(plan, b.expr).unwrap_or(match node_type {
+            Some(NodeType::Text) => "heading",
+            _ => possible_role,
+        })
+    });
+    let id = word(Id);
+    let back = id.and_then(|_| {
+        successors(enclosing_row(plan, node), |&id| {
+            enclosing_row(plan, &plan.node(id))
+        })
+        .filter_map(|id| last_prop(plan, &plan.node(id), NavigationBack))
+        .map(|b| literal_string(plan, b.expr))
+        .find(|v| *v != Some(""))
+        .flatten()
+    });
+    fact::from_attrs(fact::BarAttrs {
+        node_type,
+        role,
+        id,
+        back,
+        heading_level: prop(AccessibilityHeadingLevel).and_then(|b| {
+            match literal_value(plan, &b) {
+                Some(Value::Number(n)) => Some(n as i64),
+                _ => None,
+            }
+        }),
+        semantic_tag: word(SemanticTag),
+        has_popover: has_prop(plan, node, Popover),
+        opens: named(Commandfor)
+            || named(Popovertarget)
+            || word(ToolbarPlacement) == Some("search"),
         context_menu: named(ContextPopover),
         has_href: named(Href),
         disabled: prop(Disabled)
             .is_some_and(|b| literal_value(plan, &b) != Some(Value::Bool(false))),
         press: handles(plan, node, EventKind::Press),
         ..Default::default()
-    }
-    .title_button()
+    })
 }

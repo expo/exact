@@ -936,3 +936,27 @@ component App:
         "Tomorrow"
     );
 }
+
+#[path = "../../../kernel/schema/tests/support/title_groups.rs"]
+mod title_groups;
+
+#[test]
+fn title_buttons_match_the_release_selector() {
+    title_groups::cases(|source, selected| {
+        let mut host = if source.contains(r#"popovertarget="""#) {
+            // Exercise the bar without asking UIKit to open an empty target.
+            let mut host = Host::new(&contract::compile(source).unwrap());
+            host.apply(&Op::Open("/"));
+            host.apply(&Op::Present);
+            host
+        } else {
+            presented(source)
+        };
+        let arrow = host.node("next");
+        let grouped = host
+            .scene
+            .row::<ChromeItem>(arrow)
+            .is_some_and(|(item, _)| item.flags & (1 << 26) != 0);
+        assert_eq!(grouped, selected && crate::bar::TITLE_GROUPS, "{source}");
+    });
+}

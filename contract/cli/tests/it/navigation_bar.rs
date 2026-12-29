@@ -823,3 +823,25 @@ fn title_buttons_need_an_inline_heading() {
         );
     }
 }
+
+#[test]
+fn only_title_buttons_need_level_two() {
+    for child in [
+        r#"button "Menu" popovertarget="more""#,
+        r#"button "Menu" press=go contextPopover="more""#,
+        r#"text "Subtitle""#,
+    ] {
+        let app = route(&format!("  row role=\"group\"\n    h3 \"Today\"\n    button \"Next\" press=go\n    {child}"))
+            + "          column popover=\"auto\" role=\"menu\" id=\"more\"\n            button \"Later\" press=go popovertarget=\"more\" popovertargetaction=\"hide\"\n";
+        let warnings = crate::warnings::warned(&app);
+        assert!(
+            !warnings.iter().any(|(id, _)| id == "lower-header-unplaced"),
+            "{child}: {warnings:?}"
+        );
+    }
+    let app = route("  row role=\"group\"\n    h3 \"Today\"\n    button \"Next\" press=go");
+    let (_, warnings) = contract::compile_warned(&app);
+    assert!(warnings
+        .iter()
+        .any(|w| w.id == "lower-header-unplaced" && !w.message.contains("large title")));
+}

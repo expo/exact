@@ -656,6 +656,8 @@ extension ChromeBarItemsMain {
 
   static func checkTitleGroup(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
     let kids = snap.kids[21]
+    let module = UIView()
+    item.titleView = module
     let key = UInt64(SceneTable.chrome.rawValue) << 32 | 20
     let left = item.leftBarButtonItems
     let right = item.rightBarButtonItems
@@ -669,7 +671,7 @@ extension ChromeBarItemsMain {
         node: id, route: 20, header: 21, ordinal: 0, flags: 1 << 26)
       snap.store.texts[UInt64(SceneTable.chromeitem.rawValue) << 32 | UInt64(id)] = spec
     }
-    snap.chromes[20]?.title_weight = 700
+    snap.chromes[20]?.title_weight = 0
     snap.store.texts[key] = "Today"
     session.applyNavigationChrome(changed: true, coverage: [])
     guard let view = item.titleView, view.subviews.count == 3,
@@ -683,16 +685,37 @@ extension ChromeBarItemsMain {
     let page = session.controllers[2]!
     let paper = page.view.backgroundColor
     if #available(iOS 26, *) {
+      let initialInk = label.textColor
       page.view.backgroundColor = .black
       session.refreshBarGround(page, 20)
       let ink = item.standardAppearance?.titleTextAttributes[.foregroundColor] as? UIColor
       check(ink != nil && label.textColor == ink, "title group missed bar ink")
+      check(prev.tintColor == ink, "title button missed bar ink")
       page.view.backgroundColor = paper
       session.refreshBarGround(page, 20)
+      check(label.textColor == initialInk, "default title retained custom ink")
     }
+    snap.chromes[20]?.title_weight = 700
+    session.applyNavigationChrome(changed: true, coverage: [])
+    session.updateChromeBarItemTestIdentifier(66, "date")
+    check(label.accessibilityIdentifier == "date", "stale heading identifier")
+    let face = UInt64(SceneTable.chromeitem.rawValue) << 32 | 61
+    let symbol = snap.store.texts[face]
+    snap.store.texts[face] = "4:Prev0:0:"
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(prev.currentImage == nil && prev.currentTitle == "Prev", "stale title image")
+    snap.store.texts[face] = symbol
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(
+      prev.currentImage != nil && prev.currentTitle == nil && session.symbolPoints == 22,
+      "wrong title symbol size")
+    snap.hidden = 66
+    projectTitleGroup(session, page, 64, snap)
+    check(!view.subviews.contains(label), "hidden heading projected")
+    snap.hidden = nil
+    projectTitleGroup(session, page, 64, snap)
     session.entryByNode[20] = snap.entries[1]
     session.updateChromeBarItemTestIdentifier(61, "yesterday")
-    session.entryByNode[20] = nil
     check(prev.accessibilityIdentifier == "yesterday", "stale title button identifier")
     check(
       label.font == item.standardAppearance?.titleTextAttributes[.font] as? UIFont,
@@ -730,7 +753,8 @@ extension ChromeBarItemsMain {
       slot.frame.size.width = room
       slot.layoutIfNeeded()
       check(
-        view.bounds.width <= room && view.bounds.height <= 44 && prev.frame.maxX <= label.frame.minX
+        prev.bounds.width == 44 && next.bounds.width == 44 && view.bounds.width <= room
+          && view.bounds.height <= 44 && prev.frame.maxX <= label.frame.minX
           && label.frame.maxX <= next.frame.minX && next.frame.maxX <= room,
         "overlapping title buttons")
       if room == 360 {
@@ -739,18 +763,37 @@ extension ChromeBarItemsMain {
     }
     view.removeFromSuperview()
     session.pressed.removeAll()
-    for button in [prev, next] {
+    func tap(_ button: UIButton) {
       for target in button.allTargets {
         for action in button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
           _ = (target.base as? NSObject)?.perform(NSSelectorFromString(action), with: button)
         }
       }
     }
+    tap(prev)
+    tap(next)
     check(session.pressed.map(\.0) == [61, 63], "title press lost")
+    snap.chromeItems[61]?.route = 30
+    tap(prev)
+    check(session.pressed.count == 2, "moved title button fired")
+    snap.chromeItems[61]?.route = 20
+    session.entryByNode[20] = nil
+    tap(prev)
+    check(session.pressed.count == 2, "departed title button fired")
+    session.entryByNode[20] = snap.entries[1]
+    session.pressed.removeAll()
     session.arrangementOwner = page
     syncArrangementTitle(session, page, 20)
-    check(item.titleView == nil, "title group displaced the arrangement")
+    check(item.titleView === module, "title group displaced the arrangement")
+    tap(next)
+    check(session.pressed.isEmpty, "detached title button fired")
+    session.entryByNode[20] = nil
     session.arrangementOwner = nil
+    let bar = snap.chromes[20]!.bar
+    snap.chromes[20]?.bar = 2
+    syncTitleGroup(session, page, 20)
+    check(item.titleView === module, "hidden bar acquired a group")
+    snap.chromes[20]?.bar = bar
     syncArrangementTitle(session, page, 20)
     check(item.titleView?.subviews.count == 3, "title group did not return")
     snap.chromes[20]?.title_weight = 0
@@ -762,7 +805,8 @@ extension ChromeBarItemsMain {
     snap.store.texts[key] = "Detail"
     session.pressed.removeAll()
     session.applyNavigationChrome(changed: true, coverage: [])
-    check(item.titleView == nil, "removed title group still mounted")
+    check(item.titleView === module, "removed title group lost previous title")
+    item.titleView = nil
   }
 
   static func checkTitleSegments(
@@ -861,6 +905,9 @@ extension ChromeBarItemsMain {
     snap.kids[21] = (kids ?? []) + [64, 60]
     session.applyNavigationChrome(changed: true, coverage: [])
     check(item.titleView is UISegmentedControl, "wordmark displaced segments")
+    let segments = item.titleView
+    projectTitleGroup(session, session.controllers[2]!, 64, snap)
+    check(item.titleView === segments, "title group displaced segments")
     snap.kids[21] = (kids ?? []) + [64]
     for id: UInt32 in 64...66 {
       snap.hidden = id
@@ -881,6 +928,8 @@ extension ChromeBarItemsMain {
       session.traitOverrides.remove(UITraitDisplayScale.self)
       session.updateTraitsIfNeeded()
     }
+    projectTitleGroup(session, session.controllers[2]!, 64, snap)
+    check(item.titleView === mark, "title group displaced wordmark")
     let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 40)).image { _ in }
     session.imageLoader.pending.removeFirst()(.success(LoadedImage(image: image)))
     check(

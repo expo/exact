@@ -268,6 +268,29 @@ impl Bar {
 
 const UNSHOWN: u32 = fact::LAYER | fact::HIDDEN | fact::METADATA;
 
+/// A conditional child can be absent. Count it if it supplies a needed part,
+/// but only a permanent sibling can rule out the title at build time.
+pub fn title_group(group: u32, children: impl IntoIterator<Item = (u32, bool)>) -> bool {
+    if group & (UNSHOWN | fact::GROUP | fact::PRESS | fact::LINK) != fact::GROUP {
+        return false;
+    }
+    let mut heading = false;
+    let mut button = false;
+    for (bits, optional) in children {
+        if bits & UNSHOWN != 0 {
+            continue;
+        }
+        if bits & fact::HEADING != 0 && matches!((bits >> fact::LEVEL) & 7, 0 | 2) {
+            heading = true;
+        } else if bits & (fact::BUTTON | fact::BACK) == fact::BUTTON {
+            button = true;
+        } else if !optional {
+            return false;
+        }
+    }
+    heading && button
+}
+
 /// Whether any shown node under `node` is a heading.
 pub fn holds_heading<T: Tree>(tree: &T, node: T::Node) -> bool {
     tree.children(node).into_iter().any(|child| {
@@ -458,26 +481,17 @@ fn project<T: Tree>(
         [] => return Err((walk.unplaced.unwrap_or(header), Missing::Unplaced)),
     };
     let title_group = heading
-        .filter(|&id| {
-            T::TITLE_GROUPS
-                && walk.tap.is_none()
-                && walk.segments.is_none()
-                && level == 2
-                && tree.facts(id) & fact::HEADING != 0
-        })
+        .filter(|_| T::TITLE_GROUPS && walk.tap.is_none() && walk.segments.is_none())
         .and_then(|id| {
             tree.children(header).into_iter().find(|&group| {
                 let bits = tree.facts(group);
-                if bits & (UNSHOWN | fact::GROUP | fact::PRESS | fact::LINK) != fact::GROUP {
+                if bits & fact::GROUP == 0 {
                     return false;
                 }
                 let children = tree.children(group);
                 if !children.contains(&id)
                     || !children.iter().any(|c| walk.items.contains(c))
-                    || children.iter().any(|&c| {
-                        c != id && tree.facts(c) & (UNSHOWN | fact::BUTTON) == 0
-                            || tree.facts(c) & fact::BACK != 0
-                    })
+                    || !title_group(bits, children.iter().map(|&c| (tree.facts(c), false)))
                 {
                     return false;
                 }
@@ -661,6 +675,9 @@ mod tests {
         assert_eq!(shape.leading, [menu]);
         assert_eq!(shape.trailing, [pro]);
         assert_eq!(shape.heading, Some(today));
+        t.facts[group] |= fact::PRESS;
+        assert_eq!(header_bar(&t, route, false).unwrap().title_group, None);
+        t.facts[group] &= !fact::PRESS;
         t.facts[today] = fact::TITLE_FIELD;
         assert_eq!(header_bar(&t, route, false).unwrap().title_group, None);
     }
