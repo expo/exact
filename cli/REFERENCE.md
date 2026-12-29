@@ -1193,12 +1193,12 @@ exact dev: Preview the app with live reload and platform shortcuts.
 
 Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
 
-Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
-or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
-While ios runs, show, inspect, style, requests, lookup and wait read that app.
-Press a to let press, type, scroll and back act in it.
-On Mac, w starts the server. Linux and Windows restart on valid edits with
+Save to reload. Keys: w web (loopback), i iOS, I pick Simulator, m Mac,
+r rebuild, l logs, q quit. Linux and Windows restart on valid edits with
 separate development data.
+On ios and macos, show, inspect and requests read the open app. Press a
+to allow or revoke press and type. On ios this also controls scroll and
+back. Style, lookup and wait read the iOS app too.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
@@ -1207,10 +1207,10 @@ Arguments:
   --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
-  --pick            Choose an iOS Simulator before launch.
-  --no-interactive  Disable TTY single-key controls and interactive pickers.
-  --once            Build for the selected host (default web) and exit without launching.
-  --agent-input     Start ios with agent input on, as key a does.
+  --pick            Pick an iOS Simulator.
+  --no-interactive  Disable keys and pickers.
+  --once            Build without launching (default web).
+  --agent-input     Allow input on ios or macos.
   --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
@@ -1881,7 +1881,7 @@ Usage: exact press [host] <test-id> [--action <string>]
 
 Reports released and cancelled work. An action keeps focus.
 
-Hosts: web, ios, android; or none, for the session's engine.
+Hosts: web, ios, android, macos; or none, for the session's engine.
 Target: <test-id>, required. The first match.
 Arguments:
   --action <string>  optional. The name a screen reader speaks.
@@ -1989,14 +1989,14 @@ Its result, when it passes:
 ```text
 exact type: Set a field's text, as one turn.
 
-Usage: exact type [host] <test-id> --text <string>
+Usage: exact type [host] <test-id> <text>
 
 Gives the field with the test id its whole new text, as typing it would.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: <test-id>, required. The field's test id.
 Arguments:
-  --text <string>  required. The field's new text.
+  <text>  required. The field's new text.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -2711,9 +2711,9 @@ exact show: Read screen or node text.
 
 Usage: exact show [host] [test-id]
 
-Without a test id, read the screen. With one, read its subtree's texts and field values in tree order. Also print the selection when one has been made.
+Read text and field values in tree order across the screen or under a test id. Include any selection.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
 Global flags: --json, --strict, --help.
 Side effects: none.
@@ -2766,7 +2766,7 @@ session socket and directory. Origin collections wait up to 10 s for writes.
 Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
 edit may still have been saved.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: <device>, optional. One device, such as ios#2.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, device.
@@ -3185,7 +3185,7 @@ Show the declaring component, inlined calls (inner first), shared use site,
 style tokens, and the value and origin of text_color and row_gap.
 Without an id, use the held selection; iOS needs an id.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
 Flags:
   --text-lines  Add subtree boxes and line advances in CSS px (web).
@@ -3977,7 +3977,7 @@ Usage: exact requests [host]
 Each request the session holds, by ticket; one from app.ts has its call's. None
 is sent: `exact answer` replies to each. Then each app call, settled or not.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: none.
 Global flags: --json, --strict, --help.
 Side effects: none.

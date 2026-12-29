@@ -591,3 +591,57 @@ fn a_control_socket_traces_each_commit() {
         assert!(dark(frame, 30, 25) && !dark(frame, 90, 25) && !dark(frame, 30, 40));
     }
 }
+
+#[test]
+#[ignore = "opens two generations of a background AppKit development app"]
+fn attached_mac_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.attached","name":"Attached"}}"#,
+    )
+    .unwrap();
+    let cache = app.join(".exact/dev-macos");
+    for label in ["First", "Edited"] {
+        let source = r#"component App:
+  state name = "Initial"
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text("LABEL", testId="caption")
+      input(bind=name, testId="name", aria-label="Name")
+      text(name, testId="echo")
+      button("Add", press=add, testId="add")
+      text(count, testId="count")
+"#;
+        std::fs::write(app.join("app.contract"), source.replace("LABEL", label)).unwrap();
+        let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+        let window = Control::launch(&host.executable, &[], "--host-socket");
+        let show = window.send(r#"{"texts":""}"#);
+        assert_eq!(show["active"], false, "{show}");
+        assert!(show["platformTexts"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("Window "));
+        let ask = |record: &str| {
+            let reply = window.send(record);
+            assert_eq!(reply["active"], false, "{record}: {reply}");
+            reply["result"]["Ok"].clone()
+        };
+        assert_eq!(ask(r#"{"texts":"caption"}"#)["texts"], json!([label]));
+        assert_eq!(ask(r#"{"texts":"name"}"#)["texts"], json!(["Initial"]));
+        assert_eq!(
+            ask(r#"{"inspect":"caption"}"#)["inspected"]["file"],
+            "app.contract"
+        );
+        assert_eq!(ask(r#""requests""#)["requests"], json!([]));
+        assert_eq!(ask(r#"{"press":"add"}"#)["input"]["through"], "platform");
+        assert_eq!(ask(r#"{"texts":"count"}"#)["texts"], json!(["1"]));
+        ask(r#"{"type":{"test_id":"name","text":"Changed"}}"#);
+        assert_eq!(ask(r#"{"texts":"echo"}"#)["texts"], json!(["Changed"]));
+        assert!(window.send(r#"{"op":"close"}"#)["error"].is_string());
+    }
+}

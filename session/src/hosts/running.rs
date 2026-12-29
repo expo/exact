@@ -84,6 +84,9 @@ impl Running {
         if !self.held.contains_key(name) {
             let failed = |e| Refused::new(Code::NoHost, format!("`{name}` did not launch: {e}"));
             let carrier = name.split('#').next().unwrap_or(name);
+            if carrier == "macos" && !self.hosts.carries(carrier) {
+                return Err(Refused::new(Code::NoHost, "Run `exact dev macos` in this folder or press m in its terminal to share the open window again."));
+            }
             if !self.hosts.carries(carrier) {
                 return Err(failed(format!(
                     "the session holds no `{name}`; register its carrier"
@@ -277,7 +280,9 @@ impl Running {
         let record = serde_json::from_value(record).map_err(|e| malformed(e.to_string()))?;
         if record == Record::Close {
             let unheld = Refused::new(Code::NoHost, format!("the session holds no `{name}`"));
-            if !self.hosts.carries(name.split('#').next().unwrap_or(name)) {
+            if !self.held.contains_key(name)
+                && !self.hosts.carries(name.split('#').next().unwrap_or(name))
+            {
                 return Err(unheld);
             }
             self.sent += 1;

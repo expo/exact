@@ -91,7 +91,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let mut ios = IosRunner::new(app.clone());
-    ios.sharing = Some(sharing);
+
     let mut ios_host = None;
     if host == Some("ios") {
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
@@ -146,6 +146,11 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut macos = MacosRunner::new(app.clone());
+    if host == Some("macos") {
+        macos.sharing = Some(sharing);
+    } else {
+        ios.sharing = Some(sharing);
+    }
     macos.preview = preview.map(str::to_owned);
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
         open_browser(s.url());
@@ -212,7 +217,11 @@ pub fn run(request: &Request) -> Outcome {
                         }
                     }
                     b'a' => {
-                        let sharing = ios.sharing.as_mut().expect("set above");
+                        let sharing = macos
+                            .sharing
+                            .as_mut()
+                            .or(ios.sharing.as_mut())
+                            .expect("set above");
                         if let Err(err) = sharing.toggle_input() {
                             eprintln!("exact dev (agent input): {err}");
                         }
@@ -483,6 +492,16 @@ fn resolve_simulator(
     Ok(chosen.map(|sim| (sim, true)))
 }
 
+fn listener_dir() -> io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.prefix("exact-edit-").tempdir_in("/tmp")
+}
+
 fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
     dir.as_ref().map(|dir| dir.path().join("edit"))
 }
@@ -671,15 +690,7 @@ impl IosRunner {
         }
         let (url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
         let listener = (cfg!(unix) && publication.is_some())
-            .then(|| {
-                let mut builder = tempfile::Builder::new();
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    builder.permissions(fs::Permissions::from_mode(0o700));
-                }
-                builder.prefix("exact-edit-").tempdir_in("/tmp")
-            })
+            .then(listener_dir)
             .transpose()?;
         let socket = listener_socket(&listener);
         interactive::boot_and_raise(&sim)?;
@@ -784,6 +795,8 @@ impl Drop for IosRunner {
 }
 
 struct MacosRunner {
+    sharing: Option<Sharing>,
+    listener: Option<tempfile::TempDir>,
     preview: Option<String>,
     app: PathBuf,
     cache_dir: PathBuf,
@@ -817,6 +830,8 @@ impl MacosRunner {
         Self {
             app,
             cache_dir,
+            sharing: None,
+            listener: None,
             preview: None,
             generation: 0,
             current_bundle: None,
@@ -828,7 +843,23 @@ impl MacosRunner {
 
     fn launch(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
         self.active = true;
+        if self.sharing.is_some() && self.is_running() {
+            self.share();
+            return Ok(());
+        }
         self.reload(inputs)
+    }
+
+    fn is_running(&mut self) -> bool {
+        self.child
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
+
+    fn share(&mut self) {
+        if let Some(sharing) = &mut self.sharing {
+            sharing.opened(listener_socket(&self.listener));
+        }
     }
 
     /// Non-destructive staged reload (`LLP 1258.002` D2, `P13`): stamp, sign, and launch the
@@ -850,9 +881,7 @@ impl MacosRunner {
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
         let mut product = product?;
         let built = MacosDigest::of(&product.bundle);
-        let child = self.child.as_mut();
-        let open = child.is_some_and(|child| matches!(child.try_wait(), Ok(None)));
-        if open && built.is_some() && built == self.running {
+        if self.is_running() && built.is_some() && built == self.running {
             Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
@@ -872,7 +901,17 @@ impl MacosRunner {
                 product.bundle = bundle;
             }
         }
-        let child = match Command::new(&product.executable)
+        let mut command = Command::new(&product.executable);
+        let listener = self
+            .sharing
+            .is_some()
+            .then(listener_dir)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        if let Some(socket) = listener_socket(&listener) {
+            command.arg("--host-socket").arg(socket);
+        }
+        let child = match command
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
@@ -889,6 +928,8 @@ impl MacosRunner {
         // New generation is live: now stop the old process and clean up its generation directory.
         let prev_child = self.child.replace(child);
         let prev_bundle = self.current_bundle.replace(product.bundle.clone());
+        self.listener = listener;
+        self.share();
         self.generation = next_gen;
         self.running = built;
         if let Some(mut old) = prev_child {

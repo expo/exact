@@ -20,7 +20,7 @@ fn engine_checkpoint(local: &Option<Live>) -> String {
 }
 
 fn work_checkpoint(local: &Option<Live>, hosts: &hosts::Running, host: &str) -> String {
-    if is_web(host) || is_ios(host) {
+    if startup::own_engine(Some(host)).is_some() {
         hosts.checkpoint(host)
     } else {
         engine_checkpoint(local)

@@ -28,6 +28,10 @@ pub fn main() {
             Arc::new(|app, dir| Ok(Box::new(exact_session_ios::Ios::launch_at(app, dir)?))),
         )
         .attaching(
+            "macos",
+            Arc::new(|socket| Box::new(exact_session_ios::Attached::macos(socket))),
+        )
+        .attaching(
             "ios",
             Arc::new(|socket| Box::new(exact_session_ios::Attached::new(socket))),
         );
@@ -47,7 +51,7 @@ pub fn main() {
                 None => Err(format!("unknown platform `{}`", name.display())),
             }
         }
-        [host] if host == "web" || host == "verify" => {
+        [host] if host == "web" || host == "verify" || host == "dev" => {
             exact_session::start_deferred(dir, app, hosts, builder, verifier)
         }
         [host] if host == "ios" => exact_session::compiles(app)

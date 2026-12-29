@@ -156,6 +156,10 @@ impl Folder {
                 }),
             )
             .attaching(
+                "macos",
+                Arc::new(|socket| Box::new(exact_session_ios::Attached::macos(socket))),
+            )
+            .attaching(
                 "ios",
                 Arc::new(|socket| Box::new(exact_session_ios::Attached::new(socket))),
             );
@@ -282,9 +286,9 @@ fn the_same_listener_keeps_its_tickets() {
 }
 
 #[test]
-fn agent_input_needs_a_running_ios_app() {
+fn agent_input_needs_a_running_apple_app() {
     let folder = Folder::new();
-    for host in ["ios --once", "web", "macos", "linux", "windows"] {
+    for host in ["ios --once", "web", "macos --once", "linux", "windows"] {
         folder.refuses(
             &format!("dev {host} --agent-input --pick --no-interactive"),
             "--agent-input",
@@ -445,4 +449,47 @@ fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     assert_ne!(ios.launched_pid, Some(pid));
     folder.shows(0);
     assert_eq!(folder.copies.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn mac_commands_share_the_running_app() {
+    let folder = Folder::new();
+    let mut sharing = Sharing::new(&folder.parse("dev macos").1).unwrap();
+    folder.open(&mut sharing, "mac", &app(3));
+    assert_eq!(folder.passes("show macos count")["texts"], json!(["3"]));
+    folder.refuses("press macos more", "permission");
+    sharing.toggle_input().unwrap();
+    assert_eq!(folder.passes("press macos more")["through"], "platform");
+    sharing.toggle_input().unwrap();
+    folder.refuses("type macos name hello", "permission");
+    folder.refuses("type macos name --text hello", "permission");
+    folder.passes("inspect macos count");
+    folder.passes("requests macos");
+    folder.passes("close macos");
+    let mut sharing = Sharing::new(&folder.parse("dev macos --agent-input").1).unwrap();
+    folder.open(&mut sharing, "updated", &app(8));
+    folder.passes("press macos more");
+    assert_eq!(folder.passes("show macos count")["texts"], json!(["9"]));
+}
+
+#[test]
+fn the_m_key_shares_the_same_running_generation_without_a_build() {
+    use super::super::{listener_dir, listener_socket, InputWatch, MacosRunner};
+    use std::process::{Command, Stdio};
+
+    let folder = Folder::new();
+    let mut runner = MacosRunner::new(folder.dir.path().to_owned());
+    runner.sharing = Some(Sharing::new(&folder.parse("dev macos").1).unwrap());
+    runner.listener = Some(listener_dir().unwrap());
+    let socket = listener_socket(&runner.listener).unwrap();
+    listen(&socket, &app(9));
+    runner.child = Some(Command::new("cat").stdin(Stdio::piped()).spawn().unwrap());
+    runner.share();
+    folder.passes("close macos");
+    // Even a build that would fail must leave the running app available.
+    std::fs::write(folder.dir.path().join("app.contract"), "invalid").unwrap();
+    runner
+        .launch(&mut InputWatch::new(folder.dir.path()))
+        .unwrap();
+    assert_eq!(folder.passes("show macos count")["texts"], json!(["9"]));
 }

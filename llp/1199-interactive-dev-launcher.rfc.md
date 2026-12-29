@@ -95,7 +95,7 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
     - `I` (`Shift+I`): temporarily restore canonical terminal mode, run the interactive iOS Simulator picker, persist selection in `.exact/simulator`, re-enter raw mode, and launch.
     - `r`: rebuild the web bundle and reload browser clients (and re-stamp/relaunch iOS if active).
     - `l`: toggle streaming iOS Simulator logs filtered by the launched PID.
-    - `a`: turn agent input on or off for the running iOS app (LLP 1172.025 A2a). It starts off, or on with `--agent-input`.
+    - `a`: turn agent input on or off for the app opened by `exact dev ios` or `exact dev macos` (LLP 1172.025 A2a). It starts off, or on with `--agent-input`.
     - `q` or `Ctrl+C` (`0x03`): restore terminal mode, stop server/log tail, return passing envelope.
 
 ### D2 — Human simulator target resolution (`apple/tool/src/interactive.rs`)
