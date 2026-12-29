@@ -315,7 +315,9 @@ selection_flags! {
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
         clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
+        bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
+        bar_placement: false,
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
@@ -604,6 +606,7 @@ selection_flags! {
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
         module_launch: false,
+        rust_streams: false,
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)

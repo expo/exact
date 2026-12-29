@@ -1016,6 +1016,102 @@ fn a_selection_action_follows_the_editor_it_names() {
 }
 
 #[test]
+fn bar_priority_requires_an_apple_bar_button() {
+    let view = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action undo:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Edit"
+            button "Undo" -exact-visibility-priority="high" press=undo
+"#;
+    let path = app("bar-priority", "", "", view);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    for &host in contract::MODULE_TARGETS {
+        if matches!(host, "ios" | "macos") {
+            check(host).unwrap();
+        } else {
+            let errors = check(host).err().expect("unsupported priority");
+            assert!(
+                errors[0].message.contains("-exact-visibility-priority"),
+                "{errors:?}"
+            );
+        }
+    }
+    let bottom = view.replace(
+        "header:\n            h2 \"Edit\"",
+        r#"row role="toolbar" toolbarPlacement="bottom":"#,
+    );
+    std::fs::write(&path, &bottom).unwrap();
+    let (plan, _) = contract::compile_path_source_mapped(&path, &bottom).unwrap();
+    check("ios").unwrap();
+    assert!(check("macos").is_err());
+    assert!(contract::check_plan_target(&plan, "macos", None, &path).is_err());
+    for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+        let errors = check(host).err().expect("unsupported bottom priority");
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert!(!errors[0].message.contains("macOS"), "{host}: {errors:?}");
+    }
+    for placement in ["pinned-trailing", "overflow"] {
+        let source = view.replace(
+            r#"-exact-visibility-priority="high""#,
+            &format!(r#"toolbarPlacement="{placement}""#),
+        );
+        for invalid in [
+            source.replace("header:", "column:"),
+            source.replace(
+                "header:\n            h2 \"Edit\"",
+                r#"row role="toolbar" toolbarPlacement="bottom":"#,
+            ),
+        ] {
+            std::fs::write(&path, invalid).unwrap();
+            let errors = check("ios").err().expect("misplaced command");
+            assert!(
+                errors
+                    .iter()
+                    .all(|e| e.message.contains("first native header")
+                        && !e.message.contains("bottom")),
+                "{errors:?}"
+            );
+        }
+        std::fs::write(&path, source).unwrap();
+        check("ios").unwrap();
+        for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+            let errors = check(host).err().expect("unsupported placement");
+            assert!(
+                errors.iter().any(|e| e.message.contains(placement)),
+                "{host}: {errors:?}"
+            );
+        }
+    }
+    let menu = view.replace(
+        r#"-exact-visibility-priority="high" press=undo"#,
+        r#"toolbarPlacement="overflow" popovertarget="actions"
+          column id="actions" popover="auto" role="menu":
+            button "Restore" press=undo"#,
+    );
+    std::fs::write(&path, menu).unwrap();
+    check("ios").unwrap();
+    for invalid in [
+        view.replace("high", "urgent"),
+        view.replace("header:", "column:"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        let errors = check("ios").err().expect("invalid bar priority");
+        assert!(
+            errors[0].message.contains("-exact-visibility-priority"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn bar_axis_requires_an_ios_bar_item() {
     let view = r#"routes nav:
   home "/"

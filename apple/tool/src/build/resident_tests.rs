@@ -446,3 +446,34 @@ fn only_the_uikit_resident_admits_reorder_lists() {
         );
     }
 }
+
+#[test]
+fn only_synced_watch_previews_need_the_phone_link() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  state reps = 8 persist\n  view:\n    text `${reps}`\n",
+    )
+    .unwrap();
+    fs::copy(dir.join("app.contract"), dir.join("watch.contract")).unwrap();
+    let mut manifest = serde_json::json!({
+        "app":{"id":"dev.exact.workout","name":"Workout"},
+        "watch":{"source":"watch.contract","component":"App"}
+    });
+    let host = |json: &serde_json::Value| {
+        fs::write(dir.join("app.json"), json.to_string()).unwrap();
+        Resident::preflight_interactive("workout", dir)
+            .unwrap()
+            .host
+    };
+    assert!(matches!(host(&manifest), InteractiveHost::Resident));
+    manifest["watch"]["sync"] = serde_json::json!({"state":["reps"]});
+    if links_whole_apps() {
+        assert!(
+            matches!(host(&manifest), InteractiveHost::Standalone(reason) if reason.contains("watch.sync"))
+        );
+    } else {
+        assert!(matches!(host(&manifest), InteractiveHost::Resident));
+    }
+}

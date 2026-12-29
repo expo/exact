@@ -12639,6 +12639,7 @@ app.json's watch.component is `…`, which is not the first component of …; ma
 ### `watch-image`
 
 ```text
+Use a literal system symbol on the watch, such as `image "symbol:heart.fill" alt="Heart" width=20 height=20`.
 the watch draws an image from the app: an `app:/` path, a bundle-relative path, or a `symbol:` source
 ```
 
@@ -12702,6 +12703,7 @@ nothing answers `…` on the watch. Keep the value in a `state` and name it in `
 ### `watch-undrawn`
 
 ```text
+Give watch progress a value, such as `progress value=1 max=2`.
 the watch app does not draw `…`; …
 the watch app draws a button's label alone; give this `button` one `text`, alone or in an `if`
 the watch app draws only the platform's button: …. Remove that, or put the layout on a `column` around the button; a label always has words

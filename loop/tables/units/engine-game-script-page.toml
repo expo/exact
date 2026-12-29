@@ -1,6 +1,7 @@
 check = "bun test --timeout 60000 game/script/tests/page-browser.test.mjs"
 
-exclusive = ["browser"]
+builds = "The script runs outside Cargo, and the shell command retains build ownership."
+exclusive = ["build-directory", "browser"]
 
 gate = false
 hourly_seconds = 5.0

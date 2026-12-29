@@ -180,8 +180,28 @@ impl ColdContext<'_> {
         } else {
             self.kept_widths(node, room, false, find)
         }?;
-        // The question on record does not name the height that insets give, and no width found here
-        // follows one: the solvers leave those to their general path.
+        // The question on record does not name the height that insets give. The solvers leave a
+        // width that follows one to their general path.
+        #[cfg(debug_assertions)]
+        if child.space.fixed[1].is_some() {
+            let memo = self.intrinsic_memos.pages.get(&node).copied();
+            self.intrinsic_memos.remove(&node);
+            let input = IntrinsicInput {
+                definite_block: None,
+                ..input
+            };
+            let budget = &mut Budget::new(u32::MAX);
+            let found = self.try_widths(display, input, room, &ctx.cold_child(node), used, budget);
+            self.intrinsic_memos.remove(&node);
+            if let Some(memo) = memo {
+                self.intrinsic_memos.pages.insert(node, memo);
+            }
+            let read = |w: MinMaxSizes| (w.max_content, w.min_content.max(room));
+            debug_assert!(
+                found.is_none_or(|found| read(found) == read(sizes)),
+                "a width follows the height that insets give"
+            );
+        }
         child.widths = Some(sizes);
         child.space.available[0] = Available::Definite(sizes.fit(child.space.available[0]));
         Some(())
