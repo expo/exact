@@ -788,7 +788,6 @@ component App:
         ("ios", menu, "menu action"),
         ("ios", header, "navigation item"),
         ("ios", toolbar, "toolbar item"),
-        ("ios", glass, "interactive glass button"),
         ("ios", radio, "segmented radio button"),
     ] {
         let out = check(host, "auto", content);
@@ -804,6 +803,8 @@ component App:
     }
     for (bar, content) in [
         ("none", header),
+        ("auto", glass),
+        ("auto", &glass.replace("\"glass\"", "\"glass-clear\"")),
         ("auto", &format!("{glass} glassInteractive=false")),
         (
             "auto",

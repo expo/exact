@@ -117,7 +117,9 @@ pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
 use swift_flags::*;
 pub(crate) use swift_hooks::bridge_events;
-pub use swift_hooks::window_hooks::{emit_activity_hooks, emit_fold_hooks, SCROLL_EDGE_HOOKS};
+pub use swift_hooks::window_hooks::{
+    emit_activity_hooks, emit_fitted_axis, emit_fold_hooks, SCROLL_EDGE_HOOKS,
+};
 pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, emit_slider_limits, frame_layer_hook,
     length_override, scene_catalogue, standalone_search_hooks, text_input_hints,

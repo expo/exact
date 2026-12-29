@@ -40,7 +40,7 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
 
 /// Whether `p` can let a tab bar turn into a sidebar.
 pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
-    uses_placement(p, "sidebar-adaptable")
+    uses_placement(p, "sidebar-adaptable") || exact_core_plan::customizable_tabs(p)
 }
 
 pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {

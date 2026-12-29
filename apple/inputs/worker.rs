@@ -474,11 +474,11 @@ impl Engine for WorkerCore {
     fn run(&mut self) -> Verdict {
         self.apply_pending_fixtures();
         self.advance_loader_clock();
-        let v = self.loaded.run();
+        let (v, _input) = crate::captured::run_posted(&mut self.loaded.engine, Engine::run);
         #[cfg(exact_mac_modules)]
-        self.modules.committed(v);
+        self.modules.committed(_input);
         #[cfg(all(exact_host_appkit, exact_native))]
-        self.finish_window_input(v);
+        self.finish_window_input(_input);
         self.settle_and_forget();
         v
     }
@@ -1196,6 +1196,18 @@ pub unsafe extern "C" fn exact_worker_run_shown(_raw: *mut c_void, ran: *mut boo
         *ran = false;
     }
     true
+}
+
+/// # Safety
+/// Both outputs are disjoint and writable. Delivery happens on the worker.
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_run_shown_with_delivery(
+    raw: *mut c_void,
+    ran: *mut bool,
+    delivered: *mut bool,
+) -> bool {
+    *delivered = false;
+    exact_worker_run_shown(raw, ran)
 }
 
 impl WorkerSession {
