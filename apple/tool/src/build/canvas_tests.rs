@@ -715,7 +715,14 @@ component App:
             app_download: false,
             app_secrets: false,
         };
-        let config = Configuration::for_host(&plan, host);
+        let mut config = Configuration::for_host(&plan, host);
+        config.widget_values = !declares_activities;
+        assert_eq!(
+            config
+                .rust_flags(host, false)
+                .contains("exact_widget_values"),
+            !declares_activities
+        );
         assert_eq!(config.activities, declares_activities);
         assert_eq!(
             config.rust_flags(host, false).contains("exact_activities"),

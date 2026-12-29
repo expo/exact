@@ -77,7 +77,7 @@ extension SessionView {
     return true
   }
 
-  func isPushing(_: UIViewController) -> Bool { false }
+  func isPushing(_ page: UIViewController) -> Bool { page === pushing }
 
   func layoutEntries(containersOnly: Bool) {
     guard containersOnly, let sidebar = controllers[43]?.viewIfLoaded else { return }

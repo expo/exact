@@ -541,8 +541,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, target_os = "ios", exact_list_selection))]
         let leading_edge = leading_edge || bound_list;
         #[cfg(all(exact_native, exact_host_appkit))]
-        let leading_edge =
-            presentation.grouped_edges & exact_core_plan::presentation::GROUPED_TITLE != 0;
+        let leading_edge = presentation.grouped_edges
+            & (exact_core_plan::presentation::GROUPED_TITLE
+                | exact_core_plan::presentation::SECTION_DISCLOSURE)
+            != 0;
         #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
         let rtl = rtl
             || (leading_edge
@@ -1344,7 +1346,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                         edge: t.text_box_edge().into(),
                         overflow: t.overflow.into(),
                         spacing: f32::from_bits(t.spacing),
-                        decoration: extended.map_or(0, |r| r.decoration.into()),
+                        decoration: extended.map_or(0, |r| u32::from(r.decoration))
+                            | crate::vertical_text_bit(t.writing_mode()),
                         slant: text.face.slant.into(),
                         numeric: {
                             let bits = u32::from(text.face.numeric);

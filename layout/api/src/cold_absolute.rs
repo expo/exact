@@ -180,8 +180,28 @@ impl ColdContext<'_> {
         } else {
             self.kept_widths(node, room, false, find)
         }?;
-        // The question on record does not name the height that insets give, and no width found here
-        // follows one: the solvers leave those to their general path.
+        // The question on record does not name the height that insets give. The solvers leave a
+        // width that follows one to their general path.
+        #[cfg(debug_assertions)]
+        if child.space.fixed[1].is_some() {
+            let memo = self.intrinsic_memos.pages.get(&node).copied();
+            self.intrinsic_memos.remove(&node);
+            let input = IntrinsicInput {
+                definite_block: None,
+                ..input
+            };
+            let budget = &mut Budget::new(u32::MAX);
+            let found = self.try_widths(display, input, room, &ctx.cold_child(node), used, budget);
+            self.intrinsic_memos.remove(&node);
+            if let Some(memo) = memo {
+                self.intrinsic_memos.pages.insert(node, memo);
+            }
+            let read = |w: MinMaxSizes| (w.max_content, w.min_content.max(room));
+            debug_assert!(
+                found.is_none_or(|found| read(found) == read(sizes)),
+                "a width follows the height that insets give"
+            );
+        }
         child.widths = Some(sizes);
         child.space.available[0] = Available::Definite(sizes.fit(child.space.available[0]));
         Some(())
@@ -295,14 +315,15 @@ impl ColdContext<'_> {
         (fragment, run, in_slot): (FragmentId, u64, bool),
         size: LayoutSize,
     ) -> PlacedChild {
-        if self.recording_obs() && !(parent.run.1 && in_slot) {
+        if self.recording_obs() {
+            let stands = parent.run.1 && in_slot;
             let parent = (parent.node, parent.solver, parent.run.0);
             // As wide as its room, a box has content that only allows that. Otherwise one of the
             // two widths is its own.
             let room = child.room[0];
             let allows = |w: &MinMaxSizes| w.min_content <= room && room < w.max_content;
             let allows = child.widths.as_ref().is_some_and(allows);
-            self.record_obs(ColdObs {
+            let obs = ColdObs {
                 ineligible: child.shrinks && child.widths.is_none(),
                 intrinsic_sizes: match allows {
                     true => Some(MinMaxSizes::fixed(room)),
@@ -311,7 +332,11 @@ impl ColdContext<'_> {
                 max_content_only: child.widths.is_some_and(|w| w.max_content <= room),
                 allows,
                 ..ColdObs::layout(parent, (node, solver, run), fragment)
-            });
+            };
+            // In a narrower place, the same layout can come from the longest word too.
+            if !stands || !self.observed(&obs) {
+                self.record_obs(obs);
+            }
         }
         PlacedChild {
             offset: parent.offset(child, size),

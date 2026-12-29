@@ -687,14 +687,13 @@ fn solve_simple_flex_items(
         n += 1;
     }
 
-    let mut settled = None;
     if let Some(idx) = grower {
         cold_path();
         let line = lines.last_mut().unwrap();
         let it = &mut items[idx];
         let env = space.env;
-        lay_out_grower(idx, it, line, guard, m, env, ctx, calc, cold, budget, depth)?
-            .then(|| settled = Some(idx));
+        line.settled =
+            lay_out_grower(idx, it, line, guard, m, env, ctx, calc, cold, budget, depth)?;
     }
 
     let first_hyp = lines[0].hyp_sum;
@@ -753,7 +752,7 @@ fn solve_simple_flex_items(
                     && it.prebuilt_size[a] == main_border
                     && stands_at_its_size(it, guard.ids[idx], a, m, ctx, cold)
                     && !reads_main(it, a, ctx, cold)
-                    || settled == Some(idx);
+                    || line.settled && tree.style(it.node).flex_grow > 0.;
                 if reuse {
                     it.cross_used = it.prebuilt_size[b];
                 } else {

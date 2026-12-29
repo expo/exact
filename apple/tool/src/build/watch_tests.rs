@@ -64,6 +64,9 @@ fn only_an_app_query_selects_the_data_crate() {
         .unwrap()
         .unwrap();
     let product = plan(&app, &entry).unwrap();
+    let mut args = Vec::new();
+    product.features(&mut args);
+    assert!(args.iter().any(|arg| arg.contains("exact_live_queries")));
     assert_eq!(product.queries.unwrap().package, "caltrain-data");
 
     let scratch = tempfile::tempdir().unwrap();
@@ -294,4 +297,80 @@ module:
         crate::run_in(app, "./exercise", &[]).unwrap(),
         "destroy\nclosed"
     );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn the_watch_catalog_and_bundle_name_the_same_primary_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Watch/Workout.app");
+    let mut properties = info(
+        &PlistOptions::minimal("dev.exact.workout", "Workout"),
+        &platform(true),
+        true,
+    );
+    let app = root().join("modules/packages/app-icon/tests/settings");
+    let mut manifest = contract::Manifest::default();
+    compile_icon(&app, &manifest, &platform(true), &bundle, &mut properties).unwrap();
+    let car = bundle.join("Assets.car");
+    assert!(!car.exists() && properties.get("CFBundleIcons").is_none());
+    manifest.json = json!({"icons":[{"src":"assets/icon.png","sizes":"1024x1024"}]});
+    compile_icon(&app, &manifest, &platform(true), &bundle, &mut properties).unwrap();
+    publication::prepare_extension(&bundle, &properties).unwrap();
+    let plist = bundle_info(&bundle).unwrap();
+    let name = &plist["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"];
+    assert_eq!(name, "AppIcon");
+    let output = run(
+        "xcrun",
+        &strings(&["assetutil", "--info", &car.display().to_string()]),
+    )
+    .unwrap();
+    let renditions: Vec<Value> = serde_json::from_str(&output).unwrap();
+    assert!(renditions.iter().any(|r| r["Idiom"] == "watch"
+        && r["AssetType"] == "Icon Image"
+        && r["Name"] == *name
+        && r["PixelWidth"] == 1024));
+}
+
+#[test]
+fn watch_features_follow_the_plan() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    fs::write(
+        dir.join("app.json"),
+        include_str!("../../tests/fixtures/watch-pulse/app.json"),
+    )
+    .unwrap();
+    let entry = contract::Manifest::read(dir)
+        .unwrap()
+        .watch()
+        .unwrap()
+        .unwrap();
+    for image in [false, true] {
+        let symbol = if image {
+            "      image \"symbol:heart.fill\" alt=\"Heart\" width=20 height=20\n"
+        } else {
+            ""
+        };
+        let source = format!(
+            "component Workout:
+  state done = 1 persist
+  view:
+    column:
+      progress value=done max=4
+{symbol}"
+        );
+        fs::write(dir.join(&entry.source), source).unwrap();
+        let product = plan(dir, &entry).unwrap();
+        let mut args = Vec::new();
+        product.features(&mut args);
+        let flags: Vec<_> = args
+            .iter()
+            .filter(|arg| arg.starts_with("build.rustflags="))
+            .collect();
+        assert_eq!(flags.len(), 1, "{args:?}");
+        assert!(flags[0].contains("exact_root_settings"));
+        assert_eq!(flags[0].contains("exact_canvas_images"), image);
+        assert_eq!(flags[0].contains("exact_typography"), image);
+    }
 }

@@ -375,6 +375,7 @@
       "additionalProperties": false,
       "properties": {
         "client_shell": { "type": "boolean", "description": "Publish one shared document for client routes." },
+        "report_visible_visits": { "type": "boolean", "description": "Let the browser supply exact.navigation with the ID, width and interactivity of each visible visit on a linked app-sources page." },
         "transition": { "type": "string", "enum": ["fade", "slide"], "description": "Move between visits in one web client shell. fade cross-fades on every visit. slide moves one web client shell stack on push, Back and Forward." },
         "external_paths": {
           "type": "array",
@@ -2308,6 +2309,12 @@
               "x-ios-impact": "metadata-only"
             },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "widgetBundle": {
+              "description": "The Swift WidgetBundle source folder relative to app.json.",
+              "type": "string",
+              "minLength": 1,
+              "x-ios-impact": "metadata-only"
+            },
             "appGroups": {
               "description": "App Groups for the signed Mac app. A group. identifier requires a provisioning profile. A team prefix must match the signer.",
               "type": "array",
