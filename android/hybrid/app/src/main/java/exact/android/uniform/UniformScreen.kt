@@ -21,6 +21,11 @@ private const val CALM_MS = 100L
 private const val LINGERS = 3
 /** How far a refresh can be from where Android expected it. The refresh before is further. */
 private const val EARLY_NS = 2_000_000L
+/**
+ * The depth of the view that shows whole frames. Android draws views by their depth, and this one cuts its place out of what
+ * is drawn before it. Videos and native views have depths from -1 down, and the view of a world has -1,000,000.
+ */
+private const val BENEATH = -500_000f
 
 /**
  * The view beneath the canvas of a page. The renderer draws the page into it as whole frames, which go to the screen past
@@ -78,6 +83,7 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     fun open(parent: ViewGroup) {
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         view.holder.addCallback(this)
+        view.z = BENEATH
         parent.addView(view, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 

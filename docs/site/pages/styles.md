@@ -942,6 +942,16 @@ component Filter(icon: string, title: string):
 
 The star is filled while the button is selected. Wi-Fi has no filled form and stays as it is, and so does a name that already has `fill` in it. Colour, rendering mode and accessible name do not change. `-exact-symbol-variant="none"` on an image or a box inside keeps the names as written. The icons of a tab bar follow the system. Symbols in native toolbars and inline text keep their original names. SVG files have no variants. The web, Android, Linux and Windows refuse the style.
 
+On iOS and macOS, `-exact-symbol-scale` draws a symbol `small`, `medium` or `large` beside its text. The font size does not change, so the symbol stays centred on the capital letters and follows the reader's text size. Write it on the image. Leave it out for the platform's default. The other hosts refuse the style.
+
+```contract
+component App:
+  view:
+    row gap=8 align-items="center":
+      image "symbol:star" -exact-symbol-scale="large" aria-hidden=true
+      text "Starred"
+```
+
 To keep an SF Symbol on Apple devices and use an existing role elsewhere, pair `sf` with `role` in `app.forma`. Apple devices draw `hand.tap` for Gestures. Other hosts draw their own pencil. The compiler checks the role at its declaration. Use either `role` or `svg` for the fallback.
 
 ```forma

@@ -157,6 +157,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_value => [
         include_str!("../../../apple/image-pipeline/SymbolValue.swift")
     ]);
+    swift_sources!(swift; selected.archive_plan.images && selected.symbol_scale => [
+        include_str!("../../../apple/image-pipeline/SymbolScale.swift")
+    ]);
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_replace => [
         include_str!("../swift/SymbolReplace.swift")
     ]);
@@ -963,10 +966,23 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
         else "@inline(__always) var macSegmentFlag: UInt32 { 0 }\n\
              @inline(__always) func macToolbarSegments(_: SessionView, _: Snapshot, _: NSObject, _: [Any]) -> [NSToolbarItem] { [] }\n");
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
-    swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
+    let tokens = selected.search_tokens();
+    swift_sources!(swift; search || tokens => [include_str!("../swift/ToolbarSearch.swift")]);
+    swift_sources!(swift; tokens => [
+        &include_str!("../../../apple/scene/SearchFilters.swift").replace("SceneState.checked", "macFormCheckedMask"),
+        include_str!("../swift/SearchTokens.swift"),
+        "@MainActor func applySearchTokens(_ field: MacHeaderSearch, _ scene: Snapshot) { (field as? MacTokenSearch)?.applyTokens(scene) }\n"
+    ] else "@inline(__always) func projectsSearchTokens(_: Snapshot, _: UInt32) -> Bool { false }\n\
+             @inline(__always) func macTokenFields(_: Snapshot, _: some Sequence<UInt32>) -> [UInt32] { [] }\n");
+    swift_sources!(swift; search => [
+        optional(!tokens, "@MainActor func makeMacSearch(_ host: SessionView, _ node: ExactSceneNode, _: Snapshot) -> MacHeaderSearch { MacHeaderSearch(host, node) }\n\
+             @inline(__always) func matchesMacSearch(_: MacHeaderSearch, _: Snapshot, _: UInt32) -> Bool { true }\n\
+             @inline(__always) func applySearchTokens(_: MacHeaderSearch, _: Snapshot) {}\n"),
+        include_str!("../swift/ToolbarSearchItem.swift")
+    ]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
              @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n");
-    if search && selected.archive_plan.field_length {
+    if (search || tokens) && selected.archive_plan.field_length {
         swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
     }
     swift_sources!(swift; selected.nav_chrome && selected.native_hints || selected.tab_sidebar => [
@@ -1066,7 +1082,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         enabled: snapshot.acceptsTarget(id, generation: node.generation), leading: false)
       return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
     }
-    if isMacSearchCommand(snapshot, id) { return nil }
+    if isMacSearchCommand(snapshot, id) || projectsSearchTokens(snapshot, id) { return nil }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
 "#,
         optional(selected.archive_plan.bar_placement, r#"

@@ -7,7 +7,7 @@ fn the_watch_app_names_its_iphone_app() {
     phone.build_version = "7".into();
     phone.languages = vec!["ja".into(), "en".into()];
     for (simulator, supported) in [(true, "WatchSimulator"), (false, "WatchOS")] {
-        let info = info(&phone, &platform(simulator), true);
+        let info = info(&phone, &platform(simulator), true, &Default::default());
         for (key, value) in [
             ("CFBundleIdentifier", "dev.exact.workout.watchkitapp"),
             ("WKCompanionAppBundleIdentifier", "dev.exact.workout"),
@@ -28,11 +28,8 @@ fn the_watch_app_names_its_iphone_app() {
 #[ignore = "links the watch simulator product with Xcode"]
 fn caltrain_watch_product() {
     let app = root().join("apps/caltrain");
-    let entry = contract::Manifest::read(&app)
-        .unwrap()
-        .watch()
-        .unwrap()
-        .unwrap();
+    let manifest = contract::Manifest::read(&app).unwrap();
+    let entry = manifest.watch().unwrap().unwrap();
     let phone = PlistOptions::minimal("com.exact.caltrain", "Caltrain");
     let product = plan(&app, &entry).unwrap();
     let plain = tempfile::tempdir().unwrap();
@@ -45,7 +42,7 @@ fn caltrain_watch_product() {
     ] {
         let out = &Path::new("../..").join(dir);
         let archive = selected.query_archive(true, &out.join("work")).unwrap();
-        let bundle = for_host(&entry, &selected, &phone, out, archive).unwrap();
+        let bundle = for_host(&manifest, &entry, &selected, &phone, out, archive).unwrap();
         let bytes = fs::read(bundle.join(&phone.executable_name)).unwrap();
         let stop = b"Mountain View";
         assert_eq!(bytes.windows(stop.len()).any(|s| s == stop), linked);
@@ -136,24 +133,27 @@ fn a_companion_can_require_the_iphone_app() {
     .unwrap();
     let watch = |manifest: &Value| {
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-        let entry = contract::Manifest::read(app)
-            .unwrap()
-            .watch()
-            .unwrap()
-            .unwrap();
+        let source = contract::Manifest::read(app).unwrap();
+        let entry = source.watch().unwrap().unwrap();
         let product = plan(app, &entry).unwrap();
-        let simulator = product.simulator_info(&phone);
-        let device = product.properties(&phone, &platform(false));
+        let simulator = product.simulator_info(&phone, &source);
+        let device = product.properties(&phone, &platform(false), &source);
+        assert_eq!(
+            simulator["CFBundleIdentifier"],
+            device["CFBundleIdentifier"]
+        );
         let key = "WKRunsIndependentlyOfCompanionApp";
         assert_eq!(simulator[key], device[key]);
         simulator
     };
     let key = "WKRunsIndependentlyOfCompanionApp";
     assert_eq!(watch(&manifest)[key], true);
+    manifest["watch"]["bundleIdSuffix"] = json!("watch");
     for independent in [false, true] {
         manifest["watch"]["independent"] = json!(independent);
         let info = watch(&manifest);
         assert_eq!(info[key], independent);
+        assert_eq!(info["CFBundleIdentifier"], "org.example.pulse.watch");
         assert_eq!(info["WKCompanionAppBundleIdentifier"], phone.bundle_id);
     }
 }
@@ -173,15 +173,12 @@ fn watch_provider_is_opt_in() {
     let mut manifest: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/watch-pulse/app.json")).unwrap();
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-    let entry = contract::Manifest::read(app)
-        .unwrap()
-        .watch()
-        .unwrap()
-        .unwrap();
+    let source = contract::Manifest::read(app).unwrap();
+    let entry = source.watch().unwrap().unwrap();
     let file = app.join(&entry.source);
     fs::write(&file, "component Workout:\n  view:\n    text \"Ready\"\n").unwrap();
     let phone = PlistOptions::minimal("org.example.pulse", "Pulse");
-    let plain = plan(app, &entry).unwrap().simulator_info(&phone);
+    let plain = plan(app, &entry).unwrap().simulator_info(&phone, &source);
     assert!(plain.get("WKBackgroundModes").is_none());
     assert!(plain.get("NSHealthShareUsageDescription").is_none());
     fs::write(
@@ -207,7 +204,7 @@ component Workout:
         "final class PulseModule: ExactModule {}",
     )
     .unwrap();
-    let linked = plan(app, &entry).unwrap().simulator_info(&phone);
+    let linked = plan(app, &entry).unwrap().simulator_info(&phone, &source);
     assert!(linked.get("WKBackgroundModes").is_none(), "{linked}");
     assert_eq!(
         linked["NSHealthShareUsageDescription"],
@@ -221,7 +218,7 @@ component Workout:
         .unwrap();
         fs::write(app.join("app.json"), settings.to_string()).unwrap();
         compile(app, &entry)
-            .map(|product| product.simulator_info(&phone))
+            .map(|product| product.simulator_info(&phone, &source))
             .map_err(|errors| errors[0].message.clone())
     };
     let mut write = manifest.clone();
@@ -259,15 +256,12 @@ component Workout:
 #[ignore = "links and signs the watch simulator product with Xcode"]
 fn watch_swift_product() {
     let app = root().join("apple/tool/tests/fixtures/watch-pulse");
-    let entry = contract::Manifest::read(&app)
-        .unwrap()
-        .watch()
-        .unwrap()
-        .unwrap();
+    let manifest = contract::Manifest::read(&app).unwrap();
+    let entry = manifest.watch().unwrap().unwrap();
     let product = plan(&app, &entry).unwrap();
     let phone = PlistOptions::minimal("org.example.pulse", "Pulse");
     let out = root().join("target/watch-pulse");
-    let bundle = for_host(&entry, &product, &phone, &out, None).unwrap();
+    let bundle = for_host(&manifest, &entry, &product, &phone, &out, None).unwrap();
     for file in ["Keychain.entitlements", "Keychain.entitlements.der"] {
         assert!(!out.join("work").join(file).exists(), "{file}");
     }
@@ -280,7 +274,6 @@ fn watch_swift_product() {
     let health = "com.apple.developer.healthkit";
     let binary = fs::read(bundle.join(&phone.executable_name)).unwrap();
     assert!(binary.windows(health.len()).any(|s| s == health.as_bytes()));
-    let manifest = contract::Manifest::read(&app).unwrap();
     let mut device = exact_apple_stamp::plist::Entitlements::new(
         &manifest,
         &phone.bundle_id,
@@ -347,6 +340,7 @@ fn the_watch_catalog_and_bundle_name_the_same_primary_icon() {
         &PlistOptions::minimal("dev.exact.workout", "Workout"),
         &platform(true),
         true,
+        &Default::default(),
     );
     let app = root().join("modules/packages/app-icon/tests/settings");
     let mut manifest = contract::Manifest::default();

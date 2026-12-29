@@ -34,6 +34,7 @@ mod captions;
 mod convert;
 mod drivers;
 mod inline;
+mod job;
 mod leaf;
 pub mod math;
 mod modal;
@@ -52,6 +53,7 @@ pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
     driver_block_with_inline,
 };
+use job::DriverJob;
 #[cfg(test)]
 use leaf::CoreLeaf;
 use leaf::{auto_ratio, field_padding};
@@ -128,18 +130,6 @@ const _: () = assert!(core::mem::size_of::<NodeMeta>() <= 176);
 /// A slot's box, optional root viewport and shared style.
 type NewBox = (NodeKey, Option<NodeKey>, Rc<ComputedStyle>);
 
-struct DriverJob(Option<LayoutSession>);
-impl core::ops::Deref for DriverJob {
-    type Target = LayoutSession;
-    fn deref(&self) -> &Self::Target {
-        self.0.as_ref().expect("open layout session")
-    }
-}
-impl core::ops::DerefMut for DriverJob {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.0.as_mut().expect("open layout session")
-    }
-}
 pub struct CoreLayoutDriver {
     job: DriverJob,
     key_to_slot: Pages<SlotId>,
@@ -1105,6 +1095,15 @@ impl LayoutDriver for CoreLayoutDriver {
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
+                || cfg!(exact_button_metrics)
+                    && (matches!(
+                        kind,
+                        LayoutKind::Date | LayoutKind::Checkbox | LayoutKind::Select
+                    ) && meta.style.text_limit() != style.text_limit()
+                        || kind == LayoutKind::Select
+                            && (meta.style.direction != style.direction
+                                || meta.style.button_configuration()[1]
+                                    != style.button_configuration()[1]))
                 || cfg!(exact_host_appkit)
                     && (field_padding(kind, &meta.style) != field_padding(kind, style)
                         || matches!(kind, LayoutKind::Field | LayoutKind::Select)

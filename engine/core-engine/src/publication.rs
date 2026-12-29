@@ -777,16 +777,27 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Error,
                 );
-            let switch_press = cfg!(any(not(exact_core_product), exact_switch_control))
-                && kind == Kind::Switch
-                && site.press;
-            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || switch_press {
+            let toggle_press = site.press
+                && (cfg!(any(not(exact_core_product), exact_switch_control))
+                    && kind == Kind::Switch
+                    || cfg!(any(not(exact_core_product), exact_checkbox_control))
+                        && kind == Kind::Checkbox);
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || toggle_press {
                 if let Some(mut fc) =
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
                     fc.flags |= (u32::from(cancel) << 6)
-                        | (u32::from(switch_press) << 7)
+                        | (u32::from(toggle_press) << 7)
                         | (u32::from(file_error) << 8);
+                    #[cfg(any(not(exact_core_product), exact_file_photos))]
+                    if kind == Kind::File
+                        && exact_core_plan::photo_input(
+                            &self.plan,
+                            &self.plan.node(exact_plan::NodesId(site.declaration)),
+                        )
+                    {
+                        fc.flags |= 1 << 10;
+                    }
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {

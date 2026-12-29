@@ -696,3 +696,130 @@ fn with_style_reaches_a_component_used_under_it() {
         assert_eq!(framed, inline, "{src}");
     }
 }
+
+/// A shared page refuses a bad size as it starts, and an expanded page can ignore it. A body
+/// is shared when each value of the `bool`s and enums that its number reads is a good one.
+#[test]
+fn a_number_chosen_by_a_bounded_input_shares_a_body_when_every_choice_is_valid() {
+    let sizes = [r#"size="ok""#, r#"size="odd""#];
+    let all = |value: &str| {
+        let flags: Vec<_> = "abcdef".chars().map(|c| format!("{c}={value}")).collect();
+        flags.join(", ")
+    };
+    let (on, off) = (all("true"), all("false"));
+    let flags = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool";
+    let sum: Vec<_> = "abcdef".chars().map(|c| format!("({c} ? 1 : 2)")).collect();
+    let sum = sum.join(" + ");
+    let text = |value: &str| format!("  view:\n    text \"a\" font-size={value}\n");
+    let derive = |value: &str| format!("  derive px = {value}\n{}", text("px"));
+    // The inputs, what two calls pass, the body, and how many calls share it.
+    for (inputs, calls, body, shared) in [
+        ("size: Size", sizes, text("good(size)"), 2),
+        ("size: Size", sizes, derive("good(size)"), 2),
+        ("size: Size", sizes, text("bad(size)"), 0),
+        ("size: Size", sizes, derive("bad(size)"), 0),
+        // No call passes the word whose number is refused.
+        ("size: Size", [sizes[0]; 2], text("bad(size)"), 0),
+        (
+            "size: Size",
+            sizes,
+            "  view:\n    text \"a\" z-index=(good(size) / 32)\n".into(),
+            0,
+        ),
+        ("large: bool", ["large=true", "large=false"], derive("large ? 24 : 16"), 2),
+        ("n: number", ["n=1", "n=5"], derive("n > 3 ? 24 : 16"), 2),
+        // A constant that the row refuses.
+        ("n: number", ["n=1", "n=5"], derive("4 - 8"), 0),
+        // A style's argument is a typed local.
+        (
+            "size: Size",
+            sizes,
+            "  view:\n    text \"a\" style=[Sized(size)]\n".into(),
+            2,
+        ),
+        // The state multiplies the choices of the prop.
+        (
+            "size: Size",
+            sizes,
+            "  state on = false\n  action go:\n    on = !on\n  view:\n    button \"a\" press=go font-size=(good(size) + (on ? 1 : 0))\n".into(),
+            2,
+        ),
+        // The item `px` hides the derive.
+        (
+            "size: Size",
+            sizes,
+            "  derive px = good(size)\n  view:\n    column:\n      for px in [16, -4] key=px:\n        text \"a\" font-size=px\n".into(),
+            0,
+        ),
+        // Sixty-four combinations are checked, and more are not.
+        (flags, [&on, &off], text(&format!("({sum})")), 2),
+        (
+            &format!("{flags}, size: Size"),
+            [&format!("{on}, {}", sizes[0]), &format!("{off}, {}", sizes[1])],
+            text(&format!("({sum} + good(size))")),
+            0,
+        ),
+    ] {
+        let src = format!(
+            r#"enum Size = "ok" | "odd"
+fn good(size: Size) -> number = size == "ok" ? 16 : 24
+fn bad(size: Size) -> number = size == "ok" ? 16 : -4
+style Sized(size: Size):
+  font-size=good(size)
+component App:
+  view:
+    column:
+      Glyph({})
+      Glyph({})
+component Glyph({inputs}):
+{body}"#,
+            calls[0], calls[1]
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(&src), inline.expect(&src));
+        assert_eq!(framed.component_uses.len(), shared, "{src}");
+        let [framed, inline] = [framed, inline].map(|plan| {
+            let page = boot(plan.redecode().unwrap());
+            page.map(|page| snap_tree(&page)).ok()
+        });
+        assert_eq!(framed, inline, "{src}");
+    }
+}
+
+/// `Icon` reads its size from a record, so it has no shared body of its own. `Card` holds a copy.
+#[test]
+fn a_shared_body_copies_an_svg_that_omits_its_defaulted_tint() {
+    let omitted = r##"type Box = { w: number }
+component App:
+  view:
+    column:
+      Card(box=Box(w=24))
+      Card(box=Box(w=16))
+component Card(box: Box):
+  view:
+    row:
+      Icon(box=box)
+      text "card"
+component Icon(box: Box, tint: string = "currentColor"):
+  view:
+    svg viewBox="0 0 24 24" width=box.w height=24 color=tint aria-hidden=true:
+      path d="M0 0 L24 24" stroke="currentColor" fill="none"
+"##;
+    let (framed, inline) = lower_frames_and_inline(omitted, None);
+    let (framed, inline) = (framed.unwrap(), inline.unwrap());
+    assert_eq!(framed.component_uses.len(), 2);
+    assert_eq!(
+        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
+        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
+    );
+    let supplied = omitted.replace("Icon(box=box)", r#"Icon(box=box, tint="currentColor")"#);
+    let (supplied, _) = lower_frames_and_inline(&supplied, None);
+    assert_eq!(framed.encode(), supplied.unwrap().encode());
+
+    // A default that is not one color is refused where the expanded page refuses it.
+    for bad in ["#111 #222", "-#111"] {
+        let src = omitted.replace(r#"= "currentColor""#, &format!("= \"{bad}\""));
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        assert_eq!(framed.expect_err(bad), inline.expect_err(bad));
+    }
+}

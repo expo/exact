@@ -298,6 +298,10 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             r#"image "symbol:play-fill" -exact-symbol-effect="replace""#,
             "Remove `-exact-symbol-effect`",
         ),
+        (
+            r#"image "symbol:star" -exact-symbol-scale="small""#,
+            "Remove `-exact-symbol-scale`",
+        ),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
         (
             "row -exact-max-text-size=\"xxx-large\"",
