@@ -79,12 +79,21 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         module.request = format!("schema:{slice}:{digest}");
         let command = &entry["substitute"]["viewCommand"];
         module.command_view = command["tag"].as_str().map(str::to_owned);
-        if package == webview::PACKAGE_ID && slice == webview::BROWSER {
+        if module.kind == ModuleKind::Event
+            || (package == webview::PACKAGE_ID && slice == webview::BROWSER)
+        {
             module.extension.clone_from(&module.request);
         }
         file.modules.push(module);
         Ok(())
     };
+    for event in json["events"].as_array().into_iter().flatten() {
+        let slice = event["slice"].as_str().ok_or("event missing `slice`")?;
+        if event["event"].as_str().is_none() || json["slices"].get(slice).is_none() {
+            return Err("give the event a name and a declared slice".into());
+        }
+        add(event, slice)?;
+    }
     for op in json["operations"].as_array().into_iter().flatten() {
         let name = op["name"].as_str().ok_or("operation missing `name`")?;
         let slice = op["slice"].as_str().ok_or("operation missing `slice`")?;

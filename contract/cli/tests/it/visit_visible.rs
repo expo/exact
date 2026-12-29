@@ -186,41 +186,71 @@ fn a_role_in_a_timed_component_is_named() {
     contract::compile(&around).unwrap();
 }
 
-#[test]
-fn a_task_that_needs_a_state_on_a_page_is_told_so() {
-    let page = "component Reader:\n  state beats = 0\n  action beat:\n    beats = beats + 1\n";
-    let source = format!(
-        r#"routes nav:
+const SCREEN: &str = r#"routes nav:
   reader "/" Reader
 component App:
   view:
-    main navigationKey=`${{top(nav).id}}`:
+    main navigationKey=`${top(nav).id}`:
       outlet
-{page}TASK  view:
-    column:
-      text `${{beats}}`USE
-component Timer(beat: action):
+component Reader:
+  state beats = 0
+  action beat:
+    beats = beats + 1
   task clock when visitVisible():
     every(1000, beat)
   view:
-    text "x"
-"#
+    text `${beats}`
+"#;
+
+#[test]
+fn a_route_can_run_a_task_in_its_visit_but_a_child_needs_state() {
+    let reader = SCREEN;
+    let path = std::env::temp_dir().join(format!("reader-{}.contract", std::process::id()));
+    std::fs::write(&path, reader).unwrap();
+    let (_, map) = contract::compile_path_for_verification(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(map.caller_record_count(), 0);
+
+    let (screen, timer) = reader.split_once("  task clock").unwrap();
+    let timer = timer.replace("text `${beats}`", "text \"tick\"");
+    let child = format!("{screen}  view:\n    column:\n      Timer(beat=beat)\ncomponent Timer(beat: action):\n  task clock{timer}");
+    let error = contract::compile(&child).unwrap_err();
+    assert_eq!(error.id, "syntax-child-request-place");
+    assert!(
+        error.message.contains("declare a `state` in `Timer`"),
+        "{error}"
     );
-    let refused = |task: &str, timer: &str| {
-        let source = source.replace("TASK", task).replace("USE", timer);
-        contract::compile(&source).unwrap_err()
-    };
-    let small = refused("", "\n      Timer(beat=beat)");
-    let own = refused(
-        "  task clock when visitVisible():\n    every(1000, beat)\n",
-        "",
-    );
-    for (error, name, hint) in [
-        (small, "`Timer`", "declare a `state` in `Timer`"),
-        (own, "`Reader`", "to a component that this screen shows"),
+
+    for target in ["ios", "macos", "android", "linux", "windows"] {
+        assert_eq!(refusals(reader, target), [vec![], vec![]], "{target}");
+    }
+    let always = reader.replace("when visitVisible()", "mount");
+    for errors in refusals(&always, "web") {
+        assert!(errors
+            .iter()
+            .any(|e| e.2.contains("a task in a component on a page")));
+    }
+}
+
+#[test]
+fn screen_task_remedies_name_the_missing_state_or_option() {
+    let empty = SCREEN
+        .replace("  state beats = 0\n", "")
+        .replace("    beats = beats + 1", "    nav = push(nav, \"/\")")
+        .replace("text `${beats}`", "text \"Reader\"");
+    for (source, remedy) in [
+        (empty, "declare a `state` in `Reader`"),
+        (
+            SCREEN.replace("1000, beat", "1000, beat, wait=idle"),
+            "`wait=`",
+        ),
+        (
+            SCREEN.replace("1000, beat", "1000, beat, tolerance=50"),
+            "`tolerance=`",
+        ),
     ] {
+        let error = contract::compile(&source).unwrap_err();
         assert_eq!(error.id, "syntax-child-request-place");
-        assert!(error.message.starts_with(name), "{error}");
-        assert!(error.message.contains(hint), "{error}");
+        assert!(error.message.contains(remedy), "{error}");
     }
 }

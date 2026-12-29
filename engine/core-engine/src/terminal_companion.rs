@@ -20,6 +20,10 @@ pub use facts::*;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub fn bubbles_presses(&self) -> bool {
+        self.admitted.links().windows_events()
+    }
+
     /// Construct a `CoreEngine` configured for a terminal plan using
     /// `exact_core_link::terminal()` (`StyleColumn::Terminal` + cell-quantized layout).
     pub fn open_terminal(
@@ -532,7 +536,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Some(id) => handler(id),
                 None => roots.find_map(handler),
             };
-            route.extend(outermost.filter(|&(slot, _)| self.takes_keys(&reader, slot)));
+            route.extend(outermost.filter(|&(slot, _)| self.takes_event(&reader, slot)));
         }
         if route.is_empty() {
             return Ok(false);
@@ -556,7 +560,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let work_before = session.queued_terminal_work_count();
         let mut changed = Vec::new();
         for (at, (slot, _)) in route.into_iter().enumerate() {
-            if at > 0 && !self.key_goes_on(target, slot, modals_before.as_deref()) {
+            if at > 0 && !self.event_goes_on(target, slot, modals_before.as_deref()) {
                 break;
             }
             let session = self.session.as_mut().expect("a session delivers the key");
@@ -586,9 +590,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(acted)
     }
 
-    /// Whether a key reaches `next` after an action heard it. An action that calls
-    /// `stopPropagation()`, opens or closes a dialog, or takes the focused element away ends it.
-    fn key_goes_on(&self, target: Option<SlotId>, next: SlotId, modals: Option<&[String]>) -> bool {
+    /// Whether an event reaches `next` after an action heard it. An action that calls
+    /// `stopPropagation()`, opens or closes a dialog, or removes the target ends it.
+    pub(super) fn event_goes_on(
+        &self,
+        target: Option<SlotId>,
+        next: SlotId,
+        modals: Option<&[String]>,
+    ) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
         };
@@ -597,11 +606,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let reader = session.reader();
-        let takes = |id| reader.get(id).is_some() && self.takes_keys(&reader, id);
+        let takes = |id| reader.get(id).is_some() && self.takes_event(&reader, id);
         session.open_modals() == modals && takes(next) && target.is_none_or(takes)
     }
 
-    fn takes_keys(&self, reader: &exact_core::scene_delta::ReaderProjection, id: SlotId) -> bool {
+    pub(super) fn takes_event(
+        &self,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        id: SlotId,
+    ) -> bool {
         !self.view.slot_disabled(reader, id) && !self.slot_inert(reader, id)
     }
 
@@ -1049,7 +1062,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The dialog with this id, though another element can have the id too. Of several dialogs,
     /// one that nothing covers comes first.
     #[cfg(exact_dynamic_host)]
-    fn named_dialog(&self, id: &str) -> Option<exact_core::SlotId> {
+    pub(super) fn named_dialog(&self, id: &str) -> Option<exact_core::SlotId> {
         let reader = self.session.as_ref()?.reader();
         let named = |slot: &exact_core::SlotId| {
             reader.get(*slot).is_some_and(|row| {

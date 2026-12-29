@@ -430,23 +430,6 @@ fn push_event() -> ShapeDecl {
     }
 }
 
-fn notification_event() -> ShapeDecl {
-    ShapeDecl {
-        name: "NotificationEvent".into(),
-        fields: [("id", 128), ("title", 512), ("body", 4096)]
-            .map(|(name, bytes)| FieldDecl {
-                name: name.into(),
-                ty: TypeRef::String {
-                    max_bytes: Some(bytes),
-                },
-                optional: false,
-                doc: String::new(),
-            })
-            .into(),
-        doc: "A reminder that this page posted, as `scheduleLocal` took it.".into(),
-    }
-}
-
 /// An icon has no room for more, and every host holds this number.
 const BADGE_MAX: i64 = i32::MAX as i64;
 
@@ -515,7 +498,16 @@ pub fn schema() -> ModuleSchema {
             name: "user-notification-center".into(),
             policy: CoordinatorPolicy::Share,
         }],
-        shapes: vec![subscription(), push_event(), notification_event(), ShapeDecl {
+        shapes: vec![subscription(), push_event(), ShapeDecl {
+            name: "NotificationEvent".into(),
+            fields: ["id", "title", "body", "action", "reply", "data"].map(|name| FieldDecl {
+                name: name.into(),
+                ty: TypeRef::String { max_bytes: None },
+                optional: false,
+                doc: String::new(),
+            }).into(),
+            doc: "A local reminder shown or activated. Only a button supplies an action.".into(),
+        }, ShapeDecl {
             name: "NotificationSettings".into(),
             fields: ["authorizationStatus", "alertSetting", "badgeSetting"].map(|name| FieldDecl {
                 name: name.into(),

@@ -95,8 +95,13 @@ pub(super) fn declares_event(declaration: &Value, event: &CompiledEvent<'_>) -> 
         && event.raised == "emit"
         && streamed["hold"].as_u64() == Some(event.hold.into())
         && event.budget == 0;
+    let group = if declaration["kind"] == "module-schema" {
+        "events"
+    } else {
+        "names"
+    };
     streamed
-        || declaration["names"]
+        || declaration[group]
             .as_array()
             .into_iter()
             .flatten()

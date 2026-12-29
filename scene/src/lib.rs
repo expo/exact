@@ -127,9 +127,17 @@ pub struct PopoverTarget {
     pub generation: u32,
     /// Explicit source node and mount generation. An absent source uses the window.
     pub source: Option<(u32, u32)>,
-    /// Binary64 bits of x, y, width and height from the source's top left.
+    /// Binary64 bits of x, y, width and height. A negative infinite width
+    /// tags UTF-16 endpoints in the first two slots of the Apple callback.
     #[cfg(any(not(exact_core_product), exact_popover_rect))]
     pub source_rect: Option<[u64; 4]>,
+}
+
+#[cfg(any(not(exact_core_product), exact_popover_rect))]
+impl PopoverTarget {
+    pub fn selection(start: f64, end: f64) -> [u64; 4] {
+        [start, end, f64::NEG_INFINITY, 0.].map(f64::to_bits)
+    }
 }
 
 #[cfg(exact_native)]

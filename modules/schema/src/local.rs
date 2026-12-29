@@ -754,6 +754,14 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+pub const NOTIFICATION_CLICK: &str = "notificationclick";
+
+pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
+    plan.module_events
+        .iter()
+        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == NOTIFICATION_CLICK)
+}
+
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
 }
