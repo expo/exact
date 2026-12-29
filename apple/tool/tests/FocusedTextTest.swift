@@ -78,8 +78,8 @@ private final class Editor: @unchecked Sendable {
 private let fixture = TaskLocal<Editor?>(wrappedValue: nil)
 private var editor: Editor { fixture.get()! }
 @MainActor private enum NSScreen {
-  static var main: AppKit.NSScreen? { nil }
-  static var screens: [AppKit.NSScreen] { AppKit.NSScreen.screens }
+  static let main: AppKit.NSScreen? = nil
+  static let screens = AppKit.NSScreen.screens
 }
 private struct NSWorkspace {
   static let shared = Self()
