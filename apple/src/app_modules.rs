@@ -550,6 +550,30 @@ pub unsafe extern "C" fn exact_app_module_activation(
     body: *const u8,
     len: usize,
 ) -> bool {
+    deliver_module(raw, package, name, body, len, true)
+}
+
+/// # Safety
+/// The caller owns the session and supplies valid names and bytes as for exact_app_module_activation.
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_module_emit(
+    raw: *mut c_void,
+    package: *const std::ffi::c_char,
+    name: *const std::ffi::c_char,
+    body: *const u8,
+    len: usize,
+) -> bool {
+    deliver_module(raw, package, name, body, len, false)
+}
+
+unsafe fn deliver_module(
+    raw: *mut c_void,
+    package: *const std::ffi::c_char,
+    name: *const std::ffi::c_char,
+    body: *const u8,
+    len: usize,
+    activation: bool,
+) -> bool {
     use std::ffi::CStr;
     return_if!(package.is_null() || name.is_null() || (body.is_null() && len != 0) => false);
     let_or_return!(Some(session) = raw.cast::<Session>().as_mut() => false);
@@ -557,16 +581,18 @@ pub unsafe extern "C" fn exact_app_module_activation(
     let_or_return!(Some(loaded) = session.engine.as_mut() => false);
     let_or_return!(Ok(package) = CStr::from_ptr(package).to_str() => false);
     let_or_return!(Ok(name) = CStr::from_ptr(name).to_str() => false);
-    let result = loaded.engine.module_activation(package, name, |plan, ty| {
-        let shape = Shape::from_plan(plan, ty).ok()?;
-        let bytes = if len == 0 {
-            &[]
-        } else {
-            std::slice::from_raw_parts(body, len)
-        };
-        let text = std::str::from_utf8(bytes).ok()?;
-        exact_js_value::from_json_text(text, &shape).ok()
-    });
+    let result = loaded
+        .engine
+        .module_delivery(package, name, activation, |plan, ty| {
+            let shape = Shape::from_plan(plan, ty).ok()?;
+            let bytes = if len == 0 {
+                &[]
+            } else {
+                std::slice::from_raw_parts(body, len)
+            };
+            let text = std::str::from_utf8(bytes).ok()?;
+            exact_js_value::from_json_text(text, &shape).ok()
+        });
     settle(loaded);
     result == Verdict::Accepted
 }

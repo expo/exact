@@ -312,10 +312,16 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     })
 }
 
-/// Select only what changes when a live window goes into the background: a subscription,
-/// or `live` sources, which stop asking there.
+/// A foreground event needs visibility even when the app never reads exactPage().
+pub fn foreground_events(plan: &Plan) -> bool {
+    plan.module_events
+        .iter()
+        .any(|event| plan.str(event.raised) == "emit")
+}
+
+/// Select the observer when a window changes what the app reads or receives.
 pub fn reads_window_visibility(plan: &Plan) -> bool {
-    if plan.has_live_sources() {
+    if plan.has_live_sources() || foreground_events(plan) {
         return true;
     }
     let visible = Page::default();

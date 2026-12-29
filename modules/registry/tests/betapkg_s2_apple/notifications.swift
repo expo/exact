@@ -122,12 +122,25 @@ func lasting(_ checks: Checks) async {
   let prior = PriorDelegate()
   center.delegate = prior
   let a = open(1, center)
+  var shows: [[String: String]] = []
+  a.listen { data in
+    shows.append(try! JSONDecoder().decode([String: String].self, from: data))
+  }
   let soon = (Date().timeIntervalSince1970 + 16 * 3600).rounded(.down)
   try? await schedule(a, 1, at: soon * 1000 + 250)
   checks.that(
     center.next("exact.app.fast") == Date(timeIntervalSince1970: soon + 1),
     "a reminder at a set time shows at \(String(describing: center.next("exact.app.fast")))")
+  let posted = center.lock.withLock { center.pending["exact.app.fast"]! }
+  let presenter = center.delegate as! ExactNotificationsCenterRouter
+  let send = presenter.show(posted)
+  send?()
+  checks.that(
+    shows == [["id": "fast", "title": "t", "body": "", "action": "", "reply": "", "data": "{}"]],
+    "a timed reminder lost its owner or payload")
   await a.destroy().value
+  send?()
+  checks.that(shows.count == 1, "a closed session heard its reminder")
   checks.that(center.delegate === prior, "a window without a tap handler kept the delegate")
   checks.that(
     center.pendingIds == ["exact.app.fast"], "a reminder with a time left with its session")

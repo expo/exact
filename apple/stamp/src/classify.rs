@@ -487,6 +487,12 @@ pub(crate) fn classify_and_compile(
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
         }
+        if local::hears_reminders(&plan).is_some() {
+            standalone(
+                "reminder_path_unsupported",
+                "support for `notificationshow`",
+            );
+        }
         if local::notification_clicks(&plan) {
             standalone(
                 "reminder_path_unsupported",

@@ -22,7 +22,7 @@ pub(super) fn inspect<const SELECT: u32>(
         if !matches!(
             host,
             AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-        ) || p.str(event.raised) != "activation"
+        ) || !matches!(p.str(event.raised), "activation" | "emit")
             || p.action(event.action).params.len > 1
         {
             record("completion.module_events", 1);

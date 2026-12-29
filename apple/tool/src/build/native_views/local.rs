@@ -82,6 +82,7 @@ pub struct Packages {
     /// A notification tap can open a page.
     pub reminder_paths: bool,
     notification_clicks: bool,
+    notification_shows: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     /// The only package allowed to resolve a Spotlight selection.
@@ -306,6 +307,7 @@ pub(crate) fn check_with_requests(
         views: has_views(plan) || !uses.is_empty(),
         reminder_paths: local::routed_reminders(plan) || local::notification_clicks(plan),
         notification_clicks: local::notification_clicks(plan),
+        notification_shows: local::hears_reminders(plan).is_some(),
         ..Packages::default()
     };
     if target == Target::Macos {
@@ -986,7 +988,7 @@ impl Packages {
             && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
-            && !self.reminder_paths
+            && !self.reminder_paths && !self.notification_shows
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
             && !self.has_module("ExactLoginItem")
@@ -1296,6 +1298,10 @@ impl Packages {
             let path = ctx.out.join("ProtocolRoutes.swift");
             fs::write(&path, swift).map_err(|e| e.to_string())?;
             sources.push(path);
+        }
+        if self.notification_shows {
+            sources
+                .push(root().join("modules/packages/notifications/swift/NotificationShows.swift"));
         }
         if self.notification_clicks && ctx.sdk_name == "macosx" {
             sources

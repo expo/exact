@@ -630,7 +630,7 @@ component App:
 }
 
 #[test]
-fn only_the_web_hears_that_a_reminder_appeared() {
+fn apple_and_the_web_hear_that_a_reminder_appeared() {
     let app = App::new();
     let source = r#"use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
 component App:
@@ -661,8 +661,12 @@ component App:
         assert!(errors[0].message.contains("notificationshow"));
         assert!(errors[1].message.contains("scheduleLocal"), "{errors:?}");
     }
-    let does = "Only the web reports that a reminder appeared.";
-    for host in ["ios", "macos", "android", "linux"] {
+    for host in ["ios", "macos"] {
+        assert_eq!(refusals(&app, Some(host)), []);
+        contract::check_plan_target(&plan, host, Some(&map), &path).unwrap();
+    }
+    let does = "iOS, macOS and the web report when a reminder appears.";
+    for host in ["android", "linux"] {
         let remedy =
             format!("Remove `notificationshow` from `@exact/notifications` on `{host}`. {does}");
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
@@ -705,7 +709,7 @@ component App:
     contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).unwrap();
 
     // Another host names the import of the event.
-    let errors = contract::check_plan_target(&plan, "ios", None, &path).unwrap_err();
+    let errors = contract::check_plan_target(&plan, "linux", None, &path).unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
         errors[0].message.contains("`notificationshow`"),

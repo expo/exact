@@ -305,6 +305,22 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
   fileprivate var posting: [String: [CheckedContinuation<Void, Never>]] = [:]
   private weak var prior: UNUserNotificationCenterDelegate?
   private var routes: [String: ExactNotificationsDelegateProxy] = [:]
+  // A timed request can outlive the process and its numeric session identifiers.
+  @MainActor fileprivate var listeners: [String: @MainActor (Data) -> Void] = [:]
+
+  func show(_ request: UNNotificationRequest) -> (@MainActor @Sendable () -> Void)? {
+    guard !(request.trigger is UNPushNotificationTrigger),
+      let key = request.content.userInfo["exact.listener"] as? String,
+      let id = request.content.userInfo["exact.id"] as? String
+    else { return nil }
+    let fields = [
+      "id": id, "title": request.content.title, "body": request.content.body,
+      "action": "", "reply": "", "data": "{}",
+    ]
+    guard let bytes = try? JSONEncoder().encode(fields) else { return nil }
+    return { self.listeners[key]?(bytes) }
+  }
+
   /// The windows and sessions that joined.
   @MainActor private var members = 0
 
@@ -393,6 +409,9 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     if !remoteRequest(notification.request),
       let shown = presentation(of: notification.request.identifier)
     {
+      if !shown.intersection([.banner, .list]).isEmpty, let send = show(notification.request) {
+        Task { @MainActor in send() }
+      }
       completionHandler(shown)
     } else if let prior,
       prior.responds(
@@ -459,6 +478,14 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   private var center: (any ExactNotificationCenter)?
   private var delegateProxy: ExactNotificationsDelegateProxy?
   private let router: ExactNotificationsCenterRouter
+  private var listener: String?
+
+  @MainActor func listen(_ receive: @escaping @MainActor (Data) -> Void) {
+    let key = UUID().uuidString
+    router.listeners[key] = receive
+    lock.withLock { listener = key }
+  }
+
   /// The requests that leave with the session. One with a time is not among them.
   private var scheduledIdentifiers: Set<String> = []
   private var destroyed: Bool { center == nil }
@@ -583,6 +610,10 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     let content = UNMutableNotificationContent()
     if let prepare {
       content.categoryIdentifier = try await prepare(targetCenter, ids.added, call)
+    }
+    if let key = lock.withLock({ listener }) {
+      content.userInfo["exact.listener"] = key
+      content.userInfo["exact.id"] = reminder.id
     }
     content.title = reminder.title
     content.body = reminder.body
@@ -745,15 +776,24 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       targetCenter?.withdraw(ids)
     }
     return Task { @MainActor in
+      if let key = self.lock.withLock({ self.listener }) { self.router.listeners[key] = nil }
       await self.postsDrained()
       if let targetCenter { self.router.detach(proxy, from: targetCenter) }
     }
   }
 }
 
+@MainActor public func exactHearReminders(
+  _ module: AnyObject, receive: @escaping @MainActor (Data) -> Void
+) {
+  guard let owner = module as? ExactNotificationsModule, owner.receive == nil else { return }
+  owner.receive = receive
+}
+
 final class ExactNotificationsModule: ExactModule {
   var cancelPush: (() -> Void)?
   private var session: ExactNotificationsSession?
+  fileprivate var receive: (@MainActor (Data) -> Void)?
   /// Shows reminders in front from the start of the window, also those of an earlier run.
   private var router: ExactNotificationsCenterRouter? = .attach(
     to: UNUserNotificationCenter.current())
@@ -764,6 +804,7 @@ final class ExactNotificationsModule: ExactModule {
       ?? ExactNotificationsSession(
         sessionId: call.sessionId, generation: call.generation, allowedSchemes: [], allowedHosts: []
       )
+    if session == nil, let receive { current.listen(receive) }
     session = current
     return current
   }
