@@ -437,7 +437,7 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
@@ -703,6 +703,12 @@ fn compile_loaded_once(
         {
             return Err(invalid_manifest("Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.".into(), &app_root.join("app.json")));
         }
+        if host.is_none_or(|host| host == "ios") {
+            let pushes = exact_module_schema::local::subscribes_to_push(plan);
+            manifest
+                .check_push_answers(&app_root, pushes && file.routes.is_some())
+                .map_err(|why| invalid_manifest(why, &app_root.join("app.json")))?;
+        }
         if matches!(
             host,
             Some("ios" | "macos" | "android" | "linux" | "windows")
@@ -875,6 +881,11 @@ fn compile_loaded_once(
                 Some(manifest),
                 host,
             ));
+            if let Some(why) = manifest.push_answer_warning(host) {
+                let mut warning = invalid_manifest(why, &app_root.join("app.json"));
+                warning[0].pass = "warning";
+                own.append(&mut warning);
+            }
             let ships_ios = || manifest.json.pointer("/host/ios").is_some();
             if host.map_or_else(ships_ios, |host| host == "ios") {
                 use exact_core_plan::presentation::{native_pane_layout, PANE_LAYOUTS};

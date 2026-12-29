@@ -827,7 +827,7 @@ internal class CanvasAccessibility(
             info.isEnabled = !origNode.isDisabled
             info.className = "android.widget.TextView"
             info.liveRegion = liveRegionModeOf(origNode)
-            info.text = snap.text
+            info.text = if (TEXT_LANGUAGE) scene.spokenLiveText(origNode, snap.text, gestures::transformFor) else snap.text
             return info
         }
         refresh()
