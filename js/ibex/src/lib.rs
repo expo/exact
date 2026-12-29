@@ -1,9 +1,25 @@
 //! Native `ibex3` JavaScript carrier behind `exact_js_api::JsEngine` (`LLP 1208` D2–D5).
 //!
 //! Runtime-only crate (zero compiler / Oxc dependencies — production mobile binaries link
-//! ONLY `ibex-vm` + `ibex-seam` + opted-in host crates; P9). Without the `vm` feature, only
-//! the pure-Rust HTTP/grant carriers (`capsec`, `capsec_carriers`, `upload`, `download`) compile
-//! so compiled Rust app code (`app.rs`, LLP 1279) links no JavaScript engine.
+//! ONLY `ibex-vm` + `ibex-seam` + opted-in host crates; P9). Without the `vm` feature only the
+//! grants, requests and downloads compile, for app code that needs no engine (`LLP 1279`).
+//!
+//! Key guarantees:
+//! - **Pair C reusable-cage `RealmTemplate` bursts** (D3): compiles/captures one immutable
+//!   `RealmTemplate` per verified `.ibc` module with static prelude `HostCap` slots
+//!   for console, crypto and clock calls,
+//!   verifying top-level init never invokes any prelude capability, and resets a pooled `Vm`
+//!   shell in place (~33 µs, zero `mmap`) on every stateless call. Modules that invoke host
+//!   capabilities during top-level init automatically fall back to fresh `.ibc` evaluation.
+//! - **Direct canonical byte frames** (D2): decodes `exact_plan::Value` bytes directly onto
+//!   the `ibex3` VM heap and encodes JS replies directly back to `exact_plan::Value` bytes
+//!   using ordinary ECMAScript `[[Get]]` (`LLP 1198.001` D2), eliminating intermediate Rust
+//!   `exact_plan::Value` trees.
+//! - **Containment**: hard `max_heap_bytes` covering BOTH JS heap objects and external
+//!   `ArrayBuffer` backing stores, wall-clock deadline preemption (`vm.set_deadline`),
+//!   intrinsic lockdown (`freeze_intrinsics`), disabled `eval`/`Function` (`disable_eval`),
+//!   deterministic `DetachedBufferScope` (`BufferOwnership::DetachedOnReturn`), and immediate
+//!   VM drop on containment fault (`live_vm_count() == 0`).
 
 #[cfg(feature = "vm")]
 pub mod actor;
