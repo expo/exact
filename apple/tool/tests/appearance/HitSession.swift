@@ -846,9 +846,21 @@ final class SessionView: UIView {
 
     var look = ExactSceneHoverFeedback()
     look.node = 11
-    look.flags = 4
+    look.flags = 7
+    look.opacity = 0.4
+    look.scale_x = 1
+    look.scale_y = 1
     look.bg_light = 0x9ac6_ffff
-    look.bg_dark = look.bg_light
+    look.bg_dark = 0x1122_33ff
+    s.effects[11]?.opacity = 1
+    applyNativeAppearance(11)
+    rBtn.overrideUserInterfaceStyle = .light
+    var base = ExactSceneTransform()
+    base.node = 11
+    base.scale = 0.5
+    base.scale_y = 0.5
+    s.transform = base
+    rBtn.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
     s.hoverRow = look
     updateHover(rBtn, s.node(11)!)
     let key = "exact.hover.backgroundColor"
@@ -857,12 +869,50 @@ final class SessionView: UIView {
     let ground = rBtn.layer.animation(forKey: key) as? CABasicAnimation
     check(hoverEvents == 0 && sample?.entered == true, "style without a handler")
     check(
-      ground.map { $0.toValue as! CGColor } == packedColour(look.bg_light, look.bg_dark).cgColor,
+      ground.map { $0.toValue as! CGColor } == packedColour(look.bg_light, look.bg_light).cgColor,
       "missing hover colour")
-    hoverPress(self, rBtn, 8)
+    func pose(_ layer: CALayer) -> Bool {
+      let scale = layer.animation(forKey: "exact.hover.transform") as? CABasicAnimation
+      let opacity = layer.animation(forKey: "exact.hover.opacity") as? CABasicAnimation
+      return (scale?.toValue as? NSValue)?.caTransform3DValue.m11 == 1
+        && opacity?.toValue as? Float == 0.4
+    }
+    check(pose(rBtn.layer), "hover did not replace resting scale")
+    rBtn.overrideUserInterfaceStyle = .dark
+    style(11)
+    let dark = rBtn.layer.animation(forKey: key) as? CABasicAnimation
+    check(
+      dark.map { $0.toValue as! CGColor } == packedColour(look.bg_dark, look.bg_dark).cgColor,
+      "dark hover")
+    rBtn.overrideUserInterfaceStyle = .unspecified
+    s.inertNode = 11
+    applyNativeAppearance(11, gated: true)
+    check(rBtn.layer.animation(forKey: key) == nil, "inert hover")
+    s.inertNode = nil
+    let paint = CALayer()
+    paint.transform = rBtn.layer.transform
+    layers[11] = paint
+    updateHover(rBtn, s.node(11)!)
+    check(pose(paint), "hover missed sibling")
+    check(rBtn.layer.animation(forKey: key) == nil, "stale hover fill")
+    paint.removeAllAnimations()
+    rBtn.layer.addSublayer(paint)
+    updateHover(rBtn, s.node(11)!)
+    check(
+      paint.animation(forKey: key) != nil && rBtn.layer.animation(forKey: key) == nil
+        && paint.animation(forKey: "exact.hover.opacity") == nil
+        && paint.animation(forKey: "exact.hover.transform") == nil, "nested hover fill")
+    style(11)
+    check(paint.animation(forKey: key) == nil, "retired hover fill")
+    hoverPress(self, rBtn, 13)
+    check(
+      rBtn.layer.animation(forKey: "exact.hover.transform") == nil
+        && rBtn.layer.animation(forKey: "exact.hover.opacity") == nil, "hover hid press pose")
     check(rBtn.layer.animation(forKey: key) == nil, "hover hid press")
     hoverPress(self, rBtn, 0)
-    check(rBtn.layer.animation(forKey: key) != nil, "release lost hover")
+    check(pose(rBtn.layer) && rBtn.layer.animation(forKey: key) != nil, "release lost hover")
+    rBtn.transform = .identity
+    s.transform = nil
     s.nodesMap[11]?.flags |= SceneFlag.disabled
     updateHover(rBtn, s.node(11)!)
     check(rBtn.layer.animation(forKey: key) == nil, "disabled hover colour")
@@ -875,7 +925,16 @@ final class SessionView: UIView {
     s.nodesMap[11]?.flags &= ~SceneFlag.nativeHover
     if fault != "keep-hover" { resetRecycledHover(rBtn) }
     check(rBtn.layer.animation(forKey: key) == nil, "recycled hover colour")
+    look.node = 15
+    s.hoverRow = look
+    s.nodesMap[15]?.flags &= ~SceneFlag.nativeHover
+    applyNativeAppearance(15)
+    check(rHover.isUserInteractionEnabled, "hover-only text")
+    s.nodesMap[15]?.flags |= SceneFlag.nativeHover
+    applyNativeAppearance(15)
     s.hoverRow = nil
+    s.effects[11]?.opacity = 0
+    applyNativeAppearance(11)
     updateHover(rBtn, s.node(11)!)
 
     // A navigation controller can host a floating bar beside its page.

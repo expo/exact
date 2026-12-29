@@ -5,15 +5,45 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
   return row.up == 0 && row.flags & 7 != 0
 }
 
+@MainActor func refreshEnteredHover(_ host: SessionView, _ id: UInt32) {
+  guard let view = host.views[id],
+    let sample = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
+    sample.entered
+  else { return }
+  drawHover(host, view, true)
+}
+
+@MainActor func retireHoverPaint(_: SessionView, _ layer: CALayer) {
+  layer.removeAnimation(forKey: "exact.hover.backgroundColor")
+  layer.removeAnimation(forKey: "exact.hover.opacity")
+  layer.removeAnimation(forKey: "exact.hover.transform")
+}
+
 @MainActor func drawHover(_ host: SessionView, _ view: UIView, _ inside: Bool) {
   guard let id = UInt32(exactly: view.tag) else { return }
-  let row = inside ? host.snapshot.flatMap { hoverLook($0, id) } : nil
+  let row: ExactSceneHoverFeedback? = host.snapshot.flatMap { scene in
+    guard inside, let node = scene.node(id), node.flags & SceneFlag.disabled == 0,
+      !scene.inert(id), let look = hoverLook(scene, id), look.up == 0
+    else { return nil }
+    return look
+  }
   let colour = row.map {
-    host.packedColour($0.bg_light, $0.bg_dark, in: view.traitCollection).cgColor
+    if #available(iOS 17, *) { view.updateTraitsIfNeeded() }
+    return host.packedColour($0.bg_light, $0.bg_dark, in: view.traitCollection).cgColor
   }
   let sample = view.gestureRecognizers?.first { $0 is SceneHover } as? SceneHover
+  let fill = host.layers[id] ?? view.layer
+  if fill !== view.layer { view.layer.removeAnimation(forKey: "exact.hover.backgroundColor") }
+  let nested = fill !== view.layer && host.independentPaint(id) == nil
+  if nested {
+    fill.removeAnimation(forKey: "exact.hover.opacity")
+    fill.removeAnimation(forKey: "exact.hover.transform")
+  }
+  var siblings = outerShadowLayers(host, id)
+  if fill !== view.layer && !nested { siblings.append(fill) }
   paintHover(
-    view.layer, fill: host.independentPaint(id) ?? view.layer, row: row, colour: colour,
+    view.layer, fill: fill, row: row, colour: colour,
+    rest: host.snapshot?.row(id, .transform), siblings: siblings,
     pressed: sample?.pressed ?? 0)
 }
 
@@ -23,3 +53,5 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
   sample.pressed = flags
   if sample.entered { drawHover(host, view, true) }
 }
+
+private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }

@@ -1,5 +1,16 @@
 import AppKit
 
+@MainActor func heldPress(_ control: SceneControlView, _ down: Bool, _ snapshot: Snapshot)
+  -> ExactScenePressFeedback?
+{
+  // A row naming this control as a child belongs to an ancestor.
+  guard down, !control.isDisabled,
+    let row: ExactScenePressFeedback = snapshot.row(control.nodeId, .pressfeedback),
+    row.flags >> MotionPressFlag.upShift == 0
+  else { return nil }
+  return row
+}
+
 /// Draws the `:active` look of the control that is held. The view stays at rest below it, so the
 /// control keeps its pointer area, and a change made meanwhile is still there after the release.
 @MainActor struct MacPress {
@@ -52,10 +63,7 @@ import AppKit
   ) {
     guard let layer = control.layer, let snapshot = host.snapshot else { return }
     let id = control.nodeId
-    var row: ExactScenePressFeedback? =
-      pressed && !control.isDisabled ? snapshot.row(id, .pressfeedback) : nil
-    // The row can belong to a control above that names this one as its child.
-    if let up = row?.flags, up >> MotionPressFlag.upShift != 0 { row = nil }
+    let row = heldPress(control, pressed, snapshot)
     hoverPress(host, id, row?.flags ?? 0)
     func value<T>(_ flag: UInt32, _ read: (ExactScenePressFeedback) -> T) -> T? {
       row.flatMap { $0.flags & flag != 0 ? read($0) : nil }

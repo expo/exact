@@ -18,6 +18,7 @@ extension NSControl {
   }
 }
 
+@MainActor private func moveHoverFill<T>(_: T, _: CALayer?, _: CALayer?) {}
 private func clearMacMeter<T>(_: T) {}
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 private func boxEdgeFace(_ view: some NSView) -> NSView { view }
@@ -60,6 +61,7 @@ class SceneBoxView: SceneLayerNode {
   private(set) var fillLayer: CALayer? {
     willSet {
       guard newValue !== fillLayer else { return }
+      moveHoverFill(self, fillLayer, newValue)
       if fillLayer != nil { backgroundTransition.detach() }
       fillLayer?.removeFromSuperlayer()
       // A fill layer is a sibling of the children and needs the same depth as NativeGradient.

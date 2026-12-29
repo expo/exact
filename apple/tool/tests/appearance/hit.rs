@@ -222,6 +222,10 @@ final class HoverEvent: UIEvent {
     override var type: UIEvent.EventType { .hover }
 }
 
+@MainActor func groupedPaint(_ host: SessionView, _ id: UInt32) -> Bool {
+    guard let layer = host.layers[id] else { return false }
+    return layer.superlayer === host.views[id]?.layer
+}
 func hoverLook(_ scene: Snapshot, _ id: UInt32) -> ExactSceneHoverFeedback? {
     scene.hoverRow?.node == id ? scene.hoverRow : nil
 }
@@ -259,7 +263,8 @@ final class Snapshot {
     var readerText = "One mountain"
     func text(_ id: UInt32) -> String { id == reader?.node ? readerText : "" }
     func font(_ id: UInt32) -> Float? { nil }
-    func inert(_ id: UInt32) -> Bool { false }
+    var inertNode: UInt32?
+    func inert(_ id: UInt32) -> Bool { inertNode == id }
     func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
         nodesMap[id]?.generation == generation && !inert(id)
     }

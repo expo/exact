@@ -133,9 +133,47 @@ extension ExactMacAppDelegate {
       let animation = fill.animation(forKey: "exact.hover.backgroundColor") as? CABasicAnimation
       return animation.map { $0.toValue as! CGColor }
     }
+    var failures = [String]()
+    let label = view("count") as! SceneIdentifiedView
+    if label.pad == nil { failures.append("missing leaf pad") }
+    let box = view("round") as! SceneBoxView
+    box.displayIfNeeded()
+    host.updateHover(box)
+    let flat = box.paint
+    box.paint = (card as! SceneBoxView).paint
+    box.updateLayer()
+    let key = "exact.hover.backgroundColor"
+    if box.fillLayer?.animation(forKey: key) == nil || box.layer?.animation(forKey: key) != nil {
+      failures.append("hover did not follow fill")
+    }
+    box.paint = flat
+    box.updateLayer()
+    if box.layer?.animation(forKey: key) == nil { failures.append("hover lost on flatten") }
+    func hoverValue(_ part: String) -> Any? {
+      (card.layer?.animation(forKey: "exact.hover." + part) as? CABasicAnimation)?.toValue
+    }
+    func checkPose() {
+      let t = (hoverValue("transform") as? NSValue)?.caTransform3DValue
+      let rest = card.layer!.transform
+      if !near(t.map { hypot($0.m11, $0.m12) }, 2 * hypot(rest.m11, rest.m12))
+        || !near(hoverValue("opacity") as? CGFloat, 0.45)
+      {
+        failures.append("hover pose")
+      }
+    }
     host.updateHover(card)
+    checkPose()
     guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("missing hover") }
     send(.leftMouseDown, card)
+    if hoverValue("transform") != nil || hoverValue("opacity") != nil {
+      failures.append("hover hid press pose")
+    }
+    let control = card as! SceneControlView
+    control.isDisabled = true
+    refreshHoverLook(host)
+    if hoverColour() == nil { failures.append("disabled press suppressed hover") }
+    control.isDisabled = false
+    refreshHoverLook(host)
     guard hoverColour() == nil else {
       fatalError(
         "hover hid press, held \(String(describing: held(card, "background"))), path \(host.hoverPath.map { $0.node })"
@@ -159,6 +197,8 @@ extension ExactMacAppDelegate {
         fatalError("\(part) after the release: \(String(describing: running(card, part)))")
       }
     }
+    checkPose()
+    if !failures.isEmpty { fatalError(failures.joined(separator: ", ")) }
     guard hoverColour() != nil else { fatalError("release lost hover") }
     host.updateHover(nil)
     guard hoverColour() == nil else { fatalError("leave kept hover") }

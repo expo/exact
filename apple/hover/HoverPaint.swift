@@ -3,7 +3,7 @@ import QuartzCore
 // Keep the model layer at rest so a revision under the pointer survives a leave.
 @MainActor func paintHover(
   _ layer: CALayer, fill: CALayer, row: ExactSceneHoverFeedback?, colour: CGColor?,
-  pressed: UInt32 = 0
+  rest: ExactSceneTransform?, siblings: [CALayer], pressed: UInt32
 ) {
   // PressFeedback uses bits 0, 2 and 3 for opacity, scale and background.
   let overridden = (pressed & 1) | ((pressed & 12) >> 1)
@@ -24,14 +24,19 @@ import QuartzCore
     target.add(animation, forKey: key)
   }
   show(fill, fill is CAShapeLayer ? "fillColor" : "backgroundColor", flags & 4 != 0 ? colour : nil)
-  show(layer, "opacity", flags & 1 != 0 ? row?.opacity : nil)
-  var transform: NSValue?
-  if let row, flags & 2 != 0 {
-    let x = layer.bounds.width * (0.5 - layer.anchorPoint.x)
-    let y = layer.bounds.height * (0.5 - layer.anchorPoint.y)
-    var value = CATransform3DTranslate(layer.transform, x, y, 0)
-    value = CATransform3DScale(value, CGFloat(row.scale_x), CGFloat(row.scale_y), 1)
-    transform = NSValue(caTransform3D: CATransform3DTranslate(value, -x, -y, 0))
+  // Each layer already carries the resting scale in its transform.
+  let sx = CGFloat(rest?.scale ?? 1)
+  let sy = CGFloat(rest?.scale_y ?? 1)
+  for part in [layer] + siblings {
+    show(part, "opacity", flags & 1 != 0 ? row?.opacity : nil)
+    var transform: NSValue?
+    if let row, flags & 2 != 0, sx != 0, sy != 0 {
+      let x = part.bounds.width * (0.5 - part.anchorPoint.x)
+      let y = part.bounds.height * (0.5 - part.anchorPoint.y)
+      var value = CATransform3DTranslate(part.transform, x, y, 0)
+      value = CATransform3DScale(value, CGFloat(row.scale_x) / sx, CGFloat(row.scale_y) / sy, 1)
+      transform = NSValue(caTransform3D: CATransform3DTranslate(value, -x, -y, 0))
+    }
+    show(part, "transform", transform)
   }
-  show(layer, "transform", transform)
 }

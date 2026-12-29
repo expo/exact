@@ -4,8 +4,10 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
 }
 
 @MainActor func drawHover(_ host: SessionView, _ id: UInt32, _ inside: Bool) {
-  let down = (host.views[id] as? SceneControlView)?.pressed == true
-  let press: ExactScenePressFeedback? = down ? host.snapshot?.row(id, .pressfeedback) : nil
+  let control = host.views[id] as? SceneControlView
+  let press = host.snapshot.flatMap { snapshot in
+    control.flatMap { heldPress($0, $0.pressed, snapshot) }
+  }
   drawHover(host, id, inside, press?.flags ?? 0)
 }
 
@@ -30,7 +32,8 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
   if fill !== layer { layer.removeAnimation(forKey: "exact.hover.backgroundColor") }
   paintHover(
     layer, fill: fill, row: row, colour: colour,
-    pressed: pressed)
+    rest: host.snapshot?.row(id, .transform),
+    siblings: appOuterShadowCarriers(host, id).compactMap { $0.layer }, pressed: pressed)
 }
 
 @MainActor func refreshHoverLook(_ host: SessionView) {
@@ -40,3 +43,22 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
     drawHover(host, id, scene.node(id)?.generation == target.generation)
   }
 }
+
+func hasHoverLook(_ scene: Snapshot, _ node: ExactSceneNode) -> Bool {
+  hasHoverLook(scene, node.node)
+}
+
+// AppKit can install a rounded fill after the revision has refreshed the hover look.
+@MainActor func moveHoverFill(_ box: SceneBoxView, _ old: CALayer?, _ new: CALayer?) {
+  guard let source = old ?? box.paintSurface.layer, let target = new ?? box.paintSurface.layer
+  else { return }
+  let path = source is CAShapeLayer ? "fillColor" : "backgroundColor"
+  guard let animation = source.animation(forKey: "exact.hover." + path)?.copy() as? CABasicAnimation
+  else { return }
+  source.removeAnimation(forKey: "exact.hover." + path)
+  let next = target is CAShapeLayer ? "fillColor" : "backgroundColor"
+  animation.keyPath = next
+  target.add(animation, forKey: "exact.hover." + next)
+}
+
+@MainActor private func heldPress<T>(_: T, _: Bool, _: Snapshot) -> ExactScenePressFeedback? { nil }
