@@ -357,7 +357,8 @@ test "Show the signed-in controls":
 ```
 
 The same test runs in `exact test` and hostless `exact verify`. Each case
-has one isolated partition. Reloading in the case keeps its rows. Use
+has one isolated partition. Reloading in the case keeps its rows and its
+`persist` values. A sign-out keeps them too, so use
 separate cases for different identities. The fixture controls the
 account answer only. It does not contact a provider, switch stores or
 supply a bearer token.
@@ -382,8 +383,27 @@ Use the name in `app.json`’s `auth.secret` or one declared with
 `secret.keep`. In `app.ts`, that takes [grants in one plain literal](typescript.md#what-a-function-can-use).
 Seeding `auth.secret` makes `exactAccount` return
 `signed-in` with subject `fixture`. Otherwise it returns `signed-out`.
-An explicit `answer call` takes precedence. By default `exactSignIn`
-returns cancelled and `exactSignOut` removes the account secret.
+By default `exactSignIn` returns cancelled and `exactSignOut` removes
+the account secret.
+
+After each reply to `exactSignIn` or `exactSignOut` the app asks
+`exactAccount` again, so the test sees the new account without a
+`reload`. To test a sign-in, answer it. The account is then `signed-in`
+with subject `fixture`, and an `auth.secret` that the test did not seed
+holds a made-up value. While `defer send` or `defer call` holds the
+reply, the account stays as it was:
+
+```contract-test
+test "Sign in and out":
+  answer call "exactSignIn" with { "ok": true, "code": "signed_in", "message": "", "retryable": false }
+  tap "sign-in"
+  expect tree has "sign-out"
+  tap "sign-out"
+  expect tree has "sign-in"
+```
+
+An `answer call` for `exactAccount` takes precedence and stays in force,
+so give the next one before the tap that changes the account.
 
 Without the secret, the app sends nothing and its `failed` view appears.
 `expect no failures` accepts this refusal.

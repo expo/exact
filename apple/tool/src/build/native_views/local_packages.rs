@@ -87,6 +87,26 @@ pub(super) fn resolve_packages(
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
         }
         let access = provider.access;
+        if schema.package_id == local::SIGN_IN {
+            let base = if schema.slice("google").is_some() {
+                let manifest = contract::Manifest::read(app)?;
+                let (server, ios) = local::google_clients(&manifest.json)?;
+                writeln!(
+                    bindings,
+                    "let googleServerClient = {server:?}\nlet googleIosClient = {ios:?}"
+                )
+                .unwrap();
+                "GoogleSignInModule"
+            } else {
+                "ExactModule"
+            };
+            let name = if schema.slice("apple").is_some() {
+                "SignInBase"
+            } else {
+                &provider_type
+            };
+            writeln!(bindings, "typealias {name} = {base}").unwrap();
+        }
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
         for name in &access.names {
             if target == Target::Ios
