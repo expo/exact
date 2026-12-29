@@ -248,9 +248,6 @@ fn lists(
 }
 
 pub(super) fn check(p: &Plan) -> Result<(), String> {
-    if exact_core_plan::visibility::shows_inside_hidden(p) {
-        return Err("Linux hides everything inside an element that is not visible, also an element with visibility=\"visible\". Write \"unset\" there instead, or put the element beside the hidden one".into());
-    }
     for n in p.nodes.iter().filter(|n| gestured(p, n)) {
         let played = |b: exact_plan::BindingsRow| {
             use StyleId::{Animation, ExitAnimation, Transition};
@@ -327,6 +324,9 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
                 "Linux turns a box about the z axis only. Remove the other axis from rotate".into(),
             );
         }
+    }
+    if exact_core_plan::visibility::shows_inside_hidden(p) {
+        return Err("Linux hides everything inside an element that is not visible, also an element with visibility=\"visible\". Write \"unset\" there instead, or put the element beside the hidden one".into());
     }
     Ok(())
 }

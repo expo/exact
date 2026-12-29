@@ -461,6 +461,9 @@ fn seeded_visible_element_inside_a_hidden_one_is_refused_with_its_repair() {
     let source = r##"keyframes blink:
   from visibility="hidden"
 
+keyframes spin:
+  to rotate="360deg"
+
 component App:
   state open = true
   action toggle:
@@ -469,6 +472,7 @@ component App:
     column:
       button "Toggle" press=toggle
       column OUTER:
+        box width=20 height=20 animation="spin 1s infinite"
         Part(open=open)
 
 component Part:

@@ -36,15 +36,16 @@ pub fn at(p: &Plan, id: NodesId) -> bool {
 
 /// Whether an element that can be `visible` is inside one that can be hidden. CSS shows it there,
 /// and a host that hides a whole subtree cannot.
-#[cfg(not(exact_core_product))]
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub fn shows_inside_hidden(p: &Plan) -> bool {
+    let steps = |v: exact_plan::Value| {
+        let list = crate::named_animations(p, v.as_str()?)?;
+        let mut rules = list.0.iter().map(|a| a.keyframes.properties());
+        Some(rules.any(|named| named.contains(&exact_motion::Property::Visibility)))
+    };
     let keyframes = |b: &BindingsRow| {
-        use exact_motion::{Keyframes, Property::Visibility};
-        b.is_style(StyleId::Animation)
-            && p.keyframes.iter().any(|row| {
-                Keyframes::parse(p.str(row.css))
-                    .is_ok_and(|rule| rule.properties().contains(&Visibility))
-            })
+        let other = |v| (steps(v) != Some(true)).then_some(());
+        b.is_style(StyleId::Animation) && crate::binding_closed_values(p, b, other).is_none()
     };
     let can = |n: &NodesRow, visible: bool| {
         node_bindings(p, n).any(|b| {
