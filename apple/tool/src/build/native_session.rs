@@ -209,6 +209,11 @@ impl Host {
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
         }
+        if commands.motion_results {
+            return Err(Failure::check(
+                "command.motion.then requires the iOS product builder to link motion completion",
+            ));
+        }
         if exact_core_plan::any_command(plan, |name, _| name == "format") {
             return Err(Failure::check(
                 "command.format requires the product builder, which links the Markdown editor",
@@ -538,6 +543,10 @@ impl Host {
         }
         let disclosures = selection::disclosures(plan);
         files.disclosure(disclosures, hooks.field || key_surface);
+        files.swift(
+            disclosures && exact_core_plan::presentation::has_section_disclosures(plan),
+            "panes/SectionDisclosure",
+        );
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];

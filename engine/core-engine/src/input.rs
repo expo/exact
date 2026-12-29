@@ -675,6 +675,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     if !matches!(event, Event::Press { .. } | Event::MousePress { .. }) {
                         return Verdict::AppRefused;
                     }
+                    // A checkbox edit can hide the control or cover it before its press.
+                    #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
+                    if matches!(
+                        self.view.sites.site(session.core(), id),
+                        Some((Kind::Checkbox, _))
+                    ) && self.visible_mount(id).is_none()
+                    {
+                        return Verdict::Dropped;
+                    }
                     if session.handler(id, EventKind::Press).is_none() {
                         let href_and_target = session.reader().get(id).and_then(|row| {
                             let target = carried::target_prop(&row.properties).unwrap_or_default();

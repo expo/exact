@@ -191,6 +191,7 @@ fn readers(plan: &str) -> Selection {
             numerals: true,
             accent_roles: true,
             theme_modes: true,
+            confirm_leave: general,
             dials: general,
         };
         return Selection {

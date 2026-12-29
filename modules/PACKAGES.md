@@ -101,7 +101,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
-| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on Android | Refused |
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
@@ -166,15 +166,15 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
-`getSupportedFormats` and `exitReasons`. Importing one in `app.ts` reports
-`contract-module-kind`. Views also stay in Contract. On iOS,
+`getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
+`app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
@@ -331,9 +331,9 @@ Each row includes the grants of the part of the package it belongs to.
 
 ### `@exact/app-icon`
 
-Let a person choose the app's icon on Android. Use a standalone app without
-collections. `exact check` refuses the package on every other host. An iOS
-build packages `alternate_icons`, but the app cannot change its icon there.
+Let a person choose the app's icon on iOS or Android. Use a standalone app
+without collections. Build iOS alternate icons with Xcode. `exact check`
+refuses the package on every other host.
 
 List the icons in `app.json`. Each needs a PNG:
 
@@ -372,12 +372,15 @@ component Settings:
 
 `AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
 `none` for the app's own icon, and `icons` has the names from `app.json`.
-`available` is `false` for an app without `alternate_icons`.
+Without `alternate_icons`, `available` is `false` unless iOS still has a retired
+icon selected. In that case the person can restore the original.
 
-Call `setAppIcon` from a press. The app stays open, and the launcher shows the
-new icon after a few seconds. Recents keeps the app's own icon. The compiler
-refuses a literal name that `app.json` does not list. If the app computes the
-name, the call checks it at runtime.
+Call `setAppIcon` from a press. iOS shows an alert after the change.
+While iOS is changing the icon, a second call fails with `busy` for `app-icon`.
+On Android the launcher can take a few seconds to show the new icon and
+Recents keeps the app's own icon. The compiler refuses a literal name that
+`app.json` does not list. If the app computes the name, the call checks it
+at runtime.
 
 #### Keep the icons of a release
 
@@ -1378,23 +1381,23 @@ use hasDefinition, lookUp from "@exact/dictionary"
 
 component App:
   state word = "tide"
-  mutation known as shape bool
+  resource known = hasDefinition(term=word) as shape bool
   mutation shown as shape bool
   action turn(next: string):
     word = next
-    send known = hasDefinition(term=next)
   action define:
     send shown = lookUp(term=word, element="headword")
   view:
     column:
       text word id="headword"
       button "Next word" press=turn("ephemeral")
-      if known ?? false:
+      if current(known) && known:
         button "Look up" press=define
 ```
 
 `hasDefinition` searches the dictionaries that the person has installed.
-Send it when the word changes.
+Read it as a resource. It searches again whenever the word changes, and
+`current(known)` is false until the answer for the new word arrives.
 
 Call `lookUp` from a press. On iPhone and iPad it opens the system's
 dictionary over the screen, also for a word without a definition, because the

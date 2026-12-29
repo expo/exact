@@ -1150,6 +1150,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 #[cfg(feature = "commands")]
+                Action::Check(t, _) if shown(*t) == Some(Kind::Checkbox) => {
+                    changed = true;
+                    let meta = surface.view.companion.nodes.get(&t.node);
+                    if !meta.is_some_and(|m| m.has_press) {
+                        use exact_core_engine::forms::ControlEdit;
+                        host.input(Action::Control(*t, ControlEdit::Toggle))?;
+                        continue;
+                    }
+                }
+                #[cfg(feature = "commands")]
                 Action::Control(t, edit)
                     if matches!(shown(*t), Some(Kind::Checkbox | Kind::Switch | Kind::Range)) =>
                 {

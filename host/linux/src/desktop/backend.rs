@@ -441,6 +441,19 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Press(t) | Action::Menu(t, _, None) => self.press(t.node),
             #[cfg(feature = "commands")]
+            Action::Check(t, release) => {
+                // Settle once so the display never sees the edit without its press.
+                self.engine
+                    .edit_control(t.node, exact_core_engine::forms::ControlEdit::Toggle)?;
+                if self.live_generation(t.node) != Some(t.generation) {
+                    return self.settle();
+                }
+                match release {
+                    Some(r) => self.press_with(t.node, r.press(t.node)),
+                    None => self.press(t.node),
+                }
+            }
+            #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 self.engine.edit_control(t.node, edit)?;
                 self.settle()

@@ -236,7 +236,14 @@ impl GridFrame {
             } else {
                 rows.fixed_maximum(&self.range(item, 1))
             };
-            (basis, fixed)
+            // The height that a ratio reads is as definite for what is in the item.
+            let block = if row_dependent && fixed.is_none() {
+                let edges = box_edges(child, area.space.padding_basis(), calc)?;
+                area.ratio_block_sizes(child, edges[1], 1, calc)?.0
+            } else {
+                fixed
+            };
+            (basis, block)
         } else {
             (None, None)
         };

@@ -1485,3 +1485,14 @@ fn snap_changes_on_appkit() {
         exercise_list_fixture(worker, "Shelf", source, include_str!("Shelf.swift"));
     }
 }
+
+#[test]
+#[ignore = "waits for motions in a window"]
+fn motion_results() {
+    exercise_list_fixture(
+        false,
+        "MotionResults",
+        include_str!("motion-results.contract"),
+        include_str!("MotionResultsWindow.swift"),
+    );
+}
