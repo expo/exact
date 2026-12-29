@@ -107,8 +107,8 @@ component App:
 - `elementFromPoint` returns the `id` of the front element, or of the nearest element around it that has an `id`. A press on the text in a row gives the `id` of the row. It returns `none` when no element there has one.
 - `elementsFromPoint` returns the `id`s of all elements at the point, front to back, with the elements around them. It leaves out elements without an `id`.
 - `x` and `y` are `clientX` and `clientY` of a pointer event: measured from the top left of the window, as `frame` is.
-- Both see what a pointer would hit. They pass over an element with `pointer-events="none"` and the parts that a scroller cuts off. While a modal dialog is open, they see only the dialog.
-- On Android and Linux, both functions and `frame` find an open dialog or popover where the window shows it. On Android, `frame` does so only in an app that also uses one of the two functions.
+- Both see what a pointer would hit. They pass over an element with `pointer-events="none"` and the parts that a scroller cuts off. While a modal dialog is open, they see only the dialog. On Android, the same is true of a [route shown as a sheet](contract.md#routes-and-overlays).
+- On Android and Linux, both functions and `frame` find an open dialog, popover or route sheet where the window shows it. On Android, `frame` does so only in an app that also uses one of the two functions.
 - During an animation on Linux, all three use the place where it ends.
 - In an app that is embedded in another page, `elementFromPoint` returns `none` where an element of that page is in front.
 

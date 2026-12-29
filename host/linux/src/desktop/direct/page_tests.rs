@@ -354,6 +354,46 @@ fn seeded_a_page_taller_than_its_window_scrolls_to_what_takes_the_focus() {
 }
 
 #[test]
+fn an_action_measures_an_element_where_the_scrolled_page_shows_it() {
+    let source = r##"component App
+  state tall = true
+  state seen = "Nothing"
+  action measure
+    seen = `At ${frame("measure").y}`
+  action shrink
+    tall = false
+  view
+    column width="100%"
+      view width="100%" height=(tall ? 300 : 0)
+      button id="measure" appearance="none" press=measure width=60 height=30
+        text "Measure"
+      button appearance="none" press=shrink width=60 height=30
+        text "Shrink"
+      text seen height=20 width="100%"
+"##;
+    let mut window = Window::open(source, ONE);
+    let says = |window: &Window, text: &str| {
+        let titles: Vec<_> = window
+            .host
+            .frame
+            .controls
+            .iter()
+            .map(|c| &c.title)
+            .collect();
+        assert!(titles.iter().any(|title| *title == text), "{titles:?}");
+    };
+    window.host.scroll_by(10., 100., Amount::Pixels(2000.));
+    window.paint();
+    let end = 380 - SIZE.1 as i32;
+    window.click(10., (310 - end) as f32);
+    says(&window, &format!("At {}", 300 - end));
+    // The page now fits its window, which shows it from its start.
+    window.click(10., (340 - end) as f32);
+    window.click(10., 10.);
+    says(&window, "At 0");
+}
+
+#[test]
 fn seeded_arrow_keys_choose_the_next_tab() {
     let mut window = Window::open(FORM, ONE);
     let stroke = |symbol| keyboard::Key {

@@ -334,6 +334,71 @@ fn an_action_finds_what_shows_under_a_point() {
     assert_eq!(look(&mut session, "behind"), "ask: ask");
 }
 
+/// The sheet of a route is a modal layer too: its window hides the page behind it from the pointer.
+#[cfg(all(exact_android_canvas, exact_list_reveals, exact_point_reads))]
+#[test]
+fn a_point_over_the_sheet_of_a_route_finds_only_the_sheet() {
+    let (mut session, mut scene) = mount(
+        r#"routes nav:
+  home "/" Home:
+    draft "/draft" modal Draft detents="medium"
+component App:
+  state behind = ""
+  action over(x: number, y: number):
+    behind = elementsFromPoint(x, y).join(" ")
+  view:
+    main id="app" width="100%" height="100%":
+      outlet
+      view id="bar" z-index=5 position="absolute" top=0 left=0 width=300 height=700
+      dialog id="sure" aria-label="Sure" width=200 height=100:
+        button "Over" id="over" press=over(60, 10) testId="over"
+      text behind testId="behind"
+component Home:
+  view:
+    text "Home"
+component Draft:
+  state seen = ""
+  action look(x: number, y: number):
+    seen = elementsFromPoint(x, y).join(" ")
+  action ask:
+    showModal("sure")
+  view:
+    column id="draft" width="100%" height=300:
+      view id="top" height=40
+      button "Ask" press=ask testId="ask"
+      button "In" press=look(60, 310) testId="in"
+      button "Beside" press=look(60, 100) testId="beside"
+      text seen testId="seen"
+"#,
+    );
+    assert!(session.open_url("/draft"));
+    while let Some(delta) = session.take_and_acknowledge_delta() {
+        scene.apply(&delta);
+    }
+    let snapshot = session.snapshot();
+    let entries = snapshot.entries();
+    let (page, _) = entries.iter().find(|(_, url)| *url == "/draft").unwrap();
+    let page = page.node;
+    let generation = snapshot.item(page).unwrap().node.generation;
+    let at = [0_f32, 300.].map(f32::to_le_bytes).concat();
+    session.show_layers(&[&page.to_le_bytes()[..], &generation.to_le_bytes(), &at].concat());
+    // A dialog that opens after the sheet is in front of it.
+    for (name, said, found) in [
+        ("in", "seen", "top draft"),
+        ("beside", "seen", "draft"),
+        ("ask", "seen", "draft"),
+        ("over", "behind", "over sure"),
+    ] {
+        let id = scene.any_by_test_id(name)[0];
+        assert!(session.press(scene.revision, id, scene.nodes[&id].generation, 1));
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        let said = scene.any_by_test_id(said)[0];
+        assert_eq!(scene.nodes[&said].text, found, "{name}");
+    }
+}
+
 #[cfg(not(exact_list_reveals))]
 #[test]
 fn an_unlinked_host_refuses_both_reveals_before_first_paint() {

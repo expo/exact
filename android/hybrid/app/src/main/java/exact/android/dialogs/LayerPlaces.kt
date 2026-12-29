@@ -12,25 +12,23 @@ internal object LayerNative {
     @JvmStatic external fun show(handle: Long, layers: ByteArray)
 }
 
-/** Tell the engine when the window has moved this sheet or popover, before the frame that shows it. */
+/** Look where this sheet or popover stands before each frame that it draws. */
 internal fun ExactDialogHost.followPlace(canvas: ExactCanvasView) {
-    val last = IntArray(2) { Int.MIN_VALUE }
-    val now = IntArray(2)
     canvas.viewTreeObserver.addOnPreDrawListener {
-        canvas.getLocationOnScreen(now)
-        if (!now.contentEquals(last)) {
-            now.copyInto(last)
-            tellPlaces()
-        }
+        tellPlaces()
         true
     }
 }
 
+/** Tell the engine where the sheets and popovers stand in the page, if that has changed. */
 internal fun ExactDialogHost.tellPlaces() {
+    if (presented.isEmpty() && places == null) return
     val page = hostCanvas()
     val rows = placeRows(page, page.density, presented.values.mapNotNull { held ->
         held.sheetCanvas?.let { Triple(held.spec.node, held.spec.generation, it) }
     })
+    if (rows.contentEquals(places ?: ByteArray(0))) return
+    places = rows
     owner.execute {
         val handle = handleProvider()
         if (handle != 0L) LayerNative.show(handle, rows)

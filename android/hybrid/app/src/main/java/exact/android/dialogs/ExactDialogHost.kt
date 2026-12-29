@@ -203,6 +203,8 @@ internal class ExactDialogHost(
     private val specs = HashMap<Int, DialogSpec>(4)
     private val openOrder = ArrayList<Int>(4)
     internal val presented = LinkedHashMap<Int, PresentedDialog>(4)
+    /** What [tellPlaces] told last. */
+    internal var places: ByteArray? = null
     private var lastDarkMode: Boolean = false
     internal var activityActive: Boolean = false
     // Holds the target topmost dialog during `sync()` so lower dialogs re-presented in a stack

@@ -147,7 +147,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
-    /// Where a dialog or a popover is among those that are open; the outer none for a closed one.
+    /// Where a dialog, a popover or the sheet of a route is among those that are open; the outer
+    /// none for a closed one.
     fn layer(
         &self,
         _node: u32,
@@ -158,7 +159,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Option<Option<Layer>> {
         let [dialog, popover] = top_layer(row);
         if !dialog && !popover {
-            return Some(None);
+            // The sheet of a route is under every dialog.
+            return Some(shown.map(|opened| Layer {
+                opened,
+                modal: true,
+            }));
         }
         let opened = id.and_then(|id| open.iter().position(|name| name == id));
         // A test opens a popover without a host.
@@ -171,8 +176,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let shown = &self.view.dialogs.presented;
             Some(open.len() + shown.iter().position(|&node| node == _node)?)
         });
+        let sheets = self.view.measured.as_ref().map_or(0, |m| m.layers.len());
         Some(Some(Layer {
-            opened: opened?,
+            opened: sheets + opened?,
             modal: dialog && !popover,
         }))
     }
