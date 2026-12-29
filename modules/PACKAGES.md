@@ -927,7 +927,7 @@ The error's `code` for such a picture depends on the host:
 - On Android and the web, it is one of the values below.
 - On iOS and macOS, it is `PAYLOAD_TOO_LARGE` for a picture over a limit. It
   is `undefined` for an unreadable or damaged picture and for a canceled copy.
-- On Linux, it is `undefined` for every failure.
+- On Linux, it is always `undefined`.
 
 Show a general message when there is no `code`.
 

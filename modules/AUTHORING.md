@@ -6087,7 +6087,7 @@ bounds count. If two such widgets offer history, Back belongs to the route
 even if only one has a previous page. For a custom view, change the observed
 flag on the main actor. This hook does not add WebKit’s page preview or
 forward gesture, and does not apply to an `iframe` or to other hosts.
-See the [working widget and stack](../apple/tool/tests/native_views/hosted/).
+See the [working widget and stack](https://github.com/expo/exact/tree/main/apple/tool/tests/native_views/hosted/).
 
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
