@@ -1,3 +1,4 @@
+@inline(__always) private func resizeEditorLines<T>(_: @autoclosure () -> T) {}
 @inline(__always) private func editorFallback<T>(_: T, _: @autoclosure () -> Bool) {}
 
 class MacGrowingArea: MacGrowingBase {
@@ -25,6 +26,7 @@ class MacGrowingArea: MacGrowingBase {
 
   override func setFrameSize(_ size: NSSize) {
     super.setFrameSize(fitted(size))
+    resizeEditorLines(textLayoutManager)
   }
 
   private func fitted(_ size: NSSize) -> NSSize {

@@ -9,6 +9,8 @@ import CoreText
 /// TextKit draws fallback glyphs but sizes a line from the fonts named in its attributes.
 /// Name the fallback fonts in the layout copy only, so typing and Undo keep the author's font.
 private final class EditorLines: NSObject, NSTextContentStorageDelegate {
+  var width: CGFloat?
+
   func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange)
     -> NSTextParagraph?
   {
@@ -21,7 +23,9 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
     let line = CTLineCreateWithAttributedString(text)
     let own = lineBox([strut])
     let box = lineBox(lineFonts(line).fonts + [strut])
-    guard box != own else { return nil }
+    guard box != own, let container = content.textLayoutManagers.first?.textContainer,
+      !editorWraps(text, container.size.width - 2 * container.lineFragmentPadding)
+    else { return nil }
     let copy = NSMutableAttributedString(attributedString: text)
     let all = NSRange(location: 0, length: text.length)
     let style = base.mutableCopy() as! NSMutableParagraphStyle
@@ -48,7 +52,24 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
   let key = Unmanaged.passUnretained(EditorLines.self as AnyObject).toOpaque()
   objc_setAssociatedObject(content, key, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   content.delegate = delegate
+  delegate?.width = manager?.textContainer?.size.width
+  refreshParagraphs(content)
+}
+
+// TextKit caches the delegate's paragraph even after its container changes width.
+@MainActor func resizeEditorLines(_ manager: NSTextLayoutManager?) {
+  guard let content = manager?.textContentManager as? NSTextContentStorage,
+    let delegate = content.delegate as? EditorLines,
+    let width = manager?.textContainer?.size.width, delegate.width != width
+  else { return }
+  delegate.width = width
+  refreshParagraphs(content)
+}
+
+@MainActor private func refreshParagraphs(_ content: NSTextContentStorage) {
   if let storage = content.textStorage {
+    storage.beginEditing()
     storage.edited(.editedAttributes, range: NSRange(0..<storage.length), changeInLength: 0)
+    storage.endEditing()
   }
 }

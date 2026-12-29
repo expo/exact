@@ -308,6 +308,9 @@ internal fun checkTallGlyphs(
             for (count in listOf(20, 40)) for (middle in listOf("H", tall)) {
                 node.text = List(count) { if (it == count / 2) middle else "H" }.joinToString("\n")
                 node.height = height(node.text, 0f)
+                val signed = FloatArray(3)
+                measurer.measure(node.text, size, 400, family, false, 0f, 0f, false, 300f, -1, signed)
+                if (signed[1] != node.height) failures.add("signed editor height ${signed[1]} vs ${node.height}")
                 scene.revision++
                 editors.layout()
                 val edit = editors.view(node.id)

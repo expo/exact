@@ -1,3 +1,17 @@
+class SceneTextArea: UITextView {
+  var textInputHost: SessionView?
+  let placeholderLabel = UILabel()
+  func textInputApplyStyle(
+    font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
+  ) {
+    self.font = font
+  }
+  func textInputSetPlaceholder(_ value: String, colour: UIColor?) {}
+  func textInputResetRecycled() {}
+}
+
+@MainActor func ignoreFallback(_: NSTextLayoutManager?, _: Bool) {}
+
 // Lines of several fonts, and the lines of text editors.
 extension MultilineLineHeightMain {
   /// The box that CSS gives a line of `fonts`, of which some can stand in for a missing glyph.
@@ -290,8 +304,16 @@ extension MultilineLineHeightMain {
         return area
       }
       let (area, own) = (editor(normalLineHeight(font)), editor(nil))
-      let emoji = editor(normalLineHeight(font), "H\n🧩H\nH")
-      editorFallback(emoji.textLayoutManager, true)
+      let host = SessionView()
+      let emoji = GrowingTextArea(frame: area.frame)
+      emoji.textInputHost = host
+      emoji.textContainer.lineFragmentPadding = 0
+      emoji.textContainerInset = .zero
+      func style(_ face: UIFont) {
+        emoji.textInputApplyStyle(font: face, adjustsFont: false, color: .black, alignment: nil)
+      }
+      emoji.text = "H\n🧩H\nH"
+      style(font)
       let middle = box([font, UIFont(name: "AppleColorEmoji", size: CGFloat(size))!])
       let whole = emoji.sizeThatFits(CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
       check(
@@ -299,14 +321,45 @@ extension MultilineLineHeightMain {
         "text area of \(size) with an emoji drew \(whole.height)")
       let offer = CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude)
       emoji.text = "H\nH\nH"
-      applyEditorLineMetrics(emoji, font, line, 0)
       check(emoji.sizeThatFits(offer).height == 3 * line, "text area kept a removed emoji")
       emoji.selectedRange = NSRange(location: 2, length: 0)
       emoji.insertText("🧩")
       check(emoji.sizeThatFits(offer).height == whole.height, "text area missed a typed emoji")
-      editorFallback(emoji.textLayoutManager, false)
-      applyEditorLineMetrics(emoji, font, line, 0)
+      let width = CGFloat(size) * 2.2
+      emoji.frame.size = CGSize(width: width, height: 4 * line)
+      emoji.text = "H🧩 HH HH"
+      emoji.layoutIfNeeded()
+      for n: CGFloat in [2, 3] {
+        let bottom = editorInk(emoji, scale, through: n * line)
+        let expected = n * line - sides.below
+        check(
+          abs(bottom - expected) <= 1 / scale, "wrapped editor drew at \(bottom) vs \(expected)")
+      }
+      for worker in [false, true] {
+        let measured = gapMeasure(
+          [GapRun(text: emoji.text, size: size)], p, worker: worker, width: Float(width))
+        check(measured.height == Float(3 * line), "wrapped editor measured \(measured.height)")
+      }
+      let wide = CGSize(width: 500, height: CGFloat.greatestFiniteMagnitude)
+      emoji.frame.size.width = wide.width
+      emoji.layoutIfNeeded()
+      check(emoji.sizeThatFits(wide).height == middle.above + middle.below, "widened text area")
+      emoji.frame = area.frame
+      emoji.text = "H\n🧩H\nH"
+      host.snapshot!.style.line_height_set = 1
+      host.snapshot!.style.line_height = Float(line)
+      style(font)
       check(emoji.sizeThatFits(offer).height == 3 * line, "text area lost its authored height")
+      let content = emoji.textLayoutManager!.textContentManager as! NSTextContentStorage
+      host.snapshot!.style.line_height = -Float(bitPattern: 4 * 64)
+      emoji.text = "Hส"
+      style(.systemFont(ofSize: CGFloat(size)))
+      check(content.delegate == nil, "system font with a gap uses a fallback delegate")
+      host.snapshot!.style.line_height_set = 0
+      host.snapshot!.hints.markdown = 1
+      emoji.text = "# Café"
+      style(font)
+      check(content.delegate == nil, "Markdown heading uses a fallback delegate")
       let fit = area.sizeThatFits(CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
       check(abs(fit.height - 3 * line) < 0.01, "text area of \(size) drew \(fit.height)")
       for n in 0..<3 {
@@ -332,7 +385,9 @@ extension MultilineLineHeightMain {
     }
   }
 
-  private static func editorInk(_ area: UITextView, _ scale: CGFloat) -> CGFloat {
+  private static func editorInk(_ area: UITextView, _ scale: CGFloat, through: CGFloat? = nil)
+    -> CGFloat
+  {
     let format = UIGraphicsImageRendererFormat()
     (format.scale, format.preferredRange) = (scale, .standard)
     (area.textColor, area.backgroundColor) = (.black, .clear)
@@ -340,7 +395,8 @@ extension MultilineLineHeightMain {
       area.layer.render(in: $0.cgContext)
     }.cgImage!
     let bytes = CFDataGetBytePtr(image.dataProvider!.data!)!
-    for y in (0..<image.height).reversed() {
+    let end = through.map { Int($0 * scale) } ?? image.height
+    for y in (0..<end).reversed() {
       let row = bytes + y * image.bytesPerRow
       if (0..<image.width).contains(where: { row[$0 * 4 + 3] >= 128 }) {
         return CGFloat(y + 1) / scale

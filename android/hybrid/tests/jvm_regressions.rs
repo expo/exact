@@ -628,6 +628,21 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
 
 import android.view.View
 
+object PlainEditorLines {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val edit = android.widget.TextView(null)
+        val field = SceneNode(1)
+        val natural = edit.lineHeight
+        for (line in listOf(20f, 60f, 0f)) {
+            field.lineHeight = line
+            syncFontLines(field, edit, 1.5f, 0)
+            val expected = if (line == 0f) natural else (line * 1.5f).toInt()
+            check(edit.lineHeight == expected) { "line height ${edit.lineHeight}, expected $expected" }
+        }
+    }
+}
+
 object PlainStubParityTest {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -1304,6 +1319,22 @@ object PlainStubParityTest {
             .arg(&plain_gesture_cp)
             .arg("exact.android.CanvasHandoffTest$PlainFling"),
         "java CanvasHandoffTest without list placement",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([
+                    &gesture_classes,
+                    &plain_test_classes,
+                    &stub_classes,
+                    &android_jar,
+                    &stdlib,
+                ])
+                .unwrap(),
+            )
+            .arg("exact.android.PlainEditorLines"),
+        "java fixed editor without app fonts",
     );
     host_classes::panel(&jdk, &java, &stub_kt, &gesture_classes, &android_jar);
     let press_classes = stage.0.join("press-classes");

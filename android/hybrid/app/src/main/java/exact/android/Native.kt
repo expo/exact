@@ -455,7 +455,7 @@ open class TextMeasurer(
         content: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int, out: FloatArray,
         hang: Boolean = false, room: Float = 0f,
     ) {
-        val editor = EXACT_FIELD_SIZING_ENABLED && maxLines == Int.MAX_VALUE
+        val editor = EXACT_FIELD_SIZING_ENABLED && (maxLines and Int.MAX_VALUE) == Int.MAX_VALUE
         if (FONT_LINES && editor && paint.hasLineGap) {
             measureEditor(content, paint, density, widthPx, room, out)
             return

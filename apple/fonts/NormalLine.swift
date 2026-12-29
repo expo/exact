@@ -25,8 +25,10 @@ func takesNormalLine(
 
 private let noWrap = NSAttributedString.Key("ExactNoWrap")
 
-func strutted(_ text: NSAttributedString, _ strut: UIFont, _ white: UInt32) -> NSAttributedString {
-  let result = strutted(text, strut as CTFont, field: false)
+func strutted(
+  _ text: NSAttributedString, _ strut: UIFont, _ white: UInt32, editorWidth: Float? = nil
+) -> NSAttributedString {
+  let result = strutted(text, strut as CTFont, field: false, editorWidth: editorWidth)
   if white == SceneKernelWhiteSpace.nowrap.rawValue, result !== text {
     (result as? NSMutableAttributedString)?.addAttribute(
       noWrap, value: true, range: NSRange(location: 0, length: result.length))
@@ -75,7 +77,8 @@ func strutted(_ text: NSAttributedString, _ strut: UIFont, _ white: UInt32) -> N
       text.enumerateAttribute(.font, in: row) { font, _, _ in
         if let font = font as? UIFont { fonts.append(font) }
       }
-      let box = lineBox(fonts)
+      let wrapped = text.attribute(editorStrut, at: row.location, effectiveRange: nil) != nil
+      let box = lineBox(wrapped ? [strut] : fonts)
       let style = text.attribute(.paragraphStyle, at: row.location, effectiveRange: nil)
       let room = last ? 0 : (style as? NSParagraphStyle)?.lineSpacing ?? 0
       used.pointee.size.height = box.above + box.below

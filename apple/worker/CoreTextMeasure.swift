@@ -14,7 +14,7 @@ final class WorkerCoreTextMeasurer {
     let textHash: Int, font: FontKey
     let lineHeight: UInt32?
     let clamp, spacing, whitespace, alignment, direction, wrap: UInt32
-    let field: Bool
+    let field: UInt32
     var width: UInt32?
   }
   private struct Entry {
@@ -238,7 +238,7 @@ final class WorkerCoreTextMeasurer {
             clamp: oneLine ? .max : UInt32(clamp), spacing: run.style.spacing.bitPattern,
             whitespace: paragraph.whitespace,
             alignment: paragraph.alignment, direction: paragraph.direction,
-            wrap: offer == 0 ? paragraph.wrap : 0, field: paragraph.field == 1)
+            wrap: offer == 0 ? paragraph.wrap : 0, field: paragraph.field)
           if short, let entry = labels[key], let advance = entry.advance, entry.matches(normalized)
           {
             let offer = entry.host ? labelOffer : offer
@@ -268,7 +268,10 @@ final class WorkerCoreTextMeasurer {
         let ctFont = resolveFont(run.style)
         var content = inLanguage(attributed(text, ctFont, run.style.spacing), run, bytes)
         let fixedLH =
-          fixedLH ?? workerNormalLine(self, &content, ctFont, field: paragraph.field == 1)
+          fixedLH
+          ?? workerNormalLine(
+            self, &content, ctFont, field: paragraph.field == 1,
+            editorWidth: paragraph.field >= 2 ? offer : nil)
         let label = workerParagraph(self, content, paragraph.whitespace)
         let width = fittingWidth(offer, label, paragraph.wrap, &breaks)
         let labelWidth = offer == 0 ? width : labelOffer
@@ -558,7 +561,8 @@ func measureWorkerCoreText(
   _: T, _: CFAttributedString, _: CGFloat?, _: () -> CTLine?
 ) -> CGFloat? { nil }
 @inline(__always) private func workerNormalLine<T: AnyObject>(
-  _: T, _: inout CFAttributedString, _: @autoclosure () -> CTFont, field: Bool
+  _: T, _: inout CFAttributedString, _: @autoclosure () -> CTFont, field: Bool,
+  editorWidth: Float? = nil
 ) -> CGFloat? { nil }
 @inline(__always) private func workerHasStrut<T: AnyObject>(_: T, _: CFAttributedString) -> Bool {
   false
