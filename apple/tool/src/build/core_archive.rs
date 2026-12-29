@@ -153,6 +153,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
 fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
     let mut flags: Vec<&str> = Vec::new();
     let product = plan.product(linked);
+    let counter = plan.frame_counts && !plan.appkit_host;
     if product {
         flags.extend(REMAP);
     }
@@ -207,11 +208,11 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.forget, "exact_forget"),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.restoration_state, "exact_restoration_state"),
-        (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.screen_turn, "exact_screen_turn"),
         (plan.wall_clock, "exact_wall_clock"),
-        (plan.uikit.page, "exact_page"),
+        (plan.uikit.page || counter, "exact_page"),
+        (counter, "exact_frame_counts"),
         (plan.uikit.scene_capture, "exact_scene_capture"),
         (plan.uikit.activities, "exact_activities"),
     ]));
@@ -296,6 +297,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.video_start, "exact_video_start"),
             (plan.playback.poster, "exact_video_poster"),
             (plan.playback.picture, "exact_video_picture"),
             (
@@ -516,7 +518,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
     Ok(archive_path(&path)?.to_owned())
 }
 
-/// Archive inputs only the UIKit builder can select. Move a field to
+/// Archive inputs outside the shared AppKit host. Move a field to
 /// `CoreArchivePlan` when AppKit needs to include it in host reuse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
@@ -582,7 +584,8 @@ pub struct UIKitFeatures {
     pub(super) show_file: bool,
     pub(super) url_results: bool,
     pub(super) watch_state: bool,
-    pub(super) widget_values: bool,
+    /// The app saves values for its widgets from the displayed session.
+    pub widget_values: bool,
     pub(super) app_intents: bool,
 }
 
@@ -767,6 +770,7 @@ pub struct CoreArchivePlan {
     pub localized: bool,
     pub screen_turn: bool,
     pub wall_clock: bool,
+    pub frame_counts: bool,
     pub bundle_version: bool,
     pub share_results: bool,
     /// A `share` with an HTML version of its text.
@@ -983,6 +987,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.link_drags, "exact_link_drags"),
         (plan.drag_results, "exact_drag_results"),
@@ -1016,6 +1021,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.update_refusals, "exact_update_refusals"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
+        (mac && plan.frame_counts, "exact_zero_frames"),
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),
         (plan.popover_side, "exact_popover_side"),

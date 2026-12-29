@@ -751,6 +751,7 @@ class GestureController(
     fun performReorderAction(handleNode: Int, kind: Int, targetListNode: Long): Boolean {
         val h = handle
         if (h == 0L) return false
+        syncReorderToNative(h)
         val ok = Native.gestureReorderStepAction(h, handleNode.toLong(), kind, targetListNode, nowSeconds())
         if (ok) deliverGestures()
         return ok
@@ -932,8 +933,8 @@ class GestureController(
                     }
                 }
                 if (!hasHandle) return null
-                // A page can have scrolled since the scene last changed, and a grid moves with it.
-                if (TILE_REORDER && scene.reorderLists.any { it.tiles }) syncReorderToNative(h)
+                // A scroll moves the rows, and does not always change the scene.
+                syncReorderToNative(h)
                 val pid = event.getPointerId(0)
                 val chain = LongArray(hitGestureChain.size) { hitGestureChain[it].toLong() }
                 val bits = Native.gestureReorderStepPointer(

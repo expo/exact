@@ -105,6 +105,7 @@ root.addEventListener('focusin',e=>/*grid{*/moved(group(focused=e.target),focuse
 root.addEventListener('focusout',({target,relatedTarget})=>{
     if(relatedTarget)focused=null;
     queueMicrotask(()=>{
+        if(doc.activeElement===target)return;
         if(focused===target&&eligible(target))focused=null;
         const p=group(target);
         if(p&&rules[p.role].entry&&group(relatedTarget)!==p)update(p);

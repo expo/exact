@@ -220,9 +220,17 @@ fn declared_split_regression_publication() {
             .replace("  notfound", "  tab other \"/other\" render=build\n  notfound")
             .replace("nav = back(nav)", "nav = select(nav, \"other\")")
             .replace("        if visit.name == \"home\":", "        if visit.name == \"other\":\n          text \"Other\" testId=\"other\"\n        if visit.name == \"home\":"),
-        "split-fragment" => {
+        fragment @ ("split-fragment" | "split-fragment-scroll") => {
             let app = Path::new(&directory).join(&name);
-            app_at(&app, &composition().replace("scroll height=170 overflow=\"auto\"", "column"));
+            let source = if fragment == "split-fragment" {
+                composition().replace("scroll height=170 overflow=\"auto\"", "column")
+            } else {
+                // Pages in the flow keep their size while they are covered.
+                composition()
+                    .replace(" navigationPresentation=\"modal\"", "")
+                    .replace("position=\"absolute\" inset=0 ", "")
+            };
+            app_at(&app, &source);
             for (profile, dev) in [("dev", true), ("release", false)] {
                 let mut build = super::publication(&app, app.join(profile), dev);
                 build.fragment = Some("library".into());
