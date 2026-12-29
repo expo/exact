@@ -434,6 +434,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_date_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
     println!("cargo:rustc-check-cfg=cfg(exact_activities)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");

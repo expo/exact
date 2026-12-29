@@ -465,14 +465,25 @@ fn split_routes_select_fold_geometry_and_link_only_the_selected_window_hosts() {
     )
     .unwrap();
     assert!(crate::selection::fold_env(&split_plan));
-    for (navigation, development) in [(false, true), (true, false), (true, true)] {
-        let mut hooks = super::super::SwiftHooks::default();
+    for (navigation, development, account_view) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let mut hooks = super::super::SwiftHooks {
+            account_view,
+            ..Default::default()
+        };
         hooks.configure_window_hosts(&split_plan, navigation, false, false, development, false);
         let mut sources = Vec::new();
         hooks.attach_window_sources(&mut sources);
         let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(linked("SplitHost.swift"), navigation);
-        assert_eq!(linked("WindowSplitChecks.swift"), navigation && development);
+        assert_eq!(
+            linked("WindowSplitChecks.swift"),
+            navigation && development && !account_view
+        );
         let mut swift = String::new();
         hooks.emit(&mut swift);
         assert_eq!(swift.contains("ensureSplitHost()"), navigation);

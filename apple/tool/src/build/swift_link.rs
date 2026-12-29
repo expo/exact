@@ -550,7 +550,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
     sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
-        button || hooks.material || (hooks.radio_segments && hooks.window_tint),
+        button
+            || own.config.uikit.date_metrics
+            || hooks.material
+            || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
@@ -615,7 +618,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
-    sources.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+    sources.swift(
+        hooks.text_size_limit || own.config.uikit.date_metrics,
+        "text-size/TextSizeCategory",
+    );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
@@ -623,13 +629,15 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
-    sources.swift(
-        sidebar && (reloadable || link::plan_uses_sidebar_sections(plan)),
-        "tabs/SidebarSections",
-    );
+    let sections = sidebar && (reloadable || link::plan_uses_sidebar_sections(plan));
+    let compact = hooks.native_tab_bar && (reloadable || exact_core_plan::compact_tabs(plan));
+    sources.swift(sections, "tabs/SidebarSections");
+    sources.swift(sections || compact, "tabs/TabPages");
+    sources.swift(compact, "tabs/CompactTabs");
     hooks.tab_placement =
         hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
     sources.swift(hooks.tab_placement, "tabs/SeparateTab");
+    hooks.compact_tabs = compact;
     let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
     sources.swift(inert, "tabs/InertTabs");
     let menus = hooks.native_tab_bar

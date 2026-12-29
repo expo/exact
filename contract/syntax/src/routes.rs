@@ -632,6 +632,15 @@ impl Parser<'_> {
                 self.block(parse_child)?;
             }
         }
+        for field in row.fields.iter().filter(|a| a.name == "handoff") {
+            if !matches!(field.value, Expr::Bool(_, _)) {
+                return Err(syntax_err(
+                    "syntax-expected",
+                    "write `handoff=true` or `handoff=false` on the route",
+                    field.span,
+                ));
+            }
+        }
         Ok(Line::Route(row, children))
     }
 

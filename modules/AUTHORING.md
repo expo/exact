@@ -724,6 +724,73 @@ emits that sample. This can include a later frame. Capture reports
 for pending samples to reach `receive` and releases the encoder's buffers.
 Let `receive` return before waiting for `finish`.
 
+### Include app audio on macOS
+
+The installed module captures video only. To include sound, rename
+`macos/Audio.swift.in` to `macos/Audio.swift`. You can use it with or
+without the HEVC encoder.
+
+In `module.contract`, put
+`enum WindowAudioScope = "application" | "process-tree"` above `module:`
+and `read windowAudioScope() -> WindowAudioScope` under it. Read
+`windowAudioScope()` before opening the picker so you can tell the person
+recording what they will share. Native code can read `WindowAudio.scope`.
+
+The Mac example returns [`"application"`](https://developer.apple.com/videos/play/wwdc2022/10155/).
+The other choice describes [process loopback on Windows](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/).
+Here is a page that shows the scope without starting capture.
+
+```contract
+use WindowAudioScope, windowAudioScope from "local/window-capture"
+
+component App:
+  resource scope = windowAudioScope() as shape WindowAudioScope
+  view:
+    text (match scope {
+      case Ok(value) => match value {
+        case "application" => "Audio from all windows of the selected app",
+        case "process-tree" => "Audio from the selected process and its children"
+      },
+      case Pending => "Checking audio",
+      case Failed(error) => "Audio unavailable"
+    })
+```
+
+In `macos/Provider.swift`, define
+`func receiveAudio(_ sample: WindowAudio.Sample)` at file scope.
+Read the original `sample.buffer` on the audio queue and return promptly.
+Compare `sample.captureTime` with `WindowFrame.captureTime` using `CMTime`.
+Both timestamps come from the same stream but can have different timescales.
+Resizing keeps the same clock. Audio continues while video reports `paused`.
+
+Make these edits in the same file.
+
+- Set `options.capturesAudio = true` in `WindowSize.configuration` so
+  every resize keeps audio on.
+- In `WindowSession`, add this property.
+
+```swift
+private lazy var audio = WindowAudio(active: { [frames] in !frames.ended }, receive: receiveAudio)
+```
+
+- Before `try await stream.startCapture()`, attach the audio output.
+
+```swift
+guard audio.attach(to: stream, filter: filter) else { return stop("audio-unavailable") }
+```
+
+- In `reason(for:)`, after reading `code`, handle a failure to start audio.
+
+```swift
+if code == .failedToStartAudioCapture { return "audio-unavailable" }
+```
+
+Watch the existing `windowCapture` stream for both outputs. They start
+and stop together. If the selected window has no app or the stream cannot
+attach or start its audio output, capture ends with `audio-unavailable`.
+It never switches to system-wide sound or the microphone. A quiet app can
+produce silence. Your app handles gaps, mixing, encoding and files.
+
 ### Move the window and hold its shape
 
 A video app docks its window in a corner, expands it to read a page and
