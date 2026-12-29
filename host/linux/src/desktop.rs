@@ -500,6 +500,7 @@ impl WindowState {
                     }
                     self.editors.keep(&native);
                     home.put(&native.widget, 0., 0.);
+                    native.parent = c.parent;
                     // The controls in a box that moves into a button need their clicks too.
                     for n in old.values() {
                         if n.widget.is_ancestor(&native.widget) {
@@ -643,7 +644,7 @@ impl WindowState {
             .present(&self.window, frame.projections, &self.widgets)?;
         #[cfg(feature = "commands")]
         if let Some(menus) = self.commands.as_mut() {
-            menus.update(frame.commands, &self.widgets, frame.dialog.is_some());
+            menus.update(frame.commands, &self.widgets);
         }
         #[cfg(feature = "commands")]
         self.unshown

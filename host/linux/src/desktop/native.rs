@@ -695,7 +695,8 @@ impl Native {
             && self.kind == c.kind
             && self.role == c.role
             && (!canvas && standalone_image(c)) == self.is_picture()
-            && self.parent == c.parent
+            // A field holds a selection and its undo steps, so it moves to its new parent.
+            && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
             && lined::fits(&self.widget, c.row.is_some())
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
