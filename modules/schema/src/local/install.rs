@@ -125,7 +125,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/documents/Documents.kt").into(),
             ),
         ],
-        "global-pointer" => apple!("global-pointer", "macos"),
+        "global-pointer" => {
+            let mut files = apple!("global-pointer", "macos");
+            files.push(("windows/lib.rs".into(), include_str!("install/global-pointer/lib.rs").into()));
+            files
+        }
         "global-shortcuts" => windows!("global-shortcuts"),
         "maps" => vec![
             (

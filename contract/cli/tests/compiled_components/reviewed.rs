@@ -455,6 +455,8 @@ mod checks {
       Detail(label="second", hide=false)
       Summary(id="short", hide=true)
       Summary(id="long", hide=false)
+      Counted(id="one", count=1)
+      Counted(id="two", count=2)
 component Detail(label: string, hide: bool):
   view:
     row aria-hidden=hide:
@@ -464,6 +466,11 @@ component Summary(id: string, hide: bool):
     column a11y-merge=true testId=id:
       text "shown"
       text "optional" aria-hidden=hide
+component Counted(id: string, count: number):
+  view:
+    column a11y-merge=true testId=id:
+      text "shown"
+      text "optional" aria-hidden=(count > 1)
 "#,
         );
         for plan in [&inline, &compiled] {
@@ -472,6 +479,8 @@ component Summary(id: string, hide: bool):
                 ("summary", "shown"),
                 ("short", "shown"),
                 ("long", "shown, optional"),
+                ("one", "shown, optional"),
+                ("two", "shown"),
             ] {
                 let view = find_by_test_id(&runner, id).unwrap();
                 let node = runner.kernel().node(view).unwrap();
@@ -482,7 +491,11 @@ component Summary(id: string, hide: bool):
                 );
             }
         }
-        assert_eq!(compiled.component_uses.len(), 2, "the two unmerged details");
+        assert_eq!(
+            compiled.component_uses.len(),
+            4,
+            "the two unmerged details and the two counted labels"
+        );
     }
 
     #[test]
@@ -632,7 +645,16 @@ component Editor(key: string, submit: action()):
     button "Save" testId=key press=save aria-pressed=opened
 "#;
         let (compiled, inline) = accepted(source);
-        assert_eq!(compiled.component_defs.len(), 1, "the badges share a body");
+        let defs: Vec<_> = compiled
+            .component_defs
+            .iter()
+            .map(|d| compiled.str(d.name))
+            .collect();
+        assert_eq!(
+            defs,
+            ["Badge", "Editor"],
+            "Badge and Editor each share a body"
+        );
         for plan in [compiled, inline] {
             let mut runner = boot(plan.redecode().unwrap()).unwrap();
             for (id, expected) in [
