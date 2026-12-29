@@ -502,6 +502,7 @@ pub(super) struct SwiftHooks {
     pub symbol_replace: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
+    pub reader_edges: bool,
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,

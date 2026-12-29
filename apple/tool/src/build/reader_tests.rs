@@ -174,3 +174,29 @@ fn only_a_reader_with_a_selection_button_links_the_menu() {
         assert_eq!((swift, core), (menu, menu));
     }
 }
+
+#[test]
+fn only_a_reader_under_a_bar_links_the_insets() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
+
+    let app = app();
+    for (padding, expected) in [
+        ("", false),
+        (" scroll-padding-bottom=(place > 0 ? 80 : 34)", true),
+    ] {
+        let plan = contract::compile(&FRAME.replace("height=300", &format!("height=300{padding}")))
+            .unwrap();
+        admit_ios_plan(&plan, app.path(), false).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        assert_eq!(
+            archive.product_rustflags().contains(&"exact_reader_edges"),
+            expected
+        );
+    }
+}

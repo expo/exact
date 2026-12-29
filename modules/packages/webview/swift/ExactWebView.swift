@@ -392,7 +392,20 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       // WebKit opts out of scroll adjustment for viewport-fit=cover.
       // Leave those edges to the page's CSS safe-area environment.
       let cover = scrollView.contentInsetAdjustmentBehavior == .never
-      let current = cover ? .zero : local
+      let safe = cover ? UIEdgeInsets.zero : local
+      #if READER_EDGES
+        let bar = (superview as? ExactWebViewReader)?.covered ?? .zero
+        let current = UIEdgeInsets(
+          top: max(safe.top, bar.top), left: max(safe.left, bar.left),
+          bottom: max(safe.bottom, bar.bottom), right: max(safe.right, bar.right))
+        // WebKit positions fixed elements. The scroll view needs its own travel past the last line.
+        let extra = UIEdgeInsets(
+          top: current.top - safe.top, left: current.left - safe.left,
+          bottom: current.bottom - safe.bottom, right: current.right - safe.right)
+        if scrollView.contentInset != extra { scrollView.contentInset = extra }
+      #else
+        let current = safe
+      #endif
       if #available(iOS 26.0, *), obscuredContentInsets != current {
         obscuredContentInsets = current
       }
@@ -688,6 +701,13 @@ extension WKWebView {
     func reload() { again?() }
 
     #if os(iOS)
+      #if READER_EDGES
+        var covered = UIEdgeInsets.zero {
+          didSet {
+            if covered != oldValue { content?.setNeedsLayout() }
+          }
+        }
+      #endif
       private var opening: Task<Void, Never>?
       private var ended = -TimeInterval.infinity
 

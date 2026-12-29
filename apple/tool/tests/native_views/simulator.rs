@@ -966,3 +966,14 @@ fn native_slot_card() -> exact_apple_tool::Result<()> {
         include_str!("SlotCard.swift"),
     )
 }
+
+#[test]
+#[ignore = "reads the last line under a floating bar in an owned iOS simulator"]
+fn a_reader_keeps_the_last_line_clear_of_a_bar() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader-bar",
+        "reader/bar.contract",
+        "testBar",
+        include_str!("../reader/Bar.swift"),
+    )
+}
