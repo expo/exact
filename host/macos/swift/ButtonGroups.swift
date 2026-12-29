@@ -1,16 +1,19 @@
 /// A named horizontal row of actions can own a submenu. Choices keep their checkmarks.
-func macButtonGroup(_ scene: Snapshot, _ id: UInt32) -> (title: String, state: UInt32)? {
+func macButtonGroup(_ scene: Snapshot, _ id: UInt32) -> (title: String, state: UInt32, count: Int)?
+{
   guard let row: ExactSceneAuthored = scene.row(id, .authored),
     row.state & macHorizontalGroup != 0, let _: ExactSceneLabel = scene.row(id, .label)
   else { return nil }
   let title = scene.name(id)
   guard !title.allSatisfy(\.isWhitespace) else { return nil }
-  var found = false
+  var count = 0
   for child in scene.children(id) where !scene.displayNone(child) {
-    guard scene.node(child)?.kind == SceneKind.button.rawValue,
-      scene.role(child) != .menuitemradio, scene.role(child) != .menuitemcheckbox
+    let role = scene.role(child)
+    guard let kind = scene.node(child)?.kind,
+      kind == SceneKind.button.rawValue || kind == SceneKind.pressable.rawValue,
+      role != .link, role != .menuitemradio, role != .menuitemcheckbox
     else { return nil }
-    found = true
+    count += 1
   }
-  return found ? (title, row.state) : nil
+  return count > 0 ? (title, row.state, count) : nil
 }

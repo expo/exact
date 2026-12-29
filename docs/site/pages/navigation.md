@@ -281,9 +281,11 @@ header:
     button "Larger" press=larger
 ```
 
-On macOS the buttons share a segmented control. Each press runs one action and leaves no segment selected. Smaller stays disabled at the minimum size, even in the toolbar’s overflow menu.
+On macOS the buttons share a segmented control. Each press runs one action and leaves no segment selected. Smaller stays disabled at the minimum size, even in the toolbar’s overflow menu. AppKit uses the highest visibility priority among the buttons for the whole group.
 
 Add `toolbarPlacement="menu"` to the `row` to show the menu at every width. Write this value and the `aria-label` as literals. Put only action buttons directly in the group, without an `if` or `for` around them.
+
+On macOS, a row that includes a link or a button with `contextPopover` keeps its items separate. Move that item outside the row before adding `toolbarPlacement="menu"`. Put a Return-default button directly in the header.
 
 Inside a native `role="menu"`, use the same named row without `toolbarPlacement` to [make a submenu](interactions.md#open-a-submenu).
 

@@ -1323,10 +1323,15 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
         swift.push_str("@inline(__always) func macMenuPalettes(_ scene: Snapshot, _ owner: UInt32, _ menu: NSMenu) {}\n");
     }
     hooks! { swift, menu_groups;
+        "macGroupEnabled(_ scene: Snapshot, _ id: UInt32) -> Bool" => [r#"{
+  guard let node = scene.node(id), node.width > 0 || node.height > 0 else { return false }
+  return node.flags & SceneFlag.disabled == 0 && !scene.inert(id)
+    && snapshotEffectRow(scene, id)?.interactive != 0
+}"#], "false";
         "macGroupRow(_ scene: Snapshot, _ id: UInt32) -> MacMenuRow?" => [r#"{
   guard scene.role(id) == .group, let group = macButtonGroup(scene, id) else { return nil }
-  let enabled = scene.children(id).contains {
-    !scene.displayNone($0) && (scene.node($0)?.flags ?? 0) & SceneFlag.disabled == 0 && !scene.inert($0)
+  let enabled = macGroupEnabled(scene, id) && scene.children(id).contains {
+    !scene.displayNone($0) && macGroupEnabled(scene, $0)
   }
   return MacMenuRow(title: group.title, nodeId: id, enabled: enabled, destructive: false, checked: false)
 }"#], "nil";
@@ -1345,6 +1350,8 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false, nodes: [UInt32]? = nil
 ) -> [MacMenuRow]"# => [r#"{
   var items: [MacMenuRow] = []
+  let grouped = macMenuGroups && snapshot.role(menuId) == .group
+  let active = !grouped || macGroupEnabled(snapshot, menuId)
   let nodes = nodes ?? snapshot.subtree([menuId])
   // A submenu can be authored inside the menu that opens it.
   var nested = submenus ? Set(nodes.compactMap { macInvokedMenu(snapshot, $0) }) : []
@@ -1378,7 +1385,8 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
       title: title.isEmpty ? "Action" : title, subtitle: subtitle,
       label: label.isEmpty ? nil : label,
       image: image, informative: !alt.isEmpty, nodeId: sub,
-      enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
+      enabled: grouped ? active && macGroupEnabled(snapshot, sub)
+        : (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
       destructive: (part?.style ?? 0) == 2,
       checked: ((authored?.state ?? 0) & macChoiceMask) != 0))
   }

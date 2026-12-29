@@ -107,6 +107,20 @@ component App:
                 .any(|e| e.message.contains("toolbarPlacement")));
         }
     }
+    let context = group.replace(
+        r#"button "Reset" press=undo"#,
+        r#"button "Reset" contextPopover="options" press=undo"#,
+    ) + r#"          column id="options" role="menu" popover="auto":
+            button "Undo" press=undo
+"#;
+    std::fs::write(&path, &context).unwrap();
+    check("ios").unwrap();
+    let errors = check("macos").err().expect("compact context menu");
+    assert!(errors[0].message.contains("contextPopover"), "{errors:?}");
+    let (plan, _) = contract::compile_path_source_mapped(&path, &context).unwrap();
+    assert!(contract::check_plan_target(&plan, "macos", None, &path).is_err());
+    std::fs::write(&path, context.replace(r#" toolbarPlacement="menu""#, "")).unwrap();
+    check("macos").unwrap();
     for invalid in [
         group.replace("header:", "column:"),
         group.replace("row role", r#"row flex-direction="column" role"#),

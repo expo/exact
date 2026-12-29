@@ -185,8 +185,11 @@ A named row of action buttons in a route header occupies one
 [`NSToolbarItemGroup`](https://developer.apple.com/documentation/appkit/nstoolbaritemgroup).
 AppKit switches between momentary segments and a menu as space changes.
 With `toolbarPlacement="menu"` it always shows the menu. The overflow
-submenu uses the same button targets and enabled states. Disable the group
-when every button is disabled. `mail::bar::named_header_actions` presses
+submenu uses the same button targets, symbols and enabled states. The
+group takes the highest visibility priority of its members. Disable it when
+every button is disabled. A link or a button with a context menu keeps
+the items separate. A compact menu has no per-button context menu, so
+`exact check macos` refuses that combination. `mail::bar::named_header_actions` presses
 Reset in all three forms and checks that an old menu cannot press it.
 
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`

@@ -697,7 +697,7 @@ component Card:
 
 Submenus work on the web, iOS, macOS and Linux. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. In a menu that a button of the page opened, an open submenu shows changes to its items, and closes when the item that opened it is disabled.
 
-In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, status item menus and menus opened by a command in the menu bar. For a popover opened by a page button on macOS, use the two menus above.
+In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, at the top level of a status item menu and in menus opened by a command in the menu bar. For a popover opened by a page button on macOS, use the two menus above.
 
 ### Open a dialog from a menu
 

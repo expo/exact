@@ -117,6 +117,9 @@ fn named_header_actions() {
 
 const READING_MENUS: &str = r#"component App:
   state resets = 0
+  state named = true
+  action ungroup:
+    named = false
   action resetSize:
     resets = resets + 1
   action other:
@@ -127,11 +130,18 @@ const READING_MENUS: &str = r#"component App:
       button "Tools" -exact-menu="status" popovertarget="format"
       button "Article" contextPopover="format" testId="article" press=other
       column id="format" popover="auto" role="menu":
-        row role="group" aria-label="Text size":
+        row role="group" aria-label=(named ? "Text size" : ""):
           button "Smaller" disabled=true press=other
-          button "Reset" disabled=(resets >= 3) press=resetSize
-          button "Larger" disabled=(resets >= 3) press=other
+          button "Reset" appearance="none" disabled=(named && resets >= 3) press=resetSize
+          button "Larger" disabled=(named && resets >= 3) press=other
+        row role="group" aria-label="Blocked":
+          button "Off" pointer-events="none" press=other
+        row role="group" aria-label="Empty" width=0 height=0:
+          button "No box" press=other
+        row role="group" aria-label="Inert" inert=true:
+          button "Unavailable" press=other
         button "Done" press=other
+      button "Ungroup" testId="ungroup" press=ungroup
       text resets testId="resets"
 "#;
 
@@ -149,15 +159,51 @@ fn named_menu_actions() {
 #[test]
 fn group_presenters_link_independently() {
     let config = exact_macos::MacosAppConfig::defaults_for("HeaderActions");
-    let named = include_str!("header-actions.contract").replace(" toolbarPlacement=\"menu\"", "");
     let status = READING_MENUS
         .replace(r#" -exact-menu="menu(Reading)""#, "")
         .replace(r#" contextPopover="format""#, "");
+    let one = |row: &str, body: &str| {
+        format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    column navigationKey="1":
+      header:
+        h1 "Article"
+        row role={row} aria-label="Group":
+          {body}
+"#
+        )
+    };
+    let group = |body: &str| one(r#""group""#, body);
+    let named = group(r#"button "Add" press=toggle"#);
     for (source, header, menu) in [
         (named.clone(), true, false),
         (named.replace("aria-label", "title"), false, false),
         (named.replace("row role", "column role"), false, false),
         (status, false, true),
+        (
+            group(r#"button "Radio" role="menuitemradio" aria-checked=on press=toggle"#),
+            false,
+            false,
+        ),
+        (
+            group("text \"Count\"\n          button \"Add\" press=toggle"),
+            false,
+            false,
+        ),
+        (
+            one(
+                r#"(on ? "group" : "none")"#,
+                r#"button "Bare" appearance="none" press=toggle"#,
+            ),
+            true,
+            false,
+        ),
     ] {
         let plan = contract::compile(&source).unwrap();
         let selected = exact_macos::select::select_for_plan(&plan, &config, true);

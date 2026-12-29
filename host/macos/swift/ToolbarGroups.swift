@@ -17,7 +17,6 @@ struct MacToolbarGroup: Equatable {
     group.controlRepresentation = compact ? .collapsed : .automatic
     group.autovalidates = false
     group.isEnabled = spec.enabled
-    macApplyPriority(group, spec.flags)
 
     // AppKit's default overflow menu enables disabled subitems.
     let menu = NSMenu(title: spec.title)
@@ -25,14 +24,22 @@ struct MacToolbarGroup: Equatable {
     for (subitem, button) in zip(group.subitems, buttons) {
       subitem.tag = Int(button.nodeId)
       subitem.toolTip = button.toolTip
+      subitem.image = button.icon
+      macApplyPriority(subitem, button.flags)
       subitem.autovalidates = false
       subitem.isEnabled = button.enabled
       let row = menu.addItem(
         withTitle: button.title, action: #selector(owner.pressOverflow(_:)), keyEquivalent: "")
       row.target = owner
       row.tag = subitem.tag
+      row.image = subitem.image
       row.isEnabled = button.enabled
       row.toolTip = button.toolTip
+    }
+    if let highest = group.subitems.max(by: {
+      $0.visibilityPriority.rawValue < $1.visibilityPriority.rawValue
+    }) {
+      group.visibilityPriority = highest.visibilityPriority
     }
     let entry = NSMenuItem(title: spec.title, action: nil, keyEquivalent: "")
     entry.submenu = menu
@@ -74,12 +81,17 @@ extension Array where Element == MacToolbarHost.ItemSpec {
       }
       let run = rest.prefix { scene.parent($0.nodeId) == Int64(id) }
       rest = rest.dropFirst(run.count)
+      // A segment cannot open an individual button's context menu.
+      guard run.count == row.count, !run.contains(where: \.hasMenu) else {
+        result.append(contentsOf: run)
+        continue
+      }
       let group = MacToolbarGroup(buttons: Array(run), compact: row.state & macCompactGroup != 0)
       result.append(
         Element(
           identifier: "exact.group.\(id)", title: row.title, toolTip: nil, symbolName: nil,
           nodeId: id, enabled: run.contains(where: \.enabled), leading: first.leading,
-          flags: first.flags & macPriorityMask, group: group))
+          group: group))
     }
     return result
   }

@@ -141,6 +141,15 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if target == "macos"
+                && b.is_prop(PropId::ContextPopover)
+                && node.parent.is_some_and(|id| {
+                    exact_core_plan::literal_text(plan, &plan.node(id), PropId::ToolbarPlacement)
+                        == Some("menu")
+                })
+            {
+                return Some((b, r#"A compact menu on macOS cannot open a button’s context menu. Remove `toolbarPlacement="menu"` to keep the button or move `contextPopover` to a separate button."#.into()));
+            }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
             }

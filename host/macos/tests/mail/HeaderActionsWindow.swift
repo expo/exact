@@ -39,6 +39,9 @@ extension ExactMacAppDelegate {
       let buttons = strip(), !buttons.isEnabled(forSegment: 0),
       let cells = buttons.cell?.accessibilityChildren() as? [NSAccessibilityProtocol]
     else { fatalError("expected disabled Zoom and Smaller") }
+    guard initial.visibilityPriority == .high,
+      buttons.image(forSegment: 0) != nil, buttons.image(forSegment: 2) != nil
+    else { fatalError("group lost priority or symbols") }
     _ = cells[1].accessibilityPerformPress()
     wait("one reset") { host.snapshot?.text(result) == "12/1" }
     guard buttons.selectedSegment == -1, !initial.isSelected(at: 1) else {
@@ -59,6 +62,7 @@ extension ExactMacAppDelegate {
     window.setContentSize(NSSize(width: 130, height: 500))
     wait("overflow") { group()?.isVisible == false }
     guard let overflow = group()?.menuFormRepresentation?.submenu,
+      overflow.items.map({ $0.image != nil }) == [true, false, true],
       overflow.items.map(\.isEnabled) == [false, true, true]
     else { fatalError("overflow commands") }
     overflow.performActionForItem(at: 1)
@@ -74,5 +78,16 @@ extension ExactMacAppDelegate {
     updated.selectItem(at: 1)
     guard updated.sendAction(updated.action, to: updated.target) else { fatalError("Restore") }
     wait("only the live menu resets") { host.snapshot?.text(result) == "12/4" }
+
+    guard let change = host.testIds.first(where: { $0.value == "change" })?.key else {
+      fatalError("missing change action")
+    }
+    for names in [["Size"], ["A", "B"], ["Size"]] {
+      _ = host.performAccessiblePress(change)
+      let items = window.toolbar?.items ?? []
+      guard items.first(where: { $0.label == "Options" })?.view is MacToolbarMenuButton,
+        items.dropFirst(4).map(\.label) == names + ["Home", "Keep", "Press"]
+      else { fatalError("expected context button and \(names), saw \(items.map(\.label))") }
+    }
   }
 }
