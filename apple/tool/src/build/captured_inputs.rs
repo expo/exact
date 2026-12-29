@@ -9,7 +9,6 @@ pub struct CapturedInputs {
 
 #[derive(Default)]
 pub struct LinkSelection {
-    pub motion: bool,
     pub native: bool,
     pub reports: bool,
     pub development: bool,
@@ -194,7 +193,6 @@ impl CapturedInputs {
             (self.clock, session, "deadline", "bool", "void *, double, double *, double *, ExactArmedDeadline **"),
             (self.clock, publisher, "wake", "bool", "void *, const ExactArmedDeadline *, double, bool *"),
             (direct && self.shown, session, "alert_target", "bool", "void *, const ExactSceneTarget *"),
-            (self.shown && links.motion && !links.worker, publisher, "pending_inputs", "size_t", "void *"),
             (counted && !links.worker, publisher, "has_posted_run", "bool", "void *, size_t"),
             (self.shown && !receipts, publisher, "run_shown", "bool", "void *, bool *"),
             (self.shown && receipts, publisher, "run_shown_with_delivery", "bool", "void *, bool *, bool *"),
@@ -213,9 +211,6 @@ impl CapturedInputs {
             let symbol = format!("{prefix}{name}{access}{pair}");
             *header += &format!("{result} {symbol}({args});\n");
             *swift += &format!("let exact_{namespace}_{name} = {symbol}\n");
-        }
-        if self.shown && links.motion && !links.worker {
-            *swift += "@MainActor func pendingTapInputs(_ host: SessionView, _ raw: UnsafeMutableRawPointer) -> Int? { exact_session_pending_inputs(raw) }\n";
         }
         super::measured::bind(header, swift, |kind, _| {
             use super::measured::Measured::*;
