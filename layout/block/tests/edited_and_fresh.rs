@@ -52,6 +52,8 @@ mod left_waiting;
 mod long_lists;
 #[path = "edited_and_fresh/natural_heights.rs"]
 mod natural_heights;
+#[path = "edited_and_fresh/new_heights.rs"]
+mod new_heights;
 #[path = "edited_and_fresh/order.rs"]
 mod order;
 #[path = "edited_and_fresh/percent_of_vertical_text.rs"]

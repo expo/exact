@@ -1270,7 +1270,8 @@ fn prepare_inner(
         None
     };
     OpenStage::Publish.report(options, census)?;
-    let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
+    let lowering_witness =
+        (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
     let server = census
         .prepare_requests
         .then(|| {

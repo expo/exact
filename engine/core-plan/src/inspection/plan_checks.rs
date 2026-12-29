@@ -46,7 +46,7 @@ pub(super) fn code_counts<'a, const DATA: bool, const SELECT: u32>(
 ) -> (KeyTable<usize>, Vec<usize>) {
     let code_counts =
         census::count::<DATA, SELECT>(p, links, host, scan, (pooled, code_at), site, &mut record);
-    events::inspect::<SELECT>(p, links, &mut record);
+    events::inspect::<SELECT>(p, links, host, &mut record);
     crate::admission_support::check_derives(p, scan, code_at, &mut record);
     let (order, _) = code::derive_order::<DATA, SELECT>(p, false).unwrap_or_else(|reason| {
         record(reason, 1);

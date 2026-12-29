@@ -1253,7 +1253,10 @@ extension SessionView {
     #if DEVELOPMENT
       if changed { operationWork["viewport-updates", default: 0] += 1 }
     #endif
-    let response = sendViewportSample(self, session, size, font, sample, changed)
+    let corner = reportDisplayCorner(self, session)
+    guard corner >= 0 else { return sessionError() }
+    var response = sendViewportSample(self, session, size, font, sample, changed)
+    if corner > 0 && (response ?? 0) == 0 { response = corner }
     guard let result = response else { return nil }
     guard result >= 0 else { return sessionError() }
     let previous = viewport
@@ -1275,6 +1278,7 @@ extension SessionView {
 
 // Default zero-cost viewport sample hooks when `FoldHost.swift` is not linked (`P9`).
 // Plans that select fold/env/regions emit concrete `SessionView` overrides in `Links.swift`.
+private func reportDisplayCorner(_: some UIView, _: UnsafeMutableRawPointer) -> Int32 { 0 }
 private func prepareFoldHost(_: some UIView) {}
 private func sampleSheetPresenter(_: some UIView) {}
 private func settleWindowPlacement(_: some UIView, from _: CGSize) {}

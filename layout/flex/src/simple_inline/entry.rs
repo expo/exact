@@ -41,10 +41,12 @@ pub(crate) fn try_answer_simple_flex(
         cold,
         budget,
         cold.depth(),
+        None,
     )?;
     Some(Ok(FrameAnswer::Layout(id)))
 }
 
+/// `item`: the container as an item of the one around it, which has resolved its box for `space`.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_simple_flex(
@@ -55,6 +57,7 @@ pub(super) fn solve_simple_flex(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
+    item: Option<&SimpleItem>,
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
@@ -149,7 +152,10 @@ pub(super) fn solve_simple_flex(
 
     let calc = tree.calc_table();
     let mut bounds = SimpleBox::default();
-    bounds.resolve_container(s, space, calc)?;
+    match item {
+        Some(item) => bounds.take_item(item, s, space, calc),
+        None => bounds.resolve_container(s, space, calc)?,
+    }
     let c_edges = bounds.edges;
     let mut c_definite = [false; 2];
     let mut c_inner = [None; 2];

@@ -4,18 +4,7 @@ use super::*;
 /// Decode one validated wire instruction using the format's operand table.
 pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
     let pc = r.position();
-    let malformed = |_| Trap::Malformed { pc };
-    let op = Opcode::from_wire(r.u8().map_err(malformed)?).ok_or_else(|| Trap::Malformed { pc })?;
-    let mut args = [0; 3];
-    for (arg, operand) in args.iter_mut().zip(op.operands()) {
-        *arg = match operand {
-            Operand::U8 | Operand::Enum(_) => u64::from(r.u8().map_err(malformed)?),
-            Operand::U16 => u64::from(r.u16().map_err(malformed)?),
-            Operand::U32 | Operand::Idx(_) | Operand::Str => u64::from(r.u32().map_err(malformed)?),
-            Operand::F64 => r.f64().map_err(malformed)?.to_bits(),
-        };
-    }
-    Ok((op, args))
+    Opcode::read_raw(r).ok_or_else(|| Trap::Malformed { pc })
 }
 
 // A product can link one loop for every callback that reads a field path.

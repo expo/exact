@@ -73,14 +73,7 @@ pub fn ends_held_state(input: &Event) -> bool {
 type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
 
 /// Whether the host names the other element of a focus move. A host that never does links no code for it.
-const FOCUS_PAIRS: bool = cfg!(any(
-    not(exact_core_product),
-    exact_host_appkit,
-    exact_focus_pairs
-));
-
-/// Whether an app can read `within`, which AppKit refuses.
-const FOCUS_WITHIN: bool = cfg!(any(not(exact_core_product), exact_focus_pairs));
+const FOCUS_PAIRS: bool = cfg!(any(not(exact_core_product), exact_focus_pairs));
 
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
@@ -733,7 +726,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .filter(|id| !id.is_empty())
                 .map_or(Value::NONE, |id| Value::some(Value::str(&id)));
             names = Some((target, other));
-            if let Some(other) = related.filter(|_| FOCUS_WITHIN) {
+            if let Some(other) = related {
                 session.reader().ancestor(other, |slot| {
                     around.push(slot);
                     false

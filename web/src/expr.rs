@@ -188,8 +188,6 @@ struct Entry {
     bool_text: bool,
     scalar_text: bool,
     bool_val: bool,
-    data_key: Option<(usize, usize)>,
-    data_words: Vec<dataset::Word>,
     lazy_derive: Option<(u32, Option<exact_plan::ArmsId>)>,
 }
 

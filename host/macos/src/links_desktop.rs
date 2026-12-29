@@ -12,6 +12,13 @@ pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerV
 const COLOR_CHOICE: &str = include_str!("../../../apple/scene/ColorChoice.swift");
 
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.field_selection || selected.document_selection || selected.popover_range => [
+        include_str!("../swift/TextSegments.swift")
+    ]);
+    swift_sources!(swift; selected.range_frame || selected.popover_range => [
+        include_str!("../swift/IdleFieldFrame.swift")
+    ]);
+    swift_sources!(swift; selected.popover_range => [include_str!("../swift/PopoverRange.swift")]);
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
     swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
