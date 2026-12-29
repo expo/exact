@@ -47,10 +47,10 @@ func templateScale(_ snapshot: Snapshot, _ id: UInt32) -> CGFloat? {
     return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { output in
       traits.performAsCurrent {
         view.layoutIfNeeded()
-        var order: [(CALayer, [CALayer])] = []
-        prepareLayers(view.layer, scale, &order)
+        var restore: [() -> Void] = []
+        prepareLayers(view.layer, scale, &restore)
         view.layer.render(in: output.cgContext)
-        for (layer, children) in order { layer.sublayers = children }
+        for undo in restore.reversed() { undo() }
       }
     }
   }
@@ -58,13 +58,17 @@ func templateScale(_ snapshot: Snapshot, _ id: UInt32) -> CGFloat? {
 
 /// CALayer.render draws in array order even when siblings have different z positions.
 @MainActor private func prepareLayers(
-  _ layer: CALayer, _ scale: CGFloat, _ order: inout [(CALayer, [CALayer])]
+  _ layer: CALayer, _ scale: CGFloat, _ restore: inout [() -> Void]
 ) {
-  if let view = layer.delegate as? UIView { view.contentScaleFactor = scale }
+  if let view = layer.delegate as? UIView, view.contentScaleFactor != scale {
+    let previous = view.contentScaleFactor
+    restore.append { view.contentScaleFactor = previous }
+    view.contentScaleFactor = scale
+  }
   guard let children = layer.sublayers else { return }
   if children.contains(where: { $0.zPosition != 0 }) {
-    order.append((layer, children))
+    restore.append { layer.sublayers = children }
     layer.sublayers = children.sorted { $0.zPosition < $1.zPosition }
   }
-  for child in children { prepareLayers(child, scale, &order) }
+  for child in children { prepareLayers(child, scale, &restore) }
 }

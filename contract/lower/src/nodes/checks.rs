@@ -258,20 +258,27 @@ pub(super) fn picture_template(
     tag: &mut tags::Tag,
 ) -> Result<Vec<Attr>, LowerError> {
     let mut id = false;
-    let mut width = false;
+    let mut width = 0.;
     let mut scale = None;
     for attr in attrs {
         match (attr.name.as_str(), &attr.value) {
             ("id", Expr::Str(s, _)) if !id && !s.trim().is_empty() => id = true,
-            ("width", Expr::Number(n, _)) if !width && (1.0..=8192.0).contains(n) => width = true,
+            ("width", Expr::Number(n, _)) if width == 0. && (1.0..=8192.0).contains(n) => width = *n,
             ("scale", Expr::Number(n, _)) if scale.is_none() && matches!(*n, 1.0 | 2.0 | 3.0) => scale = Some(*n as u32),
             _ => return err("lower-attr-value", "Give a share template only a literal id, width in points (1 to 8192) and optional scale (1, 2 or 3). Style its children.", attr.span),
         }
     }
-    if !id || !width || children.is_empty() {
+    if !id || width == 0. || children.is_empty() {
         return err(
             "lower-attr-value",
             "Put the report inside `template id=\"report\" width=360 scale=2:`.",
+            span,
+        );
+    }
+    if width * f64::from(scale.unwrap_or(1)) > 16384. {
+        return err(
+            "lower-attr-value",
+            "Reduce the template width or scale so the picture is at most 16384 pixels wide.",
             span,
         );
     }

@@ -106,7 +106,36 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     ];
     let mut seed_targets = Vec::new();
     let share = repo_root().join("apple/swift/Share.swift");
-    let template = repo_root().join("apple/share/Template.swift");
+    // Exercise the two early exits in the real applier. Ordinary boxes fall
+    // through to a viewless tier and ordinary views join the test window.
+    let applier = include_str!("../../../swift/ApplierMount.swift");
+    let prefix = |start: &str, end: &str| {
+        let begin = applier.find(start).unwrap();
+        applier[begin..].split_once(end).unwrap().0
+    };
+    let tier = prefix("  func presentationTier(", "    if boxEdges");
+    let mount = prefix("  func mount(_ id:", "    let wasJoining = joinsLayout");
+    let template = tmp.path().join("Template.swift");
+    let renderer = include_str!("../../../share/Template.swift");
+    fs::write(
+        &template,
+        format!(
+            r#"{renderer}
+enum SceneTier {{ case view, nothing }}
+extension SessionView {{
+  func finishMount(_ id: UInt32, ordering: Bool, framing: Bool) {{}}
+{tier}
+    return .nothing
+  }}
+{mount}
+    if let view = views[id] {{ addSubview(view) }}
+    return self
+  }}
+}}
+"#
+        ),
+    )
+    .unwrap();
     for (name, src, expected) in &seeds {
         assert_ne!(
             src, &dialogs_src,
@@ -123,6 +152,54 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         ));
     }
     for (name, from, to, expected) in [
+        (
+            "tier",
+            "if templateScale(snapshot, n.node) != nil",
+            "if false",
+            "give the report a view",
+        ),
+        (
+            "mount",
+            "if detachTemplate(self, id)",
+            "if false",
+            "place the report outside the window",
+        ),
+        (
+            "loading",
+            ", loaded(view)",
+            "",
+            "a nested image is still loading",
+        ),
+        (
+            "order",
+            "$0.zPosition < $1.zPosition",
+            "$0.zPosition > $1.zPosition",
+            "paint the higher z-index last",
+        ),
+        (
+            "dark",
+            "= traits.userInterfaceStyle",
+            "= .light",
+            "dark report background",
+        ),
+        (
+            "size",
+            "= traits.preferredContentSizeCategory",
+            "= .small",
+            "text size follows the host",
+        ),
+        (
+            "scale",
+            "traitOverrides.displayScale = scale",
+            "traitOverrides.displayScale = 2",
+            "report display scale",
+        ),
+        (
+            "restore",
+            "restore.append { view.contentScaleFactor = previous }",
+            "",
+            "restore the label scale",
+        ),
         ("empty", ", !view.bounds.isEmpty", "", "refuse empty width"),
         (
             "axis",
@@ -171,17 +248,16 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         )
     };
     let control = [dialogs_path, share, template];
-    std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| compile(&control, &bin));
-        let built: Vec<_> = seed_targets
-            .iter()
-            .map(|(_, src_path, bin_path, _)| scope.spawn(|| compile(src_path, bin_path)))
-            .collect();
-        ctrl.join().unwrap();
-        for handle in built {
-            handle.join().unwrap();
-        }
-    });
+    let targets = std::iter::once((&control, &bin))
+        .chain(seed_targets.iter().map(|(_, files, bin, _)| (files, bin)))
+        .collect::<Vec<_>>();
+    for batch in targets.chunks(5) {
+        std::thread::scope(|scope| {
+            for &(files, output) in batch {
+                scope.spawn(move || compile(files, output));
+            }
+        });
+    }
 
     let Some(sim) = create_ephemeral_simulator(
         &format!("dialog-popover-anchor-{}", std::process::id()),

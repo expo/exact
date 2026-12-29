@@ -191,7 +191,11 @@ extension DialogPopoverAnchorMain {
     last.isAccessibilityElement = true
     last.backgroundColor = .red
     report.addSubview(last)
-    check(detachTemplate(host, 81), "place the report outside the window")
+    host.addSubview(report)
+    let scene = host.snapshot!
+    check(host.presentationTier(scene.node(81)!, scene) == .view, "give the report a view")
+    host.mount(81)
+    check(report.superview == nil, "place the report outside the window")
     let share = request([(53, 0), (14, 81)])
     guard let sheet = share.activity(in: host)?.1,
       let item = (sheet.value(forKey: "activityItems") as? [UIActivityItemSource])?.first,
@@ -276,9 +280,13 @@ extension DialogPopoverAnchorMain {
         let picture = item.activityViewController(sheet, itemForActivityType: nil) as? UIImage,
         let drawn = picture.cgImage
       else { fatalError("draw the report") }
-      check(
-        label.traitCollection.preferredContentSizeCategory
-          == host.traitCollection.preferredContentSizeCategory, "text size follows the host")
+      if #available(iOS 17, *) {
+        check(
+          label.traitCollection.preferredContentSizeCategory
+            == host.traitCollection.preferredContentSizeCategory, "text size follows the host")
+        check(label.traitCollection.displayScale == CGFloat(scale), "report display scale")
+      }
+      check(label.contentScaleFactor == 1, "restore the label scale")
       let s = Int(scale)
       check(drawn.width == 48 * s && drawn.height == 24 * s, "report scale \(s)")
       func pixels(_ image: CGImage) -> [UInt8] {

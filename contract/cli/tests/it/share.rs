@@ -309,7 +309,9 @@ fn share_template_is_a_sized_ios_picture() {
             "{host}: {errors:?}"
         );
     }
+    contract::compile(&source.replace("width=360", "width=8192")).unwrap();
     for (old, new) in [
+        ("width=360 scale=2", "width=8192 scale=3"),
         ("width=360", ""),
         ("width=360", "width=0"),
         ("scale=2", "scale=4"),

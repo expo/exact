@@ -43,7 +43,7 @@ pub(super) fn select(
     let limited = canvas || origin;
     let captured = reloadable && !limited;
     let template = exact_apple_stamp::classify::unlinked_template(plan);
-    if let Some(refusal) = template.filter(|_| limited) {
+    if let Some(refusal) = template.filter(|_| limited || reloadable) {
         return Err(refusal);
     }
     let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
@@ -183,7 +183,7 @@ pub(super) fn select(
         share_results: captured || exact_core_plan::share_results_required(plan),
         share_files: !limited && (reloadable || share_files_required(plan, "ios")),
         share_html: captured || share_html_required(plan),
-        templates: captured || template.is_some(),
+        templates: template.is_some(),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         restart: captured || restart,

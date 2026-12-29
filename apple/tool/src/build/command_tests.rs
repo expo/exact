@@ -1038,17 +1038,7 @@ fn only_a_share_template_links_detached_views() {
         ("template scale=2", 2),
         ("template scale=3", 3),
     ] {
-        let source = format!(
-            r##"component App:
-  action send:
-    share(files=["#report"])
-  view:
-    column:
-      {tag} id="report" width=360:
-        text "Today"
-      button "Share" press=send
-"##
-        );
+        let source = REPORT.replace("template scale=2", tag);
         let plan = contract::compile(&source).unwrap();
         exact_core_link::admit_ios(&plan, false).unwrap();
         let commands = select(&plan, false, false, false).unwrap();
@@ -1085,4 +1075,73 @@ fn only_a_share_template_links_detached_views() {
             .collect();
         assert_eq!(scales, if scale == 0 { vec![] } else { vec![scale] });
     }
+}
+
+const REPORT: &str = r##"component Report:
+  action send:
+    share(files=["#report"])
+  view:
+    column:
+      template scale=2 id="report" width=360:
+        text "Today"
+      button "Share" press=send
+"##;
+
+#[test]
+fn a_world_refuses_a_share_template_at_check_and_build() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"app":{"id":"dev.exact.rows","name":"Rows"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let compiled =
+        contract::compile_path_source_mapped(&app.path().join("app.contract"), REPORT).unwrap();
+    let errors = crate::admit::admit_ios_plan(&compiled.0, app.path(), false).unwrap_err();
+    let refusal = errors
+        .iter()
+        .find(|e| e.key.as_deref() == Some("node.template"))
+        .unwrap();
+    let failure = crate::admit::check_product(
+        &compiled,
+        app.path(),
+        false,
+        true,
+        None,
+        Vec::new(),
+        &["exact", "check", "ios"],
+    )
+    .err()
+    .expect("world build accepted a template");
+    assert!(failure.to_string().contains(&refusal.message), "{failure}");
+}
+
+#[test]
+fn prebuilt_sessions_refuse_a_share_template() {
+    use super::super::resident::{InteractiveHost, Resident};
+    let app = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        crate::root().join("apps/hello/app.json"),
+        app.path().join("app.json"),
+    )
+    .unwrap();
+    std::fs::write(app.path().join("app.contract"), REPORT).unwrap();
+    let why = match Resident::preflight_interactive("report", app.path()) {
+        Ok(preview) => match preview.host {
+            InteractiveHost::Standalone(why) => why,
+            other => panic!("unexpected host {other:?}"),
+        },
+        Err(error) => error.to_string(),
+    };
+    assert!(why.contains("template"), "{why}");
+    let error = Resident::preflight("report", app.path()).unwrap_err();
+    assert!(error.to_string().contains("template"), "{error}");
+}
+
+#[test]
+fn a_reloadable_host_without_a_share_template_omits_the_renderer() {
+    let plan = contract::compile(&REPORT.replace("template scale=2", "column")).unwrap();
+    let commands = select(&plan, false, false, true).unwrap();
+    assert!(!commands.templates);
+    let report = contract::compile(REPORT).unwrap();
+    assert_eq!(
+        select(&report, false, false, true).err().unwrap().0,
+        "node.template"
+    );
 }
