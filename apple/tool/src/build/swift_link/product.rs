@@ -131,7 +131,9 @@ pub(super) fn link_and_finalize(
         },
         development,
         // Kept secrets live in the app's private Keychain group, as account records do.
-        ctx.origin.is_some_and(|origin| origin.account.is_some()) || ctx.own.config.app_secrets,
+        ctx.origin.is_some_and(|origin| origin.account.is_some())
+            || ctx.own.config.app_secrets
+            || (ctx.own.config.queries.as_deref()).is_some_and(queries::Selection::keeps_secrets),
     );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     if let Some(archive) = &ctx.world_archive {

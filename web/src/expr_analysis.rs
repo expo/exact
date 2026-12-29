@@ -103,9 +103,14 @@ pub(super) fn hint_values(entry: &Entry, hints: &mut BTreeSet<String>) {
 pub(super) fn reused(ops: &[exact_plan::bytecode::Instruction], id: usize) -> bool {
     let (mut depth, mut reads) = (0, 0);
     let mut callbacks = Vec::new();
+    let mut branches = Vec::new();
     for i in ops {
         callbacks.retain(|end| *end > i.pc);
         match i.op {
+            // Both arms of a short circuit drop the same temporary. Start the
+            // second arm at the depth before the first, or its drop can hide later reads.
+            Opcode::JumpIfFalse | Opcode::JumpIfNone => branches.push(depth),
+            Opcode::Jump => depth = branches.pop().unwrap_or(depth),
             Opcode::BindLocal => depth += 1,
             Opcode::DropLocal if depth == 0 => break,
             Opcode::DropLocal => depth -= 1,
@@ -383,8 +388,8 @@ impl Scope {
     }
     pub(crate) fn item(&self, plan: &Plan, depth: u64) -> Option<String> {
         if self.uses_route_frames(plan) && !self.fixed_fields {
-            let at = self.frame_offset(plan, depth);
-            Some(format!("items[{at}]"))
+            self.frame(depth)?.0.as_ref()?;
+            Some(format!("items[{}]", self.frame_offset(plan, depth)))
         } else {
             self.frame(depth)?.0.clone()
         }

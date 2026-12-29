@@ -94,7 +94,7 @@ fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::pa
     path
 }
 
-/// An account app gets no regional settings, so only its strings tables select their code.
+/// Account windows sample the language at launch and use no local collection observer.
 #[test]
 fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
     use super::{compile_presented_app, MacosAppConfig};
@@ -122,6 +122,9 @@ fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
             let selected = presented.select(&mut config, release);
             assert!(selected.account.is_some());
             assert_eq!(selected.archive_plan.localized, tables);
+            let (header, swift) = super::emit_links(&selected);
+            assert_eq!(swift.contains("func exactMacLocale("), tables);
+            assert!(!header.contains("exact_origin_view_refresh_wall_clock"));
         }
     }
 }
@@ -185,6 +188,7 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                 selected.account = None;
             }
             let (header, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("func macControlMetrics("), owner == "origin");
             for entry in ["next_scroll_sample", "update_scroll_geometry"] {
                 let own = format!("exact_{owner}_view_{entry}");
                 let bound = format!("let exact_session_{entry} = {own}\n");

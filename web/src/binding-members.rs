@@ -227,14 +227,10 @@ pub(super) fn tree(
         let body = |n| arms.get(n).and_then(Option::as_deref).or(fallback);
         let (a, b) = (body(0), body(1));
         let value = match region.kind {
-            RegionKind::When => format!(
-                "({subject}?{}:{})",
-                frame(a, "undefined", "undefined"),
-                frame(b, "undefined", "undefined")
-            ),
+            RegionKind::When => format!("({subject}?{}:{})", a.unwrap_or("[]"), b.unwrap_or("[]")),
             RegionKind::Match => format!(
                 "(({v})=>{v}===null?{}:{})({subject})",
-                frame(b, "undefined", "undefined"),
+                b.unwrap_or("[]"),
                 frame(a, &v, "undefined")
             ),
             RegionKind::Each => {

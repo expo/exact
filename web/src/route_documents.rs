@@ -587,6 +587,7 @@ pub(crate) fn project(
                     .as_ref()
                     .unwrap_or_else(|| plan.viewport_reads()),
                 page.autofocus,
+                crate::mutation::large_view(plan),
             )
             .map_err(|why| diagnostic::unsupported(why, "Preserve the platform activation guard"))?
         } else {

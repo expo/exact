@@ -68,32 +68,31 @@ impl Scope {
     pub(crate) fn shift(&self) -> u32 {
         self.shift
     }
-    /// Joined routes store the innermost frame first. If any row reads its index,
-    /// each frame reserves the slot after its value, including conditions.
-    pub(crate) fn frame_offset(&self, plan: &Plan, depth: u64) -> u64 {
-        let at = depth + u64::from(self.shift);
-        if indexed(plan) {
-            at * 2
-        } else {
-            at
-        }
+    /// Joined routes store the innermost frame first. Every arm counts toward
+    /// lexical depth, but only an arm that binds a value has a place in `items`.
+    /// If any row reads its index, the slot after each value holds it.
+    pub(crate) fn frame_offset(&self, plan: &Plan, depth: u64) -> usize {
+        let bound = self
+            .frames
+            .iter()
+            .rev()
+            .take(self.shift as usize + depth as usize)
+            .filter(|frame| frame.0.is_some())
+            .count();
+        bound * if indexed(plan) { 2 } else { 1 }
     }
     pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
-        self.visible_frames()
-            .iter()
-            .enumerate()
-            .flat_map(|(i, (value, index, ..))| {
-                if self.uses_route_frames(plan) {
-                    let at = self.frame_offset(plan, (self.visible_frames().len() - 1 - i) as u64);
-                    let mut values = vec![format!("items[{at}]")];
-                    if crate::expr::indexed(plan) {
-                        values.push(format!("items[{}]", at + 1));
-                    }
-                    values
-                } else {
-                    value.iter().chain(index.iter()).cloned().collect()
-                }
-            })
+        if !self.uses_route_frames(plan) {
+            return self
+                .visible_frames()
+                .iter()
+                .flat_map(|(value, index, ..)| value.iter().chain(index.iter()).cloned())
+                .collect();
+        }
+        let end = self.frame_offset(plan, self.visible_frames().len() as u64);
+        (self.frame_offset(plan, 0)..end)
+            .rev()
+            .map(|at| format!("items[{at}]"))
             .collect()
     }
     /// Component factories bind row arguments by name, including on a routed page.

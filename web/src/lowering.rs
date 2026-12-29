@@ -441,6 +441,18 @@ pub(crate) fn lower(plan: &Plan, code: Code) -> Checked<Body> {
     lower_at(plan, code, None, 0, &mut Lowering::default())
 }
 
+/// The witness lowers all derives without arguments. Share pure expressions at
+/// the same depth, but give each body its own temporary names.
+pub(crate) fn derive_bodies<'a>(
+    plan: &'a Plan,
+) -> impl Iterator<Item = (&'a exact_plan::DerivesRow, Checked<Body>)> + 'a {
+    let mut ctx = Lowering::default();
+    plan.derives.iter().map(move |d| {
+        ctx.used.clear();
+        (d, lower_at(plan, d.body, None, 0, &mut ctx))
+    })
+}
+
 pub(crate) fn text(plan: &Plan, code: Code) -> Checked<Option<String>> {
     Ok(match lower(plan, code)?.value {
         Expr::Text(value) => Some(value),

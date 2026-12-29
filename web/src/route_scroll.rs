@@ -127,7 +127,7 @@ pub(crate) fn frame(plan: &Plan, code: Code, scope: &Scope) -> Option<u64> {
     enabled(plan).then_some(())?;
     let depth = entry_depth(plan, code)?;
     entries(plan, scope.frame_region(depth)?, true)?;
-    Some(scope.frame_offset(plan, depth))
+    Some(scope.frame_offset(plan, depth) as u64)
 }
 
 pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
