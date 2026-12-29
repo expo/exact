@@ -687,7 +687,7 @@ try await db.write { db in
 
 Wait for the successful reply before replacing the session. Keep the existing `signOut` action and add the following to the component.
 
-```contract
+```text
   task signedOut when ended == some(true):
     after(1, showLogin)
   action showLogin:
