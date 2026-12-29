@@ -14,8 +14,8 @@ pub struct RecordedCall {
     pub reply: Result<Json, String>,
 }
 
-/// A double that answered a recorded fixture's calls as the fixture did. Only [`qualify_double`]
-/// makes one, so scripted answers alone cannot count as coverage.
+/// A double that answered a recorded fixture's calls as the fixture did. Only a replay
+/// through [`qualify_double`] or [`qualify_sessions`] can produce one.
 #[derive(Clone, Debug)]
 pub struct QualifiedDouble {
     pub(crate) assumption: ProtocolAssumption,
@@ -44,14 +44,88 @@ pub fn qualify_double<R: L1Reducer>(
     fixture: &[RecordedCall],
     open: impl Fn(Binding) -> ModuleDoor,
 ) -> Result<QualifiedDouble, String> {
+    qualify_sessions(schema, provider, reducer, &[fixture], open)
+}
+
+/// Replay independent recordings of one reducer on one target. Each starts at the
+/// reducer's initial state with fresh doors. A success and a declared refusal may
+/// come from different sessions, but every reply and trace must match.
+pub fn qualify_sessions<R: L1Reducer>(
+    schema: &ModuleSchema,
+    provider: &str,
+    mut reducer: R,
+    sessions: &[&[RecordedCall]],
+    open: impl Fn(Binding) -> ModuleDoor,
+) -> Result<QualifiedDouble, String> {
     let package = &schema.package_id;
+    let mut evidence = Evidence::default();
+    let mut target = None;
+    for (index, fixture) in sessions.iter().enumerate() {
+        let double = open(Binding::Double);
+        let reference = open(Binding::Fixture);
+        let expected = *target.get_or_insert(double.target);
+        for (door, binding) in [(&double, Binding::Double), (&reference, Binding::Fixture)] {
+            if door.target != expected
+                || !door
+                    .binding_of(package)
+                    .is_some_and(|b| b.provider == provider && b.binding == binding)
+            {
+                return Err(format!(
+                    "session {index} changed the target, provider or binding of `{package}`"
+                ));
+            }
+        }
+        let mut host = L1SessionHost::new(package, provider, Binding::Double, reducer);
+        replay(schema, &mut host, fixture, double, reference, &mut evidence).map_err(|why| {
+            if sessions.len() == 1 {
+                why
+            } else {
+                format!("session {index}, {why}")
+            }
+        })?;
+        reducer = host.reducer;
+    }
+    let Evidence { succeeded, refused } = evidence;
+    let operations: BTreeSet<String> = (schema.operations.iter())
+        .filter(|op| succeeded.contains(&*op.name))
+        .filter(|op| op.errors.is_empty() || refused.contains(&*op.name))
+        .map(|op| op.name.clone())
+        .collect();
+    if operations.is_empty() {
+        return Err(format!(
+            "the fixture of `{package}` has no operation with both a success and a refusal"
+        ));
+    }
+    Ok(QualifiedDouble {
+        assumption: ProtocolAssumption {
+            package_id: package.clone(),
+            version: schema.version.clone(),
+            binding: Binding::Double,
+        },
+        operations,
+    })
+}
+
+#[derive(Default)]
+struct Evidence<'a> {
+    succeeded: BTreeSet<&'a str>,
+    refused: BTreeSet<&'a str>,
+}
+
+fn replay<'a, R: L1Reducer>(
+    schema: &ModuleSchema,
+    double: &mut L1SessionHost<R>,
+    fixture: &'a [RecordedCall],
+    mut double_door: ModuleDoor,
+    mut fixture_door: ModuleDoor,
+    evidence: &mut Evidence<'a>,
+) -> Result<(), String> {
+    let package = &schema.package_id;
+    let Evidence { succeeded, refused } = evidence;
     let gesture = (CallOrigin::UserGesture, true, true);
     let (owner, (origin, activation, foreground)) = (1, gesture);
-    let mut double = L1SessionHost::new(package, provider, Binding::Double, reducer);
-    let (mut double_door, mut fixture_door) = (open(Binding::Double), open(Binding::Fixture));
     let mut double_coords = HostCoordinatorRegistry::default();
     let mut fixture_coords = HostCoordinatorRegistry::default();
-    let (mut succeeded, mut refused) = (BTreeSet::new(), BTreeSet::new());
     let declares = |operation: &str, code: &String| {
         (schema.operations.iter()).any(|op| op.name == operation && op.errors.contains(code))
     };
@@ -106,23 +180,5 @@ pub fn qualify_double<R: L1Reducer>(
             }
         };
     }
-    compare_door_traces(double_door.trace(), fixture_door.trace())?;
-    let operations: BTreeSet<String> = (schema.operations.iter())
-        .filter(|op| succeeded.contains(&*op.name))
-        .filter(|op| op.errors.is_empty() || refused.contains(&*op.name))
-        .map(|op| op.name.clone())
-        .collect();
-    if operations.is_empty() {
-        return Err(format!(
-            "the fixture of `{package}` has no operation with both a success and a refusal"
-        ));
-    }
-    Ok(QualifiedDouble {
-        assumption: ProtocolAssumption {
-            package_id: package.clone(),
-            version: schema.version.clone(),
-            binding: Binding::Double,
-        },
-        operations,
-    })
+    compare_door_traces(double_door.trace(), fixture_door.trace())
 }

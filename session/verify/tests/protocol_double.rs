@@ -275,3 +275,44 @@ fn an_operation_outside_the_fixture_is_not_covered() {
         assert_eq!(coverage.coverage_complete, complete, "{operation}");
     }
 }
+
+#[test]
+fn independent_recordings_of_one_double_can_show_both_outcomes() {
+    let calls = recorded();
+    let accepted = &calls[..2];
+    let refused = [calls[0].clone(), calls[2].clone()];
+    assert!(qualified(accepted).is_err());
+    assert!(qualified(&refused).is_err());
+    assert!(qualified(&[accepted, &refused].concat()).unwrap_err().contains("call 2"));
+    let sessions = [&calls[..2], &refused[..]];
+    let qualify = |sessions: &[&[RecordedCall]]| {
+        exact_module_doubles::qualify_sessions(
+            &schema(),
+            "default",
+            ClipboardReducer,
+            sessions,
+            door,
+        )
+    };
+    let double = qualify(&sessions).unwrap();
+    assert!(double.covers(WRITE_URL));
+    assert!(!double.covers("readText"));
+    let changed = [calls[3].clone()];
+    assert!(qualify(&[accepted, &refused, &changed]).unwrap_err().contains("session 2, call 0"));
+    let next = std::cell::Cell::new(0);
+    let mixed = exact_module_doubles::qualify_sessions(
+        &schema(),
+        "default",
+        ClipboardReducer,
+        &sessions,
+        |binding| {
+            let mut door = door(binding);
+            if next.get() >= 2 {
+                door.target = Target::Android;
+            }
+            next.set(next.get() + 1);
+            door
+        },
+    );
+    assert!(mixed.unwrap_err().contains("session 1 changed the target"));
+}
