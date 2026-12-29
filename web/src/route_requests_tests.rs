@@ -512,6 +512,18 @@ component App:
         "/items/42",
         "42,true",
     );
+    // Both ways of a boolean choice are already booleans, not the text of a parameter.
+    for (active, yes, no) in [
+        (r#"route.params.id == "42" || false"#, true, false),
+        (r#"route.params.id == "42" && true"#, true, false),
+        (r#"route.params.id == "42" ? false : true"#, false, true),
+    ] {
+        assert_launch(
+            &Plan::new(&typed_detail(&format!("42, {active}"))),
+            "/items/42",
+            &format!(r#"42,((routeTop()[4][0]==="42")?{yes}:{no})"#),
+        );
+    }
     assert_eq!(
         js_for_kind(&Term::Param(0), TypeKind::Number),
         "Number(routeTop()[4][0])"
