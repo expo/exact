@@ -60,6 +60,7 @@ func exact_world_capture(
     host.save(second, x: 1)
     host.save(refused)
     host.save(first, x: 2)
+    host.save(first, x: .infinity)
     host.surface.bounds = .zero
     host.save(first)
     host.surface.bounds.size = CGSize(width: 2, height: 1)
@@ -68,14 +69,15 @@ func exact_world_capture(
     for read in host.surface.reads.reversed() { read() }
 
     let deadline = Date().addingTimeInterval(10)
-    while host.answers.count < 6 && Date() < deadline {
+    while host.answers.count < 7 && Date() < deadline {
       _ = RunLoop.main.run(mode: .default, before: deadline)
     }
     let results = host.answers.map { $0.components(separatedBy: "\n") }
-    precondition(results.map { $0[4] } == [first, second, refused, first, first, first])
+    precondition(results.map { $0[4] } == [first, second, refused, first, first, first, first])
     precondition(
       results.map { $0[2] } == [
-        "", "", "NotAllowedError", "IndexSizeError", "InvalidStateError", "InvalidStateError",
+        "", "", "NotAllowedError", "IndexSizeError", "IndexSizeError", "InvalidStateError",
+        "InvalidStateError",
       ])
     precondition(captureFiles.url(refused) == nil)
     for (index, path) in [first, second].enumerated() {

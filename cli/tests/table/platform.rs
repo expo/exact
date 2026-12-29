@@ -1108,6 +1108,23 @@ fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
         };
         let out = apple(&drawn);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let collection = format!(
+            r#"type Clip = {{ id: string, sort: number }}
+collection clips: Clip key id origin:
+  order (sort desc)
+
+{drawn}      list virtualized=true height=160 estimated-item-height=40:
+        for c in clips:
+          row height=40:
+            text c.id
+"#
+        );
+        let out = apple(&collection);
+        assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
+        assert!(out
+            .findings
+            .iter()
+            .any(|f| f.message.contains("standalone")));
         let outside = drawn.replace("app:/tmp/", "app:/data/");
         let out = apple(&outside);
         assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);

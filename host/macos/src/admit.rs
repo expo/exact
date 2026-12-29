@@ -646,7 +646,12 @@ pub(super) fn plan_refusals(
         contract::Manifest::read(app_dir).and_then(|manifest| {
             let (rows, _) = exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
                 .map_err(|finding| finding.message)?;
-            if let Err(message) =
+            if is_origin && exact_core_plan::uses_canvas_capture(plan) {
+                out.push(keyed(
+                    "command.captureScreenshot",
+                    "Use a standalone Mac app with a Rust surface to save a canvas with `captureScreenshot`.",
+                ));
+            } else if let Err(message) =
                 exact_apple_tool::build::capture_folders(plan, &manifest.json, &rows)
             {
                 out.push(keyed("command.captureScreenshot", message));

@@ -65,12 +65,16 @@ extension ExactAppFiles {
     let temp = UUID().uuidString
     let fd = openat(directory, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
     guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
-    defer { unlinkat(directory, temp, 0) }
-    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    try file.write(contentsOf: bytes)
-    try file.close()
-    guard renameat(directory, temp, directory, root.file.last!) == 0 else {
-      throw CocoaError(.fileWriteUnknown)
+    do {
+      let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+      try file.write(contentsOf: bytes)
+      try file.close()
+      guard renameat(directory, temp, directory, root.file.last!) == 0 else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+    } catch {
+      unlinkat(directory, temp, 0)
+      throw error
     }
   }
 }
@@ -148,7 +152,7 @@ private func canvasPixels(_ token: UInt, _ w: UInt32, _ h: UInt32, _ bytes: Unsa
       return finish(nil, "InvalidStateError\nThe canvas is not mounted or has no size")
     }
     if let clip,
-      !(clip.size.width > 0 && clip.size.height > 0
+      !(sides.allSatisfy(\.isFinite) && clip.size.width > 0 && clip.size.height > 0
         && CGRect(origin: .zero, size: size).contains(clip))
     {
       return finish(nil, "IndexSizeError\nThe clip must be inside the canvas")

@@ -710,6 +710,8 @@ impl WorldSession {
         };
         // Whatever ended the frame thread, the view is told once it has.
         let ending = (shared, wake);
+        #[cfg(feature = "capture")]
+        let link = sides.link.clone();
         #[cfg(test)]
         let marks = seed != hosted::Seed::SilentEnd;
         #[cfg(not(test))]
@@ -731,6 +733,8 @@ impl WorldSession {
                 ending.0.refuse(Refusal(msg.clone()));
                 ending.0.report_terminal_fault(&msg);
             }
+            #[cfg(feature = "capture")]
+            link.pause_captures(true);
             ending.0.finish_saves();
             ending.0.ended.store(marks, Ordering::SeqCst);
             (ending.1)();

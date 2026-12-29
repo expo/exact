@@ -855,14 +855,22 @@ fn only_a_canvas_capture_links_the_png_writer() {
   action draw:
     level = 1
 {command}
+  task launch mount:
+    after(500, draw)
   view:
-    column:
-      canvas surface=board(level=level) id="ink" width=40 height=20
-      button "Draw" press=draw
+    canvas surface=board(level=level) id="ink" width=40 height=20
 "#
         ))
         .unwrap();
         let commands = select(&plan, false, false, false).unwrap();
+        let hooks = crate::build::swift_hooks::SwiftHooks {
+            canvas_capture: commands.canvas_capture,
+            ..Default::default()
+        };
+        let inputs =
+            CapturedInputs::for_plan(&plan, true, false, false, hooks.needs_shown_input(false))
+                .unwrap();
+        assert_eq!(inputs.shown, save);
         let mut sources = Vec::new();
         emit(
             None,

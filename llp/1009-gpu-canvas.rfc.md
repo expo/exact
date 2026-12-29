@@ -80,9 +80,11 @@ has, and the log gets the refusal.
 On iOS and macOS, `captureScreenshot` reads the mounted surface's texture at display scale,
 including its alpha channel (LLP 1020.002 D7). The host sends the turn's arguments before it
 requests the picture. The frame thread takes requests before arguments and reads after the
-draw. A surface at rest keeps its last texture. A serial writer saves PNGs off the main thread
-in command order, including when two surfaces answer out of order. Each `capture` event names
-the requested path. Only an app that issues the command links the reader and writer.
+draw. A surface at rest keeps its last texture. A hidden or suspended surface cancels pending
+reads and refuses new ones so later requests on other surfaces can finish.
+A serial writer saves PNGs off the main thread in command order, even when the surfaces
+answer out of order. Each `capture` event names the requested path. Only an app that issues
+the command links the reader and writer.
 
 The `canvas` of a game in `worlds` takes no arguments, and the check of each host with games refuses
 them by name. A game changes only by recorded inputs, so a value goes in as a message. On the web, a

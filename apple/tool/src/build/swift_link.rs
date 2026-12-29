@@ -367,6 +367,7 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
         dialogs
+            || self.canvas_capture
             || self.file_drops
             || self.native_views
             || self.reader.is_some()

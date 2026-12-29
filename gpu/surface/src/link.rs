@@ -42,6 +42,8 @@ pub struct Link {
 struct Passed {
     #[cfg(feature = "capture")]
     captures: Vec<Capture>,
+    #[cfg(feature = "capture")]
+    captures_paused: bool,
     /// The newest arguments, as [`Args::read`](crate::Args::read) takes them.
     args: Option<Vec<u8>>,
     /// Whether the frame thread has yet to take them.
@@ -83,7 +85,22 @@ impl Link {
     }
     #[cfg(feature = "capture")]
     pub fn capture(&self, receive: Capture) {
-        self.passed().captures.push(receive);
+        let mut passed = self.passed();
+        if !passed.captures_paused {
+            passed.captures.push(receive);
+        }
+    }
+    /// A paused mount gets no frame to take requests. Drop them outside the lock
+    /// because a receiver may call back into the host on cancellation.
+    #[cfg(feature = "capture")]
+    pub fn pause_captures(&self, paused: bool) {
+        let mut passed = self.passed();
+        passed.captures_paused = paused;
+        if paused {
+            let cancelled = std::mem::take(&mut passed.captures);
+            drop(passed);
+            drop(cancelled);
+        }
     }
     #[cfg(feature = "capture")]
     pub fn take_captures(&self) -> Vec<Capture> {

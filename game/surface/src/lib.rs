@@ -262,7 +262,15 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
             }
             _ => return Ok(()),
         }
-        self.runner.hide(self.hidden || self.interrupted);
+        let paused = self.hidden || self.interrupted;
+        #[cfg(feature = "capture")]
+        {
+            self.link.pause_captures(paused);
+            if paused {
+                self.reading.clear();
+            }
+        }
+        self.runner.hide(paused);
         Ok(())
     }
     fn pressure(&mut self, memory: Level, thermal: Level) {
