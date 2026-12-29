@@ -777,20 +777,30 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
 }
 
 #[test]
+fn quick_look_needs_app_files_without_an_image_loader() {
+    let mut config = super::super::CoreArchivePlan::default();
+    config.uikit.show_file = true;
+    let mut sources = Vec::new();
+    SwiftHooks::default().attach_image_sources(&mut sources, &config);
+    assert_eq!(sources.len(), 1);
+    assert!(sources[0].ends_with("ExactAppFiles.swift"));
+}
+
+#[test]
 fn a_picture_source_alone_links_only_the_pixel_reader() {
     let pixels = crate::selection::SymbolIndex::parse("0000 T _ImagePixels\n").unwrap();
     let mut hooks = SwiftHooks::default();
     assert!(super::product::check_image_roots(&hooks, &pixels).is_err());
     hooks.source_pictures = true;
     let mut sources = Vec::new();
-    hooks.attach_image_sources(&mut sources, false);
+    hooks.attach_image_sources(&mut sources, &Default::default());
     assert!(sources.is_empty(), "{sources:?}");
-    assert!(!hooks.needs_app_files(false));
+    assert!(!hooks.needs_app_files(&Default::default()));
     super::product::check_image_roots(&hooks, &pixels).unwrap();
     let loader = crate::selection::SymbolIndex::parse("0000 T _ImageLoader\n").unwrap();
     assert!(super::product::check_image_roots(&hooks, &loader).is_err());
     hooks.images = true;
-    hooks.attach_image_sources(&mut sources, false);
+    hooks.attach_image_sources(&mut sources, &Default::default());
     for file in [
         "ExactAppFiles.swift",
         "ImageLoader.swift",

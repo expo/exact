@@ -505,8 +505,9 @@ fn the_driver_learns_that_the_sources_share_an_actor() {
         tools.join("bin/exact-ts-build"),
         r#"#!/bin/sh
 case "$(cat)" in
-  *'"actor":true'*'"stateless_native":false'*) why=actor ;;
-  *'"actor":false'*) why=shared ;;
+  *'"actor":true'*'"actor_native":true'*'"stateless_native":false'*) why=confined ;;
+  *'"actor":true'*'"actor_native":false'*'"stateless_native":false'*) why=actor ;;
+  *'"actor":false'*'"actor_native":false'*) why=shared ;;
   *) why=unknown ;;
 esac
 echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
@@ -519,26 +520,55 @@ echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
             &format!(r#"{{"app":{{"id":"example.words","name":"Words"}}{actor}}}"#),
         );
     };
-    for (actor, expected) in [
-        (
-            r#","dataActor":{"scope":"session-reset","sources":["countLetters"]}"#,
-            "actor",
-        ),
-        ("", "shared"),
-    ] {
-        manifest(actor);
-        for map in [&[][..], &["--map"]] {
-            let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
-                .args(["build", "app.contract", "--json", "-o", "out.plan"])
-                .args(["--target", "ios"])
-                .args(map)
-                .env("EXACT_TS_TOOLS_DIR", &tools)
-                .current_dir(&app.0)
-                .output()
-                .unwrap();
-            let errors = diagnostics(&output, 1);
+    let actor = r#","dataActor":{"scope":"session-reset","sources":["countLetters"]}"#;
+    let run = |map: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["build", "app.contract", "--json", "-o", "out.plan"])
+            .args(["--target", "ios"])
+            .args(map)
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap()
+    };
+    for (field, plain, mapped) in [(actor, "confined", "actor"), ("", "shared", "shared")] {
+        manifest(field);
+        for (map, expected) in [(&[][..], plain), (&["--map"], mapped)] {
+            let errors = diagnostics(&run(map), 1);
             assert_eq!(errors[0]["message"], expected, "{errors:?}");
         }
+    }
+
+    use sha2::{Digest, Sha256};
+    let mut bytes = b"XAC1IBC0\x02\x00ok".to_vec();
+    bytes.extend(Sha256::digest(&bytes));
+    let hex = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let respond = |esm: &str, bytes: &str| {
+        fs::write(
+            tools.join("bin/exact-ts-build"),
+            format!(
+                r#"#!/bin/sh
+cat >/dev/null
+echo '{{"Ok":[{esm},"{{}}","{bytes}"]}}'
+"#
+            ),
+        )
+        .unwrap();
+    };
+    respond("null", &hex);
+    assert_eq!(diagnostics(&run(&[]), 1)[0]["id"], "contract-ts-driver");
+    manifest(actor);
+    assert_eq!(
+        diagnostics(&run(&["--map"]), 1)[0]["id"],
+        "contract-ts-driver"
+    );
+    let stale = app.write(BUNDLE, "previous");
+    assert!(diagnostics(&run(&[]), 0).is_empty());
+    assert!(!stale.exists());
+    assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), bytes);
+    for (esm, bytes) in [(r#""""#, hex.clone()), ("null", format!("{hex}00"))] {
+        respond(esm, &bytes);
+        assert_eq!(diagnostics(&run(&[]), 1)[0]["id"], "contract-ts-driver");
     }
 }
 

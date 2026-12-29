@@ -211,6 +211,12 @@ impl WindowState {
 pub(super) struct KeptStore {
     #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
     pub(super) window_defaults: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
+    /// The account that [`crate::CoreEngine::set_window_account`] named.
+    #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+    pub(super) window_account: Option<String>,
+    /// The values of a returning window without its epoch, until their account signs in.
+    #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+    pub(super) waiting_window: Option<String>,
     pub(super) image: exact_core_plan::kept::KeptImage,
     pub(super) dirty: bool,
     pub(super) sizes: exact_core_plan::kept::Sizes,

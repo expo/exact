@@ -14,7 +14,6 @@ pub(super) fn initializers(
     census: &mut Census,
     scope: &Scope,
 ) -> Vec<String> {
-    use super::sources;
     let mut initializers = Vec::new();
     #[cfg(test)]
     crate::census::record_visit(&plan.facts.publication_work.arm_emissions);
@@ -23,9 +22,7 @@ pub(super) fn initializers(
         return initializers;
     }
     if scope.instances
-        || locals
-            .iter()
-            .any(|&(_, id)| sources::delayed(plan, &plan.slots[id as usize]))
+        || locals.iter().any(|&(_, id)| plan.delayed_slot(id as usize))
         || plan
             .component_def_frames
             .iter()
@@ -41,7 +38,7 @@ pub(super) fn initializers(
                 } else {
                     format!("routeLocal({i},k).mutation={index}")
                 }
-            } else if sources::delayed(plan, slot) {
+            } else if plan.delayed_slot(id as usize) {
                 let value = crate::list_maximum::admit(
                     plan,
                     slot.ty,
@@ -314,11 +311,16 @@ pub(super) fn emit(
             } else {
                 format!("'r{id}:'+key")
             };
+            let parent_key = choose(
+                joined && plan.facts.parent_keys.borrow().contains(&row),
+                "items.parentKey=parentKey;",
+                "",
+            );
             let arm = arm.as_deref().unwrap_or("[]");
             let mut row_function = |value: &str| {
                 census.view_functions.declare(
                     &format!("{pattern},key,[parentKey{layout}]"),
-                    &format!("const k={instance};{frames}return {value}"),
+                    &format!("const k={instance};{frames}{parent_key}return {value}"),
                 )
             };
             let row = row_function(arm);
@@ -415,7 +417,8 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Censu
             || plan
                 .slots
                 .iter()
-                .any(|s| s.owner.is_some() && (joined || super::sources::delayed(plan, s)))
+                .enumerate()
+                .any(|(id, s)| s.owner.is_some() && (joined || plan.delayed_slot(id)))
             // Each copy of repeated children finds the state around them by its key.
             || plan.keyed_fill_arms().any(|arm| plan.slots.iter().any(|s| s.owner == Some(arm)))
     }

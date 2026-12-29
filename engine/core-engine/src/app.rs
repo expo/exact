@@ -915,35 +915,101 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         app.map_or(self.window.seen_auth_epoch, ExactApp::auth_epoch)
     }
 
+    /// What a window record must match besides its epoch. `None` while no account is known.
     #[cfg(exact_restoration_state)]
-    fn window_header(&self) -> Result<Option<String>, String> {
+    fn window_scope(&self) -> Result<Option<String>, String> {
         let session = self.session.as_ref().ok_or("window is closed")?;
-        let mut header = format!(
-            "EXWS1 {} {} {} ",
-            self.window.seen_auth_epoch,
+        let mut scope = format!(
+            "{} {} ",
             NavSnapshot::route_table_digest(&self.plan),
             exact_plan_observe::state_schema(&self.plan)?
         );
-        if let Some(key) = self
-            .kept
-            .as_ref()
-            .and_then(|s| s.image.account_key.as_deref())
-        {
-            exact_plan_observe::quote_json(key, &mut header);
+        let account = self.kept.as_ref().and_then(|s| {
+            let named = s.window_account.as_deref();
+            named.or(s.image.account_key.as_deref())
+        });
+        if let Some(key) = account {
+            exact_plan_observe::quote_json(key, &mut scope);
         } else if session.account_seal().is_some()
-            || self
-                .plan
-                .resources
-                .iter()
-                .any(|r| self.plan.str(r.source) == "exactAccount")
+            || (self.plan.sources.iter())
+                .any(|r| exact_plan::is_account_source(self.plan.str(r.name)))
         {
-            // The login can still be locked. Only visits can return without its partition.
             return Ok(None);
         } else {
-            header.push('-');
+            scope.push('-');
         }
-        header.push('\n');
-        Ok(Some(header))
+        scope.push('\n');
+        Ok(Some(scope))
+    }
+
+    /// The `restore` values of this window and what they belong to. An app with an account has some
+    /// while somebody is signed in, or while those it launched with still wait for their account.
+    #[cfg(exact_restoration_state)]
+    pub fn window_record(&self) -> Option<String> {
+        match self.window_scope().ok()? {
+            Some(scope) => Some(scope + &self.window_values()?),
+            None => self.kept.as_ref()?.waiting_window.clone(),
+        }
+    }
+
+    /// The writes that `record` asks for: none while it waits for its account.
+    #[cfg(exact_restoration_state)]
+    fn read_window_record(
+        &mut self,
+        record: &str,
+    ) -> Result<Vec<(exact_plan::SlotsId, exact_plan::Value)>, String> {
+        if !self.plan.has_restoration_state() {
+            return Err("window state does not apply to this launch".into());
+        }
+        if let Some(scope) = self.window_scope()? {
+            let values = record.strip_prefix(&scope);
+            let writes = values.and_then(|text| self.read_window_values(text));
+            return writes.ok_or("invalid window state or stale schema".into());
+        }
+        let store = self.kept.get_or_insert_with(Default::default);
+        store.waiting_window = Some(record.to_owned());
+        Ok(Vec::new())
+    }
+
+    /// Restore the values of a [`Self::window_record`] of any length and leave the page alone.
+    #[cfg(all(exact_restoration_state, not(exact_core_product)))]
+    pub fn restore_window_record(&mut self, record: &str) -> Result<(), String> {
+        let writes = self.read_window_record(record)?;
+        self.apply_window_values(writes)
+    }
+
+    /// Name who is signed in, or nobody with `""`, on a host that learns it after the window
+    /// opened. A change of account ends the `restore` values of the one before. A returning
+    /// window's record is applied when its account signs in, and dropped when another does.
+    #[cfg(exact_restoration_state)]
+    pub fn set_window_account(&mut self, account: &str) {
+        if !self.plan.has_restoration_state() {
+            return;
+        }
+        let store = self.kept.get_or_insert_with(Default::default);
+        if store.window_account.as_deref().unwrap_or_default() == account {
+            return;
+        }
+        store.window_account = (!account.is_empty()).then(|| account.to_owned());
+        let mut writes = store.window_defaults.clone();
+        let mut choices = Vec::new();
+        if !account.is_empty() {
+            let waiting = store.waiting_window.take();
+            let scope = self.window_scope().ok().flatten();
+            let restored = waiting
+                .zip(scope)
+                .and_then(|(record, scope)| self.read_window_values(record.strip_prefix(&scope)?));
+            // A state that the record leaves out must not keep the value from before the sign-in.
+            for (id, value) in restored.into_iter().flatten() {
+                writes.retain(|(slot, _)| *slot != id);
+                writes.push((id, value));
+                choices.push(id);
+            }
+        }
+        if let Err(_refused) = self.settle_window_values(writes, &choices) {
+            // The values before are still in place, so this account must not save them.
+            self.kept.as_mut().expect("window defaults").window_account = None;
+        }
     }
 
     #[cfg(exact_restoration_state)]
@@ -1012,17 +1078,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     #[cfg(exact_restoration_state)]
     pub(super) fn reset_window_values(&mut self) {
-        if let Some(store) = self.kept.as_ref().filter(|s| !s.window_defaults.is_empty()) {
+        if let Some(store) = self.kept.as_mut().filter(|s| !s.window_defaults.is_empty()) {
+            store.waiting_window = None;
             if self.window.app.is_none() {
                 self.window.seen_auth_epoch += 1;
             }
-            if matches!(
-                self.settle_root_state(store.window_defaults.clone()),
-                exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle
-            ) {
-                #[cfg(any(not(exact_core_product), exact_forget))]
-                self.session.as_mut().unwrap().replace_window_choices(&[]);
-            }
+            let defaults = store.window_defaults.clone();
+            // A refused turn leaves the values and their choices.
+            let _ = self.settle_window_values(defaults, &[]);
         }
     }
 
@@ -1046,10 +1109,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if self.window.seen_auth_epoch != self.snapshot_epoch() {
                 return None;
             }
-            let Some(mut text) = self.window_header().ok()? else {
+            // Without an account only the page can return.
+            let Some(record) = self.window_record() else {
                 return self.route_snapshot();
             };
-            text.push_str(&self.window_values()?);
+            let text = format!("EXWS1 {} {record}", self.window.seen_auth_epoch);
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
                 return None;
             }
@@ -1080,15 +1144,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
     ) -> Result<(), String> {
-        #[cfg(any(not(exact_core_product), exact_forget))]
         let choices: Vec<_> = writes.iter().map(|(id, _)| *id).collect();
+        self.settle_window_values(writes, &choices)
+    }
+
+    /// Settle `writes`, and let the window's next record name the values in `_choices` only.
+    #[cfg(exact_restoration_state)]
+    fn settle_window_values(
+        &mut self,
+        writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
+        _choices: &[exact_plan::SlotsId],
+    ) -> Result<(), String> {
         match self.settle_root_state(writes) {
             exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle => {
                 #[cfg(any(not(exact_core_product), exact_forget))]
                 self.session
                     .as_mut()
                     .unwrap()
-                    .replace_window_choices(&choices);
+                    .replace_window_choices(_choices);
                 Ok(())
             }
             verdict => Err(format!("window restore refused: {verdict:?}")),
@@ -1112,28 +1185,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.sync_auth_fence();
         #[cfg(exact_restoration_state)]
-        let (bytes, mut writes) = if bytes.starts_with(b"EXWS1 ") {
-            if !self.plan.has_restoration_state() {
-                return Err("window state does not apply to this launch".into());
-            }
+        let (bytes, mut writes) = if let Some(bytes) = bytes.strip_prefix(b"EXWS1 ") {
             let mut parts = bytes.splitn(2, |b| *b == 0);
-            let text = parts.next().unwrap();
+            let text = std::str::from_utf8(parts.next().unwrap()).map_err(|e| e.to_string())?;
             let nav = parts.next().ok_or("missing window record boundary")?;
+            if self.plan.router.is_some() == nav.is_empty() {
+                return Err("missing or unexpected navigation".into());
+            }
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
                 return Err("window state exceeds 16 KiB".into());
             }
-            let header = self
-                .window_header()?
-                .ok_or("window account is unavailable")?;
-            let writes = std::str::from_utf8(text)
-                .ok()
-                .and_then(|s| s.strip_prefix(&header))
-                .and_then(|s| self.read_window_values(s))
-                .ok_or("invalid window state or stale schema or epoch")?;
+            let (epoch, record) = text.split_once(' ').ok_or("missing window epoch")?;
+            let epoch: u64 = epoch.parse().map_err(|_| "invalid window epoch")?;
+            let now = self.window.seen_auth_epoch;
+            // Each process counts from zero, so a higher epoch is from an earlier process. That
+            // is safe only for values that wait for the account they name.
+            if epoch < now || (epoch > now && self.window_scope()?.is_some()) {
+                return Err("stale window epoch".into());
+            }
+            let writes = self.read_window_record(record)?;
             if self.plan.router.is_none() {
-                if !nav.is_empty() {
-                    return Err("unexpected navigation".into());
-                }
                 return self.apply_window_values(writes);
             }
             (nav, writes)

@@ -66,9 +66,10 @@ function routeSplitLoadW(name,defW){
   return v;
 }
 function routeSplitSaveW(name,w){
+  const changed=routeSplitUserW.get(name)!==w;
   routeSplitUserW.set(name,w);
   try{localStorage.setItem(routeSplitStorageKey(name),String(Math.round(w)));}catch{}
-  routeSplitDeclCommit();
+  if(changed||routeSplitMeasuredW===null)routeSplitDeclCommit();
 }
 function routeSplitRestore(node,style){
   const kept=routeSplitKept.get(node);
@@ -108,16 +109,15 @@ function routeSplitSyncRail(host,activeCols,w,fold){
         e.preventDefault();
         sep.setPointerCapture?.(e.pointerId);
         const startX=e.clientX,startW=sep._curW,sign=direction();
-        const onMove=ev=>resize(startW+sign*(ev.clientX-startX));
-        const onUp=ev=>{
-          sep.releasePointerCapture?.(ev.pointerId);
-          sep.removeEventListener('pointermove',onMove);
-          sep.removeEventListener('pointerup',onUp);
-          sep.removeEventListener('pointercancel',onUp);
+        const drag=new AbortController();
+        const follow=ev=>{
+          if(ev.pointerId!==e.pointerId)return;
+          if(ev.type==='pointermove')resize(startW+sign*(ev.clientX-startX));
+          else drag.abort();
         };
-        sep.addEventListener('pointermove',onMove);
-        sep.addEventListener('pointerup',onUp);
-        sep.addEventListener('pointercancel',onUp);
+        for(const type of ['pointermove','pointerup','pointercancel','lostpointercapture']){
+          sep.addEventListener(type,follow,{signal:drag.signal});
+        }
       });
       sep.addEventListener('keydown',e=>{
         const step=(e.shiftKey?64:16)*direction();
@@ -134,6 +134,8 @@ function routeSplitSyncRail(host,activeCols,w,fold){
       sep.addEventListener('dblclick',()=>resize(col.spec[0]));
       routeSplitRail.insertBefore(sep,[...stale][0]??null);
     }
+    const label=col.endOffset===col.curW?'Sidebar width':'Second column width';
+    if(sep.ariaLabel!==label)sep.ariaLabel=label;
     sep._visit=col.visit;
     sep._curW=col.curW;
     sep._otherSum=col.otherSum;
@@ -190,7 +192,10 @@ function routeSplitInert(pane,next){
   if(pane.inert===next)return;
   if(next){
     const active=/*split-embed{*/r.getRootNode()/*}else{*/document/*}split-embed*/.activeElement;
-    if(active&&pane.contains(active))active.blur?.();
+    if(active&&pane.contains(active))/*split-control{*/{
+      if(active.type==='range'&&active._offer)controlEnd(active);
+      active.blur?.();
+    }/*}else{*/active.blur?.();/*}split-control*/
   }
   pane.inert=next;
   routeSettleInput(pane);
@@ -356,7 +361,7 @@ function routeSplitPlace(root,host,stack,w,fold){
       if(node.matches('[data-route-split-empty]'))routeSplitInert(node,!!modal);
     }
   }/*}else{*//*}split-overlay*/
-  splitStyle(host)?.setProperty('--exact-detail-offset',offset+'px');
+  if(hasEmpty)splitStyle(host)?.setProperty('--exact-detail-offset',offset+'px');
   routeSplitShown=routeSplitPanes.length>0;
   /*split-resize{*/for(const node of [host,...routeSplitNodes.values()]){
     const style=splitStyle(node);
