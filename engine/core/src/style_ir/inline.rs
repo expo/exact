@@ -176,9 +176,14 @@ impl InlineStyle {
         initial: u8,
     ) -> Result<bool, CoreFault> {
         if let Some(v) = value {
-            p.validate_operand(v)?;
+            if let Err(err) = p.validate_operand(v) {
+                if cfg!(target_os = "ios") {
+                    return Ok(false);
+                }
+                return Err(err);
+            }
         } else if !p.available() {
-            return Err(MalformedStyle);
+            return if cfg!(target_os = "ios") { Ok(false) } else { Err(MalformedStyle) };
         }
         let slice = self.as_slice();
         match (slice.binary_search_by_key(&p.0, |pair| pair.0), value) {

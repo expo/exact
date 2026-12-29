@@ -1074,7 +1074,7 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                     }
                     None
                 })
-                .ok_or(CoreFault::MalformedStyle)?
+                .unwrap_or(Declaration::Clear)
         };
         // A host links the room between lines for a plan that names it. A word that the plan
         // cannot foresee, such as one from a server, gives none.

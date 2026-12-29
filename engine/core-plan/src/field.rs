@@ -160,11 +160,13 @@ pub(super) fn repeated<'a, const SELECT: u32>(
         }
         let mut names = Default::default();
         let result = publish::<SELECT>(plan, columns, field, turn, &mut names, node, value, None);
-        if let (Err(CoreFault::MalformedStyle), Field::Style(prop, written)) = (result, field) {
-            if let Some(d) = turn.declaration(node) {
-                let range = plan.node(exact_plan::NodesId(d)).bindings;
-                let binding = crate::baked::style_binding(plan, range, prop, written);
-                refused.set(binding.map(|(id, _)| id));
+        if !permissive_ios() {
+            if let (Err(CoreFault::MalformedStyle), Field::Style(prop, written)) = (result, field) {
+                if let Some(d) = turn.declaration(node) {
+                    let range = plan.node(exact_plan::NodesId(d)).bindings;
+                    let binding = crate::baked::style_binding(plan, range, prop, written);
+                    refused.set(binding.map(|(id, _)| id));
+                }
             }
         }
         #[cfg(any(test, exact_android_diagnostics))]

@@ -616,11 +616,12 @@ impl Field {
                     Operand::Text(s) => Literal::Str(s),
                     _ => return Err(CoreFault::TypeMismatch),
                 };
-                let choice = turn
+                let Some(choice) = turn
                     .session
                     .declaration(id)
-                    .and_then(|declaration| turn.baked?.paint(declaration, ordinal, value))
-                    .ok_or(CoreFault::MalformedStyle)?;
+                    .and_then(|declaration| turn.baked?.paint(declaration, ordinal, value)) else {
+                    return if cfg!(target_os = "ios") { Ok(()) } else { Err(CoreFault::MalformedStyle) };
+                };
                 turn.set_style_choice(id, ordinal, choice)
             }
             (Self::Border { .. } | Self::HostStyle(_), _) => Err(CoreFault::TypeMismatch),
@@ -668,6 +669,7 @@ impl Field {
                         }
                         turn.set_style_value(id, property, None)
                     }
+                    None if cfg!(target_os = "ios") => Ok(()),
                     None => Err(CoreFault::MalformedStyle),
                 }
             }

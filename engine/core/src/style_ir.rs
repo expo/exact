@@ -1450,6 +1450,7 @@ impl ComputedStyle {
                 let v = f32::from_bits(bits).clamp(0.0, 1.0);
                 self.opacity_u8 = (v * 255.0 + 0.5) as u8;
             }
+            _ if cfg!(target_os = "ios") => {}
             _ => return Err(MalformedStyle),
         }
         Ok(())
