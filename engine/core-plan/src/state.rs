@@ -189,6 +189,12 @@ struct State {
     settings: Option<alloc::sync::Arc<dyn hooks::RootSettings>>,
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
+    #[cfg(all(
+        exact_restoration_state,
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_forget)
+    ))]
+    window_choices: Option<Box<BTreeSet<u32>>>,
     #[cfg(not(exact_core_no_std))]
     /// Held only once an action can measure: a page that measures nothing keeps a word.
     action_geometry: Option<Box<hooks::Geometry>>,
@@ -885,7 +891,7 @@ struct ActionIntents {
     locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,
     /// The kept values that `forget` removes, with the initial value it stored for each.
-    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
     forgotten: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
@@ -1061,7 +1067,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             .graph
             .read(cell, self.changes, &mut self.reads)
             .cloned()
-            .ok_or(Trap::Malformed { pc })
+            .ok_or_else(|| Trap::Malformed { pc })
     }
 }
 impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
@@ -1222,7 +1228,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
                 Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
             return Ok(());
         }
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
         if plan.str(name) == exact_plan::FORGET {
             let kept = args.first().and_then(Value::as_str);
             let written = self.turn.writes.iter().rev().find(|(id, _)| {
@@ -1320,7 +1326,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         }
         let value = self.read_cell(index, pc)?;
         #[cfg(not(exact_core_no_std))]
-        if !self.changes.contains_key(&index) {
+        if !self.state.pending_direct_slots.is_empty() && !self.changes.contains_key(&index) {
             if let Some((_, direct)) = self
                 .state
                 .pending_direct_slots
@@ -1349,12 +1355,9 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         region.is_none().then_some(&mut self.shared)
     }
     fn derive(&mut self, i: u32, pc: usize) -> Result<Value, Trap> {
-        let derived = self
-            .state
-            .derives
-            .get(i as usize)
-            .and_then(Option::as_ref)
-            .ok_or(Trap::Malformed { pc })?;
+        let Some(Some(derived)) = self.state.derives.get(i as usize) else {
+            return Err(Trap::Malformed { pc });
+        };
         if i > self.deriving && derived.alias.is_some() {
             // The graph reserves a source per derive. An alias uses its original
             // slot, leaving the last reserved source free to record this wait.

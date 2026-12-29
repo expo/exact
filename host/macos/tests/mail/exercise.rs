@@ -70,6 +70,9 @@ pub(in super::super) fn exercise_list_fixture(
     if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
+    if case == "Region" {
+        manifest["host"]["macos"]["window"]["trafficLights"] = false.into();
+    }
     if case == "Cancel" {
         manifest["host"]["macos"]["workspace"] = serde_json::json!({
             "panes":["left","right"], "dividers":["divider"], "rows":"scroll",

@@ -392,6 +392,7 @@ extension SessionView {
     defer { syncSharedElements(self, applying: false) }
     if applyTransformOnlyHook(self, revision, header.tables, whole || !geometry.isEmpty) {
       settleFoldDisplay(self)
+      settleRoundedClips(self, [], [], [], revision)
       return []
     }
     mountedRoots = newRoots
@@ -673,7 +674,9 @@ extension SessionView {
       #endif
       let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
-        guard scroll.contentSize != size, !zoomOwnsExtent(scroll) else { return }
+        // Under `display: none` a scroll view has no box. Its extent stays, and so its place.
+        guard scroll.contentSize != size, scroll.bounds.size != .zero, !zoomOwnsExtent(scroll)
+        else { return }
         #if VIEWPORT && SCROLL
           if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) {
             positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil)
@@ -955,6 +958,7 @@ extension SessionView {
       recordMountedScrollOrigins(scrolls)
     #endif
     refreshButtonMenus(self)
+    settleRoundedClips(self, touched, ancestors, frameSet, revision)
     return autofocus
   }
 
@@ -1079,3 +1083,7 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func beginMotionResults(_: some UIView) {}
 
 @inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
+
+@inline(__always) private func settleRoundedClips(
+  _: some UIView, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>, _: Revision?
+) {}

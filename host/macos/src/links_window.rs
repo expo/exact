@@ -62,7 +62,7 @@ struct MacPickerFocus {
 @inline(__always) func rememberPickerMenu(_ host: SessionView?, _ item: UInt32, _ button: () -> (UInt32, UInt32)?) {}
 "#);
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
-        else "@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
+        else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
     let retains_window = selected.account.is_some()
         || selected.keep_running
         || selected.status_items
@@ -701,6 +701,7 @@ struct MacPointerInput {
       return
     }
 "#]);
+    swift_sources!(swift; selected.app_region => ["    if startsRegionDrag(event) { return }\n"]);
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
     // A Control-click opens a context menu before a control takes it as a press.
     let menus = (selected.context_menus || selected.external_links) && selected.native_hints;

@@ -17,6 +17,7 @@ use exact_core::layout_seam::{
 use exact_core::style_ir::{BodyFont, ComputedStyle};
 use exact_core::{CoreFault, SlotId};
 use exact_engine_cost::law;
+#[cfg(target_os = "macos")]
 use exact_plan::{Plan, TypeKind, Value};
 use std::cell::Cell;
 use std::future::Future;

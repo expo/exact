@@ -303,11 +303,22 @@ export function coveringDescendantEdgeTests({
     }
   }
 
-  test('a measured pane keeps its style across an unrelated update', async () => {
+  test('a list stays interactive on push and the measured detail keeps its style on update', async () => {
     await observe('decl-split-discrete', 'release', '/', {
       prepare: page => size(page, 1024),
       check: async page => {
-        await visit(page, 'push-detail', '/detail');
+        const changes = await page.evaluate(`(() => {
+          const list = ${node('home-btn')}.closest('[data-exact-visit]');
+          const observer = new MutationObserver(() => {});
+          observer.observe(list, { attributeFilter: ['inert'] });
+          ${node('push-detail')}.click();
+          const writes = observer.takeRecords().length;
+          observer.disconnect();
+          return [list.hasAttribute('data-route-list'), writes];
+        })()`);
+        assert.deepEqual(changes, [true, 0]);
+        await fixtureReady(page, 'push-detail', 'location.pathname==="/detail"');
+        await page.evaluate(settle);
         const result = await page.evaluate(`(() => {
           const pane = ${node('strip')}.closest('[data-route-top=true]');
           const bump = () => ${node('home-btn')}.click();

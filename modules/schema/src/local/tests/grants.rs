@@ -878,3 +878,23 @@ fn spotlight_needs_an_apple_host_and_the_apps_approval() {
         }
     }
 }
+
+#[test]
+fn remote_notification_is_fixed_in_the_signed_app() {
+    let app = App::new();
+    let mut doc =
+        serde_json::json!({"app":{"id":"org.example.sync"},"grants":["notifications.push"]});
+    let record = |doc: &Value| {
+        app.file("app.json", &doc.to_string());
+        inspect(&app.0, &exact_plan::Plan::default(), Target::Ios).unwrap()
+    };
+    let plain = record(&doc);
+    doc["host"]["ios"]["backgroundModes"] = serde_json::json!(["remote-notification"]);
+    let sync = record(&doc);
+    assert!(plain
+        .check(&sync)
+        .unwrap_err()
+        .contains("remote-notification"));
+    assert_ne!(plain.delivery_capabilities(), sync.delivery_capabilities());
+    sync.check(&plain).unwrap();
+}
