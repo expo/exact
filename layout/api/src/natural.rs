@@ -92,6 +92,21 @@ pub fn may_hold_column_basis(info: &NodeInfo<'_>) -> bool {
     info.deps.reads_basis(0, false) && info.hints.unproven_natural_height != 0
 }
 
+/// Whether a box in `node` has a length that is a percentage of a height, such as the `flex-basis`
+/// of a column's item.
+pub fn holds_percentage_height(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let column =
+        s.flex_direction.is_column() && matches!(s.display, Display::Flex | Display::InlineFlex);
+    info.children.iter().any(|&child| {
+        let info = tree.node_info(child);
+        info.deps.reads_basis(1, false)
+            || column && info.style.flex_basis.reads_basis(tree.calc_table())
+            || may_hold_column_basis(&info) && holds_percentage_height(tree, child)
+    })
+}
+
 /// Whether an item of a column asks for the space its siblings leave, from a basis of `0%`. The
 /// only growing one takes it whether that basis is its content height or zero.
 pub fn fills_column(s: &BoxStyle, calc: &CalcTable) -> bool {
@@ -724,7 +739,8 @@ pub fn stretches_a_ratio(
     // Percentages in the content take the height from the ratio, until the item is stretched to a
     // height that is given.
     let refills = |child: NodeKey, cs: &BoxStyle| {
-        cs.aspect_ratio.is_some() && tree.deps(child).reads_basis(1, false)
+        cs.aspect_ratio.is_some()
+            && (tree.deps(child).reads_basis(1, false) || holds_percentage_height(tree, child))
     };
     let widens = |&child: &NodeKey| {
         let cs = tree.style(child);

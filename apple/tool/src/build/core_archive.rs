@@ -626,6 +626,7 @@ pub struct CoreArchivePlan {
     pub reader_lost: bool,
     pub reader_place: bool,
     pub reader_selection: bool,
+    pub mac_sidebar_sections: bool,
     pub mac_table: bool,
     pub mac_meter: bool,
     pub mac_access_sets: bool,
@@ -1035,6 +1036,10 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_access_sets, "exact_access_sets"),
+        (
+            mac && plan.mac_sidebar_sections,
+            "exact_mac_sidebar_sections",
+        ),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_meter, "exact_mac_meter"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),

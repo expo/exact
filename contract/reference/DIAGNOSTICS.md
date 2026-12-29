@@ -5924,6 +5924,9 @@ component D:
 ### `route-split-empty`
 
 ```text
+`default=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
+`default=` on split route `…` must name a component
+`default=` on split route `…` names unknown component `…`
 `empty=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
 `empty=` on split route `…` must name a component
 `empty=` on split route `…` names unknown component `…`

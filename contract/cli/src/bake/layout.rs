@@ -144,7 +144,7 @@ fn lower_dim(
         }
         Dimension::Points(v) => LengthValue::Px(*v),
         Dimension::Percent(p) => match exact_num::roundtrip_basis_points(*p) {
-            Some(bp) => LengthValue::AuthoredPercent(el::AuthoredPercentage::from_basis_points(bp)),
+            Some(bp) => LengthValue::from_basis_points(bp),
             None => LengthValue::Percent(*p / 100.),
         },
         Dimension::Calc(p, v) => LengthValue::Calc(calc.insert(CalcExpression {
