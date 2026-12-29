@@ -502,6 +502,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
+        || exact_core_plan::presentation::has_section_disclosures(plan)
         // The placement table is native (LLP 1172.002.001).
         || list_placement && exact_core_plan::lists::places(plan)
         || exact_core_plan::lists::has_scroll_from_end(plan)

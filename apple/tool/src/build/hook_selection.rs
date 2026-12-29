@@ -412,6 +412,7 @@ impl SwiftHooks {
                 | "tab-hints"
                 | "editor-hints"
                 | "disclosure-access"
+                | "sidebar-disclosure"
                 | "collection-items"
                 | "system-actions"
                 | "a-rotor"
