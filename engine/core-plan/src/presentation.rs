@@ -720,6 +720,20 @@ pub const GROUPED_TITLE: u32 = 1 << 31;
 /// whether the author has the edge. The scene never carries these bits.
 pub const GROUPED_ASKED: u32 = 28;
 
+fn grouped_background(plan: &Plan, binding: &BindingsRow) -> Option<u32> {
+    let role = binding.direct_text(plan)?.strip_prefix("-exact-")?;
+    let flag = match role {
+        "grouped-background" => 32,
+        "secondary-grouped-background" => 64,
+        _ => return None,
+    };
+    let overridden = plan
+        .theme
+        .iter()
+        .any(|row| plan.str(row.role).eq_ignore_ascii_case(role));
+    (!overridden).then_some(flag)
+}
+
 fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
     use exact_schema::StyleId::*;
     let (mut edges, mut asked) = (1, 0);
@@ -769,6 +783,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan, uikit);
+    let grouped = host == AdmissionHost::UIKit && has_grouped_rows(plan);
     let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
     let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
@@ -825,6 +840,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 } else {
                     grouped_edges(plan, &node, uikit)
                 };
+            } else if grouped && b.written && b.is_style(BackgroundColor) {
+                row.grouped_edges |= grouped_background(plan, &b).unwrap_or_default();
             } else if host == AdmissionHost::UIKit
                 && !b.written
                 && matches!(b.style_id(), Some(BackgroundColor | BorderWidthTop))
