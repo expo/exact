@@ -227,6 +227,7 @@ final class Snapshot {
     var effects: [UInt32: ExactSceneEffect] = [:]
     var orderList: [UInt32] = []
     var gradient: ExactSceneLinearGradient?
+    var material: ExactSceneMaterial?
     var transform: ExactSceneTransform?
     var paint: ExactScenePaint?
     func tier(_ node: ExactSceneNode) -> SceneTier { .view }
@@ -258,6 +259,7 @@ final class Snapshot {
         if table == .text, id == reader?.node { return reader as? T }
         if table == .lineargradient, id == gradient?.node { return gradient as? T }
         if table == .effect { return effects[id] as? T }
+        if table == .material, id == material?.node { return material as? T }
         if table == .transform, id == transform?.node { return transform as? T }
         if table == .paint, id == paint?.node { return paint as? T }
         return nil

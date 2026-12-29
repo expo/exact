@@ -1340,6 +1340,10 @@ MainActor.assumeIsolated {{ runProbe() }}
             ),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../scroll-edge/ScrollEdgeHost.swift"
+            ),
             shadows.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/SharedPress.swift"),
