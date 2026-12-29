@@ -42,6 +42,8 @@ mod heights_in_grids;
 mod heights_in_rows;
 #[path = "edited_and_fresh/held_items.rs"]
 mod held_items;
+#[path = "edited_and_fresh/held_widths.rs"]
+mod held_widths;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
 #[path = "edited_and_fresh/least_sizes.rs"]
