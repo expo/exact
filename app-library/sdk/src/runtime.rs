@@ -22,10 +22,6 @@ pub(crate) fn current<T>(with: impl FnOnce(&Runtime) -> T) -> T {
     with(&runtime.expect("only the code of a source can do this, on the library's thread"))
 }
 
-pub(crate) fn swap_current(next: Option<Rc<Runtime>>) -> Option<Rc<Runtime>> {
-    CURRENT.replace(next)
-}
-
 /// What other threads can reach.
 struct Shared {
     #[cfg(not(target_arch = "wasm32"))]

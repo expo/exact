@@ -2,14 +2,12 @@
 //!
 //! Each call is a future on the library's one thread. A turn runs the futures that can go on, and
 //! ends when none can.
-pub mod direct;
 pub mod http;
 mod runtime;
 pub mod slab;
 mod table;
 mod value;
 
-pub use direct::View;
 pub use exact_library_abi as abi;
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::thread;

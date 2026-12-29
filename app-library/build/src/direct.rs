@@ -311,21 +311,21 @@ fn parse_param_type(
             match seg.ident.to_string().as_str() {
                 "f64" if seg.arguments.is_empty() => Ok(DirectParam::Number),
                 "bool" if seg.arguments.is_empty() => Ok(DirectParam::Bool),
-                "View" => {
-                    let row_name = extract_single_type_ident(&seg.arguments).ok_or_else(|| {
+                "Rows" => {
+                    let row_name = extract_rows_type_ident(&seg.arguments).ok_or_else(|| {
                         format!(
-                            "Direct function `{fn_name}` must write table parameters as `View<RecordName>`."
+                            "Direct function `{fn_name}` must write table parameters as `Rows<'_, RecordName>`."
                         )
                     })?;
                     let schema = tables.get(row_name.as_str()).ok_or_else(|| {
                         format!(
-                            "Direct function `{fn_name}` takes `View<{row_name}>`, which is not a flat record type in app.contract."
+                            "Direct function `{fn_name}` takes `Rows<'_, {row_name}>`, which is not a flat record type in app.contract."
                         )
                     })?;
                     Ok(DirectParam::Table((*schema).clone()))
                 }
                 other => Err(format!(
-                    "Direct function `{fn_name}` parameter type `{other}` is not supported; use `View<Record>`, `f64`, `bool`, or `&str`."
+                    "Direct function `{fn_name}` parameter type `{other}` is not supported; use `Rows<'_, Record>`, `f64`, `bool`, or `&str`."
                 )),
             }
         }
@@ -340,7 +340,7 @@ fn parse_param_type(
             ))
         }
         _ => Err(format!(
-            "Direct function `{fn_name}` parameter type is not supported; use `View<Record>`, `f64`, `bool`, or `&str`."
+            "Direct function `{fn_name}` parameter type is not supported; use `Rows<'_, Record>`, `f64`, `bool`, or `&str`."
         )),
     }
 }
@@ -428,14 +428,21 @@ fn parse_plain_return(
     }
 }
 
-fn extract_single_type_ident(args: &syn::PathArguments) -> Option<String> {
+fn extract_rows_type_ident(args: &syn::PathArguments) -> Option<String> {
     let syn::PathArguments::AngleBracketed(angle) = args else {
         return None;
     };
-    if angle.args.len() != 1 {
-        return None;
-    }
-    let syn::GenericArgument::Type(syn::Type::Path(path)) = &angle.args[0] else {
+    let ty_arg = match angle.args.len() {
+        1 => &angle.args[0],
+        2 => {
+            if !matches!(angle.args[0], syn::GenericArgument::Lifetime(_)) {
+                return None;
+            }
+            &angle.args[1]
+        }
+        _ => return None,
+    };
+    let syn::GenericArgument::Type(syn::Type::Path(path)) = ty_arg else {
         return None;
     };
     let seg = path.path.segments.last()?;
@@ -507,7 +514,7 @@ pub fn render_types_crate(tables: &[TableSchema]) -> String {
     let mut out = String::from(
         "// @generated from app.contract record types; do not edit.\n\
          #![allow(dead_code, non_snake_case, unused_imports)]\n\
-         use exact_app::slab::{self, ColumnCheck, ColumnKind, Row};\n\n",
+         use exact_app::slab::{self, Row};\n\n",
     );
     for schema in tables {
         let name = &schema.name;
@@ -555,7 +562,7 @@ pub fn render_types_crate(tables: &[TableSchema]) -> String {
         writeln!(out, "#[derive(Clone, Copy)]").unwrap();
         writeln!(out, "pub struct {row_name}<'a> {{").unwrap();
         writeln!(out, "    bytes: &'a [u8],").unwrap();
-        writeln!(out, "    pool: &'a str,").unwrap();
+        writeln!(out, "    pool: &'a [u8],").unwrap();
         writeln!(out, "}}\n").unwrap();
 
         writeln!(out, "impl<'a> {row_name}<'a> {{").unwrap();
@@ -595,27 +602,11 @@ pub fn render_types_crate(tables: &[TableSchema]) -> String {
         writeln!(out, "    const SCHEMA_ID: u64 = 0x{schema_id:016x};").unwrap();
         writeln!(out, "    const ROW_STRIDE: usize = {stride};").unwrap();
         writeln!(out, "    const HAS_NULL_MASK: bool = {has_null};").unwrap();
-        writeln!(out, "    const COLUMNS: &'static [ColumnCheck] = &[").unwrap();
-        for (idx, (col, &off)) in schema.columns.iter().zip(&offsets).enumerate() {
-            let kind = match col.kind {
-                TableScalar::Number => "ColumnKind::Number",
-                TableScalar::Bool => "ColumnKind::Bool",
-                TableScalar::String => "ColumnKind::String",
-                TableScalar::Unit => "ColumnKind::Unit",
-            };
-            writeln!(
-                out,
-                "        ColumnCheck {{ field_index: {idx}, offset: {off}, kind: {kind}, nullable: {} }},",
-                col.nullable
-            )
-            .unwrap();
-        }
-        writeln!(out, "    ];").unwrap();
         writeln!(out, "    type Ref<'a> = {row_name}<'a>;").unwrap();
         writeln!(out, "    #[inline]").unwrap();
         writeln!(
             out,
-            "    fn row<'a>(row_bytes: &'a [u8], pool: &'a str) -> Self::Ref<'a> {{"
+            "    fn row<'a>(row_bytes: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {{"
         )
         .unwrap();
         writeln!(out, "        {row_name} {{ bytes: row_bytes, pool }}").unwrap();
@@ -643,18 +634,30 @@ pub fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> Stri
         } else {
             ret_ty.clone()
         };
+        let mut lifetimes = Vec::new();
         let param_tys: Vec<String> = func
             .params
             .iter()
             .map(|p| match p {
                 DirectParam::Table(schema) => {
-                    format!("exact_app::View<exact_types::{}>", schema.name)
+                    let lt = format!("'a{}", lifetimes.len());
+                    lifetimes.push(lt.clone());
+                    format!("exact_app::Rows<{lt}, exact_types::{}>", schema.name)
                 }
                 DirectParam::Number => "f64".to_owned(),
                 DirectParam::Bool => "bool".to_owned(),
-                DirectParam::String => "&str".to_owned(),
+                DirectParam::String => {
+                    let lt = format!("'a{}", lifetimes.len());
+                    lifetimes.push(lt.clone());
+                    format!("&{lt} str")
+                }
             })
             .collect();
+        let for_clause = if lifetimes.is_empty() {
+            String::new()
+        } else {
+            format!("for<{}> ", lifetimes.join(", "))
+        };
 
         writeln!(
             out,
@@ -663,20 +666,23 @@ pub fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> Stri
         .unwrap();
         writeln!(
             out,
-            "    let _signature_check: fn({}) -> {fn_ret_ty} = {name};",
+            "    let _signature_check: {for_clause}fn({}) -> {fn_ret_ty} = {name};",
             param_tys.join(", ")
         )
         .unwrap();
         if !func.params.is_empty() {
-            writeln!(out, "    if args.is_null() || out.is_null() {{ return exact_app::direct::ERR_INVALID; }}").unwrap();
+            writeln!(
+                out,
+                "    if args.is_null() || out.is_null() {{ return exact_app::slab::ERR_INVALID; }}"
+            )
+            .unwrap();
         } else {
             writeln!(
                 out,
-                "    if out.is_null() {{ return exact_app::direct::ERR_INVALID; }}"
+                "    if out.is_null() {{ return exact_app::slab::ERR_INVALID; }}"
             )
             .unwrap();
         }
-        writeln!(out, "    let _guard = exact_app::direct::enter();").unwrap();
         writeln!(
             out,
             "    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<{ret_ty}, i32> {{"
@@ -687,7 +693,7 @@ pub fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> Stri
                 DirectParam::Table(schema) => {
                     writeln!(
                         out,
-                        "        let a{i} = unsafe {{ exact_app::View::<exact_types::{}>::open_direct(&(*args.add({i})).view, _guard.id()) }}?;",
+                        "        let a{i} = unsafe {{ exact_app::Rows::<exact_types::{}>::open_direct(&(*args.add({i})).view) }}?;",
                         schema.name
                     )
                     .unwrap();
@@ -709,7 +715,7 @@ pub fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> Stri
                 DirectParam::String => {
                     writeln!(
                         out,
-                        "        let a{i} = unsafe {{ exact_app::direct::read_str(&(*args.add({i})).bytes) }}?;"
+                        "        let a{i} = unsafe {{ exact_app::slab::read_str_arg(&(*args.add({i})).bytes) }}?;"
                     )
                     .unwrap();
                 }
@@ -736,7 +742,7 @@ pub fn render_direct_glue(decl: &ExportDecl, surface: &AppDirectSurface) -> Stri
             "        Ok(Err(code)) => if code == 0 {{ 1 }} else {{ code }},"
         )
         .unwrap();
-        writeln!(out, "        Err(_) => exact_app::direct::ERR_PANIC,").unwrap();
+        writeln!(out, "        Err(_) => exact_app::slab::ERR_PANIC,").unwrap();
         writeln!(out, "    }}").unwrap();
         writeln!(out, "}}\n").unwrap();
     }
@@ -811,10 +817,10 @@ component App:
     #[test]
     fn parses_export_headers_and_direct_signatures() {
         let both = r#"
-use exact_app::View;
+use exact_app::Rows;
 use exact_types::{Best, Order};
 exact_app::export!(Orders: sumOrders; best, flag);
-fn best(orders: View<Order>, min_price: f64, label: &str) -> Result<Best, i32> {
+fn best(orders: Rows<'_, Order>, min_price: f64, label: &str) -> Result<Best, i32> {
     let _ = (orders, min_price, label);
     Ok(Best { total: 0.0, active: 0.0 })
 }
@@ -861,7 +867,7 @@ fn bad() -> Order { unreachable!() }
         let app = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
         fs::write(app.path().join("app.contract"), CONTRACT).unwrap();
-        let app_rs = r#"use exact_app::{Answering, App, Error, Table, Value, View};
+        let app_rs = r#"use exact_app::{Answering, App, Error, Rows, Table, Value};
 use exact_types::{Best, Order};
 use std::rc::Rc;
 
@@ -869,7 +875,7 @@ struct Orders;
 
 exact_app::export!(Orders: sumOrders; best);
 
-fn best(orders: View<Order>, min_price: f64, prefix: &str) -> Result<Best, i32> {
+fn best(orders: Rows<'_, Order>, min_price: f64, prefix: &str) -> Result<Best, i32> {
     if min_price < 0.0 {
         return Err(7);
     }
@@ -927,5 +933,35 @@ impl App for Orders {
         .build(false)
         .unwrap();
         assert!(built.library.is_file());
+
+        // Attempting to keep a Rows<'_, Order> view beyond the direct call fails to compile.
+        let kept_rs = r#"use exact_app::Rows;
+use exact_types::Order;
+use std::cell::RefCell;
+
+thread_local! {
+    static KEPT: RefCell<Option<Rows<'static, Order>>> = const { RefCell::new(None) };
+}
+
+exact_app::export!(direct: stash);
+
+fn stash(orders: Rows<'_, Order>) -> f64 {
+    KEPT.with(|slot| *slot.borrow_mut() = Some(orders));
+    0.0
+}
+"#;
+        fs::write(app.path().join(crate::FILE), kept_rs).unwrap();
+        let err = crate::Package {
+            app: app.path(),
+            root: &root,
+            work: work.path(),
+            target: &target,
+            crate_type: crate::CrateType::StaticLib,
+            env: &[],
+        }
+        .build(false)
+        .err()
+        .unwrap();
+        assert!(err.contains("lifetime") || err.contains("E0521"), "{err}");
     }
 }
