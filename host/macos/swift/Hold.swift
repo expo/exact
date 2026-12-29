@@ -4,11 +4,16 @@
   private var deadline: Double = -1
   private var advanced = 0.0
 
-  private static let standard =
-    "long-press(duration=\(NSPressGestureRecognizer().minimumPressDuration))"
+  private static let standard = NSPressGestureRecognizer().minimumPressDuration
 
   func prepare(_ spec: inout String) {
-    if spec == "long-press" { spec = Self.standard }
+    guard spec.contains("long-press") else { return }
+    spec = spec.replacing(#/long-press(?:\s*\(([^)]*)\))?/#) { match in
+      let options = (match.1 ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if options.contains("duration") { return String(match.0) }
+      let rest = options.isEmpty ? "" : ", " + options
+      return "long-press(duration=\(Self.standard)\(rest))"
+    }
   }
 
   // A queued mouse sample can predate a deadline that has already fired.

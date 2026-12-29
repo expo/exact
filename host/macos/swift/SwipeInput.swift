@@ -12,6 +12,7 @@
     var distance: CGPoint = .zero
     /// Whether the press under the drag lasts until the knee.
     var keepsPress: Bool
+    var pressOnly = false
   }
   private var cards: [UInt32: Card] = [:]
   /// The swipes under the contact, from the inside out.
@@ -48,11 +49,16 @@
     guard (button ?? owner).gestureRecognizers.isEmpty, let node = scene.node(owner.nodeId) else {
       return known
     }
-    chain = path.lazy.filter {
-      $0.pointerTarget.swipes && !$0.isDisabled && !$0.pointerEventsNone && !scene.inert($0.nodeId)
-    }.map(\.nodeId)
     let contact = known ?? Contact(owner, node, event)
-    contact.canDrag = true
+    // A hold observes the click without claiming a drag from the button or an enclosing pan.
+    for box in path where !box.isDisabled && !box.pointerEventsNone && !scene.inert(box.nodeId) {
+      if box.pointerTarget.swipes {
+        chain.append(box.nodeId)
+        begin(box.nodeId, scene)
+        if cards[box.nodeId]?.pressOnly == false { contact.canDrag = true }
+      }
+      if box === owner && contact.touch & 4 != 0 { break }
+    }
     return contact
   }
 
@@ -76,7 +82,10 @@
       exact_gesture_observe_style(raw, UInt64(id), 0, place.x, place.y, 0)
     }
     holds.prepare(&spec)
-    _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
+    let registration = spec.withUTF8 {
+      exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count)
+    }
+    cards[id]?.pressOnly = registration.pressOnly
   }
 
   /// A switch to `none` can finish a return even when the target stays put.
@@ -100,13 +109,13 @@
   }
 
   override fileprivate func track(_ c: Contact, _ phase: UInt32) -> Bool {
-    guard let id = chain.first, let host = sessionView, let scene = host.snapshot,
+    let drag = chain.first { cards[$0]?.pressOnly == false }
+    guard let id = drag ?? chain.first, let host = sessionView, let scene = host.snapshot,
       let parent = host.views[id]?.superview
     else { return super.track(c, phase) }
     if phase == 0 {
       took = false
       for id in chain {
-        begin(id, scene)
         timing(id, scene)
         exact_gesture_measure(raw, UInt64(id), Double(host.views[id]?.bounds.width ?? 0))
       }
@@ -125,7 +134,7 @@
       }
       settle()
       // A layout pan around the card leaves the drag to it.
-      return c.target.node != id
+      return took || (drag != nil && c.target.node != id)
     }
     holds.cancel()
     held = nil
