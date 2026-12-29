@@ -135,24 +135,6 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
-            if b.is_prop(PropId::ListStyle) && b.direct_text(plan) == Some("sidebar") {
-                if target != "ios" {
-                    return Some((b, format!(r#"`listStyle="sidebar"` needs an iOS split. Use `listStyle="inset-grouped"` on {target}."#)));
-                }
-                use exact_core_plan::{enclosing_row, literal_text};
-                let mut parent = enclosing_row(plan, &node);
-                let scroll = loop {
-                    let Some(id) = parent else { break None };
-                    let page = plan.node(id);
-                    if node_bindings(plan, &page).any(|b| b.is_prop(PropId::NavigationKey)) {
-                        break literal_text(plan, &page, PropId::NavigationScroll);
-                    }
-                    parent = enclosing_row(plan, &page);
-                };
-                if scroll.is_none() || scroll != literal_text(plan, &node, PropId::Id) {
-                    return Some((b, r#"Give the `listStyle="sidebar"` list an `id` and set its split primary’s `navigationScroll` to that id."#.into()));
-                }
-            }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
             }
@@ -497,6 +479,53 @@ fn check_layout_and_press(
     errors.extend(second_press_refusal(plan, target, map));
 }
 
+fn check_sidebar(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    use exact_core_plan::{enclosing_row, node_bindings, BindingKey};
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let prop =
+            |node: &exact_plan::NodesRow, key| node_bindings(plan, node).find(|b| b.is_prop(key));
+        if prop(&node, PropId::ListStyle).and_then(|b| b.direct_text(plan)) != Some("sidebar") {
+            continue;
+        }
+        let message = if target != "ios" {
+            format!(
+                r#"`listStyle="sidebar"` needs an iOS split. Use `listStyle="inset-grouped"` on {target}."#
+            )
+        } else {
+            let id = prop(&node, PropId::Id);
+            let scroll = std::iter::successors(Some(node), |n| {
+                enclosing_row(plan, n).map(|id| plan.node(id))
+            })
+            .find(|n| prop(n, PropId::NavigationKey).is_some())
+            .and_then(|n| prop(&n, PropId::NavigationScroll));
+            if let (Some(id), Some(scroll)) = (id, scroll) {
+                // UIKit compares computed names after evaluating the visit.
+                if id
+                    .direct_text(plan)
+                    .zip(scroll.direct_text(plan))
+                    .is_none_or(|(a, b)| a == b)
+                {
+                    continue;
+                }
+            }
+            r#"Give the `listStyle="sidebar"` list an `id` and set its split primary’s `navigationScroll` to that id."#.into()
+        };
+        let at = map.and_then(|m| m.named_binding_source(index, "listStyle"));
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message,
+            span: at.map_or_else(Span::default, |(_, span)| span),
+        });
+        error.file = at.map(|(file, _)| file.into());
+        errors.push(error);
+    }
+}
+
 fn check_window_placement(
     plan: &Plan,
     target: &str,
@@ -555,6 +584,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(crate::surface_colors::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     check_window_placement(plan, target, None, &mut errors);
+    check_sidebar(plan, target, None, &mut errors);
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
@@ -805,6 +835,7 @@ impl SourceMap {
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
         if selected {
             check_window_placement(plan, target, Some(self), &mut errors);
+            check_sidebar(plan, target, Some(self), &mut errors);
         }
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {

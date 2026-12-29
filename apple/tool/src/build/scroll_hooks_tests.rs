@@ -976,9 +976,7 @@ fn snap_changes_link_only_for_a_listener_on_a_snapping_plan() {
     }
 }
 
-#[test]
-fn split_sidebar_links_without_an_inspector() {
-    let source = r#"routes nav:
+const SPLIT: &str = r#"routes nav:
   library "/" split Library:
     deck "/deck" Deck
 component App:
@@ -995,6 +993,10 @@ component Deck:
   view:
     text "Study"
 "#;
+
+#[test]
+fn split_sidebar_links_without_an_inspector() {
+    let source = SPLIT;
     for (style, expected) in [("sidebar", true), ("inset-grouped", false)] {
         let plan = contract::compile(&source.replace("sidebar", style)).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
@@ -1040,6 +1042,8 @@ component Deck:
     }
     for invalid in [
         source.replace(" split Library", " Library"),
+        source.replace("id=\"decks\"", "id=\"other\""),
+        source.replace("id=\"decks\"", ""),
         source.replace("navigationScroll=\"decks\"", ""),
     ] {
         match contract::compile(&invalid) {
@@ -1056,4 +1060,156 @@ component Deck:
             }
         }
     }
+}
+
+fn admit_sidebar(source: &str) {
+    let plan = contract::compile(source).unwrap();
+    contract::check_plan_target(&plan, "ios", None, std::path::Path::new("app.contract")).unwrap();
+}
+
+#[test]
+fn split_sidebar_guard() {
+    let source = SPLIT
+        .replace(
+            "routes nav:",
+            r#"type Session = { signedIn: bool }
+source getSession() -> Session:
+  url "https://notes.example/session"
+routes nav pending=Splash:"#,
+        )
+        .replace(
+            "Deck\ncomponent App:",
+            r#"Deck:
+      when ready else redirect library
+component App:
+  resource session = getSession() as shape Session else empty()
+  derive ready = session.signedIn"#,
+        )
+        + "component Splash:\n  view:\n    text \"Checking\"\n";
+    admit_sidebar(&source);
+}
+
+#[test]
+fn split_sidebar_provider() {
+    admit_sidebar(
+        &SPLIT
+            .replace(
+                "component Library:",
+                "component Library:\n  provide:\n    title = \"Study\"",
+            )
+            .replace(
+                "component Deck:",
+                "component Deck:\n  inject:\n    title: string",
+            )
+            .replace("text \"Study\"", "text title"),
+    );
+}
+
+#[test]
+fn split_sidebar_root() {
+    admit_sidebar(
+        &SPLIT
+            .replace(
+                "column navigationScroll=\"decks\":\n      list",
+                "list navigationScroll=\"decks\"",
+            )
+            .replace("        section", "      section")
+            .replace("          link", "        link"),
+    );
+}
+
+#[test]
+fn split_sidebar_chrome() {
+    admit_sidebar(
+        &SPLIT
+            .replace(
+                "component Library:",
+                "component Library:\n  chrome:\n    scroll-edge = primary",
+            )
+            .replace(" navigationScroll=\"decks\"", "")
+            .replace(" id=\"decks\"", ""),
+    );
+}
+
+#[test]
+fn split_sidebar_platform() {
+    let conditional = SPLIT
+        .replace("      list", "      if show:\n        list")
+        .replace("        section", "          section")
+        .replace("          link", "            link");
+    let source = conditional
+        .replace(
+            "routes nav:",
+            "type Page = { platform: string }\nroutes nav:",
+        )
+        .replace(
+            "component Library:",
+            "component Library:\n  resource page = exactPage() as shape Page",
+        )
+        .replace("if show:", "if page.platform == \"ios\":");
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    if let Err(errors) = session.check_target(path, Some("macos"), &mut Default::default()) {
+        panic!("{errors:?}");
+    }
+
+    let hidden = conditional.replace(
+        "      if show:",
+        r#"      Rows(show=false)
+component Rows:
+  props:
+    show: bool
+  view:
+    column:
+      if show:"#,
+    );
+    let (plan, map) = contract::compile_path_source_mapped(path, &hidden).unwrap();
+    assert!(map.unpruned().is_some());
+    contract::check_plan_target(&plan, "macos", Some(&map), path).unwrap();
+}
+
+#[test]
+fn split_sidebar_automatic() {
+    let source = SPLIT.replace("sidebar", "plain").replace(
+        "    deck",
+        "    details \"/details\" inspector Details\n    deck",
+    );
+    let plan = contract::compile(&(source + "component Details:\n  view:\n    text \"Details\"\n"))
+        .unwrap();
+    let policies = exact_core_plan::presentation::resolve_for(
+        &plan,
+        None,
+        exact_core_plan::AdmissionHost::UIKit,
+    );
+    assert!(policies
+        .iter()
+        .any(|(_, row)| row.grouped_edges & (1 << 13) != 0));
+}
+
+#[test]
+fn split_sidebar_resident() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = app.join("app.contract");
+    std::fs::write(&source, SPLIT).unwrap();
+    let (plan, map) = contract::compile_path_mapped(&source).unwrap();
+    let error = crate::build::resident::admit(&plan, &map, app, app, None, false)
+        .err()
+        .expect("resident lacks sidebar styling")
+        .to_string();
+    assert!(
+        error.contains("sidebar") && error.contains("standalone"),
+        "{error}"
+    );
+}
+
+#[test]
+fn split_sidebar_route_scroll() {
+    admit_sidebar(
+        &SPLIT
+            .replace("split Library:", "split Library scroll=`decks-${id}`:")
+            .replace(" navigationScroll=\"decks\"", "")
+            .replace("id=\"decks\"", "id=`decks-${top(nav).id}`"),
+    );
 }

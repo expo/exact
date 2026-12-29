@@ -594,6 +594,7 @@ fn inspect(
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
+        classify::unlinked_sidebar(plan),
         classify::unlinked_reader(plan),
     ];
     for (_, message) in checks.into_iter().flatten() {

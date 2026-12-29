@@ -150,7 +150,13 @@ pub(crate) fn entry_id_expr(entry_var: &str, span: Span) -> Expr {
 }
 
 pub(crate) fn route_arm_match(cond: &Expr) -> Option<String> {
-    let Expr::Binary(contract_syntax::BinOp::Eq, l, r, _) = cond else {
+    use contract_syntax::BinOp;
+    // Outlet expansion appends guard and detached-child conditions to the entry test.
+    let mut cond = cond;
+    while let Expr::Binary(BinOp::And | BinOp::Or, entry, _, _) = cond {
+        cond = entry;
+    }
+    let Expr::Binary(BinOp::Eq, l, r, _) = cond else {
         return None;
     };
     match (&**l, &**r) {
