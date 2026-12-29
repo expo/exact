@@ -31,11 +31,15 @@ pub(super) fn count(n: &mut usize) {
     *n += 1;
 }
 
-fn app(rows: usize) -> Arc<App> {
+fn counter_bytes(rows: usize) -> Vec<u8> {
     let source = format!(
         "component Counter\n  state count = 0\n  action inc\n    count = count + 1\n  view\n    column\n      button \"Add\" press=inc\n      text `Count: ${{count}}`\n      for row in range({rows}) key=row\n        text `Row ${{row}}`\n"
     );
-    let bytes = contract::compile(&source).unwrap().encode();
+    contract::compile(&source).unwrap().encode()
+}
+
+fn app(rows: usize) -> Arc<App> {
+    let bytes = counter_bytes(rows);
     app_create(&bytes, "files".into(), "cache".into()).unwrap()
 }
 
@@ -574,7 +578,7 @@ fn quiet_presses(app: &Arc<App>, retained: usize) {
 #[test]
 fn seeded_sessions_share_the_decoded_plan_until_the_last_close() {
     let app = app(8);
-    let plan = Arc::downgrade(&app.plan);
+    let plan = Arc::downgrade(app.input.plan());
     let start = |id| {
         Boot::from_product::<true, true, { u32::MAX }>(&app, CORE_LINKS, id, VIEWPORT, Measured)
     };
@@ -588,4 +592,35 @@ fn seeded_sessions_share_the_decoded_plan_until_the_last_close() {
     assert!((1..references - 1).contains(&plan.strong_count()));
     drop(second);
     assert!(plan.upgrade().is_none());
+}
+
+#[allow(dead_code)]
+#[path = "../../../../plan/tests/support/heap.rs"]
+mod heap;
+
+#[test]
+fn only_a_different_table_selection_rechecks_the_shared_plan() {
+    use exact_core_plan::Decoder;
+    use exact_plan::table_id::{BASE_MASK, COMPONENT_MASK, FRAMES_MASK};
+
+    let bytes = counter_bytes(8);
+    let app = crate::app_create_product::<BASE_MASK, false>(&bytes, "files".into(), "cache".into())
+        .unwrap();
+    let start = |mask| {
+        let links = Links {
+            decoder: Decoder::new(mask, false),
+            ..CORE_LINKS
+        };
+        Boot::from_product::<true, true, { u32::MAX }>(&app, links, 17, VIEWPORT, Measured)
+    };
+    let mut first = start(0);
+    assert!(first.take_revision().unwrap().is_some());
+    let (mut second, same) = heap::measure(|| start(0));
+    let (mut third, changed) = heap::measure(|| start(exact_core_plan::DECODE_COMPONENTS));
+    assert!(second.take_revision().unwrap().is_some());
+    assert!(third.take_revision().unwrap().is_some());
+    const CHANGED: u128 = BASE_MASK | COMPONENT_MASK | FRAMES_MASK;
+    let (_, check) = heap::measure(|| app.plan().validate_admitted::<CHANGED>().unwrap());
+    assert!(check.total_allocs > 0);
+    assert_eq!(changed.total_allocs, same.total_allocs + check.total_allocs);
 }
