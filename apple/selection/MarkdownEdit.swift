@@ -1,7 +1,9 @@
 #if canImport(UIKit)
   import UIKit
+  private let taskHeight: CGFloat = 44
 #else
   import AppKit
+  private let taskHeight: CGFloat = 24
 #endif
 
 typealias MarkdownEdit = (span: NSRange, text: NSAttributedString, selections: [NSRange])
@@ -193,15 +195,15 @@ struct MarkdownTask: Sendable, Equatable {
     } else {
       box = CGRect(x: 0, y: box.minY, width: box.maxX, height: box.height)
     }
-    box.size.height = max(24, box.height)
+    box.size.height = max(taskHeight, box.height)
     return box.offsetBy(dx: origin.x, dy: origin.y)
   }
 }
 
 extension NSMutableParagraphStyle {
   func fitTask(_ prefix: NSAttributedString) {
-    minimumLineHeight = max(24, minimumLineHeight)
-    if maximumLineHeight > 0 { maximumLineHeight = max(24, maximumLineHeight) }
+    minimumLineHeight = max(taskHeight, minimumLineHeight)
+    if maximumLineHeight > 0 { maximumLineHeight = max(taskHeight, maximumLineHeight) }
     headIndent = firstLineHeadIndent + prefix.size().width
   }
 }

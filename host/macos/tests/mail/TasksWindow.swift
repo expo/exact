@@ -31,8 +31,23 @@ extension ExactMacAppDelegate {
       return (editor.accessibilityChildren() ?? []).compactMap { $0 as? NSButton }
         .filter { $0.accessibilityRole() == .checkBox }.sorted { $0.frame.minY < $1.frame.minY }
     }
-    until("missing task checkboxes") { boxes().count == 2 }
+    until("missing task checkboxes") { boxes().count == 3 }
+    let marks = editor.subviews.filter { $0 is MarkdownMarkerView }
+    let dots = marks.filter { $0.frame.height == $0.frame.width && !$0.frame.isEmpty }
+    let bars = marks.filter { $0.frame.height > $0.frame.width }
+    check(dots.count == 2 && bars.count == 2, "missing bullets or bars")
+    if dots.count == 2 {
+      check(
+        dots[0].frame.midX < editor.bounds.midX && dots[1].frame.midX > editor.bounds.midX,
+        "bullet direction")
+    }
+    if bars.count == 2 {
+      check(
+        bars[0].frame.midX < editor.bounds.midX && bars[1].frame.midX > editor.bounds.midX,
+        "quote direction")
+    }
     let first = boxes()[0]
+    check(boxes()[1].contentTintColor?.usingColorSpace(.sRGB)?.redComponent == 1, "task accent")
     check(first.frame.height >= 24 && first.state == .off && boxes()[1].state == .on, "task states")
     check(
       first.accessibilityValue() as? Bool == false
@@ -109,19 +124,20 @@ extension ExactMacAppDelegate {
     }
     check(window.firstResponder === editor && editor.selectedRange() == selected, "focused press")
     editor.undo(nil)
-    until("undo restores the capital X") { delivered(4, original) && boxes().last?.state == .on }
+    until("undo restores the capital X") { delivered(4, original) && boxes()[1].state == .on }
     editor.isEditable = false
     check(!boxes()[0].accessibilityPerformPress() && editor.string == original, "read-only task")
     editor.isEditable = true
     editor.setSelectedRange(NSRange(location: 2, length: 0))
     editor.setMarkedText(
-      "字", selectedRange: NSRange(location: 1, length: 0),
+      "字\n", selectedRange: NSRange(location: 2, length: 0),
       replacementRange: NSRange(location: NSNotFound, length: 0))
     let composed = editor.string
     let mark = editor.markedRange()
     until("task follows marked text") {
-      editor.tasks.last?.prefix.location == (composed as NSString).range(of: "- [X]").location
-        && boxes().count == 2
+      editor.tasks.count == 3
+        && editor.tasks[1].prefix.location == (composed as NSString).range(of: "- [X]").location
+        && boxes().count == 3
     }
     check(
       editor.hasMarkedText() && editor.markedRange() == mark, "composition ended before the press")

@@ -1305,7 +1305,13 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 "#,
         );
     }
-    let tint = button_face && selected.button_tint;
+    let tint = (button_face || selected.markdown_editor) && selected.button_tint;
+    if tint && selected.scene_admission {
+        hooks! { swift, selected.markdown_editor;
+            @MainActor "retintMacTasks(_ view: NSView?)" =>
+                "((view as? SceneTextAreaScroll)?.textArea as? MacTaskArea)?.needsLayout = true";
+        }
+    }
     swift_sources!(swift; tint => [include_str!("../swift/ButtonTint.swift")]
         else "@inline(__always) func tintMacButton(_: MacButtonFace, _: Snapshot, _: UInt32) {}\n");
     // Without `accent-color` the scene header can lack the scopes that this reads.

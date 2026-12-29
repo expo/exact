@@ -396,17 +396,17 @@ fn markdown_task_boxes_on_appkit() {
     super::exercise_list_fixture(
         false,
         "Tasks",
-        r#"component App:
-  state draft = "🌊\n- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\n  continuation"
+        r##"component App:
+  state draft = "🌊\n- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\n  continuation\n- [x] Milk\n- Bread\n* אורז\n> Tea\n> שלום"
   state edits = 0
   action edit(value: string):
     draft = value
     edits = edits + 1
   view:
     column width="100%" height="100%":
-      textarea testId="draft" value=draft input=edit markup="markdown" aria-label="Page" width=240 height=180
+      textarea accent-color="#ff0000" testId="draft" value=draft input=edit markup="markdown" aria-label="Page" width=240 height=180
       text edits testId="edits"
-"#,
+"##,
         include_str!("TasksWindow.swift"),
     );
 }
