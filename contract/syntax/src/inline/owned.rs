@@ -870,42 +870,28 @@ pub(super) fn refuse_framed_state(c: &Component, expr: &Expr, st: &Binding, ctx:
 /// without capturing a value. Its body is available only after call expansion.
 pub(super) fn check_task_actions(
     root: &Component,
-    owners: &[Owner],
-    requests: &BTreeMap<String, (Owner, u32)>,
-    errors: &mut Vec<SyntaxError>,
+    owners: &mut [Owner],
+    _requests: &BTreeMap<String, (Owner, u32)>,
+    _errors: &mut Vec<SyntaxError>,
 ) {
     if root.tasks.is_empty() {
         return;
     }
-    let framed: BTreeSet<_> = root
-        .states
-        .iter()
-        .zip(owners)
-        .filter(|(_, owner)| matches!(owner, Owner::Arm { .. }))
-        .map(|(s, _)| s.name.as_str())
-        .chain(arm_mutations(&root.mutations, requests).map(String::as_str))
-        .collect();
-    if framed.is_empty() {
-        return;
-    }
     let actions: HashMap<_, _> = root.actions.iter().map(|a| (&a.name, a)).collect();
+    let mut names = BTreeSet::new();
     for task in &root.tasks {
         let Some(action) = actions.get(&task.timer.1) else {
             continue;
         };
-        let mut names = BTreeSet::new();
         derives::stmt_reads(&action.body, &mut names);
         names.extend(action.effects().iter().map(|effect| effect.target));
-        if let Some(state) = names.intersection(&framed).next() {
-            let state = state.split('#').next().unwrap();
-            let task_name = task.name.split('#').next().unwrap();
-            errors.push(SyntaxError {
-                id: "syntax-child-request-state",
-                message: format!(
-                    "The action for task `{task_name}` uses `{state}` from an enclosing arm. Move `{state}` and the action outside the arm so the timer can reach them."
-                ),
-                span: task.span,
-            });
+    }
+    if names.is_empty() {
+        return;
+    }
+    for (state, owner) in root.states.iter().zip(owners.iter_mut()) {
+        if matches!(owner, Owner::Arm { .. }) && names.contains(state.name.as_str()) {
+            *owner = Owner::Instance;
         }
     }
 }
