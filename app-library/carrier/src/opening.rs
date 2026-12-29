@@ -27,8 +27,9 @@ struct Opening {
     last_request: u64,
     last_handle: u64,
     kept: BTreeMap<u64, Table>,
+    kept_bytes: usize,
     events: Events,
-    dropped: Vec<u64>,
+    dropped: BTreeSet<u64>,
     /// Whether to run a turn even without events.
     again: bool,
     after_failure: bool,
@@ -68,10 +69,13 @@ impl<S: Services> Worker<S> {
                     break;
                 }
             }
-            while !(self.opening.as_ref()).is_some_and(|opening| opening.events.is_full()) {
-                let Ok(message) = inbox.try_recv() else { break };
+            // One message at least, so that a library with full batches still hears that it closes.
+            while let Ok(message) = inbox.try_recv() {
                 if !self.take(message) {
                     return self.close("the session closed");
+                }
+                if (self.opening.as_ref()).is_some_and(|opening| opening.events.is_full()) {
+                    break;
                 }
             }
             if self.opening.as_ref().is_some_and(ready) {
@@ -86,10 +90,10 @@ impl<S: Services> Worker<S> {
             Message::Ask(asked) => self.ask(asked),
             Message::Drop(id) => {
                 if let Some(opening) = &mut self.opening {
-                    if let Some(call) = opening.calls.get_mut(&id) {
-                        call.answer = None;
+                    let waits = opening.calls.get_mut(&id).map(|call| call.answer.take());
+                    if waits.is_some_and(|answer| answer.is_some()) {
                         opening.events.dropped(id);
-                        opening.dropped.push(id);
+                        opening.dropped.insert(id);
                     }
                 }
             }
@@ -154,8 +158,9 @@ impl<S: Services> Worker<S> {
             last_request: 0,
             last_handle: 0,
             kept: BTreeMap::new(),
+            kept_bytes: 0,
             events,
-            dropped: Vec::new(),
+            dropped: BTreeSet::new(),
             again: false,
             after_failure: self.failed,
             answered: false,
@@ -181,14 +186,17 @@ impl<S: Services> Worker<S> {
         let dropped = std::mem::take(&mut opening.dropped);
         match opening.run(&self.library, &events) {
             Ok(work) => {
-                let mut reopen = false;
+                let reopen = work.iter().any(|work| matches!(work, Work::Reopen));
                 for work in work {
-                    reopen |= matches!(work, Work::Reopen);
-                    opening.start(work, &events, &mut self.services);
+                    // A library that closes starts nothing new.
+                    if !reopen || matches!(work, Work::Answer(..) | Work::Fail(..)) {
+                        opening.start(work, &events, &mut self.services);
+                    }
                 }
-                for id in dropped {
-                    opening.calls.remove(&id);
-                    for (request, _) in opening.requests.extract_if(.., |_, call| *call == id) {
+                if !dropped.is_empty() {
+                    opening.calls.retain(|id, _| !dropped.contains(id));
+                    let stopped = |_: &u64, call: &mut u64| dropped.contains(call);
+                    for (request, _) in opening.requests.extract_if(.., stopped) {
                         let opening = opening.number;
                         self.services.stop(Token { opening, request });
                     }
@@ -307,19 +315,21 @@ impl Opening {
             Work::Fail(id, code, message) => self.answer(id, Err(Failure::App { code, message })),
             Work::Send(id, number, request) => self.send(id, number, request, services),
             Work::Keep(handle) => {
-                let bytes = |table: &Table| table.bytes().len();
-                let held: usize = self.kept.values().map(bytes).sum();
                 let viewed = events
                     .viewed(handle)
                     .filter(|_| !self.kept.contains_key(&handle));
-                let fits = viewed.is_none_or(|table| held + bytes(table) <= KEPT);
+                let bytes = self.kept_bytes + viewed.map_or(0, |table| table.bytes().len());
+                let fits = bytes <= KEPT;
                 if let (true, Some(table)) = (fits, viewed) {
                     self.kept.insert(handle, table.clone());
+                    self.kept_bytes = bytes;
                 }
                 self.events.kept(handle, fits);
             }
             Work::Release(handle) => {
-                self.kept.remove(&handle);
+                if let Some(table) = self.kept.remove(&handle) {
+                    self.kept_bytes -= table.bytes().len();
+                }
             }
             Work::Again => self.again = true,
             Work::Reopen => {}

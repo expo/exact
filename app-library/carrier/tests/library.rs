@@ -11,20 +11,23 @@ use exact_library_fixtures::{
 };
 use exact_plan::Value;
 use std::{
+    cell::{Cell, RefCell},
     ffi::c_void,
     future::{poll_fn, Future},
     mem::offset_of,
+    panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
     sync::{
         atomic::{AtomicU32, Ordering},
         mpsc::{channel, Receiver, Sender},
-        Mutex,
+        Mutex, OnceLock,
     },
+    task::Poll,
     time::Duration,
 };
 
 /// Only stops a test that hangs.
-const LONG: Duration = Duration::from_secs(60);
+const LONG: Duration = Duration::from_secs(10);
 
 fn libraries() -> [(&'static str, Library); 2] {
     let rust = unsafe { Library::new(exact_library_notes_rust()) };
@@ -100,6 +103,19 @@ impl Session {
 
     fn get(&self, source: &str, args: Vec<Value>) -> Result<Value, Failure> {
         value(&self.ask(source, args))
+    }
+
+    /// Holds the library's thread until the result is dropped, so that what follows is one batch.
+    fn block(&self) -> Sender<()> {
+        let (inside, entered) = channel();
+        let (open, gate) = channel::<()>();
+        let none = Value::list(vec![]).to_bytes();
+        self.carrier.ask("count", none, vec![], move |_| {
+            inside.send(()).unwrap();
+            let _ = gate.recv();
+        });
+        entered.recv_timeout(LONG).unwrap();
+        open
     }
 
     fn sent(&self) -> (Token, Request) {
@@ -201,10 +217,13 @@ fn the_header_and_the_rust_types_agree() {
         size_of::<abi::Library>(),
         offset_of!(abi::Library, exports),
         offset_of!(abi::Library, functions),
+        offset_of!(abi::Library, function_count),
         offset_of!(abi::Library, open),
         offset_of!(abi::Library, turn),
         offset_of!(abi::Library, release),
         offset_of!(abi::Library, close),
+        abi::limit::RECORDS,
+        abi::limit::BYTES,
     ];
     assert_eq!(header[..length], rust);
 }
@@ -391,11 +410,9 @@ fn it_closes_while_its_thread_reads_a_kept_table_and_wakes_exact() {
             let session = Session::new(library.clone());
             let arguments = vec![Value::Number(0.0)];
             let (_, sum) = session.ask_with("sum", arguments, vec![table]);
-            assert_eq!(
-                session.get("count", vec![]),
-                Ok(count(1, false)),
-                "{language}"
-            );
+            while session.get("reading", vec![]) != Ok(Value::Bool(true)) {
+                assert!(waits(&sum), "{language}");
+            }
             session.carrier.close();
             assert!(matches!(value(&sum), Err(Failure::Unavailable(_))));
         }
@@ -450,6 +467,330 @@ fn a_reply_runs_one_of_the_calls_that_wait() {
     }
 }
 
+/// What `Careless` found out while its library closed.
+static READ_AT_CLOSE: Mutex<Option<bool>> = Mutex::new(None);
+
+/// An app that uses the SDK in unusual ways that Rust allows.
+#[derive(Default)]
+struct Careless {
+    table: Cell<Option<exact_app::Table>>,
+    lent: RefCell<Option<Answering>>,
+}
+
+struct Bomb;
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        panic!("the test asked for it");
+    }
+}
+
+impl App for Careless {
+    fn open(_: bool) -> Self {
+        Self::default()
+    }
+
+    fn call(
+        self: Rc<Self>,
+        source: &str,
+        _: Vec<exact_app::Value>,
+        tables: Vec<exact_app::Table>,
+    ) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            let number = |n: usize| Ok(exact_app::Value::Number(n as f64));
+            match source.as_str() {
+                "keep twice" => {
+                    let (one, two) = (tables[0].keep(), tables[0].keep());
+                    let (one, two) = (one.await?, two.await?);
+                    drop(one);
+                    // The release goes out with this turn, and the reply comes in a later one.
+                    let _ = http::get("https://notes.test/").send().await;
+                    let read = two.iter().map(|byte| usize::from(*byte)).sum();
+                    drop(two);
+                    number(read)
+                }
+                "send" => {
+                    for _ in 0..3 {
+                        drop(http::get("https://notes.test/").send().await);
+                    }
+                    number(3)
+                }
+                "keep and drop" => {
+                    let (one, two) = (tables[0].keep(), tables[0].keep());
+                    drop(one);
+                    let two = two.await?;
+                    drop(http::get("https://notes.test/").send().await);
+                    number(two.iter().map(|byte| usize::from(*byte)).sum())
+                }
+                "bomb" => {
+                    let _bomb = Bomb;
+                    std::future::pending().await
+                }
+                "spin" => {
+                    poll_fn(|context| {
+                        context.waker().wake_by_ref();
+                        Poll::<()>::Pending
+                    })
+                    .await;
+                    number(0)
+                }
+                "large" => Ok(exact_app::Value::Text("x".repeat(abi::limit::BYTES))),
+                "large post" => {
+                    let body = vec![0; abi::limit::BYTES];
+                    let sent = http::post("https://notes.test/", body).send().await;
+                    number(usize::from(sent.is_err()))
+                }
+                "lend" => {
+                    let mut reply: Answering = Box::pin(async {
+                        let reply = http::get("https://notes.test/").send().await;
+                        reply.map(|_| exact_app::Value::Unit)
+                    });
+                    poll_fn(|context| Poll::Ready(reply.as_mut().poll(context).is_ready())).await;
+                    *self.lent.borrow_mut() = Some(reply);
+                    std::future::pending().await
+                }
+                "borrow" => {
+                    let lent = self.lent.take().expect("a call lent its request");
+                    lent.await
+                }
+                "flood" => {
+                    let send = |_| Box::pin(http::get("https://notes.test/").send());
+                    let mut sent: Vec<_> = (0..40_000).map(send).collect();
+                    poll_fn(|context| {
+                        for sent in &mut sent {
+                            let _ = sent.as_mut().poll(context);
+                        }
+                        Poll::<()>::Pending
+                    })
+                    .await;
+                    number(0)
+                }
+                "burst" => {
+                    let mut sent: Vec<_> = (0..5)
+                        .map(|_| Box::pin(http::get("https://notes.test/").send()))
+                        .collect();
+                    poll_fn(|context| {
+                        sent.retain_mut(|sent| sent.as_mut().poll(context).is_pending());
+                        if sent.is_empty() {
+                            Poll::Ready(())
+                        } else {
+                            Poll::Pending
+                        }
+                    })
+                    .await;
+                    number(5)
+                }
+                _ => {
+                    self.table.set(Some(tables[0]));
+                    number(0)
+                }
+            }
+        })
+    }
+}
+
+impl Drop for Careless {
+    fn drop(&mut self) {
+        if let Some(table) = self.table.take() {
+            let read = catch_unwind(AssertUnwindSafe(|| table.read(<[u8]>::len)));
+            *READ_AT_CLOSE.lock().unwrap() = Some(read.is_ok());
+        }
+    }
+}
+
+fn careless() -> Session {
+    let exports = Value::list(vec![]).to_bytes().leak();
+    let library = Box::leak(Box::new(exact_app::library::<Careless>(exports, &[])));
+    Session::new(unsafe { Library::new(library) }.unwrap())
+}
+
+#[test]
+fn a_table_that_is_kept_twice_stays_until_both_are_released() {
+    let session = careless();
+    let table = Table::new(&[1; 100_000]);
+    let (_, sum) = session.ask_with("keep twice", vec![], vec![table]);
+    session.replies.give(session.sent().0, ok(200, ""));
+    assert_eq!(value(&sum), Ok(Value::Number(100_000.0)));
+    // A library that released a table too often has failed, and would send again.
+    let sent = session.ask("send", vec![]);
+    for _ in 0..3 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sent), Ok(Value::Number(3.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_kept_table_stays_when_one_of_two_futures_is_dropped() {
+    let session = careless();
+    let table = Table::new(&[1; 100_000]);
+    let (_, sum) = session.ask_with("keep and drop", vec![], vec![table]);
+    session.replies.give(session.sent().0, ok(200, ""));
+    assert_eq!(value(&sum), Ok(Value::Number(100_000.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_call_that_always_has_more_to_do_holds_no_other() {
+    let session = careless();
+    let (spin, _spins) = session.ask_with("spin", vec![], vec![]);
+    let table = vec![Table::new(&[1])];
+    let (_, held) = session.ask_with("hold", vec![], table);
+    assert_eq!(value(&held), Ok(Value::Number(0.0)));
+    session.carrier.drop_call(spin);
+    session.carrier.close();
+}
+
+#[test]
+fn work_that_no_batch_can_hold_fails_alone() {
+    let session = careless();
+    let large = session.ask("large", vec![]);
+    let post = session.ask("large post", vec![]);
+    assert!(matches!(value(&large), Err(Failure::App { code, .. }) if code == "E_TOO_LARGE"));
+    assert_eq!(value(&post), Ok(Value::Number(1.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_dropped_call_leaves_nothing_behind_that_another_waits_for() {
+    let session = careless();
+    let (lend, _lent) = session.ask_with("lend", vec![], vec![]);
+    let (token, _) = session.sent();
+    let borrow = session.ask("borrow", vec![]);
+    session.carrier.drop_call(lend);
+    assert_eq!(session.stopped(), token);
+    assert!(matches!(value(&borrow), Err(Failure::App { code, .. }) if code == "E_NETWORK"));
+    session.carrier.close();
+}
+
+#[test]
+fn a_dropped_call_sends_no_more_of_its_requests() {
+    let session = careless();
+    let (flood, _flooded) = session.ask_with("flood", vec![], vec![]);
+    session.sent();
+    session.carrier.drop_call(flood);
+    let table = vec![Table::new(&[1])];
+    let (_, held) = session.ask_with("hold", vec![], table);
+    assert_eq!(value(&held), Ok(Value::Number(0.0)));
+    session.carrier.close();
+    let sent = session.heard.try_iter();
+    assert!(
+        sent.filter(|heard| matches!(heard, Heard::Sent(..)))
+            .count()
+            < 39_999
+    );
+}
+
+#[test]
+fn panics_while_a_library_closes_stay_inside_it() {
+    let session = careless();
+    let bombs: Vec<_> = (0..3).map(|_| session.ask("bomb", vec![])).collect();
+    let table = vec![Table::new(&[1])];
+    let (_, held) = session.ask_with("hold", vec![], table);
+    assert_eq!(value(&held), Ok(Value::Number(0.0)));
+    session.carrier.close();
+    for bomb in &bombs {
+        assert!(matches!(value(bomb), Err(Failure::Unavailable(_))));
+    }
+}
+
+#[test]
+fn a_reply_takes_one_turn() {
+    static TURNS: AtomicU32 = AtomicU32::new(0);
+    static LIBRARY: abi::Library = exact_app::library::<Careless>(&[6, 0, 0, 0, 0], &[]);
+    unsafe extern "C" fn turn(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        TURNS.fetch_add(1, Ordering::Relaxed);
+        unsafe { (LIBRARY.turn)(app, events, work) }
+    }
+    let library = Box::leak(Box::new(abi::Library { turn, ..LIBRARY }));
+    let session = Session::new(unsafe { Library::new(library) }.unwrap());
+    let sent = session.ask("send", vec![]);
+    for _ in 0..3 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sent), Ok(Value::Number(3.0)));
+    session.carrier.close();
+    assert_eq!(
+        TURNS.load(Ordering::Relaxed),
+        4,
+        "one for the call and one for each reply"
+    );
+}
+
+#[test]
+fn a_library_that_fills_every_batch_still_closes() {
+    static WORK: OnceLock<Vec<u8>> = OnceLock::new();
+    unsafe extern "C" fn open(_: *const abi::Host) -> *mut c_void {
+        std::ptr::dangling_mut()
+    }
+    unsafe extern "C" fn turn(_: *mut c_void, _: *const abi::Batch, out: *mut abi::Batch) -> i32 {
+        let keep = [
+            Value::Number(f64::from(abi::work::KEEP)),
+            Value::Number(1.0),
+        ];
+        let keeps = vec![Value::list(keep.to_vec()); abi::limit::RECORDS];
+        let work = WORK.get_or_init(|| Value::list(keeps).to_bytes());
+        unsafe {
+            (*out).records = abi::Bytes {
+                data: work.as_ptr(),
+                length: work.len(),
+            };
+        }
+        0
+    }
+    let session = Session::new(unsafe { Library::new(bare(open, turn)) }.unwrap());
+    let (_, asked) = session.ask_with("any", vec![], vec![Table::new(&[1])]);
+    let (tell, closed) = channel();
+    std::thread::spawn(move || {
+        session.carrier.close();
+        tell.send(()).unwrap();
+    });
+    closed.recv_timeout(LONG).expect("it closed");
+    assert!(matches!(value(&asked), Err(Failure::Unavailable(_))));
+}
+
+#[test]
+fn a_library_gives_each_function_that_it_exports() {
+    let export = |name: &str| {
+        let kind = Value::Number(f64::from(abi::export::FUNCTION));
+        Value::list(vec![kind, Value::str(name), Value::str("types")])
+    };
+    let exports = Value::list(vec![export("one"), export("two")]);
+    let exports = exports.to_bytes().leak();
+    static ONE: [exact_app::Function; 1] = [exact_app::Function(std::ptr::null())];
+    for functions in [&[][..], &ONE] {
+        let library = exact_app::library::<Careless>(exports, functions);
+        assert!(unsafe { Library::new(Box::leak(Box::new(library))) }.is_err());
+    }
+}
+
+#[test]
+fn a_table_cannot_be_read_while_the_library_closes() {
+    let session = careless();
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&held), Ok(Value::Number(0.0)));
+    session.carrier.close();
+    assert_eq!(READ_AT_CLOSE.lock().unwrap().take(), Some(false));
+}
+
+#[test]
+fn many_calls_at_once_can_each_send_several_requests() {
+    let session = careless();
+    let calls: Vec<_> = (0..4_000).map(|_| session.ask("burst", vec![])).collect();
+    for _ in 0..5 * calls.len() {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    for call in &calls {
+        assert_eq!(value(call), Ok(Value::Number(5.0)));
+    }
+    session.carrier.close();
+}
+
 #[test]
 fn two_sessions_share_no_state() {
     each(|_, library| {
@@ -477,11 +818,21 @@ fn an_app_closes_its_own_library() {
         let session = Session::new(library);
         assert_eq!(session.get("count", vec![]), Ok(count(1, false)));
         let added = session.ask("addNote", vec![Value::str("Milk")]);
-        session.sent();
+        let (token, _) = session.sent();
         assert_eq!(session.get("signOut", vec![]), Ok(Value::Unit));
         assert!(matches!(value(&added), Err(Failure::Unknown(_))));
         assert_eq!(session.get("count", vec![]), Ok(count(1, false)));
+        assert_eq!(session.stopped(), token);
+
+        // A write of the batch that closes the library is not sent.
+        let open = session.block();
+        let added = session.ask("addNote", vec![Value::str("Eggs")]);
+        let out = session.ask("signOut", vec![]);
+        drop(open);
+        assert_eq!(value(&out), Ok(Value::Unit));
+        assert!(matches!(value(&added), Err(Failure::Unavailable(_))));
         session.carrier.close();
+        assert!(session.heard.try_recv().is_err());
     });
 }
 
@@ -500,18 +851,12 @@ fn a_dropped_call_gets_no_answer_and_stops_its_request() {
         // The reply and the drop come in one batch, and the library answers before it sees the drop.
         let (id, read) = session.ask_with("readNotes", vec![], vec![]);
         let (token, _) = session.sent();
-        let (inside, entered) = channel();
-        let (open, gate) = channel::<()>();
-        let none = Value::list(vec![]).to_bytes();
-        session.carrier.ask("count", none, vec![], move |_| {
-            inside.send(()).unwrap();
-            let _ = gate.recv();
-        });
-        entered.recv_timeout(LONG).unwrap();
+        let open = session.block();
         session.replies.give(token, ok(200, "[]"));
         session.carrier.drop_call(id);
         drop(open);
         assert!(read.recv().is_err());
+        assert_eq!(session.get("count", vec![]), Ok(count(3, false)));
         session.carrier.close();
     });
 }
@@ -548,6 +893,7 @@ fn bare(
             length: exports.len(),
         },
         functions: std::ptr::null(),
+        function_count: 0,
         open,
         turn,
         release: nothing,

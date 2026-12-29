@@ -141,6 +141,7 @@ struct app {
     uint32_t count;
     bool after_failure;
     atomic_bool closing;
+    atomic_bool reading; /* whether `sum` has read its table once */
     out_t records, body;
     uint32_t record_count;
     exact_view view;
@@ -245,6 +246,7 @@ static void *sum(void *argument) {
     app_t *app = waiting->app;
     for (uint32_t round = 1;; round++) {
         waiting->total = best_of(waiting->table.data).total;
+        atomic_store(&app->reading, true);
         if (round == waiting->rounds || atomic_load(&app->closing)) break;
         app->host.wake(app->host.context, app->host.opening);
     }
@@ -326,6 +328,8 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
     } else if (is(source, "signOut")) {
         put_tag(answer(app, call), EXACT_UNIT);
         work(app, EXACT_REOPEN, 0);
+    } else if (is(source, "reading")) {
+        put_bool(answer(app, call), atomic_load(&app->reading));
     } else if (is(source, "misbehave")) {
         misbehave(app, call, (uint32_t)number);
     } else {
@@ -370,8 +374,8 @@ static bool kept(app_t *app, in_t *in) {
         if (!waiting->dropped) fail(app, waiting->call, "E_MEMORY", "Exact cannot keep another table");
         forget(app, waiting);
     } else {
-        waiting->started = true;
         if (pthread_create(&waiting->thread, NULL, sum, waiting) != 0) return false;
+        waiting->started = true;
     }
     return true;
 }
@@ -454,15 +458,15 @@ static void app_close(void *open) {
     free(app);
 }
 
-static uint8_t exports[512];
-static exact_library library = {EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports, 0}, NULL,
+static uint8_t exports[1024];
+static exact_library library = {EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports, 0}, NULL, 0,
                                 app_open, app_turn, app_release, app_close};
 static const void *const functions[] = {(const void *)best};
 
 /* The build writes the exports as constant bytes. This fixture writes them at the first use. */
 static void write_exports(void) {
     static const char *const names[] = {"addNote", "readNotes",    "count",   "sum",
-                                        "crash",   "addThenCrash", "signOut", "misbehave", "best"};
+                                        "crash",   "addThenCrash", "signOut", "reading", "misbehave", "best"};
     uint32_t count = sizeof names / sizeof *names;
     out_t out = {NULL, 0, 0};
     put_count(&out, EXACT_LIST, count);
@@ -476,6 +480,7 @@ static void write_exports(void) {
     memcpy(exports, out.data, out.length);
     library.exports.length = out.length;
     library.functions = functions;
+    library.function_count = sizeof functions / sizeof *functions;
     free(out.data);
 }
 
@@ -500,10 +505,13 @@ size_t notes_layout(size_t *out) {
         sizeof(exact_library),
         offsetof(exact_library, exports),
         offsetof(exact_library, functions),
+        offsetof(exact_library, function_count),
         offsetof(exact_library, open),
         offsetof(exact_library, turn),
         offsetof(exact_library, release),
         offsetof(exact_library, close),
+        EXACT_RECORDS,
+        EXACT_BYTES,
     };
     memcpy(out, layout, sizeof layout);
     return sizeof layout / sizeof *layout;

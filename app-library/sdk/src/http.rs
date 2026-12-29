@@ -1,4 +1,4 @@
-use crate::{abi, runtime, Error, Value};
+use crate::{runtime, Error};
 
 pub struct Request {
     method: &'static str,
@@ -29,19 +29,7 @@ pub struct Reply {
 
 impl Request {
     pub async fn send(self) -> Result<Reply, Error> {
-        let reply = runtime::current(|runtime| {
-            let (number, reply) = runtime.request();
-            let body = self.body.map(|body| Value::some(runtime.view(body)));
-            let fields = [
-                Value::Number(runtime.call() as f64),
-                Value::Number(number as f64),
-                self.method.into(),
-                Value::Text(self.url),
-                body.unwrap_or(Value::Option(None)),
-            ];
-            runtime.work(abi::work::SEND, fields);
-            reply
-        });
+        let reply = runtime::current(|runtime| runtime.send(self.method, self.url, self.body));
         reply
             .await
             .map_err(|reason| Error::code("E_NETWORK", reason))

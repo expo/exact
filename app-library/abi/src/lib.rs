@@ -40,6 +40,7 @@ pub struct Library {
     pub size: u32,
     pub exports: Bytes,
     pub functions: *const *const c_void,
+    pub function_count: usize,
     pub open: unsafe extern "C" fn(*const Host) -> *mut c_void,
     pub turn: unsafe extern "C" fn(*mut c_void, *const Batch, *mut Batch) -> i32,
     pub release: unsafe extern "C" fn(*mut c_void),
@@ -49,6 +50,13 @@ pub struct Library {
 // SAFETY: a library's table is constant (LLP 1279 D1).
 unsafe impl Sync for Library {}
 unsafe impl Send for Library {}
+
+/// The most that one batch of work holds. More ends the library.
+pub mod limit {
+    pub const RECORDS: usize = 4_096;
+    /// Of the records and all views together.
+    pub const BYTES: usize = 16 << 20;
+}
 
 pub mod export {
     pub const SOURCE: u8 = 1;

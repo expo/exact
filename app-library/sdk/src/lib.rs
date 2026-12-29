@@ -40,5 +40,5 @@ impl Error {
 
 /// Closes this library after the turn. The next call opens a new one.
 pub fn reopen() {
-    runtime::current(|runtime| runtime.work(abi::work::REOPEN, []));
+    runtime::current(|runtime| runtime.reopen());
 }

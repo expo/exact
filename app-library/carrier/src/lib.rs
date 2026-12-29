@@ -45,19 +45,30 @@ impl Library {
         let (version, size) = unsafe { ((*table).version, (*table).size) };
         if (version, size as usize) != (abi::VERSION, size_of::<abi::Library>()) {
             return Err(format!(
-                "the library has version {version} of the interface, and this build of Exact has version {}",
-                abi::VERSION
+                "the library has version {version} of the interface in {size} bytes, and this build of Exact has version {} in {} bytes",
+                abi::VERSION,
+                size_of::<abi::Library>(),
             ));
         }
         // SAFETY: the caller's; the version and the size are this crate's.
         let table = unsafe { &*table };
         let (data, length) = (table.exports.data, table.exports.length);
-        if data.is_null() || length > batch::LIMIT.bytes {
+        if data.is_null() || length > abi::limit::BYTES {
             return Err("the library gave no exports".into());
         }
         // SAFETY: the caller's.
         let exports = unsafe { std::slice::from_raw_parts(data, length) };
         let exports = exports_of(exports).ok_or("the library's exports do not decode")?;
+        let functions = exports.iter().filter(|export| export.function).count();
+        let given = match table.functions.is_null() {
+            true => 0,
+            false => table.function_count,
+        };
+        if functions != given || !table.functions.is_aligned() {
+            return Err(format!(
+                "the library exports {functions} functions and gives {given}"
+            ));
+        }
         Ok(Self { table, exports })
     }
 
@@ -73,7 +84,7 @@ impl Library {
     pub fn function(&self, name: &str, digest: &str) -> Option<*const c_void> {
         let mut functions = self.exports.iter().filter(|export| export.function);
         let at = functions.position(|export| export.name == name && export.digest == digest)?;
-        // SAFETY: the library gives one address for each function in its exports.
+        // SAFETY: `new` checked that there is one address for each function in the exports.
         let address = unsafe { *self.table.functions.add(at) };
         (!address.is_null()).then_some(address)
     }
@@ -273,8 +284,10 @@ impl Waker {
         }
     }
 
+    /// The next turn sees all that a thread wrote before a `wake` that found one waiting. A plain
+    /// store would not promise that.
     pub fn heard(&self) {
-        self.waiting.store(0, Ordering::Release);
+        self.waiting.swap(0, Ordering::AcqRel);
     }
 
     unsafe extern "C" fn wake(context: *mut c_void, opening: u64) {

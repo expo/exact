@@ -79,6 +79,7 @@ typedef struct {
     uint32_t size;      /* of this struct */
     exact_bytes exports; /* what it offers. Constant, as this table is */
     const void *const *functions; /* the direct ones, in the order of exports */
+    size_t function_count;
     void *(*open)(const exact_host *host);
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
@@ -90,8 +91,8 @@ typedef struct {
 - **What lives how long.** `open` copies `host`, and returns `NULL` if it cannot start. The events are valid until `turn` returns. The work is valid until `release`, which Exact calls once after
   each turn that returned 0, also when it refuses the work. A turn that returned anything else leaves nothing to release.
 - **One thread.** Exact makes all of these calls on one thread, which it keeps for this library in this session. It is not the main one, so slow app code never holds a frame.
-- **`close` stops the threads that the app's code started and waits for them** before it returns. Exact frees what the library kept only after that.
-- **`wake` takes the number of the opening,** and Exact ignores one that names a closed library. So a thread that a library left behind can call it at any time. The `context` leads to the session, so that Exact needs no table of
+- **`close` waits for the threads that the app's code started** before it returns. Exact frees what the library kept only after that. A thread that never ends keeps its library from closing, and so from opening again, but it does not hold the session.
+- **`wake` takes the number of the opening,** and Exact ignores one that names a closed library. So a thread that a library left behind can call it at any time. The turn that follows sees what the thread wrote before its call. The `context` leads to the session, so that Exact needs no table of
   all sessions (P12). It is a few words that stay allocated until the process ends, once for each library in a session. Exact also drops a reply that was meant for a closed library.
 - **An app can link several libraries.** The build hides every symbol except the one function, as it does for Rust modules
   on Apple systems. Without this, two libraries that each contain a language's own runtime do not link. On Windows each library is a DLL. Each source belongs to one library (LLP 1172.026 §3.2), and the build refuses a name that two of them answer.
@@ -207,7 +208,7 @@ shared data outside all of them.
   nobody can change the table and everyone can read it.
 - **Viewing.** A view holds the handle, the address and the length. The address is good until the turn or the direct call ends.
 - **Keeping.** Code that needs the data for longer asks to keep it in the work of a turn. The next turn says whether Exact did. From then until the release, the
-  address is good in native code on any thread of the library. Closing the library releases everything it kept.
+  address that the view had is good in native code on any thread of the library. Exact keeps a handle once, however often a turn asks, and one release ends it, so a language's package counts its own holders. Closing the library releases everything it kept.
 - **Limits.** Kept bytes count toward one limit for each session.
 - **The format** is version 1 of Ibex's table, as in `js/value/src/slab.rs`. A row has at most 64 fields: numbers, booleans and strings, any of which can be empty.
   A list or a record inside a row needs a second table, and bytes need a handle of their own.

@@ -1,11 +1,11 @@
-use crate::{abi, runtime, Error, Value};
-use std::{ops::Deref, sync::Arc};
+use crate::{abi, runtime, Error};
+use std::{future::Future, ops::Deref, sync::Arc};
 
 /// A table that Exact holds, as a call's argument. It can be read in the turn that brought it, and
 /// kept for longer.
 #[derive(Clone, Copy)]
 pub struct Table {
-    pub(crate) turn: u64,
+    pub(crate) turn: (u64, u64),
     pub(crate) handle: u64,
     pub(crate) bytes: abi::Bytes,
 }
@@ -23,19 +23,18 @@ impl Table {
         read(unsafe { bytes(&self.bytes) })
     }
 
-    /// Asks Exact to hold the table for longer.
-    pub async fn keep(self) -> Result<Kept, Error> {
+    /// Asks Exact at once to hold the table for longer. The answer comes in a later turn.
+    ///
+    /// # Panics
+    /// As `read` does.
+    pub fn keep(&self) -> impl Future<Output = Result<Kept, Error>> {
         self.read(|_| ());
-        let kept = runtime::current(|runtime| {
-            runtime.work(abi::work::KEEP, [Value::Number(self.handle as f64)]);
-            runtime.keep(self.handle)
-        });
-        match kept.await {
-            Some(hold) => Ok(Kept {
-                bytes: self.bytes,
-                _hold: Arc::new(hold),
-            }),
-            None => Err(Error::code("E_MEMORY", "Exact cannot keep another table")),
+        let kept = runtime::current(|runtime| runtime.keep(self.handle));
+        let bytes = self.bytes;
+        async move {
+            let hold = kept.await.map(Arc::new);
+            hold.map(|_hold| Kept { bytes, _hold })
+                .ok_or_else(|| Error::code("E_MEMORY", "Exact cannot keep another table"))
         }
     }
 }
@@ -60,7 +59,7 @@ impl Deref for Kept {
     }
 }
 
-unsafe fn bytes(bytes: &abi::Bytes) -> &[u8] {
+pub(crate) unsafe fn bytes(bytes: &abi::Bytes) -> &[u8] {
     match bytes.length {
         0 => &[],
         // SAFETY: the caller's.

@@ -1,20 +1,10 @@
 //! The records of a batch (LLP 1279.000 D3).
 use crate::{Reply, Request, Table};
-use exact_library_abi::{self as abi, event, work};
+use exact_library_abi::{self as abi, event, limit, work};
 use exact_plan::Value;
 
 /// The tag of a list in the plan's value encoding.
 const LIST: u8 = 6;
-
-pub(crate) const LIMIT: Limit = Limit {
-    records: 4_096,
-    bytes: 16 << 20,
-};
-
-pub(crate) struct Limit {
-    pub records: usize,
-    pub bytes: usize,
-}
 
 /// A batch of events, encoded as they arrive.
 #[derive(Default)]
@@ -55,7 +45,7 @@ impl Events {
     }
 
     pub fn is_full(&self) -> bool {
-        self.count as usize >= LIMIT.records
+        self.count as usize >= limit::RECORDS
     }
 
     pub fn opened(&mut self, after_failure: bool) {
@@ -103,8 +93,9 @@ impl Events {
     }
 
     pub fn viewed(&self, handle: u64) -> Option<&Table> {
-        let mut views = self.views.iter();
-        views.find_map(|(at, table)| (*at == handle).then_some(table))
+        // A later view has a higher handle.
+        let at = self.views.binary_search_by_key(&handle, |view| view.0);
+        at.ok().map(|at| &self.views[at].1)
     }
 
     /// Run `turn` with the batch, which is valid until it returns.
@@ -150,7 +141,7 @@ pub(crate) enum Work {
 /// # Safety
 /// Each address in `batch` holds as many bytes as it says, or is refused for its length.
 pub(crate) unsafe fn copied(batch: &abi::Batch) -> Result<(Vec<u8>, Vec<Table>), &'static str> {
-    let mut room = LIMIT.bytes;
+    let mut room = limit::BYTES;
     let mut copy = |from: &abi::Bytes| -> Result<&[u8], &'static str> {
         room = room.checked_sub(from.length).ok_or("too many bytes")?;
         match (from.length, from.data.is_null()) {
@@ -161,7 +152,7 @@ pub(crate) unsafe fn copied(batch: &abi::Batch) -> Result<(Vec<u8>, Vec<Table>),
         }
     };
     let records = copy(&batch.records)?.to_vec();
-    if batch.view_count > LIMIT.records {
+    if batch.view_count > limit::RECORDS {
         return Err("too many views");
     }
     if batch.view_count > 0 && (batch.views.is_null() || !batch.views.is_aligned()) {
@@ -171,6 +162,9 @@ pub(crate) unsafe fn copied(batch: &abi::Batch) -> Result<(Vec<u8>, Vec<Table>),
     for at in 0..batch.view_count {
         // SAFETY: the caller's; the address is aligned.
         let view = unsafe { &*batch.views.add(at) };
+        if view.handle != 0 {
+            return Err("a view in work with a handle");
+        }
         views.push(Table::new(copy(&view.bytes)?));
     }
     Ok((records, views))
@@ -185,7 +179,7 @@ pub(crate) fn work(records: &[u8], views: &[Table]) -> Result<Vec<Work>, String>
     let Value::List(records) = batch else {
         return Err("the work is not a list".into());
     };
-    if records.len() > LIMIT.records {
+    if records.len() > limit::RECORDS {
         return Err("too many records".into());
     }
     let read = |record| one(record, views).ok_or_else(|| format!("a record is wrong: {record:?}"));

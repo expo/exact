@@ -3,11 +3,13 @@ use exact_app::{abi, http, thread, Answering, App, Error, Function, Kept, Table,
 use std::{
     cell::Cell,
     ffi::c_void,
+    future::poll_fn,
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, OnceLock,
     },
+    task::Poll,
 };
 
 const NOTES: &str = "https://notes.test/notes";
@@ -15,7 +17,7 @@ const NOTES: &str = "https://notes.test/notes";
 /// The types of every export, in place of the digest that the build will compute.
 pub const TYPES: &str = "notes-1";
 
-pub const SOURCES: [&str; 7] = [
+pub const SOURCES: [&str; 8] = [
     "addNote",
     "readNotes",
     "count",
@@ -23,6 +25,7 @@ pub const SOURCES: [&str; 7] = [
     "crash",
     "addThenCrash",
     "signOut",
+    "reading",
 ];
 
 /// What the direct function `best` gives for a table of orders.
@@ -40,6 +43,8 @@ struct Notes {
     count: Cell<u32>,
     after_failure: bool,
     closing: Arc<AtomicBool>,
+    /// Whether `sum` has read its table once.
+    reading: Arc<AtomicBool>,
 }
 
 impl App for Notes {
@@ -48,6 +53,7 @@ impl App for Notes {
             count: Cell::new(0),
             after_failure,
             closing: Arc::default(),
+            reading: Arc::default(),
         }
     }
 
@@ -61,6 +67,7 @@ impl App for Notes {
                 ("sum", [Value::Number(rounds)], [table]) => {
                     self.sum(*rounds as u32, table.keep().await?).await
                 }
+                ("reading", [], []) => Ok(Value::Bool(self.reading.load(Ordering::Relaxed))),
                 ("crash", [], []) => panic!("the test asked for it"),
                 ("addThenCrash", [Value::Text(title)], []) => {
                     add(title).await?;
@@ -105,17 +112,18 @@ impl Notes {
 
     /// Reads the table on another thread `rounds` times, or until the library closes for 0.
     async fn sum(&self, rounds: u32, table: Kept) -> Result<Value, Error> {
-        let closing = self.closing.clone();
+        let (closing, reading) = (self.closing.clone(), self.reading.clone());
+        let waker = poll_fn(|context| Poll::Ready(context.waker().clone())).await;
         let total = thread(move || {
             let mut round = 0;
             loop {
                 let total = std::hint::black_box(best_of(&table).total);
+                reading.store(true, Ordering::Relaxed);
                 round += 1;
                 if round == rounds || closing.load(Ordering::Relaxed) {
                     break total;
                 }
-                // Each clone that goes away can wake Exact.
-                drop(table.clone());
+                waker.wake_by_ref();
             }
         });
         Ok(Value::Number(total.await?))

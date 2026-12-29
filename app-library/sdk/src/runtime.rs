@@ -1,8 +1,8 @@
-use crate::{abi, http::Reply, Answering, App, Error, Table, Value};
+use crate::{abi, http::Reply, table::bytes, Answering, App, Error, Table, Value};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::c_void,
     future::{poll_fn, Future},
     panic::{catch_unwind, AssertUnwindSafe},
@@ -32,9 +32,12 @@ struct Shared {
 #[derive(Default)]
 struct State {
     ready: BTreeSet<u64>,
-    release: Vec<u64>,
-    /// How many tables this library holds.
-    held: usize,
+    /// Whether the library's thread runs a turn, which looks at this state again before it ends.
+    turning: bool,
+    /// How many times this library holds each table that Exact keeps for it.
+    held: BTreeMap<u64, usize>,
+    /// The tables that nothing holds any more.
+    free: Vec<u64>,
 }
 
 // SAFETY: Exact lets any thread call `wake` with this context at any time.
@@ -46,9 +49,14 @@ impl Shared {
         self.state.lock().unwrap_or_else(|held| held.into_inner())
     }
 
-    fn wake(&self) {
-        // SAFETY: Exact's own function, with its own context.
-        unsafe { (self.host.wake)(self.host.context, self.host.opening) }
+    /// Asks for another turn after a change to `state`.
+    fn ask(&self, state: MutexGuard<'_, State>) {
+        let turning = state.turning;
+        drop(state);
+        if !turning {
+            // SAFETY: Exact's own function, with its own context.
+            unsafe { (self.host.wake)(self.host.context, self.host.opening) }
+        }
     }
 }
 
@@ -61,11 +69,14 @@ pub(crate) struct Hold {
 impl Drop for Hold {
     fn drop(&mut self) {
         let mut state = self.shared.state();
-        state.release.push(self.handle);
-        state.held -= 1;
-        self.shared.released.notify_all();
-        drop(state);
-        self.shared.wake();
+        let holds = state.held.get_mut(&self.handle).expect("a held table");
+        *holds -= 1;
+        if *holds == 0 {
+            state.held.remove(&self.handle);
+            state.free.push(self.handle);
+            self.shared.released.notify_all();
+            self.shared.ask(state);
+        }
     }
 }
 
@@ -76,8 +87,9 @@ struct Ready {
 
 impl Wake for Ready {
     fn wake(self: Arc<Self>) {
-        self.shared.state().ready.insert(self.call);
-        self.shared.wake();
+        let mut state = self.shared.state();
+        state.ready.insert(self.call);
+        self.shared.ask(state);
     }
 }
 
@@ -98,7 +110,9 @@ impl<T> Slot<T> {
     fn give(self, value: T) {
         let mut slot = self.0.borrow_mut();
         slot.0 = Some(value);
-        if let Some(waker) = slot.1.take() {
+        let waker = slot.1.take();
+        drop(slot);
+        if let Some(waker) = waker {
             waker.wake();
         }
     }
@@ -118,52 +132,111 @@ impl<T> Slot<T> {
     }
 }
 
+type ReplySlot = Slot<Result<Reply, String>>;
+
+/// An answer, a failure or a request, which waits for a turn with room for it.
+struct Work {
+    call: u64,
+    /// The number of a request.
+    request: Option<u64>,
+    fields: Vec<Value>,
+    /// The body of a request. Its place becomes the last field.
+    body: Option<Vec<u8>>,
+}
+
 pub(crate) struct Runtime {
     shared: Arc<Shared>,
-    records: RefCell<Vec<Value>>,
-    bodies: RefCell<Vec<Vec<u8>>>,
+    work: RefCell<VecDeque<Work>>,
+    /// The tables to keep, which Exact takes only in the turn that brought them.
+    keeps: RefCell<Vec<u64>>,
+    reopen: Cell<bool>,
     turn: Cell<u64>,
     call: Cell<u64>,
     requests: Cell<u64>,
-    replies: RefCell<BTreeMap<u64, Slot<Result<Reply, String>>>>,
+    /// The call of each request, and where its reply goes.
+    replies: RefCell<BTreeMap<u64, (u64, ReplySlot)>>,
     keeping: RefCell<BTreeMap<u64, Vec<Slot<Option<Hold>>>>>,
     threads: RefCell<Vec<JoinHandle<()>>>,
 }
 
 impl Runtime {
-    pub fn work(&self, kind: u8, fields: impl IntoIterator<Item = Value>) {
-        let kind = Value::Number(f64::from(kind));
-        let record = [kind].into_iter().chain(fields).collect();
-        self.records.borrow_mut().push(Value::List(record));
+    /// Names this turn. A thread can outlive one opening of the library, and so can what it stored.
+    pub fn turn(&self) -> (u64, u64) {
+        (self.shared.host.opening, self.turn.get())
     }
 
-    pub fn turn(&self) -> u64 {
-        self.turn.get()
+    pub fn reopen(&self) {
+        self.reopen.set(true);
     }
 
-    /// The call whose code runs now.
-    pub fn call(&self) -> u64 {
-        self.call.get()
+    fn work(&self, call: u64, kind: u8, fields: impl IntoIterator<Item = Value>) -> Work {
+        let start = [Value::Number(f64::from(kind)), Value::Number(call as f64)];
+        Work {
+            call,
+            request: None,
+            fields: start.into_iter().chain(fields).collect(),
+            body: None,
+        }
     }
 
-    pub fn view(&self, body: Vec<u8>) -> Value {
-        let mut bodies = self.bodies.borrow_mut();
-        bodies.push(body);
-        Value::Number(bodies.len() as f64 - 1.0)
-    }
-
-    pub fn request(&self) -> (u64, impl Future<Output = Result<Reply, String>>) {
-        let number = self.requests.get() + 1;
+    /// Sends a request for the call whose code runs now.
+    pub fn send(
+        &self,
+        method: &'static str,
+        url: String,
+        body: Option<Vec<u8>>,
+    ) -> impl Future<Output = Result<Reply, String>> {
+        let (call, number) = (self.call.get(), self.requests.get() + 1);
         self.requests.set(number);
         let slot = Slot::new();
-        self.replies.borrow_mut().insert(number, slot.clone());
-        (number, slot.wait())
+        let mut replies = self.replies.borrow_mut();
+        replies.insert(number, (call, slot.clone()));
+        let fields = [
+            Value::Number(number as f64),
+            method.into(),
+            Value::Text(url),
+        ];
+        self.work.borrow_mut().push_back(Work {
+            request: Some(number),
+            body,
+            ..self.work(call, abi::work::SEND, fields)
+        });
+        slot.wait()
+    }
+
+    /// Refuses work that no batch can hold.
+    fn refuse(&self, call: u64, request: Option<u64>) {
+        let why = "it is larger than Exact takes from a library at once";
+        match request {
+            Some(request) => self.reply(request, Err(why.into())),
+            None => {
+                let fields = ["E_TOO_LARGE".into(), why.into()];
+                let failure = self.work(call, abi::work::FAIL, fields);
+                self.work.borrow_mut().push_front(failure);
+            }
+        }
+    }
+
+    fn reply(&self, request: u64, reply: Result<Reply, String>) {
+        let waits = self.replies.borrow_mut().remove(&request);
+        if let Some((_, slot)) = waits {
+            slot.give(reply);
+        }
     }
 
     pub fn keep(&self, handle: u64) -> impl Future<Output = Option<Hold>> {
         let slot = Slot::new();
         let mut keeping = self.keeping.borrow_mut();
-        keeping.entry(handle).or_default().push(slot.clone());
+        let mut keeps = self.keeps.borrow_mut();
+        if keeping.contains_key(&handle) || keeps.len() < abi::limit::RECORDS / 2 {
+            let slots = keeping.entry(handle).or_default();
+            if slots.is_empty() {
+                keeps.push(handle);
+            }
+            slots.push(slot.clone());
+        } else {
+            slot.clone().give(None);
+        }
         slot.wait()
     }
 }
@@ -176,15 +249,17 @@ pub fn thread<T: Send + 'static>(
     let result = Arc::new(Mutex::new(None));
     let waker = Arc::new(Mutex::new(None::<Waker>));
     let (given, woken) = (result.clone(), waker.clone());
-    let started = std::thread::Builder::new().spawn(move || {
+    let run = move || {
         let done = catch_unwind(AssertUnwindSafe(work));
         *given.lock().expect("no code of the app holds it") = Some(done);
-        if let Some(waker) = woken.lock().expect("no code of the app holds it").take() {
+        let waker = woken.lock().expect("no code of the app holds it").take();
+        if let Some(waker) = waker {
             waker.wake();
         }
-    });
-    let started = started.map(|thread| {
-        current(|runtime| runtime.threads.borrow_mut().push(thread));
+    };
+    let started = current(|runtime| {
+        let started = std::thread::Builder::new().spawn(run);
+        started.map(|thread| runtime.threads.borrow_mut().push(thread))
     });
     async move {
         started.map_err(|error| Error::code("E_THREAD", error.to_string()))?;
@@ -208,7 +283,7 @@ fn said(panic: &(dyn Any + Send)) -> String {
 /// The work of a turn, whose addresses are good until Exact gives it back.
 struct Out {
     records: Vec<u8>,
-    _bodies: Vec<Vec<u8>>,
+    bodies: Vec<Vec<u8>>,
     views: Vec<abi::View>,
 }
 
@@ -233,6 +308,7 @@ pub const fn library<A: App>(
             length: exports.len(),
         },
         functions: functions.as_ptr().cast(),
+        function_count: functions.len(),
         open: open::<A>,
         turn: turn::<A>,
         release: release::<A>,
@@ -256,8 +332,9 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
             state: Mutex::default(),
             released: Condvar::new(),
         }),
-        records: RefCell::default(),
-        bodies: RefCell::default(),
+        work: RefCell::default(),
+        keeps: RefCell::default(),
+        reopen: Cell::default(),
         turn: Cell::default(),
         call: Cell::default(),
         requests: Cell::default(),
@@ -285,6 +362,8 @@ unsafe extern "C" fn turn<A: App>(
     CURRENT.set(Some(open.runtime.clone()));
     let ran = catch_unwind(AssertUnwindSafe(|| open.run(events)));
     CURRENT.set(None);
+    // The addresses of this turn are no longer good, also for what runs in `close`.
+    open.runtime.turn.set(open.runtime.turn.get() + 1);
     match ran {
         Ok(Some(batch)) => {
             *work = batch;
@@ -305,11 +384,15 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     let mut open = unsafe { Box::from_raw(app.cast::<Open<A>>()) };
     let runtime = open.runtime.clone();
     CURRENT.set(Some(runtime.clone()));
-    // A panic in the app's own `drop` must not leave a thread behind.
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        open.calls.clear();
-        open.app = None;
-    }));
+    // A panic in the app's own `drop` leaves nothing behind, and never reaches Exact.
+    let quietly = |work: &mut dyn FnMut()| {
+        let _ = catch_unwind(AssertUnwindSafe(work));
+    };
+    while let Some((_, call)) = open.calls.pop_first() {
+        let mut call = Some(call);
+        quietly(&mut || drop(call.take()));
+    }
+    quietly(&mut || drop(open.app.take()));
     drop(open);
     CURRENT.set(None);
     runtime.keeping.take();
@@ -318,7 +401,7 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     }
     // A thread that the app started by itself can still read a kept table.
     let mut state = runtime.shared.state();
-    while state.held > 0 {
+    while !state.held.is_empty() {
         let waited = runtime.shared.released.wait(state);
         state = waited.unwrap_or_else(|held| held.into_inner());
     }
@@ -327,11 +410,11 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
 impl<A: App> Open<A> {
     fn run(&mut self, events: &abi::Batch) -> Option<abi::Batch> {
         let runtime = self.runtime.clone();
-        runtime.turn.set(runtime.turn.get() + 1);
+        runtime.shared.state().turning = true;
         // SAFETY: Exact's batch, which is valid during the turn.
         let (records, views) = unsafe {
             (
-                std::slice::from_raw_parts(events.records.data, events.records.length),
+                bytes(&events.records),
                 match events.view_count {
                     0 => &[],
                     count => std::slice::from_raw_parts(events.views, count),
@@ -347,14 +430,10 @@ impl<A: App> Open<A> {
             };
             self.hear(fields, views)?;
         }
-        loop {
-            let ready = std::mem::take(&mut runtime.shared.state().ready);
-            if ready.is_empty() {
-                break;
-            }
-            for call in ready {
-                self.poll(call);
-            }
+        // A call that becomes ready from here on is for another turn.
+        let ready = std::mem::take(&mut runtime.shared.state().ready);
+        for call in ready {
+            self.poll(call);
         }
         for thread in runtime
             .threads
@@ -362,9 +441,6 @@ impl<A: App> Open<A> {
             .extract_if(.., |t| t.is_finished())
         {
             let _ = thread.join();
-        }
-        for handle in std::mem::take(&mut runtime.shared.state().release) {
-            runtime.work(abi::work::RELEASE, [Value::Number(handle as f64)]);
         }
         Some(self.out())
     }
@@ -396,37 +472,45 @@ impl<A: App> Open<A> {
                 runtime.shared.state().ready.insert(id);
             }
             abi::event::DROPPED => {
-                self.calls.remove(&next()?.whole()?);
+                let id = next()?.whole()?;
+                self.calls.remove(&id);
+                runtime.work.borrow_mut().retain(|work| work.call != id);
+                // Another call can wait for a request of this one.
+                let mut replies = runtime.replies.borrow_mut();
+                let stopped = replies.extract_if(.., |_, (call, _)| *call == id);
+                let stopped: Vec<_> = stopped.collect();
+                drop(replies);
+                for (_, (_, slot)) in stopped {
+                    slot.give(Err("the call that sent it was dropped".into()));
+                }
             }
             abi::event::REPLY => {
                 let (request, status) = (next()?.whole()?, next()?.whole()?);
                 let body = views.get(next()?.whole()? as usize)?.bytes;
                 // SAFETY: Exact's view, which is valid during the turn.
-                let body = match body.length {
-                    0 => Vec::new(),
-                    length => unsafe { std::slice::from_raw_parts(body.data, length) }.to_vec(),
-                };
-                if let Some(slot) = runtime.replies.borrow_mut().remove(&request) {
-                    let status = u16::try_from(status).ok()?;
-                    slot.give(Ok(Reply { status, body }));
-                }
+                let body = unsafe { bytes(&body) }.to_vec();
+                let status = u16::try_from(status).ok()?;
+                runtime.reply(request, Ok(Reply { status, body }));
             }
             abi::event::REPLY_FAILED => {
                 let request = next()?.whole()?;
                 let reason = next()?.text()?.to_owned();
-                if let Some(slot) = runtime.replies.borrow_mut().remove(&request) {
-                    slot.give(Err(reason));
-                }
+                runtime.reply(request, Err(reason));
             }
             abi::event::KEPT => {
                 let handle = next()?.whole()?;
                 let kept = next()? == Value::Bool(true);
-                let slot = runtime.keeping.borrow_mut().get_mut(&handle)?.pop()?;
-                runtime.shared.state().held += usize::from(kept);
-                slot.give(kept.then(|| Hold {
-                    shared: runtime.shared.clone(),
-                    handle,
-                }));
+                let slots = runtime.keeping.borrow_mut().remove(&handle)?;
+                if kept {
+                    let mut state = runtime.shared.state();
+                    state.held.insert(handle, slots.len());
+                }
+                for slot in slots {
+                    slot.give(kept.then(|| Hold {
+                        shared: runtime.shared.clone(),
+                        handle,
+                    }));
+                }
             }
             _ => return None,
         }
@@ -444,38 +528,113 @@ impl<A: App> Open<A> {
             return;
         };
         self.calls.remove(&id);
-        let id = Value::Number(id as f64);
-        match answer {
-            Ok(value) => self.runtime.work(abi::work::ANSWER, [id, value]),
+        let work = match answer {
+            Ok(value) => self.runtime.work(id, abi::work::ANSWER, [value]),
             Err(Error { code, message }) => {
-                let fields = [id, Value::Text(code), Value::Text(message)];
-                self.runtime.work(abi::work::FAIL, fields);
+                let fields = [Value::Text(code), Value::Text(message)];
+                self.runtime.work(id, abi::work::FAIL, fields)
             }
-        }
+        };
+        self.runtime.work.borrow_mut().push_back(work);
     }
 
+    /// As much work as one batch may hold. The rest goes with the next turn.
     fn out(&mut self) -> abi::Batch {
-        let mut records = Vec::new();
-        Value::List(self.runtime.records.take()).encode(&mut records);
+        let runtime = &self.runtime;
+        let mut out = Out {
+            records: Vec::new(),
+            bodies: Vec::new(),
+            views: Vec::new(),
+        };
+        Value::List(Vec::new()).encode(&mut out.records);
+        let mut count = 0;
+        // Another turn, or a new library, is always the last record.
+        let room = abi::limit::RECORDS - 1;
+        for handle in runtime.keeps.take() {
+            record(abi::work::KEEP, Some(handle), &mut out.records);
+            count += 1;
+        }
+        let mut state = runtime.shared.state();
+        let releases = state.free.len().min(room - count);
+        for handle in state.free.drain(..releases) {
+            record(abi::work::RELEASE, Some(handle), &mut out.records);
+            count += 1;
+        }
+        drop(state);
+        let mut more = false;
+        let mut size = 0;
+        loop {
+            let next = runtime.work.borrow_mut().pop_front();
+            let Some(mut work) = next else { break };
+            let start = out.records.len();
+            if work.request.is_some() {
+                let place = work.body.as_ref().map(|_| out.bodies.len() as f64);
+                let place = place.map(|place| Box::new(Value::Number(place)));
+                work.fields.push(Value::Option(place));
+            }
+            let fields = Value::List(work.fields);
+            fields.encode(&mut out.records);
+            let body = work.body.as_ref().map_or(0, Vec::len);
+            // What the head and the last record need.
+            let spare = 64;
+            if out.records.len() - start + body + spare > abi::limit::BYTES {
+                out.records.truncate(start);
+                runtime.refuse(work.call, work.request);
+                continue;
+            }
+            if count == room || out.records.len() + size + body + spare > abi::limit::BYTES {
+                out.records.truncate(start);
+                let Value::List(mut fields) = fields else {
+                    unreachable!("it was made a list above")
+                };
+                if work.request.is_some() {
+                    fields.pop();
+                }
+                runtime
+                    .work
+                    .borrow_mut()
+                    .push_front(Work { fields, ..work });
+                more = true;
+                break;
+            }
+            count += 1;
+            size += body;
+            out.bodies.extend(work.body);
+        }
+        let mut state = runtime.shared.state();
+        state.turning = false;
+        more |= !state.ready.is_empty() || !state.free.is_empty();
+        drop(state);
+        if more || runtime.reopen.get() {
+            let last = if more {
+                abi::work::AGAIN
+            } else {
+                abi::work::REOPEN
+            };
+            record(last, None, &mut out.records);
+            count += 1;
+        }
+        out.records[1..5].copy_from_slice(&(count as u32).to_le_bytes());
         let bytes = |bytes: &Vec<u8>| abi::Bytes {
             data: bytes.as_ptr(),
             length: bytes.len(),
         };
-        let bodies = self.runtime.bodies.take();
         let view = |body| abi::View {
             handle: 0,
             bytes: bytes(body),
         };
-        let views: Vec<_> = bodies.iter().map(view).collect();
-        let out = self.out.insert(Out {
-            records,
-            _bodies: bodies,
-            views,
-        });
+        out.views = out.bodies.iter().map(view).collect();
+        let out = self.out.insert(out);
         abi::Batch {
             records: bytes(&out.records),
             views: out.views.as_ptr(),
             view_count: out.views.len(),
         }
     }
+}
+
+fn record(kind: u8, handle: Option<u64>, out: &mut Vec<u8>) {
+    let kind = Value::Number(f64::from(kind));
+    let handle = handle.map(|handle| Value::Number(handle as f64));
+    Value::List([kind].into_iter().chain(handle).collect()).encode(out);
 }

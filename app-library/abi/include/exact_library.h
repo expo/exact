@@ -10,6 +10,10 @@
 
 #define EXACT_LIBRARY_VERSION 1
 
+/* The most that one batch of work holds. More ends the library, so split it with EXACT_AGAIN. */
+#define EXACT_RECORDS 4096
+#define EXACT_BYTES (16 << 20) /* of the records and all views together */
+
 typedef struct {
     const uint8_t *data;
     size_t length;
@@ -29,7 +33,8 @@ typedef struct {
 typedef struct {
     uint64_t opening; /* never used twice for one context */
     void *context;    /* valid until the process ends */
-    void (*wake)(void *context, uint64_t opening); /* any thread, at any time */
+    /* Any thread can call it at any time. The turn that follows sees what the thread wrote. */
+    void (*wake)(void *context, uint64_t opening);
 } exact_host;
 
 typedef struct {
@@ -37,6 +42,7 @@ typedef struct {
     uint32_t size;    /* sizeof(exact_library) */
     exact_bytes exports;          /* a list of [kind, name, digest of the types] */
     const void *const *functions; /* the direct ones, in the order of exports */
+    size_t function_count;
     void *(*open)(const exact_host *host);
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
@@ -58,10 +64,11 @@ enum {
     EXACT_ANSWER = 1,  /* call, value */
     EXACT_FAIL = 2,    /* call, code, message */
     EXACT_SEND = 3,    /* call, request, method, url, place of the body or none */
-    EXACT_KEEP = 4,    /* handle */
-    EXACT_RELEASE = 5, /* handle */
+    EXACT_KEEP = 4,    /* a handle from this turn's events */
+    EXACT_RELEASE = 5, /* handle, once however often it was kept */
     EXACT_AGAIN = 6,   /* another turn, after the events that wait */
-    EXACT_REOPEN = 7   /* close this library, and open a new one at the next call */
+    EXACT_REOPEN = 7   /* close this library, and open a new one at the next call. Of the same
+                          batch, only answers and failures still count */
 };
 
 enum {
