@@ -434,6 +434,35 @@ fn a_mac_update_needs_the_linked_expression_and_product_kinds() {
 }
 
 #[test]
+fn a_mac_update_checks_standard_calls_and_shared_function_bodies() {
+    let source = r#"fn adjust(x: number) -> number = (x + 1) * 2 + 3 + 4
+component App:
+  state count = 0
+  action change:
+    count = adjust(adjust(adjust(count)))
+  view:
+    button "Change" press=change
+"#;
+    let candidate = |s: &str| recorded_with_evaluator(s, false, true, true);
+    let original = candidate(source);
+    assert!(original.contains("host.macos.v1.opcode.CallFn"));
+    let mut installed = recorded_with_evaluator(source, false, true, false);
+    for (feature, from, to) in [
+        (
+            "host.macos.v1.stdlib.round",
+            "adjust(count)",
+            "adjust(round(count))",
+        ),
+        ("host.macos.v1.opcode.Sub", "x + 1", "x - 1"),
+    ] {
+        assert!(installed.remove(feature));
+        let refusal = stage(&installed, candidate(&source.replace(from, to)));
+        assert!(refusal.contains(feature), "{feature}: {refusal}");
+    }
+    assert_eq!(stage(&installed, original), "staged");
+}
+
+#[test]
 fn a_large_fixed_evaluator_records_one_digest_for_the_set() {
     use std::fmt::Write;
     let mut source = "component App:\n  state n = 1\n  view:\n    column:\n".to_owned();

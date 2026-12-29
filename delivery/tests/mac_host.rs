@@ -357,7 +357,23 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
     candidate
         .linked_capabilities
         .insert(format!("{MAC_HOST}.expressions#{digest}"));
+    candidate.linked_capabilities.extend([
+        format!("{MAC_HOST}.kind.prop.title"),
+        ".kind.external".into(),
+        ".expression#external".into(),
+        ".expressions#external".into(),
+    ]);
     let repeated = refusal(&candidate);
+    let features = repeated.split_once("Mac app lacks ").unwrap().1;
+    for name in [
+        "host.macos.v1.expression_other",
+        "prop.title",
+        ".kind.external",
+        ".expression#external",
+        ".expressions#external",
+    ] {
+        assert!(features.split(", ").any(|item| item == name), "{repeated}");
+    }
     assert!(!repeated.contains(&digest), "{repeated}");
     assert_eq!(
         repeated.matches("the expression code").count(),

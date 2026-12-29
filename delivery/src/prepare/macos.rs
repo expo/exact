@@ -70,7 +70,9 @@ pub fn mac_manifest(installed: &DeliveryBootstrap, resources: &Path) -> Result<B
             .difference(&installed.linked_capabilities)
             .filter(|name| !name.starts_with(crate::MAC_PLAN))
             .map(|name| {
-                let feature = name.strip_prefix(MAC_HOST).unwrap_or(name);
+                let Some(feature) = name.strip_prefix(MAC_HOST) else {
+                    return name.as_str();
+                };
                 if feature.starts_with(".expression#") || feature.starts_with(".expressions#") {
                     "the expression code required by this update"
                 } else {
