@@ -642,6 +642,39 @@ fn an_edit_leaves_the_fonts_that_it_did_not_change_unread() {
     build("second", &mut request);
 }
 
+/// The second build reads no font, and links the files of the first.
+#[test]
+fn an_edit_keeps_every_piece_of_a_font() {
+    let (temp, mut request) = with_fonts(EXCLUDED);
+    let inter = include_bytes!("../tests/fixtures/InterVariable.ttf");
+    fs::write(request.app.join("assets/One.ttf"), inter).unwrap();
+    let mut session = crate::DevSession::default();
+    let mut build = |out: &str| {
+        request.out = temp.path().join(out);
+        let result = crate::build_dev(&request, &mut session);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let files = fs::read_dir(request.out.join("assets")).unwrap();
+        let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let names: BTreeSet<_> = names.filter(|name| name.starts_with("One.")).collect();
+        let page = fs::read_to_string(request.out.join("index.html")).unwrap();
+        for name in &names {
+            assert!(page.contains(&format!("url(\"/assets/{name}\")")), "{name}");
+        }
+        names
+    };
+    let first = build("first");
+    let pieces = ["cyrillic", "greek", "other"];
+    for piece in pieces {
+        let start = format!("One.{piece}.");
+        assert!(first.iter().any(|name| name.starts_with(&start)), "{piece}");
+    }
+    assert_eq!(first.len(), pieces.len() + 1);
+    let entry = temp.path().join("app/app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, source.replace("Large", "Larger")).unwrap();
+    assert_eq!(build("second"), first);
+}
+
 #[test]
 fn an_icon_role_draws_from_a_literal_and_a_record() {
     let (_temp, request) = crate::regressions_tests::fixture(

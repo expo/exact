@@ -156,6 +156,20 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
 }
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
+    Ok(binding_inputs(plan, code, scope)?.values)
+}
+
+#[derive(PartialEq)]
+pub(crate) struct BindingInputs {
+    pub values: Vec<String>,
+    pub forwarded: bool,
+}
+
+pub(crate) fn binding_inputs(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
     let conditional = instructions(plan.code(code))
         .any(|i| i.is_ok_and(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone)));
@@ -163,6 +177,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
+    let mut forwarded = false;
     let mut pending = vec![(code, 0)];
     let mut seen = BTreeSet::new();
     while let Some((code, offset)) = pending.pop() {
@@ -225,6 +240,8 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                         pending.push((body, offset));
                         continue;
                     }
+                    forwarded |=
+                        plan.derives[id as usize].owner.is_some() && needs_frames(plan, body);
                     call(plan, id, scope)?
                 }
                 op => match request_input(plan, op, id) {
@@ -240,7 +257,15 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
     }
-    Ok(inputs.into_iter().collect())
+    Ok(BindingInputs {
+        values: inputs.into_iter().collect(),
+        forwarded: forwarded
+            && !lexical
+            && scope.flat
+            && !scope.root_text
+            && scope.uses_route_frames(plan)
+            && !plan.facts.development,
+    })
 }
 
 // A refusing input stays at the body read. Its declared dependencies still
@@ -410,7 +435,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else if crate::routes::joined(plan) {
         let offset = owner.frame_offset(plan, 0);
         if owner.shift() != 0 && plan.facts.flat_view.get() {
-            owner.record_inherited_rows(plan);
+            owner.record_inherited_rows(plan, d.body);
         }
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         format!("items{slice}")

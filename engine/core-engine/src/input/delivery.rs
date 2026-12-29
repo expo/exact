@@ -122,19 +122,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .as_ref()
                 .is_some_and(|s| !s.default_prevented())
         {
-            return self.press_default(id, writes).unwrap_or(Verdict::Accepted);
+            return self.press_default(id, writes).unwrap_or_else(|| {
+                if self.leads_nowhere(id) {
+                    Verdict::Dropped
+                } else {
+                    Verdict::Accepted
+                }
+            });
         }
         Verdict::Accepted
+    }
+
+    /// Whether the control is a link whose `href` is empty. Its press is dropped, unless the
+    /// control also runs something else.
+    pub(super) fn leads_nowhere(&self, id: SlotId) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            session.reader().get(id).is_some_and(|row| {
+                row.properties.owned(StringProperty::Href) == Ok(Some(String::new()))
+            })
+        })
     }
 
     /// The engine follows a link or runs a dialog command on a button without its own action.
     pub(super) fn press_default(&mut self, id: SlotId, writes: &mut Vec<Write>) -> Option<Verdict> {
         let session = self.session.as_ref()?;
         let props = session.reader().get(id)?.properties;
-        if let Some(href) = props.owned(StringProperty::Href).ok().flatten() {
-            if href.is_empty() {
-                return Some(Verdict::Dropped);
-            }
+        let href = props.owned(StringProperty::Href).ok().flatten();
+        if let Some(href) = href.filter(|href| !href.is_empty()) {
             let link_target = carried::target_prop(&props).unwrap_or_default();
             if let Some(verdict) = self.open_link_target(&href, &link_target) {
                 return Some(verdict);

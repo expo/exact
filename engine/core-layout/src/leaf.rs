@@ -707,6 +707,11 @@ impl super::CoreLayoutDriver {
                 || kind != LayoutKind::Image
                 || style.needs_image_size()
         });
+        #[cfg(exact_native_slots)]
+        let natural = natural.or_else(|| {
+            let height = self.observations.as_ref()?.slot_heights.get(&id)?;
+            Some((0., height.raw() as f32 / 64.))
+        });
         #[cfg(exact_date_metrics)]
         if kind == LayoutKind::Date {
             if let Some(metrics) = self.measurer.borrow().buttons() {

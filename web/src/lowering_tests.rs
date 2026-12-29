@@ -483,3 +483,36 @@ fn short_circuit_analysis_visits_each_operand_once() {
         value.js()
     ));
 }
+
+#[test]
+fn witness_reuses_a_refused_input_only_at_the_same_depth() {
+    let raw = contract::compile(
+        r#"component App:
+  derive readings = [1, 2]
+  derive count = readings.length
+  derive other = readings.length + 1
+  view:
+    text `${count} ${other}`
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let mut ctx = super::Lowering::default();
+    let first = super::lower_at(&plan, plan.derives[1].body, None, 0, &mut ctx)
+        .err()
+        .unwrap();
+    let cached = ctx.memo.get_mut(&(0, 0)).unwrap();
+    assert_eq!(cached.as_ref().err(), Some(&first));
+    *cached = Err("cached refusal".into());
+    let other = plan.derives[2].body;
+    assert_eq!(
+        super::lower_at(&plan, other, None, 0, &mut ctx)
+            .err()
+            .as_deref(),
+        Some("cached refusal")
+    );
+    assert_eq!(
+        super::lower_at(&plan, other, None, 1, &mut ctx).err(),
+        Some(first)
+    );
+}

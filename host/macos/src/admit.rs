@@ -579,6 +579,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_poster(plan) {
+            out.push(keyed(
+                "video.poster",
+                "Remove `poster` from the video or build a standalone Mac app.",
+            ));
+        }
         for (_, key) in exact_core_plan::native_tables::video_parts(plan) {
             out.push(keyed(
                 key,
@@ -592,6 +598,17 @@ pub(super) fn plan_refusals(
         "Build a standalone Mac app to float a video above other apps.",
     )));
     out.extend(picture.map(|(key, message)| keyed(key, message)));
+    if exact_core_plan::show_file_required(plan) {
+        let grants = if is_origin {
+            Err("Use `showFile` in a standalone Mac app.".into())
+        } else {
+            contract::Manifest::read(app_dir)
+                .and_then(|m| contract::file_commands::show_file(plan, &m.json))
+        };
+        if let Err(message) = grants {
+            out.push(keyed("command.showFile", message));
+        }
+    }
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {

@@ -428,6 +428,15 @@ fn js_for_kind(t: &Term, kind: TypeKind) -> String {
         TypeKind::Number if !matches!(t, Term::Literal(Value::Number(_))) => {
             format!("Number({})", js(t))
         }
+        // Each arm of a choice is a boolean literal or a parameter's text.
+        TypeKind::Bool if let Term::If(c, a, b) = t => {
+            format!(
+                "({}?{}:{})",
+                js(c),
+                js_for_kind(a, kind),
+                js_for_kind(b, kind)
+            )
+        }
         TypeKind::Bool
             if !matches!(
                 t,

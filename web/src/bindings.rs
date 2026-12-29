@@ -456,7 +456,7 @@ pub(crate) fn value(
 
 pub(crate) struct ValueBinding {
     js: String,
-    cache: Option<(BindingsId, Vec<String>)>,
+    cache: Option<(BindingsId, crate::derive::BindingInputs)>,
 }
 
 impl ValueBinding {
@@ -468,14 +468,17 @@ impl ValueBinding {
         let Some((id, inputs)) = self.cache else {
             return self.js;
         };
-        keep(
-            plan,
-            scope,
-            &format!("\"binding:{}\"", runtime_id(plan, id)),
-            inputs,
-            &self.js,
-            census,
-        )
+        let id = format!("\"binding:{}\"", runtime_id(plan, id));
+        // A derive has already read the frame to supply its input. If the
+        // expression makes no other row read, only a miss needs the frame.
+        if inputs.forwarded {
+            let deps = inputs.values.join(",");
+            let compute = census
+                .view_functions
+                .declare("items,k", &format!("return {}", self.js));
+            return format!("kept({id},k,[{deps}],{compute},items)");
+        }
+        keep(plan, scope, &id, inputs.values, &self.js, census)
     }
 }
 
@@ -501,7 +504,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::inputs(plan, code, scope)?;
+    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
     Ok(ValueBinding {
         js: value,
         cache: Some((id, inputs)),
@@ -685,7 +688,7 @@ fn version_inputs(
                         .binary_search(&id)
                         .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
-                        format!("bindingVersions[{index}]")
+                        format!("$bv[{index}]")
                     } else {
                         // Keep one input per slot. A whole read or two different fields
                         // require the record. Repeated reads of one field depend only on it.
@@ -1221,11 +1224,11 @@ const SCOPE_COMMIT_HOOKS: &[(&str, &str)] = &[
     ),
     (
         "instances:structuredClone(routeLocals)",
-        "instances:structuredClone(routeLocals),bindingVersions:bindingVersions.slice()",
+        "instances:structuredClone(routeLocals),bv:$bv.slice()",
     ),
     (
         "routeLocals=saved.instances;",
-        "routeLocals=saved.instances;bindingVersions=saved.bindingVersions;",
+        "routeLocals=saved.instances;$bv=saved.bv;",
     ),
 ];
 pub(crate) fn hooks(source: &str, rows: &[(&str, &str)]) -> Result<String, String> {
@@ -1268,7 +1271,7 @@ pub(crate) fn scope_runtime(plan: &Plan, instances: &str, slots: Option<usize>) 
         ],
     );
     match slots {
-        Some(slots) => format!("{scopes}let bindingVersions=Array({slots}).fill(0);{instances}"),
+        Some(slots) => format!("{scopes}let $bv=Array({slots}).fill(0);{instances}"),
         None => format!("{scopes}let routeSeen=scopeNew(),acceptedScope=null;"),
     }
 }

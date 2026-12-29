@@ -414,7 +414,13 @@ pub(super) fn lower_ops(
                 Opcode::Unit => Some(entry("undefined".into(), true)),
                 Opcode::BindLocal => {
                     let mut value = pop(&mut stack)?;
-                    if !scope.alternatives
+                    // Constant probes discard the script. Give each dynamic binding
+                    // a distinct name so repeated reads do not copy its initializer.
+                    if scope.proof_kind == Some(analysis::ProofKind::Constant)
+                        && value.value.is_none()
+                    {
+                        value.js = format!("l{at}");
+                    } else if !scope.alternatives
                         && value.value.is_none()
                         && !value.simple_read()
                         && reused(&ops[at + 1..], locals.len())
@@ -834,7 +840,12 @@ pub(super) fn lower_ops(
                     "resources[{id}].failure"
                 ))),
                 Opcode::LoadItem => {
-                    let js = scope.row_item(plan, i.args[0]).ok_or_else(unlowered)?;
+                    let field = ops
+                        .get(at + 1)
+                        .filter(|next| next.op == Opcode::Field)
+                        .map(|next| next.args[0]);
+                    scope.record_outer_item_read(plan, i.args[0], field);
+                    let js = scope.item(plan, i.args[0]).ok_or_else(unlowered)?;
                     let scalar = crate::derive::scalar_page_item(plan, scope, i.args[0]);
                     let item = entry(js, scalar || scope.fixed_fields && id == 0);
                     Some(if scope.finite_items {
@@ -864,7 +875,7 @@ pub(super) fn lower_ops(
                     Some(printer::unprojected_payload("v".into()))
                 }
                 Opcode::LoadBound => {
-                    scope.record_outer_item_read(plan, i.args[0]);
+                    scope.record_outer_item_read(plan, i.args[0], None);
                     let (name, _, failure, _) =
                         frame.filter(|f| f.0.is_some()).ok_or_else(unlowered)?;
                     let js = if (scope.flat || scope.shift > 0 || id > 0)
@@ -882,7 +893,7 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Eq | Opcode::Ne => {
                     let (b, a) = (pop(&mut stack)?, pop(&mut stack)?);
-                    let scalar = plan.mutations.is_empty() && (a.scalar || b.scalar);
+                    let scalar = a.scalar || b.scalar;
                     if !scalar {
                         Helper::Equal.require(plan);
                     }
