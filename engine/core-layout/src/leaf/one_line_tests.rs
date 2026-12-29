@@ -167,6 +167,19 @@ fn a_text_on_one_line_answers_from_the_width_of_that_line() {
     }
 }
 
+/// A clamp to two lines shows a text of one line whole. Of a longer text it leaves two lines.
+#[test]
+fn a_line_under_a_clamp_of_two_answers_from_its_width() {
+    let clamp = (P::LINE_CLAMP, V::Integer(2));
+    let mut page = Page::new("word word", &[FONT, clamp], 200 * 64);
+    assert!(!page.asks_at(LINE));
+    assert!(page.asks_at(LINE - 1), "two lines");
+    let mut page = Page::new("one two three four five", &[FONT, clamp], 80 * 64);
+    for width in [130 * 64, 200 * 64] {
+        assert!(page.asks_at(width), "{width}");
+    }
+}
+
 #[test]
 fn a_word_broken_inside_is_not_on_one_line() {
     let mut page = Page::new("unbreakable", &[FONT], 80 * 64);
@@ -206,8 +219,9 @@ fn other_texts_are_asked_at_each_width() {
         Page::new(label, &style, 200 * 64).asks_at(100 * 64)
     };
     assert!(!asks("word word", &[]));
+    assert!(!asks("word word", &[(P::LINE_CLAMP, V::Integer(2))]));
     for style in [
-        (P::LINE_CLAMP, V::Integer(2)),
+        (P::LINE_CLAMP, V::Integer(1)),
         (P::TEXT_WRAP_STYLE, V::Keyword(1)),
         (P::LETTER_SPACING, V::Factor(1f32.to_bits())),
         (P::WHITE_SPACE, V::Keyword(1)),

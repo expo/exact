@@ -540,3 +540,14 @@ fn focus_pairs_without_fields() {
 }"#,
     );
 }
+
+#[test]
+#[ignore = "edits italic comments in an AppKit window"]
+fn comment_fonts_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "Comment",
+        include_str!("../../../../apple/tool/tests/fields/comment.contract"),
+        include_str!("CommentWindow.swift"),
+    );
+}

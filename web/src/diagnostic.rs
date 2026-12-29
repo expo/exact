@@ -50,6 +50,10 @@ pub(crate) const CREDENTIAL_ADDRESS: Id = error(
     "A credential value can reach an address",
 );
 pub(crate) const INPUT: Id = error("web.input-invalid", "The static build input is invalid");
+pub(crate) const APP_CODE: Id = error(
+    "web.app-code",
+    "The app.rs module did not compile or answers other sources than the Contract asks for",
+);
 pub(crate) const URL_CONTINUITY: Id = error(
     "web.url-continuity",
     "A previously published static URL was removed without a redirect",
@@ -214,6 +218,11 @@ pub(crate) fn compiler_refusal(
             diagnostic.id = error.id;
             diagnostic
         }
+        "lower-collection-port" if exact_library_build::file(app).is_some() => refusal(
+            STATIC,
+            "An app with app.rs cannot use collections yet; remove the collection from app.contract or remove app.rs.",
+            "Remove the collection declaration or remove app.rs",
+        ),
         id => {
             // These messages end with the sentence that says what to write.
             let split =

@@ -93,14 +93,8 @@ fn local_display<const OPTIONAL: bool>(
 
 /// Whether a node is a text outside any other. Layout measures it whole, so block and flex are
 /// the same to it. A run is part of the line around it, which block would break.
-fn paragraph(p: &Plan, id: NodesId) -> bool {
-    let text = |id| p.node(id).node_type == NodeType::Text as u8;
-    text(id)
-        && match crate::sites::enclosing(p, id) {
-            Some(parent) => !text(parent),
-            // The root of a component, which a text can use.
-            None => p.node(id).arm.is_none() || !crate::sites::mount_parents(p).any(text),
-        }
+fn paragraph(mounts: &Mounts<'_>, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Text as u8 && !crate::runs::in_text(mounts, node)
 }
 
 /// For each binding that can select block, `choice` says whether it can also select none.
@@ -112,6 +106,8 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
 ) {
     let block_token = crate::theme::any_token(p, "block").is_some();
     let none_token = crate::theme::any_token(p, "none").is_some();
+    let mut cache = Default::default();
+    let mounts: Mounts<'_> = Mounts::new(p, &mut cache);
     let mut panels = Vec::new();
     for (index, node) in p.nodes.iter().enumerate() {
         let Some((id, none)) = node
@@ -134,7 +130,7 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
             || crate::code::value_expr(p, &p.binding(id))
                 .and_then(|expr| crate::direct(&p.code_at(expr), exact_plan::Opcode::LoadSlot))
                 .is_some_and(|slot| crate::code::external_slot(p, exact_plan::SlotsId(slot)));
-        if alone && !foreign && paragraph(p, NodesId(index as u32)) {
+        if alone && !foreign && paragraph(&mounts, &node) {
             continue;
         }
         let safe = alone && node.node_type == NodeType::View as u8 && local && flow_box(p, &node);

@@ -132,7 +132,7 @@ extension SessionView {
     device = touch.type == .pencil ? 32 : touch.type == .indirectPointer ? 0 : 16
     sample(touch, keep: row.down != 0)
     let transform: ExactSceneTransform? = snapshot.row(node, .transform)
-    if (transform?.touch_action ?? 0) & 3 == 1 { state = .began }
+    if (transform?.touch_action ?? 0) & 0x303 == 1 { state = .began }
     if row.down != 0 { post(.pointerdown) }
   }
 

@@ -577,7 +577,7 @@ impl Transfers {
                     if !discarded.is_empty() {
                         discarded.retain(|&(tex, _)| tex != h.index);
                     }
-                    if t.desc.usage.contains(TextureUsage::TRANSIENT) {
+                    if t.desc.usage.contains(TextureUsage::TRANSIENT) || t.written {
                         continue;
                     }
                     if t.desc.samples != SampleCount::One {

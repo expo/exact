@@ -5,8 +5,11 @@ import java.util.Map;
 
 public class WebResourceResponse {
     private final int status;
+    private final Map<String, String> headers;
+    public Map<String, String> getResponseHeaders() { return headers; }
     public WebResourceResponse(String type, String encoding, int status, String reason, Map<String, String> headers, InputStream body) {
         this.status = status;
+        this.headers = headers;
     }
     public int getStatusCode() { return status; }
 }

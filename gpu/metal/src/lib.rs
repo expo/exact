@@ -478,7 +478,8 @@ impl MetalDevice {
         self.feedback.evicted()
     }
     /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
-    /// one level and one sample, and the format `Bgra8Unorm`.
+    /// one level and one sample, and the format `Bgra8Unorm`, or `Rgba8Unorm` for
+    /// [`LayerMemory::written`].
     pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
         self.layer_memory.insert(texture.index, memory.clone());
     }
