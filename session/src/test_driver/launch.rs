@@ -13,6 +13,7 @@ use std::{collections::HashMap, sync::Mutex};
 pub struct Settings {
     windows: bool,
     keeps_window: bool,
+    android: bool,
     values: Mutex<HashMap<String, Saved>>,
     /// The `restore` states of the window that a reload closed.
     window: Mutex<Option<String>>,
@@ -28,6 +29,7 @@ impl Settings {
         Self {
             windows: platform == Some("windows"),
             keeps_window: keeps_window(platform),
+            android: platform == Some("android"),
             ..Self::default()
         }
     }
@@ -36,7 +38,7 @@ impl Settings {
     /// that `stored` names. A record that the engine refuses leaves the declared values.
     pub(crate) fn open(&self, engine: &mut CoreEngine) {
         if let Some(record) = self.window.lock().unwrap().take() {
-            let _ = engine.restore_window_record(&record);
+            let _ = engine.restore_window_record(&within_limit(engine, &record));
         }
         let plan = engine.plan();
         let mut values = self.values.lock().unwrap();
@@ -56,7 +58,9 @@ impl Settings {
 
     pub(crate) fn close(&self, engine: &CoreEngine) {
         if self.keeps_window && engine.plan().has_restoration_state() {
-            *self.window.lock().unwrap() = engine.window_record();
+            // An activity saves nothing when its record is too long.
+            let saves = !self.android || engine.export_nav_snapshot().is_some();
+            *self.window.lock().unwrap() = saves.then(|| engine.window_record()).flatten();
         }
     }
 
@@ -103,6 +107,28 @@ impl exact_core_plan::RootSettings for Settings {
         let name = plan.str(plan.slot(id).name);
         self.values.lock().unwrap().remove(name);
     }
+}
+
+/// `record` with the declared value in place of each one that is too long for a browser tab.
+/// `engine` has just opened, so its states have their declared values.
+fn within_limit(engine: &CoreEngine, record: &str) -> String {
+    let plan = engine.plan();
+    let mut lines = record.split_terminator('\n');
+    let mut kept = lines.next().unwrap_or_default().to_owned();
+    for (row, line) in plan.restoration_state.iter().zip(lines) {
+        let name = plan.str(plan.slot(row.slot).name);
+        kept.push('\n');
+        if line.len() - name.len() - 1 > WINDOW_STATE_LIMIT {
+            kept.push_str(name);
+            kept.push('=');
+            let declared = engine.slot_by_name(name).expect("a root state");
+            exact_plan_observe::encode(declared, &mut kept);
+        } else {
+            kept.push_str(line);
+        }
+    }
+    kept.push('\n');
+    kept
 }
 
 /// Whether `name` is a root state declared `restore`.

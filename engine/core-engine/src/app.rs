@@ -961,9 +961,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !self.plan.has_restoration_state() {
             return Err("window state does not apply to this launch".into());
         }
-        if record.len() > exact_plan::WINDOW_STATE_LIMIT {
-            return Err("window state exceeds 16 KiB".into());
-        }
         if let Some(scope) = self.window_scope()? {
             let values = record.strip_prefix(&scope);
             let writes = values.and_then(|text| self.read_window_values(text));
@@ -974,7 +971,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(Vec::new())
     }
 
-    /// Restore the values of a [`Self::window_record`] and leave the page alone.
+    /// Restore the values of a [`Self::window_record`] of any length and leave the page alone.
     #[cfg(all(exact_restoration_state, not(exact_core_product)))]
     pub fn restore_window_record(&mut self, record: &str) -> Result<(), String> {
         let writes = self.read_window_record(record)?;
@@ -1066,11 +1063,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     #[cfg(exact_restoration_state)]
     pub(super) fn reset_window_values(&mut self) {
-        if let Some(store) = self.kept.as_ref().filter(|s| !s.window_defaults.is_empty()) {
+        if let Some(store) = self.kept.as_mut().filter(|s| !s.window_defaults.is_empty()) {
+            store.waiting_window = None;
             if self.window.app.is_none() {
                 self.window.seen_auth_epoch += 1;
             }
-            self.settle_root_state(store.window_defaults.clone());
+            let defaults = store.window_defaults.clone();
+            self.settle_root_state(defaults);
         }
     }
 
@@ -1156,6 +1155,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let mut parts = bytes.splitn(2, |b| *b == 0);
             let text = std::str::from_utf8(parts.next().unwrap()).map_err(|e| e.to_string())?;
             let nav = parts.next().ok_or("missing window record boundary")?;
+            if text.len() > exact_plan::WINDOW_STATE_LIMIT {
+                return Err("window state exceeds 16 KiB".into());
+            }
             let (epoch, record) = text.split_once(' ').ok_or("missing window epoch")?;
             let epoch: u64 = epoch.parse().map_err(|_| "invalid window epoch")?;
             let now = self.window.seen_auth_epoch;

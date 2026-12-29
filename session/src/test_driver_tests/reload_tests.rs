@@ -711,6 +711,60 @@ test "too long":
     assert!(rows[2].1[0].contains("exceeds 16384 bytes"), "{rows:?}");
 }
 
+/// A browser tab limits each state. An Android activity saves all of them or none.
+#[test]
+fn a_reload_keeps_the_restore_states_that_the_host_has_room_for() {
+    let dir = Dir::fresh().unwrap();
+    let fits = "x".repeat(16 * 1024 - 2);
+    let source = format!(
+        r#"component App:
+  state first = "" restore
+  state second = "" restore
+  state short = "" restore
+  action fill:
+    first = "{fits}"
+    second = "{fits}"
+    short = "A"
+  action lengthen:
+    second = second + "x"
+  view:
+    column:
+      button "Fill" press=fill testId="fill"
+      button "Lengthen" press=lengthen testId="lengthen"
+"#
+    );
+    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    let test = |targets: &[&str], first: &str, short: &str| {
+        let steps = format!(
+            r#"test "both fit":
+  tap "fill"
+  reload
+  expect state first == "{first}"
+  expect state second == "{first}"
+  expect state short == "{short}"
+test "one is too long":
+  tap "fill"
+  tap "lengthen"
+  reload
+  expect state first == "{first}"
+  expect state second == ""
+  expect state short == "{short}"
+"#
+        );
+        std::fs::write(dir.0.join("app.test.contract"), steps).unwrap();
+        let names = targets.iter().map(ToString::to_string).collect();
+        let mut request = request(&dir.0, "app.test.contract");
+        if !targets.is_empty() {
+            request.args = [("target", Some(exact_op::Arg::Strings(names)))].into();
+        }
+        let out = crate::cli::authored_test(&request);
+        assert!(out.text.ends_with("2 tests, 0 failed"), "{}", out.text);
+    };
+    test(&[], &fits, "A");
+    test(&["web"], &fits, "A");
+    test(&["android"], "", "");
+}
+
 #[test]
 fn a_restore_state_belongs_to_the_account_that_chose_it() {
     let source = TABS.replacen(

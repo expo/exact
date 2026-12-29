@@ -1276,7 +1276,9 @@ fn a_returning_record_waits_for_the_account_that_the_host_names_later() {
         "component App:",
         r#"type Account = { state: string }
 component App:
-  resource account = exactAccount() as shape Account"#,
+  resource account = exactAccount() as shape Account
+  action leave:
+    nav = reset(nav, "/")"#,
     );
     let app = ExactApp::new(contract::compile(&source).unwrap());
     let open = |app: &std::sync::Arc<ExactApp>| {
@@ -1310,6 +1312,21 @@ component App:
     assert!(stale.restore_nav_snapshot(&saved).is_err());
     stale.set_window_account("ann");
     assert_eq!(selection(&stale), Value::str(""));
+
+    // So does one while the values wait, in this window or in another.
+    for sibling in [false, true] {
+        let later = ExactApp::new(contract::compile(&source).unwrap());
+        let mut reset = open(&later);
+        assert!(reset.restore_nav_snapshot(&saved).is_err());
+        if sibling {
+            later.broadcast_fence(2, "/".into());
+            assert!(reset.sync_auth_fence());
+        } else {
+            reset.act_by_name("leave", &[]).unwrap();
+        }
+        reset.set_window_account("ann");
+        assert_eq!(selection(&reset), Value::str(""), "sibling: {sibling}");
+    }
 
     // An account name cannot stand for another one's record.
     let mut other = open(&later);
